@@ -8,7 +8,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-16-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing)
+[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-16-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing) · [Changelog](CHANGELOG.md)
 
 A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over MCP. The prebuilt distribution does not require `npm install` after plugin installation.
 

@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to **Antigravity OpenCode Maestro** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.1] - 2026-12-09
+
+Fixes and refinements from real-world multi-worker usage.
+
+### Fixed
+
+- **False failures after recovered step errors:** Completed reports are no longer marked `failed` when an earlier intermediate OpenCode step hit a transient interruption (`Step interrupted`) that the session subsequently recovered from; the recovered error is recorded as a warning instead.
+- **Read-only inspection of source files under `secrets/` directories:** Read-only roles and code reviews can now read source-code files (`.ts`, `.js`, `.py`, `.go`, `.rs`, etc.) inside directories named `secrets/` while writes, edits, shell access, `.env*`, `*.key`, `*.pem`, config/data files, and `.git/**` remain strictly denied. Worker instructions also include the verified workspace Git `HEAD` commit so read-only workers do not need direct `.git` access.
+- **Prevented mid-sentence cutoffs on explicit timeouts:** Real-scale tasks with an explicit `timeoutMs` (`>= 90 s`) now receive a pre-deadline wrap-up cue, and tasks (`>= 60 s`) actively streaming their final response receive a single bounded +30 s finish grace instead of being cut off mid-sentence.
+- **Accurate launch-time model/variant reporting:** `aom_start_task` now resolves effort-based variants immediately so the returned `model` matches the variant actually executed.
+- **Accurate final tool counts:** Paired tool-call and tool-result message parts are deduplicated by `callID` so final `toolCount` matches live progress instead of double-counting.
+
+### Changed
+
+- **Clearer cost and reasoning telemetry:** Added `costProvenance` (`"measured"` or `"unknown"`) alongside `costUsd`, added a warning when a provider reports `tokens.reasoning = 0` while streaming reasoning text, and noted in `routing.reason` when an explicit `effort` targets a model without variant support.
+- **Compact multi-task waits and direct `contextFiles` reading:** Added optional `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`) to `aom_wait_tasks` to keep large parallel wait responses compact, and guided workers to read supplied `contextFiles` directly before running broad workspace searches.
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- Native Antigravity plugin (`agy-opencode-maestro`) bridging Antigravity to OpenCode v2 over MCP stdio with 16 `aom_*` tools and a reproducible single-file bundle (`dist/server.mjs`).
+- Seven permission-bounded specialist roles (`explorer`, `architect`, `sentinel`, `coder`, `designer`, `writer`, `vision`), bundled 1:1 worker skills (`worker-skills/`), and extensible `customRoles`.
+- Two-tier configuration (`${PLUGIN_DATA}/config.json` + `<workspace>/.agy-opencode.json`), non-overridable security floor, repository-root file ownership locks, optional Git worktree isolation, and ready-to-use JSON/JSONC/trusted-local examples.
+- Ready-queue batch DAGs (`dependsOn`), asynchronous task dependencies (`dependsOnTaskIds`), unified nonce-fenced structured handoff, optional single-process collaboration groups (`aom_collab_publish`, `aom_collab_read`, `aom_team`), and restart reconciliation.
+- Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
+- Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
+
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/huseyincig/agy-opencode-maestro/releases/tag/v0.1.0
