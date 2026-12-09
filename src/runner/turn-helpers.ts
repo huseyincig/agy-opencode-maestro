@@ -195,6 +195,29 @@ export interface PartialSummaryEvidence {
   verifiedCommands: VerifiedCommandRecord[];
 }
 
+const DANGLING_WORD_RE = /\b(?:a|an|the|is|are|was|were|to|of|in|on|for|with|and|or|but|by|from|as|at|that|which|this|these|those|not|be|has|have|had|can|will|should|would|could|ve|ile|için|bir|bu|şu)\s*$/i;
+const FILE_LOCATOR_TAIL_RE = /[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?$/;
+
+function isTruncatedPartialLine(line: string, hasPrecedingLines: boolean): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (((trimmed.match(/\*\*/g) ?? []).length % 2) === 1) return true;
+  if (((trimmed.match(/`/g) ?? []).length % 2) === 1) return true;
+  if ((trimmed.match(/\(/g) ?? []).length > (trimmed.match(/\)/g) ?? []).length) return true;
+  if ((trimmed.match(/\[/g) ?? []).length > (trimmed.match(/\]/g) ?? []).length) return true;
+  if (/[,/\\=+&|\-–—]$/.test(trimmed) || DANGLING_WORD_RE.test(trimmed)) return true;
+  if (!hasPrecedingLines) return false;
+  return !/[.!?`)\]'"…:;]$/.test(trimmed) && !FILE_LOCATOR_TAIL_RE.test(trimmed);
+}
+
+function stripIncompleteTrailingLine(text: string): string {
+  if (!text || /\r?\n$/.test(text)) return text;
+  const lastNl = text.lastIndexOf("\n");
+  const lastLine = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+  if (!isTruncatedPartialLine(lastLine, lastNl >= 0)) return text;
+  return lastNl >= 0 ? text.slice(0, lastNl) : "";
+}
+
 export function buildPartialStructured(
   baseRole: RoleName,
   partialSummary: string,
@@ -203,7 +226,7 @@ export function buildPartialStructured(
   if (!partialSummary.trim() && verifiedCommands.length === 0) return undefined;
   return extractStructuredOutput(
     baseRole,
-    redactText(partialSummary),
+    stripIncompleteTrailingLine(redactText(partialSummary)),
     verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })),
   );
 }

@@ -254,70 +254,66 @@ function baseTurnResult(ctx: TurnCtx, status: TaskStatus): TaskResult {
   };
 }
 
+function buildPartialTurnResult(
+  ctx: TurnCtx,
+  partial: Awaited<ReturnType<typeof collectPartial>>,
+  status: TaskStatus,
+  fallbackSummary?: string,
+): TaskResult {
+  const { state, params, managed, tracker } = ctx;
+  const evidence = buildPartialSummaryEvidence({
+    baseRole: ctx.baseRole, partialExt: partial.partialExt, sseSkills: tracker.sseSkillsUsed,
+    sseVerified: tracker.sseVerifiedCommands, priorSkills: params.priorSkillsUsed,
+    maxOutputChars: params.maxOutputChars, logPath: params.logPath,
+  });
+  if (partial.partialExt?.text.trim()) {
+    try {
+      state.runLogs.append(managed.taskId, {
+        ts: new Date().toISOString(), type: "result", summary: redactText(partial.partialExt.text),
+        data: { status, partial: true },
+      });
+    } catch { /* diagnostic */ }
+  }
+  managed.activeToolCalls = 0;
+  managed.activeBackgroundJobs = 0;
+  return {
+    ...baseTurnResult(ctx, status),
+    tokens: partial.combinedTokens, costUsd: partial.combinedCostUsd, filesChanged: partial.filesChanged,
+    ...(evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {}),
+    summary: evidence.summary || fallbackSummary || "",
+    truncated: evidence.truncated,
+    ...(evidence.structured ? { structured: evidence.structured } : {}),
+  };
+}
+
 async function handleFormBlocked(ctx: TurnCtx): Promise<TaskResult> {
-  const { state, params, client, managed, sessionId, baseRole, execDir, tracker } = ctx;
+  const { state, client, managed, sessionId, baseRole, execDir, tracker } = ctx;
   const confirmed = await interruptAndGuard(state, client, sessionId, baseRole, execDir, managed.workspaceRoots, managed);
   if (confirmed) markSessionConfirmed(ctx);
   const formQ = tracker.getFormPendingQuestion() ?? "Worker requested interactive form input";
   const partial = await collectPartial(ctx);
-  const evidence = buildPartialSummaryEvidence({
-    baseRole: ctx.baseRole,
-    partialExt: partial.partialExt,
-    sseSkills: tracker.sseSkillsUsed,
-    sseVerified: tracker.sseVerifiedCommands,
-    priorSkills: params.priorSkillsUsed,
-    maxOutputChars: params.maxOutputChars,
-    logPath: params.logPath,
-  });
   const status: TaskStatus = partial.boundaryViolation ? "failed" : "needs_input";
   const error = partial.boundaryViolation
     ? "Boundary violation: worker modified files outside allowed write scope before requesting form input."
     : undefined;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
   return {
-    ...baseTurnResult(ctx, status),
-    tokens: partial.combinedTokens,
-    costUsd: partial.combinedCostUsd,
-    filesChanged: partial.filesChanged,
-    ...(evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {}),
-    summary: evidence.summary || `[NEEDS_INPUT]: ${formQ}`,
-    truncated: evidence.truncated,
+    ...buildPartialTurnResult(ctx, partial, status, `[NEEDS_INPUT]: ${formQ}`),
     pendingQuestion: redactText(formQ),
-    ...(evidence.structured ? { structured: evidence.structured } : {}),
     ...(error ? { error: redactText(error), errorCategory: "boundary_violation" as const, boundaryViolation: true } : {}),
-    ...(params.routing ? { routing: params.routing } : {}),
   };
 }
 
 async function handleInterruptedTurn(ctx: TurnCtx): Promise<TaskResult> {
-  const { state, params, managed, tracker } = ctx;
+  const { state, managed } = ctx;
   markSessionConfirmed(ctx);
   const errMsg = "OpenCode session was interrupted before completion.";
-  try { state.runLogs.append(managed.taskId, { ts: new Date().toISOString(), type: "cancelled", summary: errMsg }); } catch { /* diagnostic */ }
   const partial = await collectPartial(ctx);
-  const evidence = buildPartialSummaryEvidence({
-    baseRole: ctx.baseRole,
-    partialExt: partial.partialExt,
-    sseSkills: tracker.sseSkillsUsed,
-    sseVerified: tracker.sseVerifiedCommands,
-    priorSkills: params.priorSkillsUsed,
-    maxOutputChars: params.maxOutputChars,
-    logPath: params.logPath,
-  });
   const status: TaskStatus = partial.boundaryViolation ? "failed" : "cancelled";
+  const base = buildPartialTurnResult(ctx, partial, status);
+  try { state.runLogs.append(managed.taskId, { ts: new Date().toISOString(), type: "cancelled", summary: errMsg }); } catch { /* diagnostic */ }
   const finalError = partial.boundaryViolation ? `${errMsg} Boundary violation detected in modified files.` : errMsg;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
   return {
-    ...baseTurnResult(ctx, status),
-    tokens: partial.combinedTokens,
-    costUsd: partial.combinedCostUsd,
-    filesChanged: partial.filesChanged,
-    ...(evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {}),
-    summary: evidence.summary,
-    truncated: evidence.truncated,
-    ...(evidence.structured ? { structured: evidence.structured } : {}),
+    ...base,
     error: redactText(finalError),
     errorCategory: partial.boundaryViolation ? "boundary_violation" : "cancelled",
     ...(partial.boundaryViolation ? { boundaryViolation: true } : {}),

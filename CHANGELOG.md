@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
+Follow-up reliability fixes for partial log archival, partial structured findings, long-streaming reports, and non-blocking task startup.
+
+### Fixed
+
+- **Lossless partial log archival on timeout, failure, interruption, and form-blocked turns:** When a task terminates early with partial assistant output, Maestro now writes the full redacted partial text to the task's `.jsonl` log (`type: "result"`, `partial: true`) before recording the terminal event, so truncated summaries beyond `maxOutputChars` remain completely recoverable via `aom_task_logs`.
+- **Cleaner structured findings on mid-stream cutoffs:** Partial output parsing now strips incomplete mid-sentence trailing fragments before extracting structured findings, and bare unbracketed severity words require a delimiter (`:`, `-`, `–`, `—`) so ordinary prose bullets are not misclassified as findings.
+- **Non-blocking Git HEAD lookup at task startup:** Replaced synchronous `git` subprocess calls during task preparation with an asynchronous single-spawn lookup guarded by a `.git` ancestor check and short TTL cache, preventing event-loop stalls on non-Git directories and busy hosts.
+
+### Changed
+
+- **Multi-step streaming finish grace:** Real-scale tasks (`>= 60 s`) actively streaming their final response now receive up to +120 s of bounded finish grace in 30 s steps (instead of a single +30 s step), granted only while output length keeps growing with recent progress so long reports can finish cleanly without leaving stalled tasks running.
+
 ## [0.1.1] - 2026-12-09
 
 Fixes and refinements from real-world multi-worker usage.
@@ -34,6 +48,7 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/huseyincig/agy-opencode-maestro/releases/tag/v0.1.0

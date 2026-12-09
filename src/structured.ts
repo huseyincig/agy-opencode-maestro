@@ -45,7 +45,7 @@ export function extractNeedsInputQuestion(text: string): string | undefined {
 
 const SEVERITY_HEADER_RE = /^#{1,4}\s*(critical|high|important|medium|minor|low|info)\b/i;
 const INLINE_FINDING_RE =
-  /^\s*(?:[-*]|\d+[.)])\s*(?:\*\*)?(?:\[(critical|high|important|medium|minor|low|info)\]|(critical|high|important|medium|minor|low|info)\b)(?:\*\*)?\s*[:\-–—]?\s*(.+)$/i;
+  /^\s*(?:[-*]|\d+[.)])\s*(?:\*\*)?(?:\[(critical|high|important|medium|minor|low|info)\](?:\*\*)?\s*[:\-–—]?|(critical|high|important|medium|minor|low|info)\b(?:\*\*)?\s*[:\-–—])\s*(.+)$/i;
 const FILE_LINE_RE = /`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?::(\d+))`?/;
 const FAIL_LINE_RE = /^(?:FAIL|×|✗|FAILED)\s+(.+)$/i;
 

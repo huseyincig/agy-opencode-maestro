@@ -3260,8 +3260,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path16) {
-      let input = path16;
+    function removeDotSegments(path17) {
+      let input = path17;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3335,11 +3335,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path16) {
-      if (path16 === "" || path16[0] === "/") {
-        return removeDotSegments(path16);
+    function removeDotSegmentsRelative(path17) {
+      if (path17 === "" || path17[0] === "/") {
+        return removeDotSegments(path17);
       }
-      const segments = path16.split("/");
+      const segments = path17.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3702,8 +3702,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path16 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path16 && path16 !== "/" ? path16 : void 0;
+        const path17 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path17 && path17 !== "/" ? path17 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7240,12 +7240,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs20, exportName) {
+    function addFormats(ajv, list, fs21, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs20[f]);
+        ajv.addFormat(f, fs21[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7452,10 +7452,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path16) {
-  if (!path16)
+function getElementAtPath(obj, path17) {
+  if (!path17)
     return obj;
-  return path16.reduce((acc, key) => acc?.[key], obj);
+  return path17.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7775,11 +7775,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path16, issues) {
+function prefixIssues(path17, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path16);
+    iss.path.unshift(path17);
     return iss;
   });
 }
@@ -13394,7 +13394,7 @@ var StdioServerTransport = class {
 
 // src/index.ts
 import os3 from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 import { fileURLToPath as fileURLToPath6 } from "node:url";
 
 // node_modules/zod/v3/external.js
@@ -13875,8 +13875,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path16, errorMaps, issueData } = params;
-  const fullPath = [...path16, ...issueData.path || []];
+  const { data, path: path17, errorMaps, issueData } = params;
+  const fullPath = [...path17, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -13992,11 +13992,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path16, key) {
+  constructor(parent, value, path17, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path16;
+    this._path = path17;
     this._key = key;
   }
   get path() {
@@ -17568,11 +17568,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path16) {
-  if (path16.length === 0) {
+function getDotPath(path17) {
+  if (path17.length === 0) {
     return "object root";
   }
-  return path16.reduce((acc, seg, index) => {
+  return path17.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -29860,8 +29860,11 @@ function closeTeamGroup(state, groupId, opts = {}) {
 import crypto8 from "node:crypto";
 
 // src/runner/execution-helpers.ts
-import { execFileSync as execFileSync5 } from "node:child_process";
+import { execFile } from "node:child_process";
 import crypto7 from "node:crypto";
+import fs15 from "node:fs";
+import path12 from "node:path";
+import { promisify } from "node:util";
 
 // src/structured.ts
 var NEEDS_INPUT_RE = /(?:^|\r?\n)\s*\[NEEDS_INPUT\]\s*:\s*([^\r\n]+)/i;
@@ -29896,7 +29899,7 @@ function extractNeedsInputQuestion(text) {
   return q.slice(0, 1e3);
 }
 var SEVERITY_HEADER_RE = /^#{1,4}\s*(critical|high|important|medium|minor|low|info)\b/i;
-var INLINE_FINDING_RE = /^\s*(?:[-*]|\d+[.)])\s*(?:\*\*)?(?:\[(critical|high|important|medium|minor|low|info)\]|(critical|high|important|medium|minor|low|info)\b)(?:\*\*)?\s*[:\-–—]?\s*(.+)$/i;
+var INLINE_FINDING_RE = /^\s*(?:[-*]|\d+[.)])\s*(?:\*\*)?(?:\[(critical|high|important|medium|minor|low|info)\](?:\*\*)?\s*[:\-–—]?|(critical|high|important|medium|minor|low|info)\b(?:\*\*)?\s*[:\-–—])\s*(.+)$/i;
 var FILE_LINE_RE = /`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?::(\d+))`?/;
 var FAIL_LINE_RE = /^(?:FAIL|×|✗|FAILED)\s+(.+)$/i;
 var REVIEW_ROLES = /* @__PURE__ */ new Set(["architect", "sentinel", "vision"]);
@@ -30199,28 +30202,49 @@ async function prepareModelsAndSkills(ctx) {
     }
   }
 }
-function readGitHeadSummary(cwd) {
+var execFileAsync = promisify(execFile);
+var gitHeadCache = /* @__PURE__ */ new Map();
+var GIT_HEAD_CACHE_TTL_MS = 5e3;
+var GIT_HEAD_CACHE_MAX = 64;
+function cacheGitHead(cwd, value, ts) {
+  if (gitHeadCache.size >= GIT_HEAD_CACHE_MAX) gitHeadCache.clear();
+  gitHeadCache.set(cwd, { value, ts });
+  return value;
+}
+function hasGitAncestor(startDir) {
+  let cur = path12.resolve(startDir);
+  for (let depth = 0; depth < 32; depth++) {
+    if (fs15.existsSync(path12.join(cur, ".git"))) return true;
+    const parent = path12.dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
+  }
+  return false;
+}
+async function readGitHeadSummary(cwd) {
+  const now = Date.now();
+  const cached2 = gitHeadCache.get(cwd);
+  if (cached2 && now - cached2.ts < GIT_HEAD_CACHE_TTL_MS) return cached2.value;
+  if (!hasGitAncestor(cwd)) return cacheGitHead(cwd, void 0, now);
   try {
-    const sha = execFileSync5("git", ["rev-parse", "--short", "HEAD"], {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--git-dir", "--short", "HEAD"], {
       cwd,
       encoding: "utf8",
-      timeout: 500,
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-    if (!sha) return void 0;
+      timeout: 500
+    });
+    const [gitDir = "", sha = ""] = stdout.trim().split(/\r?\n/);
+    if (!sha) return cacheGitHead(cwd, void 0, now);
     let branch = "";
     try {
-      branch = execFileSync5("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd,
-        encoding: "utf8",
-        timeout: 500,
-        stdio: ["ignore", "pipe", "ignore"]
-      }).trim();
+      const headRaw = await fs15.promises.readFile(path12.resolve(cwd, gitDir, "HEAD"), "utf8");
+      const m = headRaw.trim().match(/^ref:\s*refs\/heads\/(.+)$/);
+      if (m?.[1]) branch = m[1].trim();
     } catch {
     }
-    return branch && branch !== "HEAD" ? `${sha} (${branch})` : sha;
+    const value = branch ? `${sha} (${branch})` : sha;
+    return cacheGitHead(cwd, value, now);
   } catch {
-    return void 0;
+    return cacheGitHead(cwd, void 0, now);
   }
 }
 async function preparePermissionsAndInstructions(ctx) {
@@ -30250,7 +30274,7 @@ async function preparePermissionsAndInstructions(ctx) {
     recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext,
     fencedDiff: ctx.fencedDiff,
-    gitHead: readGitHeadSummary(managed.cwd)
+    gitHead: await readGitHeadSummary(managed.cwd)
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {
@@ -30626,6 +30650,8 @@ function createExecutionDeadline(opts) {
   const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 6e4);
   const defaultStreamingGrace = baseTimeoutMs >= 6e4 || !explicitTimeout && hardCapMs >= 18e4 ? 3e4 : 0;
   const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
+  const defaultStreamingGraceMax = opts.streamingGraceMs !== void 0 ? streamingGraceMs : streamingGraceMs * 4;
+  const streamingGraceMaxMs = Math.max(0, opts.streamingGraceMaxMs ?? defaultStreamingGraceMax);
   const defaultWrapUpLead = explicitTimeout && baseTimeoutMs >= 9e4 ? Math.min(6e4, Math.floor(baseTimeoutMs * 0.2)) : 0;
   const wrapUpLeadMs = Math.max(0, opts.wrapUpLeadMs ?? defaultWrapUpLead);
   let effectiveBudgetMs = baseTimeoutMs;
@@ -30634,7 +30660,8 @@ function createExecutionDeadline(opts) {
   let execStartedAt = null;
   let cleared = false;
   let wrapUpSent = false;
-  let streamingGraceUsed = false;
+  let streamingGraceTotalMs = 0;
+  let lastGraceOutputChars = -1;
   const arm = (delayMs, cb) => {
     if (timer) clearTimeout(timer);
     if (cleared) return;
@@ -30662,12 +30689,17 @@ function createExecutionDeadline(opts) {
       }
     }
     const lastProg = managed.lastProgressAt ?? execStartedAt;
-    if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
-      streamingGraceUsed = true;
-      effectiveBudgetMs += streamingGraceMs;
+    const remainingGrace = streamingGraceMaxMs - streamingGraceTotalMs;
+    const curOutput = managed.outputChars ?? 0;
+    const outputGrowing = streamingGraceTotalMs === 0 || curOutput > lastGraceOutputChars;
+    if (remainingGrace > 0 && streamingGraceMs > 0 && managed.phase === "streaming_output" && outputGrowing && now - lastProg <= computeActiveWindowMs(managed)) {
+      const graceStep = Math.min(streamingGraceMs, remainingGrace);
+      streamingGraceTotalMs += graceStep;
+      lastGraceOutputChars = curOutput;
+      effectiveBudgetMs += graceStep;
       managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-      opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-      arm(streamingGraceMs, onExecutionTick);
+      opts.onExtend?.({ extendedByMs: graceStep, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
+      arm(graceStep, onExecutionTick);
       return;
     }
     managed.abortController.abort("timeout");
@@ -31503,11 +31535,31 @@ function resolveTurnEvidence(input) {
   }
   return { verifiedCommands, skillsUsed };
 }
+var DANGLING_WORD_RE = /\b(?:a|an|the|is|are|was|were|to|of|in|on|for|with|and|or|but|by|from|as|at|that|which|this|these|those|not|be|has|have|had|can|will|should|would|could|ve|ile|için|bir|bu|şu)\s*$/i;
+var FILE_LOCATOR_TAIL_RE = /[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?$/;
+function isTruncatedPartialLine(line, hasPrecedingLines) {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if ((trimmed.match(/\*\*/g) ?? []).length % 2 === 1) return true;
+  if ((trimmed.match(/`/g) ?? []).length % 2 === 1) return true;
+  if ((trimmed.match(/\(/g) ?? []).length > (trimmed.match(/\)/g) ?? []).length) return true;
+  if ((trimmed.match(/\[/g) ?? []).length > (trimmed.match(/\]/g) ?? []).length) return true;
+  if (/[,/\\=+&|\-–—]$/.test(trimmed) || DANGLING_WORD_RE.test(trimmed)) return true;
+  if (!hasPrecedingLines) return false;
+  return !/[.!?`)\]'"…:;]$/.test(trimmed) && !FILE_LOCATOR_TAIL_RE.test(trimmed);
+}
+function stripIncompleteTrailingLine(text) {
+  if (!text || /\r?\n$/.test(text)) return text;
+  const lastNl = text.lastIndexOf("\n");
+  const lastLine = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+  if (!isTruncatedPartialLine(lastLine, lastNl >= 0)) return text;
+  return lastNl >= 0 ? text.slice(0, lastNl) : "";
+}
 function buildPartialStructured(baseRole, partialSummary, verifiedCommands) {
   if (!partialSummary.trim() && verifiedCommands.length === 0) return void 0;
   return extractStructuredOutput(
     baseRole,
-    redactText(partialSummary),
+    stripIncompleteTrailingLine(redactText(partialSummary)),
     verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))
   );
 }
@@ -31574,53 +31626,53 @@ function appendTurnTelemetryWarnings(warnings, opts) {
 }
 
 // src/runner/write-audit.ts
-import { execFileSync as execFileSync6 } from "node:child_process";
+import { execFileSync as execFileSync5 } from "node:child_process";
 import crypto9 from "node:crypto";
-import fs15 from "node:fs";
-import path12 from "node:path";
+import fs16 from "node:fs";
+import path13 from "node:path";
 var MAX_SNAPSHOT_HASH_BYTES = 2 * 1024 * 1024;
 function toPlatformSlashes(p) {
   return process.platform === "win32" ? p.replace(/\\/g, "/") : p;
 }
 function resolveParentPreservingLeaf(absPath) {
-  const normalized = path12.resolve(absPath);
-  const parent = path12.dirname(normalized);
-  const leaf = path12.basename(normalized);
+  const normalized = path13.resolve(absPath);
+  const parent = path13.dirname(normalized);
+  const leaf = path13.basename(normalized);
   if (!leaf || parent === normalized) return resolveCanonicalPath(normalized);
-  return path12.join(resolveCanonicalPath(parent), leaf);
+  return path13.join(resolveCanonicalPath(parent), leaf);
 }
 function normalizeRelRepoPath(execDir, rawPath) {
   if (!rawPath) return "";
   const realExecDir = resolveCanonicalPath(execDir);
-  const abs = path12.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path12.resolve(realExecDir, rawPath);
-  const rel = isPathInsideDir(abs, realExecDir) ? path12.relative(realExecDir, abs) : path12.isAbsolute(rawPath) ? path12.relative(realExecDir, rawPath) : rawPath;
+  const abs = path13.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path13.resolve(realExecDir, rawPath);
+  const rel = isPathInsideDir(abs, realExecDir) ? path13.relative(realExecDir, abs) : path13.isAbsolute(rawPath) ? path13.relative(realExecDir, rawPath) : rawPath;
   return toPlatformSlashes(rel).replace(/^\.\//, "");
 }
 function hashLargeFileStreaming(fullPath) {
   const hash = crypto9.createHash("sha256");
   const buffer = Buffer.allocUnsafe(64 * 1024);
-  const fd = fs15.openSync(fullPath, "r");
+  const fd = fs16.openSync(fullPath, "r");
   try {
     let position = 0;
     for (; ; ) {
-      const bytesRead = fs15.readSync(fd, buffer, 0, buffer.length, position);
+      const bytesRead = fs16.readSync(fd, buffer, 0, buffer.length, position);
       if (bytesRead <= 0) break;
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
   } finally {
-    fs15.closeSync(fd);
+    fs16.closeSync(fd);
   }
   return hash.digest("hex").slice(0, 16);
 }
 function fingerprintFile(fullPath) {
   try {
-    const lst = fs15.lstatSync(fullPath);
+    const lst = fs16.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
-      return `symlink:${fs15.readlinkSync(fullPath)}`;
+      return `symlink:${fs16.readlinkSync(fullPath)}`;
     }
     if (!lst.isFile()) return `other:${lst.mtimeMs}:${lst.size}`;
-    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto9.createHash("sha256").update(fs15.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
+    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto9.createHash("sha256").update(fs16.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
     return `sha256:${lst.mode & 4095}:${lst.size}:${hash}`;
   } catch {
     return "deleted";
@@ -31628,7 +31680,7 @@ function fingerprintFile(fullPath) {
 }
 function resolveGitTopLevel(execDir) {
   try {
-    const out = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
+    const out = execFileSync5("git", ["rev-parse", "--show-toplevel"], {
       cwd: execDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -31643,26 +31695,26 @@ function normalizeGitRootPath(execDir, gitRoot, rawPath) {
   const candidate = toPlatformSlashes(rawPath).replace(/^\.\//, "");
   const realExecDir = resolveCanonicalPath(execDir);
   if (!candidate) return { norm: "", full: realExecDir };
-  if (path12.isAbsolute(candidate)) {
+  if (path13.isAbsolute(candidate)) {
     const abs = resolveParentPreservingLeaf(candidate);
-    const rel2 = toPlatformSlashes(path12.relative(realExecDir, abs)).replace(/^\.\//, "");
+    const rel2 = toPlatformSlashes(path13.relative(realExecDir, abs)).replace(/^\.\//, "");
     return { norm: rel2, full: abs };
   }
   let base = realExecDir;
   if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
-    const relSub = toPlatformSlashes(path12.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
-    const gitCandidate = path12.resolve(gitRoot, candidate);
-    const execCandidate = path12.resolve(realExecDir, candidate);
-    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs15.existsSync(gitCandidate) && !fs15.existsSync(execCandidate)) {
+    const relSub = toPlatformSlashes(path13.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
+    const gitCandidate = path13.resolve(gitRoot, candidate);
+    const execCandidate = path13.resolve(realExecDir, candidate);
+    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs16.existsSync(gitCandidate) && !fs16.existsSync(execCandidate)) {
       base = gitRoot;
     }
   }
-  const full = path12.resolve(base, candidate);
-  const rel = toPlatformSlashes(path12.relative(realExecDir, full)).replace(/^\.\//, "");
+  const full = path13.resolve(base, candidate);
+  const rel = toPlatformSlashes(path13.relative(realExecDir, full)).replace(/^\.\//, "");
   return { norm: rel, full };
 }
 function readPorcelainTokens(execDir) {
-  const out = execFileSync6("git", ["status", "--porcelain", "-uall", "-z"], {
+  const out = execFileSync5("git", ["status", "--porcelain", "-uall", "-z"], {
     cwd: execDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -31699,7 +31751,7 @@ function capturePreDirtySnapshot(execDir) {
 function isUnchangedFromSnapshot(execDir, relPath, snapshot) {
   if (!snapshot || !snapshot.has(relPath)) return false;
   const expected = snapshot.get(relPath);
-  const full = path12.resolve(resolveCanonicalPath(execDir), relPath);
+  const full = path13.resolve(resolveCanonicalPath(execDir), relPath);
   return fingerprintFile(full) === expected;
 }
 function getOverlappingSiblings(state, managed, now) {
@@ -31722,14 +31774,14 @@ function getOverlappingSiblings(state, managed, now) {
 }
 function toCanonicalAbs(baseDir, relOrAbs) {
   const realBase = resolveCanonicalPath(baseDir);
-  return path12.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path12.resolve(realBase, relOrAbs));
+  return path13.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path13.resolve(realBase, relOrAbs));
 }
 function resolveSiblingExecDir(other, targetAbs) {
   const otherScope = other.writeScope ?? [];
   if (otherScope.length === 0) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
-  const relInOther = path12.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
+  const relInOther = path13.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
   if (auditCoderDiff(otherExecDir, [relInOther], otherScope).violations.length > 0) return null;
   return otherExecDir;
 }
@@ -32213,19 +32265,19 @@ async function collectPartialAttemptEvidence(opts) {
 }
 
 // src/runner/session-resume.ts
-import fs17 from "node:fs";
+import fs18 from "node:fs";
 
 // src/runner/worktree.ts
-import { execFileSync as execFileSync7 } from "node:child_process";
-import fs16 from "node:fs";
-import path13 from "node:path";
+import { execFileSync as execFileSync6 } from "node:child_process";
+import fs17 from "node:fs";
+import path14 from "node:path";
 var SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 function isSafeWorktreeTaskId(taskId) {
   return SAFE_WORKTREE_TASK_ID_RE.test(taskId) && taskId !== "." && taskId !== "..";
 }
 function isNonTraversingRelativePath(rel) {
   if (!rel || rel === ".") return false;
-  if (path13.isAbsolute(rel)) return false;
+  if (path14.isAbsolute(rel)) return false;
   if (rel === "..") return false;
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
@@ -32233,39 +32285,39 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   if (!isSafeWorktreeTaskId(taskId)) {
     throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   }
-  const repoRoot = execFileSync7("git", ["rev-parse", "--show-toplevel"], {
+  const repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 5e3
   }).trim();
-  const realRepoRoot = fs16.existsSync(repoRoot) ? fs16.realpathSync(repoRoot) : path13.resolve(repoRoot);
-  const realCwd = fs16.existsSync(cwd) ? fs16.realpathSync(cwd) : path13.resolve(cwd);
-  const rawRel = path13.relative(realRepoRoot, realCwd);
+  const realRepoRoot = fs17.existsSync(repoRoot) ? fs17.realpathSync(repoRoot) : path14.resolve(repoRoot);
+  const realCwd = fs17.existsSync(cwd) ? fs17.realpathSync(cwd) : path14.resolve(cwd);
+  const rawRel = path14.relative(realRepoRoot, realCwd);
   const relSubdir = isNonTraversingRelativePath(rawRel) ? rawRel : "";
-  const worktreesDir = path13.join(dataDir, "worktrees");
-  fs16.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
-  const worktreePath = path13.join(worktreesDir, taskId);
+  const worktreesDir = path14.join(dataDir, "worktrees");
+  fs17.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
+  const worktreePath = path14.join(worktreesDir, taskId);
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
-  execFileSync7("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
+  execFileSync6("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 15e3
   });
-  const candidateExecDir = relSubdir ? path13.join(worktreePath, relSubdir) : worktreePath;
-  if (relSubdir && !fs16.existsSync(candidateExecDir)) {
+  const candidateExecDir = relSubdir ? path14.join(worktreePath, relSubdir) : worktreePath;
+  if (relSubdir && !fs17.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
       `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in HEAD. Commit it or run from the repository root.`
     );
   }
-  const realWorktreeRoot = fs16.existsSync(worktreePath) ? fs16.realpathSync(worktreePath) : path13.resolve(worktreePath);
+  const realWorktreeRoot = fs17.existsSync(worktreePath) ? fs17.realpathSync(worktreePath) : path14.resolve(worktreePath);
   let realExecDir;
   try {
-    realExecDir = fs16.realpathSync(candidateExecDir);
+    realExecDir = fs17.realpathSync(candidateExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
@@ -32280,7 +32332,7 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   }
   let mappedStat;
   try {
-    mappedStat = fs16.statSync(realExecDir);
+    mappedStat = fs17.statSync(realExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
@@ -32296,10 +32348,10 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir };
 }
 function removeGitWorktree(repoRoot, worktreePath) {
-  if (!fs16.existsSync(worktreePath)) return true;
+  if (!fs17.existsSync(worktreePath)) return true;
   if (repoRoot) {
     try {
-      execFileSync7("git", ["worktree", "remove", "--force", worktreePath], {
+      execFileSync6("git", ["worktree", "remove", "--force", worktreePath], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32310,9 +32362,9 @@ function removeGitWorktree(repoRoot, worktreePath) {
     }
   }
   try {
-    fs16.rmSync(worktreePath, { recursive: true, force: true });
+    fs17.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
-      execFileSync7("git", ["worktree", "prune"], {
+      execFileSync6("git", ["worktree", "prune"], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32341,7 +32393,7 @@ function parseNulSeparatedPorcelain(statusOut) {
 }
 function cleanupEmptyWorktree(repoRoot, worktreePath) {
   try {
-    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32361,7 +32413,7 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
 }
 function readWorktreeChangedFiles(wtPath) {
   try {
-    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: wtPath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32373,10 +32425,10 @@ function readWorktreeChangedFiles(wtPath) {
   }
 }
 function describeWorktreeEntry(worktreesDir, entry) {
-  const wtPath = path13.join(worktreesDir, entry);
+  const wtPath = path14.join(worktreesDir, entry);
   let stat;
   try {
-    stat = fs16.statSync(wtPath);
+    stat = fs17.statSync(wtPath);
   } catch {
     return void 0;
   }
@@ -32390,11 +32442,11 @@ function describeWorktreeEntry(worktreesDir, entry) {
   };
 }
 function listWorktrees(dataDir) {
-  const worktreesDir = path13.join(dataDir, "worktrees");
-  if (!fs16.existsSync(worktreesDir)) return [];
+  const worktreesDir = path14.join(dataDir, "worktrees");
+  if (!fs17.existsSync(worktreesDir)) return [];
   const results = [];
   try {
-    for (const entry of fs16.readdirSync(worktreesDir)) {
+    for (const entry of fs17.readdirSync(worktreesDir)) {
       const info = describeWorktreeEntry(worktreesDir, entry);
       if (info) results.push(info);
     }
@@ -32405,16 +32457,16 @@ function listWorktrees(dataDir) {
 }
 function deriveRepoRootFromWorktreeGitFile(worktreePath) {
   try {
-    const gitFile = path13.join(worktreePath, ".git");
-    if (!fs16.existsSync(gitFile) || !fs16.statSync(gitFile).isFile()) return void 0;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs16.readFileSync(gitFile, "utf8"));
+    const gitFile = path14.join(worktreePath, ".git");
+    if (!fs17.existsSync(gitFile) || !fs17.statSync(gitFile).isFile()) return void 0;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs17.readFileSync(gitFile, "utf8"));
     if (!match) return void 0;
     const rawGitDir = match[1].trim();
-    const gitDir = path13.isAbsolute(rawGitDir) ? rawGitDir : path13.resolve(worktreePath, rawGitDir);
-    const dotGitDir = path13.dirname(path13.dirname(gitDir));
-    if (path13.basename(dotGitDir) !== ".git") return void 0;
-    const repoRoot = path13.dirname(dotGitDir);
-    return fs16.existsSync(repoRoot) ? repoRoot : void 0;
+    const gitDir = path14.isAbsolute(rawGitDir) ? rawGitDir : path14.resolve(worktreePath, rawGitDir);
+    const dotGitDir = path14.dirname(path14.dirname(gitDir));
+    if (path14.basename(dotGitDir) !== ".git") return void 0;
+    const repoRoot = path14.dirname(dotGitDir);
+    return fs17.existsSync(repoRoot) ? repoRoot : void 0;
   } catch {
     return void 0;
   }
@@ -32437,7 +32489,7 @@ function assertWorktreePathWithinRoot(worktreePath, worktreesRoot) {
 }
 function readDirtyFilesOrThrow(worktreePath, taskId) {
   try {
-    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32464,7 +32516,7 @@ function findForeignLiveOwner(state, taskId) {
 }
 function hasUnintegratedCommits(worktreePath) {
   try {
-    const containingRefs = execFileSync7(
+    const containingRefs = execFileSync6(
       "git",
       ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
       { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
@@ -32478,7 +32530,7 @@ function resolveCleanupRepoRoot(cwd, worktreePath) {
   let repoRoot;
   if (cwd) {
     try {
-      repoRoot = execFileSync7("git", ["rev-parse", "--show-toplevel"], {
+      repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
         cwd,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32507,10 +32559,10 @@ function cleanupWorktree(state, taskId, opts = {}) {
       );
     }
   }
-  const worktreesRoot = path13.join(state.dataDir, "worktrees");
-  const worktreePath = t?.worktreePath ?? path13.join(worktreesRoot, taskId);
+  const worktreesRoot = path14.join(state.dataDir, "worktrees");
+  const worktreePath = t?.worktreePath ?? path14.join(worktreesRoot, taskId);
   assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
-  if (!fs16.existsSync(worktreePath)) {
+  if (!fs17.existsSync(worktreePath)) {
     if (t) {
       t.worktreePath = void 0;
       t.worktreeExecDir = void 0;
@@ -33340,70 +33392,69 @@ function baseTurnResult(ctx, status) {
     ...params.routing ? { routing: params.routing } : {}
   };
 }
+function buildPartialTurnResult(ctx, partial2, status, fallbackSummary) {
+  const { state, params, managed, tracker } = ctx;
+  const evidence = buildPartialSummaryEvidence({
+    baseRole: ctx.baseRole,
+    partialExt: partial2.partialExt,
+    sseSkills: tracker.sseSkillsUsed,
+    sseVerified: tracker.sseVerifiedCommands,
+    priorSkills: params.priorSkillsUsed,
+    maxOutputChars: params.maxOutputChars,
+    logPath: params.logPath
+  });
+  if (partial2.partialExt?.text.trim()) {
+    try {
+      state.runLogs.append(managed.taskId, {
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        type: "result",
+        summary: redactText(partial2.partialExt.text),
+        data: { status, partial: true }
+      });
+    } catch {
+    }
+  }
+  managed.activeToolCalls = 0;
+  managed.activeBackgroundJobs = 0;
+  return {
+    ...baseTurnResult(ctx, status),
+    tokens: partial2.combinedTokens,
+    costUsd: partial2.combinedCostUsd,
+    filesChanged: partial2.filesChanged,
+    ...evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {},
+    summary: evidence.summary || fallbackSummary || "",
+    truncated: evidence.truncated,
+    ...evidence.structured ? { structured: evidence.structured } : {}
+  };
+}
 async function handleFormBlocked(ctx) {
-  const { state, params, client, managed, sessionId, baseRole, execDir, tracker } = ctx;
+  const { state, client, managed, sessionId, baseRole, execDir, tracker } = ctx;
   const confirmed = await interruptAndGuard(state, client, sessionId, baseRole, execDir, managed.workspaceRoots, managed);
   if (confirmed) markSessionConfirmed(ctx);
   const formQ = tracker.getFormPendingQuestion() ?? "Worker requested interactive form input";
   const partial2 = await collectPartial(ctx);
-  const evidence = buildPartialSummaryEvidence({
-    baseRole: ctx.baseRole,
-    partialExt: partial2.partialExt,
-    sseSkills: tracker.sseSkillsUsed,
-    sseVerified: tracker.sseVerifiedCommands,
-    priorSkills: params.priorSkillsUsed,
-    maxOutputChars: params.maxOutputChars,
-    logPath: params.logPath
-  });
   const status = partial2.boundaryViolation ? "failed" : "needs_input";
   const error2 = partial2.boundaryViolation ? "Boundary violation: worker modified files outside allowed write scope before requesting form input." : void 0;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
   return {
-    ...baseTurnResult(ctx, status),
-    tokens: partial2.combinedTokens,
-    costUsd: partial2.combinedCostUsd,
-    filesChanged: partial2.filesChanged,
-    ...evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {},
-    summary: evidence.summary || `[NEEDS_INPUT]: ${formQ}`,
-    truncated: evidence.truncated,
+    ...buildPartialTurnResult(ctx, partial2, status, `[NEEDS_INPUT]: ${formQ}`),
     pendingQuestion: redactText(formQ),
-    ...evidence.structured ? { structured: evidence.structured } : {},
-    ...error2 ? { error: redactText(error2), errorCategory: "boundary_violation", boundaryViolation: true } : {},
-    ...params.routing ? { routing: params.routing } : {}
+    ...error2 ? { error: redactText(error2), errorCategory: "boundary_violation", boundaryViolation: true } : {}
   };
 }
 async function handleInterruptedTurn(ctx) {
-  const { state, params, managed, tracker } = ctx;
+  const { state, managed } = ctx;
   markSessionConfirmed(ctx);
   const errMsg = "OpenCode session was interrupted before completion.";
+  const partial2 = await collectPartial(ctx);
+  const status = partial2.boundaryViolation ? "failed" : "cancelled";
+  const base = buildPartialTurnResult(ctx, partial2, status);
   try {
     state.runLogs.append(managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "cancelled", summary: errMsg });
   } catch {
   }
-  const partial2 = await collectPartial(ctx);
-  const evidence = buildPartialSummaryEvidence({
-    baseRole: ctx.baseRole,
-    partialExt: partial2.partialExt,
-    sseSkills: tracker.sseSkillsUsed,
-    sseVerified: tracker.sseVerifiedCommands,
-    priorSkills: params.priorSkillsUsed,
-    maxOutputChars: params.maxOutputChars,
-    logPath: params.logPath
-  });
-  const status = partial2.boundaryViolation ? "failed" : "cancelled";
   const finalError = partial2.boundaryViolation ? `${errMsg} Boundary violation detected in modified files.` : errMsg;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
   return {
-    ...baseTurnResult(ctx, status),
-    tokens: partial2.combinedTokens,
-    costUsd: partial2.combinedCostUsd,
-    filesChanged: partial2.filesChanged,
-    ...evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {},
-    summary: evidence.summary,
-    truncated: evidence.truncated,
-    ...evidence.structured ? { structured: evidence.structured } : {},
+    ...base,
     error: redactText(finalError),
     errorCategory: partial2.boundaryViolation ? "boundary_violation" : "cancelled",
     ...partial2.boundaryViolation ? { boundaryViolation: true } : {}
@@ -33819,10 +33870,10 @@ async function runResumePrep(prep, timeoutBudgetMs) {
   if (t.needsReconciliation) {
     throw new Error(`Cannot resume task "${taskId}" while its previous OpenCode session has not been confirmed stopped (reconciliation pending).`);
   }
-  if (t.worktreePath && !fs17.existsSync(t.worktreePath)) {
+  if (t.worktreePath && !fs18.existsSync(t.worktreePath)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree "${t.worktreePath}" no longer exists.`);
   }
-  if (t.worktreeExecDir && !fs17.existsSync(t.worktreeExecDir)) {
+  if (t.worktreeExecDir && !fs18.existsSync(t.worktreeExecDir)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree directory "${t.worktreeExecDir}" no longer exists.`);
   }
   loadResumeBasics(prep, reconcileResult, timeoutBudgetMs);
@@ -34886,9 +34937,9 @@ async function reconcileHydratedTasks(state) {
 }
 
 // src/runner/reviewer-diff.ts
-import { execFileSync as execFileSync8 } from "node:child_process";
-import fs18 from "node:fs";
-import path14 from "node:path";
+import { execFileSync as execFileSync7 } from "node:child_process";
+import fs19 from "node:fs";
+import path15 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
   "package-lock.json",
   "npm-shrinkwrap.json",
@@ -34956,7 +35007,7 @@ function createGitOpts(cwd) {
 function resolveDiffTarget(cwd, scope) {
   if (scope.mode !== "branch") return "HEAD";
   const ref = scope.baseRef?.trim() || "HEAD~1";
-  const sha = execFileSync8("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
+  const sha = execFileSync7("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -34971,10 +35022,10 @@ function isNotSecretFloorPath(rel) {
 function collectUntrackedFiles(scope, gitOpts, excludeSpecs) {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
-  return execFileSync8("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
+  return execFileSync7("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
 }
 function collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs = []) {
-  return execFileSync8(
+  return execFileSync7(
     "git",
     ["diff", "--no-ext-diff", "--name-only", "-z", diffTarget, "--", ".", ...excludeSpecs],
     gitOpts
@@ -35009,8 +35060,8 @@ function buildDiffHeader(fullStat, untrackedFiles, excludedFiles) {
 }
 function renderUntrackedFile(rel, realCwd) {
   try {
-    const fullPath = path14.resolve(realCwd, rel);
-    const lst = fs18.lstatSync(fullPath);
+    const fullPath = path15.resolve(realCwd, rel);
+    const lst = fs19.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
       return { section: `diff --git a/${rel} b/${rel}
 new symlink (omitted for boundary safety)`, omittedLines: 0 };
@@ -35022,7 +35073,7 @@ new symlink (omitted for boundary safety)`, omittedLines: 0 };
       return { section: `diff --git a/${rel} b/${rel}
 new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
     }
-    const content = fs18.readFileSync(fullPath, "utf8");
+    const content = fs19.readFileSync(fullPath, "utf8");
     const lines = content.split(/\r?\n/);
     const added = lines.slice(0, 200).map((l) => `+${l}`).join("\n");
     return {
@@ -35085,7 +35136,7 @@ function captureReviewerGitDiff(cwd, scope) {
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync8("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync7("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
     if (!fullStat && untrackedFiles.length === 0) {
       return {
@@ -35096,7 +35147,7 @@ function captureReviewerGitDiff(cwd, scope) {
     const allChangedFiles = fullStat ? collectNameOnlyFiles(gitOpts, diffTarget) : [];
     const includedFiles = collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allChangedFiles);
     const excludedFiles = allChangedFiles.filter((f) => !includedFiles.has(f));
-    const patchBody = fullStat ? execFileSync8("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
+    const patchBody = fullStat ? execFileSync7("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
     const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles)}${coverageNotice ? `${coverageNotice}
@@ -35580,6 +35631,21 @@ async function finalizeTaskError(ctx, err) {
     warnings: ctx.warnings,
     routing: ctx.routing
   });
+  if (ctx.partialSummaryText.trim()) {
+    safeRunLogAppend(state, managed.taskId, {
+      ts: (/* @__PURE__ */ new Date()).toISOString(),
+      type: "result",
+      summary: redactText(ctx.partialSummaryText),
+      data: {
+        status,
+        partial: true,
+        tokens: ctx.accTokens,
+        costUsd: ctx.accCostUsd,
+        filesChanged: result.filesChanged,
+        boundaryViolation: result.boundaryViolation ?? false
+      }
+    }, ctx.warnings);
+  }
   safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: status, summary: finalError }, ctx.warnings);
   return result;
 }
@@ -35989,10 +36055,10 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.1";
+var PLUGIN_VERSION = "0.1.2";
 
 // src/mcp/config-tools.ts
-import fs19 from "node:fs";
+import fs20 from "node:fs";
 
 // src/mcp/schemas.ts
 var RoleEnum = external_exports.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
@@ -36110,7 +36176,7 @@ function buildConfigPaths(dataDir, cwd) {
   return {
     user: getUserConfigPath(dataDir),
     workspace,
-    workspaceExists: workspace ? fs19.existsSync(workspace) : false
+    workspaceExists: workspace ? fs20.existsSync(workspace) : false
   };
 }
 function loadConfigWithFallback(dataDir, cwd) {
@@ -37074,10 +37140,10 @@ function parseArgs(argv) {
   }
   if (!dataDir) {
     const xdgData = process.env.XDG_DATA_HOME?.trim();
-    const base = xdgData && xdgData.length > 0 ? xdgData : path15.join(os3.homedir(), ".local", "share");
-    dataDir = path15.join(base, "agy-opencode-maestro");
+    const base = xdgData && xdgData.length > 0 ? xdgData : path16.join(os3.homedir(), ".local", "share");
+    dataDir = path16.join(base, "agy-opencode-maestro");
   }
-  return { dataDir: path15.resolve(dataDir), showHelp };
+  return { dataDir: path16.resolve(dataDir), showHelp };
 }
 async function main() {
   const { dataDir, showHelp } = parseArgs(process.argv.slice(2));
@@ -37087,8 +37153,8 @@ Usage: node server.mjs [--data-dir=<path>]
 `);
     process.exit(0);
   }
-  const here = path15.dirname(fileURLToPath6(import.meta.url));
-  const pluginRoot = path15.resolve(here, "..");
+  const here = path16.dirname(fileURLToPath6(import.meta.url));
+  const pluginRoot = path16.resolve(here, "..");
   const { server, shutdown } = createMaestroServer({
     dataDir,
     pluginRoot

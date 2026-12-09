@@ -1,5 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
 import type { BatchSlotLimiter } from "../batch.js";
 import {
   DEFAULT_MAX_OUTPUT_CHARS,
@@ -99,21 +102,49 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
   }
 }
 
-function readGitHeadSummary(cwd: string): string | undefined {
+const execFileAsync = promisify(execFile);
+const gitHeadCache = new Map<string, { value: string | undefined; ts: number }>();
+const GIT_HEAD_CACHE_TTL_MS = 5_000;
+const GIT_HEAD_CACHE_MAX = 64;
+
+function cacheGitHead(cwd: string, value: string | undefined, ts: number): string | undefined {
+  if (gitHeadCache.size >= GIT_HEAD_CACHE_MAX) gitHeadCache.clear();
+  gitHeadCache.set(cwd, { value, ts });
+  return value;
+}
+
+function hasGitAncestor(startDir: string): boolean {
+  let cur = path.resolve(startDir);
+  for (let depth = 0; depth < 32; depth++) {
+    if (fs.existsSync(path.join(cur, ".git"))) return true;
+    const parent = path.dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
+  }
+  return false;
+}
+
+export async function readGitHeadSummary(cwd: string): Promise<string | undefined> {
+  const now = Date.now();
+  const cached = gitHeadCache.get(cwd);
+  if (cached && now - cached.ts < GIT_HEAD_CACHE_TTL_MS) return cached.value;
+  if (!hasGitAncestor(cwd)) return cacheGitHead(cwd, undefined, now);
   try {
-    const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
-      cwd, encoding: "utf8", timeout: 500, stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (!sha) return undefined;
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--git-dir", "--short", "HEAD"], {
+      cwd, encoding: "utf8", timeout: 500,
+    });
+    const [gitDir = "", sha = ""] = stdout.trim().split(/\r?\n/);
+    if (!sha) return cacheGitHead(cwd, undefined, now);
     let branch = "";
     try {
-      branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd, encoding: "utf8", timeout: 500, stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch { /* detached or unavailable */ }
-    return branch && branch !== "HEAD" ? `${sha} (${branch})` : sha;
+      const headRaw = await fs.promises.readFile(path.resolve(cwd, gitDir, "HEAD"), "utf8");
+      const m = headRaw.trim().match(/^ref:\s*refs\/heads\/(.+)$/);
+      if (m?.[1]) branch = m[1].trim();
+    } catch { /* detached or unreadable HEAD file */ }
+    const value = branch ? `${sha} (${branch})` : sha;
+    return cacheGitHead(cwd, value, now);
   } catch {
-    return undefined;
+    return cacheGitHead(cwd, undefined, now);
   }
 }
 
@@ -136,7 +167,7 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
     outputFormat: input.outputFormat ?? roleCfg.outputFormat, contextFiles: ctx.validatedContextFiles,
     writeScope: ctx.validatedWriteScope, recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext, fencedDiff: ctx.fencedDiff,
-    gitHead: readGitHeadSummary(managed.cwd),
+    gitHead: await readGitHeadSummary(managed.cwd),
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {

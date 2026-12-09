@@ -410,6 +410,15 @@ async function finalizeTaskError(ctx: ExecCtx, err: unknown): Promise<TaskResult
     boundaryViolation: ctx.priorBoundaryViolation, worktreePath: managed.worktreePath,
     warnings: ctx.warnings, routing: ctx.routing,
   });
+  if (ctx.partialSummaryText.trim()) {
+    safeRunLogAppend(state, managed.taskId, {
+      ts: new Date().toISOString(), type: "result", summary: redactText(ctx.partialSummaryText),
+      data: {
+        status, partial: true, tokens: ctx.accTokens, costUsd: ctx.accCostUsd,
+        filesChanged: result.filesChanged, boundaryViolation: result.boundaryViolation ?? false,
+      },
+    }, ctx.warnings);
+  }
   safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: status, summary: finalError }, ctx.warnings);
   return result;
 }
