@@ -3,6 +3,7 @@ import {
   FLOOR_SECRET_AND_GIT_PATTERNS,
   isCodeWriteRole,
   NON_OVERRIDABLE_CODE_EXTENSIONS,
+  READ_ALLOWED_SECRET_CODE_EXTENSIONS,
   ROLE_DEFINITIONS,
   type RoleDefinition,
 } from "./definitions.js";
@@ -241,7 +242,20 @@ function pushWriterCodeExtensionFloor(rules: PermissionRule[]): void {
 }
 
 function pushFloorAndDenyRules(rules: PermissionRule[]): void {
-  for (const pat of FLOOR_SECRET_AND_GIT_PATTERNS) {
+  const secretDirPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => p.startsWith("secrets/") || p.startsWith("**/secrets/"));
+  const strictFloorPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => !secretDirPats.includes(p));
+  // AOM-02: Deny all actions on secrets/** first, then allow read-only source-code inspection
+  // (e.g. src/core/security/secrets/api.ts) while keeping writes/edits/shell and all real secret/git files denied last.
+  for (const pat of secretDirPats) {
+    rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const ext of READ_ALLOWED_SECRET_CODE_EXTENSIONS) {
+    for (const action of ["read", "grep", "glob"] as const) {
+      rules.push({ action, resource: `secrets/**/*.${ext}`, effect: "allow" });
+      rules.push({ action, resource: `**/secrets/**/*.${ext}`, effect: "allow" });
+    }
+  }
+  for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
   rules.push(

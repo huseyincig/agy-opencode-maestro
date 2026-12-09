@@ -20,6 +20,13 @@ export const NON_OVERRIDABLE_CODE_EXTENSIONS = [
   "sql", "yaml", "yml", "json", "toml",
 ] as const;
 
+/** Source-code extensions permitted for read-only inspection inside secrets/ source directories (writes remain denied). */
+export const READ_ALLOWED_SECRET_CODE_EXTENSIONS = [
+  "ts", "tsx", "js", "jsx", "mjs", "cjs",
+  "py", "go", "rs", "java", "kt", "cs",
+  "cpp", "c", "h", "hpp", "rb", "php", "swift",
+] as const;
+
 export const FLOOR_SECRET_AND_GIT_PATTERNS = [
   ".git",
   ".git/**",

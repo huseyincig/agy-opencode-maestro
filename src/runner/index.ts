@@ -6,9 +6,9 @@ import { FileOwnershipLockManager } from "../locks.js";
 import type { ModelCatalogService, ProviderCooldownTracker } from "../models.js";
 import type { OpenCodeClient } from "../opencode/client.js";
 import { OpenCodeGoQuotaRotator, type GoAccountStatusSummary } from "../opencode/go-quota.js";
-import { classifyRole } from "../router.js";
+import { analyzeTaskRouting } from "../router.js";
 import type { RunLogStore } from "../run-log.js";
-import { resolveSafeCwd } from "../security.js";
+import { formatModelRef, parseModelString, resolveSafeCwd } from "../security.js";
 import type { RoleId, RoleName, RoutingDecision, TaskResult, TaskStatus } from "../types.js";
 import { AsyncSemaphore } from "./admission.js";
 import {
@@ -283,27 +283,20 @@ export class TaskRunner {
       requireAuthorizedRoot: true,
     });
     const preConfig = loadEffectiveConfig({ dataDir: this.state.dataDir, cwd, strictUserPolicy: true });
+    let preRouting: RoutingDecision | undefined;
     let initialRole: RoleId = "explorer";
     let initialBaseRole: RoleName = "explorer";
-    if (input.role && input.role !== "auto") {
-      try {
-        const rc = getEffectiveRoleConfig(preConfig, input.role);
-        initialRole = rc.role;
-        initialBaseRole = rc.baseRole;
-      } catch {
-        initialRole = input.role;
-        initialBaseRole = "explorer";
-      }
-    } else {
-      const classified = classifyRole({
-        prompt: input.prompt,
-        gitDiffScope: input.gitDiffScope,
-        contextFiles: input.contextFiles,
-        writeScope: input.writeScope,
-        config: preConfig,
+    try {
+      preRouting = analyzeTaskRouting({
+        prompt: input.prompt, requestedRole: input.role ?? "auto", requestedEffort: input.effort ?? "auto",
+        contextFiles: input.contextFiles, writeScope: input.writeScope, gitDiffScope: input.gitDiffScope,
+        config: preConfig, explicitSkills: input.skills,
       });
-      initialRole = classified.role;
-      initialBaseRole = classified.baseRole;
+      initialRole = preRouting.resolvedRole;
+      initialBaseRole = preRouting.baseRole;
+    } catch {
+      initialRole = input.role && input.role !== "auto" ? input.role : "explorer";
+      initialBaseRole = "explorer";
     }
 
     const taskId = `tsk_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
@@ -348,7 +341,14 @@ export class TaskRunner {
     let initialModel = input.model?.trim() || "";
     if (!initialModel) {
       try {
-        initialModel = getEffectiveRoleConfig(preConfig, initialRole).model || "";
+        const rc = getEffectiveRoleConfig(preConfig, initialRole);
+        if (rc.model) {
+          const parsed = parseModelString(rc.model);
+          // AOM-04: Reflect the effort-resolved preferredVariant immediately at launch time.
+          initialModel = preRouting?.preferredVariant
+            ? formatModelRef({ providerID: parsed.providerID, modelID: parsed.modelID, variant: preRouting.preferredVariant })
+            : rc.model;
+        }
       } catch {
         initialModel = "";
       }

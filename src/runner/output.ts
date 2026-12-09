@@ -13,13 +13,14 @@ interface AssistantOutputExtraction {
   text: string; tokens: TokenUsage; costUsd: number; toolCallsFromMessages: number;
   successfulToolCalls: number;
   actualModelUsed?: string; skillsUsed: string[]; touchedPaths: string[];
-  verifiedCommands: VerifiedCommandRecord[]; error?: string;
+  verifiedCommands: VerifiedCommandRecord[]; error?: string; recoveredErrors?: string[];
 }
 
 interface ExtractionAccumulator {
   tokens: TokenUsage; costUsd: number; lastAssistantText: string; toolCallsFromMessages: number;
   successfulToolCalls: number;
-  assistantError?: string; actualModelUsed?: string; skillsUsed: Set<string>;
+  seenToolCallIds: Set<string>; seenSuccessfulToolCallIds: Set<string>;
+  assistantError?: string; recoveredErrors: string[]; actualModelUsed?: string; skillsUsed: Set<string>;
   touchedPaths: Set<string>; verifiedCommands: VerifiedCommandRecord[];
 }
 
@@ -241,14 +242,41 @@ function processShellToolPart(
   acc.verifiedCommands.push(buildVerifiedCommand(cmd, exitCode, state, part, outputObj));
 }
 
+function extractToolCallId(part: Record<string, unknown>, state: Record<string, unknown>): string | undefined {
+  for (const cand of [part.callID, part.callId, part.toolCallId, state.callID, state.callId, part.id]) {
+    if (typeof cand === "string" && cand.trim()) return cand.trim();
+  }
+  return undefined;
+}
+
 function processToolPart(part: Record<string, unknown>, acc: ExtractionAccumulator): void {
-  acc.toolCallsFromMessages++;
   const state = asRecord(part.state);
+  const pType = String(part.type ?? "").toLowerCase();
+  const callId = extractToolCallId(part, state);
+  const isResultPart = pType.includes("result");
+  // AOM-08: Deduplicate paired tool-call / tool-result parts by callID so REST counts align with live SSE.
+  if (callId) {
+    if (!acc.seenToolCallIds.has(callId)) {
+      acc.seenToolCallIds.add(callId);
+      acc.toolCallsFromMessages++;
+    }
+  } else if (!isResultPart) {
+    acc.toolCallsFromMessages++;
+  }
   const toolName = String(part.tool ?? part.name ?? state.tool ?? "").trim();
   const toolInput = resolveToolInput(state, part);
   // F67-output: only meaningful/successful tool calls count as execution
   // evidence; rejected/denied/errored/pending attempts do not.
-  if (!hasUnsuccessfulStatus(state, part)) acc.successfulToolCalls++;
+  if (!hasUnsuccessfulStatus(state, part)) {
+    if (callId) {
+      if (!acc.seenSuccessfulToolCallIds.has(callId)) {
+        acc.seenSuccessfulToolCallIds.add(callId);
+        acc.successfulToolCalls++;
+      }
+    } else if (!isResultPart) {
+      acc.successfulToolCalls++;
+    }
+  }
   if (toolName.toLowerCase() === "skill") processSkillTool(state, part, toolInput, acc);
   if (isWriteToolName(toolName)) processWriteToolPart(state, part, toolInput, acc);
   if (isShellToolName(toolName)) processShellToolPart(state, part, toolInput, acc);
@@ -278,8 +306,16 @@ function processAssistantMessage(msg: Record<string, unknown>, acc: ExtractionAc
   const info = getMessageInfo(msg);
   const role = String(info.role ?? msg.type ?? "").toLowerCase();
   if (role !== "assistant") return;
+  const toolsBefore = acc.toolCallsFromMessages;
+  const stepError = readAssistantError(info);
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
+  const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
+  // AOM-01: Clear an earlier intermediate step error once a later assistant step succeeds with real progress.
+  if (stepError === undefined && acc.assistantError !== undefined && producedProgress) {
+    acc.recoveredErrors.push(acc.assistantError);
+    acc.assistantError = undefined;
+  }
   if (joined) acc.lastAssistantText = joined;
 }
 
@@ -290,7 +326,10 @@ function createExtractionAccumulator(): ExtractionAccumulator {
     lastAssistantText: "",
     toolCallsFromMessages: 0,
     successfulToolCalls: 0,
+    seenToolCallIds: new Set<string>(),
+    seenSuccessfulToolCallIds: new Set<string>(),
     assistantError: undefined,
+    recoveredErrors: [],
     actualModelUsed: undefined,
     skillsUsed: new Set<string>(),
     touchedPaths: new Set<string>(),
@@ -328,6 +367,7 @@ function buildExtractionResult(acc: ExtractionAccumulator): AssistantOutputExtra
     touchedPaths: Array.from(acc.touchedPaths),
     verifiedCommands: acc.verifiedCommands,
     error: acc.assistantError,
+    ...(acc.recoveredErrors.length > 0 ? { recoveredErrors: acc.recoveredErrors } : {}),
   };
 }
 

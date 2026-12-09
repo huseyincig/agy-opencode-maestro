@@ -287,7 +287,7 @@ export interface ExecutionDeadlineController {
  */
 interface ExecutionDeadlineOptions {
   managed: ManagedTask; baseTimeoutMs: number; explicitTimeout: boolean; hardCapMs?: number; extensionStepMs?: number;
-  streamingGraceMs?: number;
+  streamingGraceMs?: number; wrapUpLeadMs?: number;
   onExtend?: (info: { extendedByMs: number; totalBudgetMs: number; phase: TaskPhase }) => void;
   onWrapUp?: (info: { remainingMs: number; phase: TaskPhase }) => void;
 }
@@ -326,9 +326,15 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
   const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 600_000);
   const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 60_000);
-  const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? (hardCapMs >= 180_000 ? 30_000 : 0));
+  // AOM-03: Real-scale tasks (>= 60s) get a single bounded streaming finish grace even with explicit timeoutMs,
+  // while short sub-minute/test explicit deadlines remain strictly bounded unless streamingGraceMs is explicitly set.
+  const defaultStreamingGrace = baseTimeoutMs >= 60_000 || (!explicitTimeout && hardCapMs >= 180_000) ? 30_000 : 0;
+  const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
+  const defaultWrapUpLead = explicitTimeout && baseTimeoutMs >= 90_000 ? Math.min(60_000, Math.floor(baseTimeoutMs * 0.2)) : 0;
+  const wrapUpLeadMs = Math.max(0, opts.wrapUpLeadMs ?? defaultWrapUpLead);
   let effectiveBudgetMs = baseTimeoutMs;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let wrapUpTimer: ReturnType<typeof setTimeout> | null = null;
   let execStartedAt: number | null = null;
   let cleared = false;
   let wrapUpSent = false;
@@ -349,8 +355,8 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
 
   const onExecutionTick = () => {
     if (cleared || execStartedAt === null) return;
+    const now = Date.now();
     if (!explicitTimeout) {
-      const now = Date.now();
       const step = computeExtensionStep({ managed, now, execStartedAt, hardCapMs, effectiveBudgetMs, extensionStepMs });
       if (step !== null) {
         effectiveBudgetMs += step;
@@ -363,15 +369,15 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
         arm(step, onExecutionTick);
         return;
       }
-      const lastProg = managed.lastProgressAt ?? execStartedAt;
-      if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
-        streamingGraceUsed = true;
-        effectiveBudgetMs += streamingGraceMs;
-        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-        opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-        arm(streamingGraceMs, onExecutionTick);
-        return;
-      }
+    }
+    const lastProg = managed.lastProgressAt ?? execStartedAt;
+    if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
+      streamingGraceUsed = true;
+      effectiveBudgetMs += streamingGraceMs;
+      managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
+      opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
+      arm(streamingGraceMs, onExecutionTick);
+      return;
     }
     managed.abortController.abort("timeout");
   };
@@ -383,11 +389,20 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
       managed.execStartedAt = startMs;
       managed.lastProgressAt = startMs;
       managed.timeoutExtendedMs = 0;
+      if (explicitTimeout && wrapUpLeadMs > 0 && baseTimeoutMs > wrapUpLeadMs) {
+        wrapUpTimer = setTimeout(() => {
+          if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
+            wrapUpSent = true;
+            opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
+          }
+        }, baseTimeoutMs - wrapUpLeadMs);
+      }
       arm(baseTimeoutMs, onExecutionTick);
     },
     clear() {
       cleared = true;
       if (timer) { clearTimeout(timer); timer = null; }
+      if (wrapUpTimer) { clearTimeout(wrapUpTimer); wrapUpTimer = null; }
     },
     getEffectiveBudgetMs() { return effectiveBudgetMs; },
   };

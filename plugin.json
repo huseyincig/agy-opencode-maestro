@@ -1,7 +1,7 @@
 {
   "name": "agy-opencode-maestro",
   "displayName": "Antigravity OpenCode Maestro",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Turn Antigravity into the Maestro orchestrating parallel OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision, and custom roles) with built-in specialist skills, file ownership, and strict model budgets.",
   "logo": "assets/logo.svg",
   "category": "Developer Tools",

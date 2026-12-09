@@ -310,3 +310,19 @@ export function combineTurnUsage(
     : current.tokens;
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
+
+export function appendTurnTelemetryWarnings(
+  warnings: string[],
+  opts: { recoveredErrors?: string[]; reasoningChars?: number; reasoningTokens: number },
+): void {
+  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
+    warnings.push(
+      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`,
+    );
+  }
+  if ((opts.reasoningChars ?? 0) >= 1000 && opts.reasoningTokens === 0) {
+    warnings.push(
+      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`,
+    );
+  }
+}

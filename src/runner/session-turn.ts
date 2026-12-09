@@ -9,8 +9,8 @@ import { extractAssistantOutput, extractMessageId } from "./output.js";
 import { interruptAndGuard } from "./session-control.js";
 import { subscribeTurnEvents, type TurnEventTracker } from "./session-events.js";
 import {
-  buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage, isSilentTurn, resolveTurnEvidence,
-  turnSummaryText,
+  appendTurnTelemetryWarnings, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
+  isSilentTurn, resolveTurnEvidence, turnSummaryText,
 } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { auditSessionFiles, capturePreDirtySnapshot, normalizeRelRepoPath } from "./write-audit.js";
@@ -379,6 +379,7 @@ function completedTurnResult(ctx: TurnCtx, data: CompletedTurnData): TaskResult 
     truncated: data.truncated,
     tokens: data.tokens,
     costUsd: data.costUsd,
+    costProvenance: data.costUsd > 0 ? "measured" : "unknown",
     filesChanged: data.filesChanged,
     ...presentFields({
       pendingQuestion: data.redactedQuestion,
@@ -397,26 +398,22 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   const postSignal = AbortSignal.timeout(10_000);
   const messages = await client.getSessionContext(sessionId, postSignal);
   const extracted = extractAssistantOutput(messages, {
-    baselineMessageCount: ctx.baselineMessageCount,
-    baselineMessageIds: ctx.baselineMessageIds,
+    baselineMessageCount: ctx.baselineMessageCount, baselineMessageIds: ctx.baselineMessageIds,
+  });
+  appendTurnTelemetryWarnings(params.warnings, {
+    recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning,
   });
   // D008: Use turn-local tool count for empty/noop detection so prior turns never mask an empty resumed turn.
   const turnToolCalls = Math.max(tracker.getTurnToolCount(), extracted.toolCallsFromMessages);
   managed.toolCount = Math.max(managed.toolCount, turnToolCalls);
   const executedToolCalls = Math.max(tracker.getSuccessfulToolCount(), extracted.successfulToolCalls);
-  const { filesChanged, currentTurnFiles, boundaryViolation } = await auditAndMergeFiles(
-    ctx, extracted.touchedPaths, postSignal,
-  );
+  const { filesChanged, currentTurnFiles, boundaryViolation } = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
   const pendingQuestion = extractNeedsInputQuestion(extracted.text);
   const redactedQuestion = redactOptional(pendingQuestion);
   if (redactedQuestion) managed.pendingQuestion = redactedQuestion;
   const { verifiedCommands, skillsUsed } = resolveTurnEvidence({
-    extractedSkills: extracted.skillsUsed,
-    sseSkills: tracker.sseSkillsUsed,
-    priorSkills: params.priorSkillsUsed,
-    extractedVerified: extracted.verifiedCommands,
-    sseVerified: tracker.sseVerifiedCommands,
-    priorVerified: params.priorVerifiedCommands,
+    extractedSkills: extracted.skillsUsed, sseSkills: tracker.sseSkillsUsed, priorSkills: params.priorSkillsUsed,
+    extractedVerified: extracted.verifiedCommands, sseVerified: tracker.sseVerifiedCommands, priorVerified: params.priorVerifiedCommands,
     currentTurnFileCount: currentTurnFiles.length,
     warnings: params.warnings,
   });

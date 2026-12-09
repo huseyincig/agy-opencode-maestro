@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import type { BatchSlotLimiter } from "../batch.js";
 import {
@@ -58,6 +59,14 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
     userConfigPath: getUserConfigPath(state.dataDir), signal: managed.abortController.signal,
   });
   if (resolvedModels.warnings.length > 0) ctx.warnings.push(...resolvedModels.warnings);
+  if (
+    input.effort && input.effort !== "auto" &&
+    !resolvedModels.selected.variant &&
+    roleCfg.variantsByEffort[ctx.routing!.resolvedEffort] === null
+  ) {
+    const modelLabel = `${resolvedModels.selected.providerID}/${resolvedModels.selected.modelID}`;
+    ctx.routing!.reason = `${ctx.routing!.reason} Note: "${modelLabel}" has no configured variant for effort="${ctx.routing!.resolvedEffort}"; running at model default.`;
+  }
   ctx.fallbackUsed = resolvedModels.fallbackUsed;
   ctx.fallbackReason = resolvedModels.fallbackReason;
   ctx.attemptCandidates = resolvedModels.candidates.slice(0, config.maxFallbackAttempts);
@@ -90,6 +99,24 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
   }
 }
 
+function readGitHeadSummary(cwd: string): string | undefined {
+  try {
+    const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd, encoding: "utf8", timeout: 500, stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (!sha) return undefined;
+    let branch = "";
+    try {
+      branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd, encoding: "utf8", timeout: 500, stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch { /* detached or unavailable */ }
+    return branch && branch !== "HEAD" ? `${sha} (${branch})` : sha;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<void> {
   const { state, managed, input, config, roleCfg, baseRole, resolvedRole } = ctx;
   const permissions = compileRolePermissions(baseRole, {
@@ -109,6 +136,7 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
     outputFormat: input.outputFormat ?? roleCfg.outputFormat, contextFiles: ctx.validatedContextFiles,
     writeScope: ctx.validatedWriteScope, recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext, fencedDiff: ctx.fencedDiff,
+    gitHead: readGitHeadSummary(managed.cwd),
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {
@@ -241,6 +269,7 @@ function buildFailureTaskResult(
     ...presentFailureOptionals({ skillsUsed }),
     summary: truncatedPartial.summary, truncated: truncatedPartial.truncated,
     logPath: opts.logPath, toolCount: opts.toolCount, tokens: opts.tokens, costUsd: opts.costUsd,
+    costProvenance: opts.costUsd > 0 ? "measured" : "unknown",
     filesChanged: opts.filesChanged,
     ...presentFailureOptionals({ worktreePath: opts.worktreePath, structured: opts.structured }),
     warnings: opts.warnings, error: finalError,

@@ -215,9 +215,27 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
   return jsonResult(groupId ? { ...started, collaborationGroupId: groupId } : started);
 }
 
+type WaitSummaryMode = "full" | "excerpt" | "metadata";
+const WAIT_EXCERPT_MAX_CHARS = 2_000;
+
+function shapeWaitResult<T extends { summary: string }>(item: T, mode: WaitSummaryMode): T & { summaryChars?: number; summaryTruncatedForWait?: boolean } {
+  if (mode === "full") return item;
+  const summaryChars = item.summary.length;
+  if (mode === "metadata") {
+    return { ...item, summary: "", summaryChars, summaryTruncatedForWait: summaryChars > 0 };
+  }
+  if (summaryChars <= WAIT_EXCERPT_MAX_CHARS) return item;
+  return {
+    ...item,
+    summary: `${item.summary.slice(0, WAIT_EXCERPT_MAX_CHARS)}\n... [excerpt truncated for aom_wait_tasks; read full output via aom_task_logs]`,
+    summaryChars,
+    summaryTruncatedForWait: true,
+  };
+}
+
 async function handleWaitTasks(
   ctx: TaskHandlerContext,
-  args: { taskIds: string[]; mode?: "all" | "any"; timeoutMs?: number },
+  args: { taskIds: string[]; mode?: "all" | "any"; timeoutMs?: number; summaryMode?: WaitSummaryMode },
   extra: ToolExtra,
 ): Promise<ToolResult> {
   const result = await ctx.runner.waitTasks(args.taskIds, {
@@ -226,7 +244,12 @@ async function handleWaitTasks(
     signal: extra.signal,
     onProgress: createProgressNotifier(extra),
   });
-  return jsonResult(result);
+  const summaryMode: WaitSummaryMode = args.summaryMode ?? "full";
+  if (summaryMode === "full") return jsonResult(result);
+  return jsonResult({
+    ...result,
+    completed: result.completed.map((item) => shapeWaitResult(item, summaryMode)),
+  });
 }
 
 async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string }): Promise<ToolResult> {
@@ -351,6 +374,10 @@ export function registerTaskTools(deps: TaskToolDeps): void {
       taskIds: z.array(z.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: z.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional().describe("Wait window in ms (default 60000)."),
+      summaryMode: z
+        .enum(["full", "excerpt", "metadata"])
+        .optional()
+        .describe('Summary verbosity in returned completed tasks: "full" (default), "excerpt" (first 2000 chars + logPath), or "metadata" (omits summary body to keep multi-task responses compact).'),
     },
     (args, extra) => runToolHandler(noRoots, () => handleWaitTasks(ctx, args, extra)),
   );

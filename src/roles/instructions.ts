@@ -63,6 +63,7 @@ export function buildRoleInstructions(
     recommendedSkills?: string[];
     upstreamContext?: string;
     fencedDiff?: string;
+    gitHead?: string;
   },
 ): string {
   const reviewRole = role === "architect" || role === "sentinel" || role === "vision";
@@ -116,9 +117,13 @@ export function buildRoleInstructions(
     );
   }
 
+  if (options.gitHead) {
+    parts.push(`Workspace git HEAD (verified by Maestro): ${options.gitHead}`);
+  }
+
   if (options.contextFiles && options.contextFiles.length > 0) {
     parts.push(
-      `Priority workspace files to inspect (read them via your read tool as needed):\n${options.contextFiles.map((f) => `- ${f}`).join("\n")}`,
+      `Priority workspace files to inspect (already verified workspace paths — read these directly first before running broad glob/grep scans):\n${options.contextFiles.map((f) => `- ${f}`).join("\n")}`,
     );
   }
 

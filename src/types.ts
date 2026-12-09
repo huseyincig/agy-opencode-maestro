@@ -168,6 +168,7 @@ export interface TaskResult {
   toolCount: number;
   tokens: TokenUsage;
   costUsd: number;
+  costProvenance?: "measured" | "unknown";
   filesChanged: string[];
   worktreePath?: string;
   pendingQuestion?: string;

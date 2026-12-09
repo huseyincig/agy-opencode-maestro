@@ -22316,6 +22316,27 @@ var NON_OVERRIDABLE_CODE_EXTENSIONS = [
   "json",
   "toml"
 ];
+var READ_ALLOWED_SECRET_CODE_EXTENSIONS = [
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "cs",
+  "cpp",
+  "c",
+  "h",
+  "hpp",
+  "rb",
+  "php",
+  "swift"
+];
 var FLOOR_SECRET_AND_GIT_PATTERNS = [
   ".git",
   ".git/**",
@@ -23139,7 +23160,18 @@ function pushWriterCodeExtensionFloor(rules) {
   }
 }
 function pushFloorAndDenyRules(rules) {
-  for (const pat of FLOOR_SECRET_AND_GIT_PATTERNS) {
+  const secretDirPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => p.startsWith("secrets/") || p.startsWith("**/secrets/"));
+  const strictFloorPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => !secretDirPats.includes(p));
+  for (const pat of secretDirPats) {
+    rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const ext of READ_ALLOWED_SECRET_CODE_EXTENSIONS) {
+    for (const action of ["read", "grep", "glob"]) {
+      rules.push({ action, resource: `secrets/**/*.${ext}`, effect: "allow" });
+      rules.push({ action, resource: `**/secrets/**/*.${ext}`, effect: "allow" });
+    }
+  }
+  for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
   rules.push(
@@ -26605,9 +26637,12 @@ ${options.recommendedSkills.map((s) => `- ${s}`).join("\n")}`
 ${options.customInstructions.trim()}`
     );
   }
+  if (options.gitHead) {
+    parts.push(`Workspace git HEAD (verified by Maestro): ${options.gitHead}`);
+  }
   if (options.contextFiles && options.contextFiles.length > 0) {
     parts.push(
-      `Priority workspace files to inspect (read them via your read tool as needed):
+      `Priority workspace files to inspect (already verified workspace paths \u2014 read these directly first before running broad glob/grep scans):
 ${options.contextFiles.map((f) => `- ${f}`).join("\n")}`
     );
   }
@@ -29825,6 +29860,7 @@ function closeTeamGroup(state, groupId, opts = {}) {
 import crypto8 from "node:crypto";
 
 // src/runner/execution-helpers.ts
+import { execFileSync as execFileSync5 } from "node:child_process";
 import crypto7 from "node:crypto";
 
 // src/structured.ts
@@ -30126,6 +30162,10 @@ async function prepareModelsAndSkills(ctx) {
     signal: managed.abortController.signal
   });
   if (resolvedModels.warnings.length > 0) ctx.warnings.push(...resolvedModels.warnings);
+  if (input.effort && input.effort !== "auto" && !resolvedModels.selected.variant && roleCfg.variantsByEffort[ctx.routing.resolvedEffort] === null) {
+    const modelLabel = `${resolvedModels.selected.providerID}/${resolvedModels.selected.modelID}`;
+    ctx.routing.reason = `${ctx.routing.reason} Note: "${modelLabel}" has no configured variant for effort="${ctx.routing.resolvedEffort}"; running at model default.`;
+  }
   ctx.fallbackUsed = resolvedModels.fallbackUsed;
   ctx.fallbackReason = resolvedModels.fallbackReason;
   ctx.attemptCandidates = resolvedModels.candidates.slice(0, config2.maxFallbackAttempts);
@@ -30159,6 +30199,30 @@ async function prepareModelsAndSkills(ctx) {
     }
   }
 }
+function readGitHeadSummary(cwd) {
+  try {
+    const sha = execFileSync5("git", ["rev-parse", "--short", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 500,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    if (!sha) return void 0;
+    let branch = "";
+    try {
+      branch = execFileSync5("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd,
+        encoding: "utf8",
+        timeout: 500,
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim();
+    } catch {
+    }
+    return branch && branch !== "HEAD" ? `${sha} (${branch})` : sha;
+  } catch {
+    return void 0;
+  }
+}
 async function preparePermissionsAndInstructions(ctx) {
   const { state, managed, input, config: config2, roleCfg, baseRole, resolvedRole } = ctx;
   const permissions = compileRolePermissions(baseRole, {
@@ -30185,7 +30249,8 @@ async function preparePermissionsAndInstructions(ctx) {
     writeScope: ctx.validatedWriteScope,
     recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext,
-    fencedDiff: ctx.fencedDiff
+    fencedDiff: ctx.fencedDiff,
+    gitHead: readGitHeadSummary(managed.cwd)
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {
@@ -30308,6 +30373,7 @@ function buildFailureTaskResult(opts, status, finalError, boundaryViolation, tru
     toolCount: opts.toolCount,
     tokens: opts.tokens,
     costUsd: opts.costUsd,
+    costProvenance: opts.costUsd > 0 ? "measured" : "unknown",
     filesChanged: opts.filesChanged,
     ...presentFailureOptionals({ worktreePath: opts.worktreePath, structured: opts.structured }),
     warnings: opts.warnings,
@@ -30558,9 +30624,13 @@ function createExecutionDeadline(opts) {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
   const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 6e5);
   const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 6e4);
-  const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? (hardCapMs >= 18e4 ? 3e4 : 0));
+  const defaultStreamingGrace = baseTimeoutMs >= 6e4 || !explicitTimeout && hardCapMs >= 18e4 ? 3e4 : 0;
+  const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
+  const defaultWrapUpLead = explicitTimeout && baseTimeoutMs >= 9e4 ? Math.min(6e4, Math.floor(baseTimeoutMs * 0.2)) : 0;
+  const wrapUpLeadMs = Math.max(0, opts.wrapUpLeadMs ?? defaultWrapUpLead);
   let effectiveBudgetMs = baseTimeoutMs;
   let timer = null;
+  let wrapUpTimer = null;
   let execStartedAt = null;
   let cleared = false;
   let wrapUpSent = false;
@@ -30576,8 +30646,8 @@ function createExecutionDeadline(opts) {
   });
   const onExecutionTick = () => {
     if (cleared || execStartedAt === null) return;
+    const now = Date.now();
     if (!explicitTimeout) {
-      const now = Date.now();
       const step = computeExtensionStep({ managed, now, execStartedAt, hardCapMs, effectiveBudgetMs, extensionStepMs });
       if (step !== null) {
         effectiveBudgetMs += step;
@@ -30590,15 +30660,15 @@ function createExecutionDeadline(opts) {
         arm(step, onExecutionTick);
         return;
       }
-      const lastProg = managed.lastProgressAt ?? execStartedAt;
-      if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
-        streamingGraceUsed = true;
-        effectiveBudgetMs += streamingGraceMs;
-        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-        opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-        arm(streamingGraceMs, onExecutionTick);
-        return;
-      }
+    }
+    const lastProg = managed.lastProgressAt ?? execStartedAt;
+    if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
+      streamingGraceUsed = true;
+      effectiveBudgetMs += streamingGraceMs;
+      managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
+      opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
+      arm(streamingGraceMs, onExecutionTick);
+      return;
     }
     managed.abortController.abort("timeout");
   };
@@ -30609,6 +30679,14 @@ function createExecutionDeadline(opts) {
       managed.execStartedAt = startMs;
       managed.lastProgressAt = startMs;
       managed.timeoutExtendedMs = 0;
+      if (explicitTimeout && wrapUpLeadMs > 0 && baseTimeoutMs > wrapUpLeadMs) {
+        wrapUpTimer = setTimeout(() => {
+          if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
+            wrapUpSent = true;
+            opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
+          }
+        }, baseTimeoutMs - wrapUpLeadMs);
+      }
       arm(baseTimeoutMs, onExecutionTick);
     },
     clear() {
@@ -30616,6 +30694,10 @@ function createExecutionDeadline(opts) {
       if (timer) {
         clearTimeout(timer);
         timer = null;
+      }
+      if (wrapUpTimer) {
+        clearTimeout(wrapUpTimer);
+        wrapUpTimer = null;
       }
     },
     getEffectiveBudgetMs() {
@@ -31478,9 +31560,21 @@ function combineTurnUsage(prior, current) {
   } : current.tokens;
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
+function appendTurnTelemetryWarnings(warnings, opts) {
+  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
+    warnings.push(
+      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`
+    );
+  }
+  if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
+    warnings.push(
+      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
+    );
+  }
+}
 
 // src/runner/write-audit.ts
-import { execFileSync as execFileSync5 } from "node:child_process";
+import { execFileSync as execFileSync6 } from "node:child_process";
 import crypto9 from "node:crypto";
 import fs15 from "node:fs";
 import path12 from "node:path";
@@ -31534,7 +31628,7 @@ function fingerprintFile(fullPath) {
 }
 function resolveGitTopLevel(execDir) {
   try {
-    const out = execFileSync5("git", ["rev-parse", "--show-toplevel"], {
+    const out = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
       cwd: execDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -31568,7 +31662,7 @@ function normalizeGitRootPath(execDir, gitRoot, rawPath) {
   return { norm: rel, full };
 }
 function readPorcelainTokens(execDir) {
-  const out = execFileSync5("git", ["status", "--porcelain", "-uall", "-z"], {
+  const out = execFileSync6("git", ["status", "--porcelain", "-uall", "-z"], {
     cwd: execDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -31934,12 +32028,37 @@ function processShellToolPart(state, part, toolInput, acc) {
   if (exitCode === void 0) return;
   acc.verifiedCommands.push(buildVerifiedCommand(cmd, exitCode, state, part, outputObj));
 }
+function extractToolCallId(part, state) {
+  for (const cand of [part.callID, part.callId, part.toolCallId, state.callID, state.callId, part.id]) {
+    if (typeof cand === "string" && cand.trim()) return cand.trim();
+  }
+  return void 0;
+}
 function processToolPart(part, acc) {
-  acc.toolCallsFromMessages++;
   const state = asRecord(part.state);
+  const pType = String(part.type ?? "").toLowerCase();
+  const callId = extractToolCallId(part, state);
+  const isResultPart = pType.includes("result");
+  if (callId) {
+    if (!acc.seenToolCallIds.has(callId)) {
+      acc.seenToolCallIds.add(callId);
+      acc.toolCallsFromMessages++;
+    }
+  } else if (!isResultPart) {
+    acc.toolCallsFromMessages++;
+  }
   const toolName = String(part.tool ?? part.name ?? state.tool ?? "").trim();
   const toolInput = resolveToolInput(state, part);
-  if (!hasUnsuccessfulStatus(state, part)) acc.successfulToolCalls++;
+  if (!hasUnsuccessfulStatus(state, part)) {
+    if (callId) {
+      if (!acc.seenSuccessfulToolCallIds.has(callId)) {
+        acc.seenSuccessfulToolCallIds.add(callId);
+        acc.successfulToolCalls++;
+      }
+    } else if (!isResultPart) {
+      acc.successfulToolCalls++;
+    }
+  }
   if (toolName.toLowerCase() === "skill") processSkillTool(state, part, toolInput, acc);
   if (isWriteToolName(toolName)) processWriteToolPart(state, part, toolInput, acc);
   if (isShellToolName(toolName)) processShellToolPart(state, part, toolInput, acc);
@@ -31966,8 +32085,15 @@ function processAssistantMessage(msg, acc) {
   const info = getMessageInfo(msg);
   const role = String(info.role ?? msg.type ?? "").toLowerCase();
   if (role !== "assistant") return;
+  const toolsBefore = acc.toolCallsFromMessages;
+  const stepError = readAssistantError(info);
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
+  const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
+  if (stepError === void 0 && acc.assistantError !== void 0 && producedProgress) {
+    acc.recoveredErrors.push(acc.assistantError);
+    acc.assistantError = void 0;
+  }
   if (joined) acc.lastAssistantText = joined;
 }
 function createExtractionAccumulator() {
@@ -31977,7 +32103,10 @@ function createExtractionAccumulator() {
     lastAssistantText: "",
     toolCallsFromMessages: 0,
     successfulToolCalls: 0,
+    seenToolCallIds: /* @__PURE__ */ new Set(),
+    seenSuccessfulToolCallIds: /* @__PURE__ */ new Set(),
     assistantError: void 0,
+    recoveredErrors: [],
     actualModelUsed: void 0,
     skillsUsed: /* @__PURE__ */ new Set(),
     touchedPaths: /* @__PURE__ */ new Set(),
@@ -32008,7 +32137,8 @@ function buildExtractionResult(acc) {
     skillsUsed: Array.from(acc.skillsUsed),
     touchedPaths: Array.from(acc.touchedPaths),
     verifiedCommands: acc.verifiedCommands,
-    error: acc.assistantError
+    error: acc.assistantError,
+    ...acc.recoveredErrors.length > 0 ? { recoveredErrors: acc.recoveredErrors } : {}
   };
 }
 function extractAssistantOutput(messages, opts = {}) {
@@ -32086,7 +32216,7 @@ async function collectPartialAttemptEvidence(opts) {
 import fs17 from "node:fs";
 
 // src/runner/worktree.ts
-import { execFileSync as execFileSync6 } from "node:child_process";
+import { execFileSync as execFileSync7 } from "node:child_process";
 import fs16 from "node:fs";
 import path13 from "node:path";
 var SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -32103,7 +32233,7 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   if (!isSafeWorktreeTaskId(taskId)) {
     throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   }
-  const repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
+  const repoRoot = execFileSync7("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -32119,7 +32249,7 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
-  execFileSync6("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
+  execFileSync7("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -32169,7 +32299,7 @@ function removeGitWorktree(repoRoot, worktreePath) {
   if (!fs16.existsSync(worktreePath)) return true;
   if (repoRoot) {
     try {
-      execFileSync6("git", ["worktree", "remove", "--force", worktreePath], {
+      execFileSync7("git", ["worktree", "remove", "--force", worktreePath], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32182,7 +32312,7 @@ function removeGitWorktree(repoRoot, worktreePath) {
   try {
     fs16.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
-      execFileSync6("git", ["worktree", "prune"], {
+      execFileSync7("git", ["worktree", "prune"], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32211,7 +32341,7 @@ function parseNulSeparatedPorcelain(statusOut) {
 }
 function cleanupEmptyWorktree(repoRoot, worktreePath) {
   try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32231,7 +32361,7 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
 }
 function readWorktreeChangedFiles(wtPath) {
   try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: wtPath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32307,7 +32437,7 @@ function assertWorktreePathWithinRoot(worktreePath, worktreesRoot) {
 }
 function readDirtyFilesOrThrow(worktreePath, taskId) {
   try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -32334,7 +32464,7 @@ function findForeignLiveOwner(state, taskId) {
 }
 function hasUnintegratedCommits(worktreePath) {
   try {
-    const containingRefs = execFileSync6(
+    const containingRefs = execFileSync7(
       "git",
       ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
       { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
@@ -32348,7 +32478,7 @@ function resolveCleanupRepoRoot(cwd, worktreePath) {
   let repoRoot;
   if (cwd) {
     try {
-      repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
+      repoRoot = execFileSync7("git", ["rev-parse", "--show-toplevel"], {
         cwd,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -33316,6 +33446,7 @@ function completedTurnResult(ctx, data) {
     truncated: data.truncated,
     tokens: data.tokens,
     costUsd: data.costUsd,
+    costProvenance: data.costUsd > 0 ? "measured" : "unknown",
     filesChanged: data.filesChanged,
     ...presentFields({
       pendingQuestion: data.redactedQuestion,
@@ -33335,14 +33466,15 @@ async function handleSuccessfulTurn(ctx) {
     baselineMessageCount: ctx.baselineMessageCount,
     baselineMessageIds: ctx.baselineMessageIds
   });
+  appendTurnTelemetryWarnings(params.warnings, {
+    recoveredErrors: extracted.recoveredErrors,
+    reasoningChars: managed.reasoningChars,
+    reasoningTokens: extracted.tokens.reasoning
+  });
   const turnToolCalls = Math.max(tracker.getTurnToolCount(), extracted.toolCallsFromMessages);
   managed.toolCount = Math.max(managed.toolCount, turnToolCalls);
   const executedToolCalls = Math.max(tracker.getSuccessfulToolCount(), extracted.successfulToolCalls);
-  const { filesChanged, currentTurnFiles, boundaryViolation } = await auditAndMergeFiles(
-    ctx,
-    extracted.touchedPaths,
-    postSignal
-  );
+  const { filesChanged, currentTurnFiles, boundaryViolation } = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
   const pendingQuestion = extractNeedsInputQuestion(extracted.text);
   const redactedQuestion = redactOptional(pendingQuestion);
   if (redactedQuestion) managed.pendingQuestion = redactedQuestion;
@@ -34754,7 +34886,7 @@ async function reconcileHydratedTasks(state) {
 }
 
 // src/runner/reviewer-diff.ts
-import { execFileSync as execFileSync7 } from "node:child_process";
+import { execFileSync as execFileSync8 } from "node:child_process";
 import fs18 from "node:fs";
 import path14 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
@@ -34824,7 +34956,7 @@ function createGitOpts(cwd) {
 function resolveDiffTarget(cwd, scope) {
   if (scope.mode !== "branch") return "HEAD";
   const ref = scope.baseRef?.trim() || "HEAD~1";
-  const sha = execFileSync7("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
+  const sha = execFileSync8("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -34839,10 +34971,10 @@ function isNotSecretFloorPath(rel) {
 function collectUntrackedFiles(scope, gitOpts, excludeSpecs) {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
-  return execFileSync7("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
+  return execFileSync8("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
 }
 function collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs = []) {
-  return execFileSync7(
+  return execFileSync8(
     "git",
     ["diff", "--no-ext-diff", "--name-only", "-z", diffTarget, "--", ".", ...excludeSpecs],
     gitOpts
@@ -34953,7 +35085,7 @@ function captureReviewerGitDiff(cwd, scope) {
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync7("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync8("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
     if (!fullStat && untrackedFiles.length === 0) {
       return {
@@ -34964,7 +35096,7 @@ function captureReviewerGitDiff(cwd, scope) {
     const allChangedFiles = fullStat ? collectNameOnlyFiles(gitOpts, diffTarget) : [];
     const includedFiles = collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allChangedFiles);
     const excludedFiles = allChangedFiles.filter((f) => !includedFiles.has(f));
-    const patchBody = fullStat ? execFileSync7("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
+    const patchBody = fullStat ? execFileSync8("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
     const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles)}${coverageNotice ? `${coverageNotice}
@@ -35677,27 +35809,25 @@ var TaskRunner = class {
       requireAuthorizedRoot: true
     });
     const preConfig = loadEffectiveConfig({ dataDir: this.state.dataDir, cwd, strictUserPolicy: true });
+    let preRouting;
     let initialRole = "explorer";
     let initialBaseRole = "explorer";
-    if (input.role && input.role !== "auto") {
-      try {
-        const rc = getEffectiveRoleConfig(preConfig, input.role);
-        initialRole = rc.role;
-        initialBaseRole = rc.baseRole;
-      } catch {
-        initialRole = input.role;
-        initialBaseRole = "explorer";
-      }
-    } else {
-      const classified = classifyRole({
+    try {
+      preRouting = analyzeTaskRouting({
         prompt: input.prompt,
-        gitDiffScope: input.gitDiffScope,
+        requestedRole: input.role ?? "auto",
+        requestedEffort: input.effort ?? "auto",
         contextFiles: input.contextFiles,
         writeScope: input.writeScope,
-        config: preConfig
+        gitDiffScope: input.gitDiffScope,
+        config: preConfig,
+        explicitSkills: input.skills
       });
-      initialRole = classified.role;
-      initialBaseRole = classified.baseRole;
+      initialRole = preRouting.resolvedRole;
+      initialBaseRole = preRouting.baseRole;
+    } catch {
+      initialRole = input.role && input.role !== "auto" ? input.role : "explorer";
+      initialBaseRole = "explorer";
     }
     const taskId = `tsk_${Date.now().toString(36)}_${crypto10.randomBytes(4).toString("hex")}`;
     const abortController = new AbortController();
@@ -35736,7 +35866,11 @@ var TaskRunner = class {
     let initialModel = input.model?.trim() || "";
     if (!initialModel) {
       try {
-        initialModel = getEffectiveRoleConfig(preConfig, initialRole).model || "";
+        const rc = getEffectiveRoleConfig(preConfig, initialRole);
+        if (rc.model) {
+          const parsed = parseModelString(rc.model);
+          initialModel = preRouting?.preferredVariant ? formatModelRef({ providerID: parsed.providerID, modelID: parsed.modelID, variant: preRouting.preferredVariant }) : rc.model;
+        }
       } catch {
         initialModel = "";
       }
@@ -35855,7 +35989,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.0";
+var PLUGIN_VERSION = "0.1.1";
 
 // src/mcp/config-tools.ts
 import fs19 from "node:fs";
@@ -36592,6 +36726,22 @@ async function handleStartTask(ctx, args) {
   );
   return jsonResult(groupId ? { ...started, collaborationGroupId: groupId } : started);
 }
+var WAIT_EXCERPT_MAX_CHARS = 2e3;
+function shapeWaitResult(item, mode) {
+  if (mode === "full") return item;
+  const summaryChars = item.summary.length;
+  if (mode === "metadata") {
+    return { ...item, summary: "", summaryChars, summaryTruncatedForWait: summaryChars > 0 };
+  }
+  if (summaryChars <= WAIT_EXCERPT_MAX_CHARS) return item;
+  return {
+    ...item,
+    summary: `${item.summary.slice(0, WAIT_EXCERPT_MAX_CHARS)}
+... [excerpt truncated for aom_wait_tasks; read full output via aom_task_logs]`,
+    summaryChars,
+    summaryTruncatedForWait: true
+  };
+}
 async function handleWaitTasks(ctx, args, extra) {
   const result = await ctx.runner.waitTasks(args.taskIds, {
     mode: args.mode,
@@ -36599,7 +36749,12 @@ async function handleWaitTasks(ctx, args, extra) {
     signal: extra.signal,
     onProgress: createProgressNotifier(extra)
   });
-  return jsonResult(result);
+  const summaryMode = args.summaryMode ?? "full";
+  if (summaryMode === "full") return jsonResult(result);
+  return jsonResult({
+    ...result,
+    completed: result.completed.map((item) => shapeWaitResult(item, summaryMode))
+  });
 }
 async function handleTaskStatus(ctx, args) {
   return jsonResult(ctx.runner.getStatus(args.taskId));
@@ -36684,7 +36839,8 @@ function registerTaskTools(deps) {
     {
       taskIds: external_exports.array(external_exports.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: external_exports.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
-      timeoutMs: external_exports.number().int().min(1e3).max(3e5).optional().describe("Wait window in ms (default 60000).")
+      timeoutMs: external_exports.number().int().min(1e3).max(3e5).optional().describe("Wait window in ms (default 60000)."),
+      summaryMode: external_exports.enum(["full", "excerpt", "metadata"]).optional().describe('Summary verbosity in returned completed tasks: "full" (default), "excerpt" (first 2000 chars + logPath), or "metadata" (omits summary body to keep multi-task responses compact).')
     },
     (args, extra) => runToolHandler(noRoots, () => handleWaitTasks(ctx, args, extra))
   );

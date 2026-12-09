@@ -14,7 +14,7 @@ Apply the existing engineering and orchestration rules. This skill explains how 
 | `aom_delegate_task` | One bounded task whose result you need before continuing. |
 | `aom_delegate_batch` | Independent tasks or a known dependency graph within one bounded batch. |
 | `aom_start_task` | Long, uncertain or independent work that can run while you coordinate other work. Supports up to 10 tasks, optional `dependsOnTaskIds` on already-issued task IDs, and optional collaboration group enrollment. |
-| `aom_wait_tasks` | Collect asynchronous results using `mode: "any"` or `"all"`. |
+| `aom_wait_tasks` | Collect asynchronous results using `mode: "any"` or `"all"`, with optional `summaryMode` (`"full"`, `"excerpt"`, or `"metadata"`) to keep multi-task responses compact. |
 | `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Omit `taskId` to list tasks. |
 | `aom_task_logs` | Inspect relevant evidence, errors or unexpected progress using `tail`, `cursor` and `limit`. |
 | `aom_steer_task` | Answer a question, redirect an active worker or continue a previous task/session when supported. |
@@ -73,7 +73,7 @@ For independent review, use architect or sentinel with `gitDiffScope: {"mode":"w
 Choose time budgets deliberately. Current runtime behavior (milliseconds in tool inputs):
 
 - `aom_delegate_task` and `aom_start_task`: omitting `timeoutMs` uses a 120-second initial execution budget, with separate queue waiting and controlled progress-based extensions of up to 60 seconds per step, capped at 600 seconds of execution. A single final +30-second streaming finish grace applies (up to 630 seconds total) when output is actively streaming with recent progress, and one wrap-up steer is sent 60 seconds before the cap on adaptive standalone tasks. Extensions require recent observed progress and active work; they are not guaranteed.
-- An explicit task or resume `timeoutMs` disables progress-based extensions. The tool accepts 1,000–600,000 ms. Queue waiting is guarded separately; this is not a promise of the same total wall-clock duration for standalone tasks.
+- An explicit task or resume `timeoutMs` disables speculative 60-second adaptive extensions. The tool accepts 1,000–600,000 ms. Real-scale explicit tasks (`>= 90 s`) still send one pre-deadline wrap-up steer, and tasks (`>= 60 s`) still receive a single final +30-second streaming finish grace if output is actively streaming with recent progress. Queue waiting is guarded separately; this is not a promise of the same total wall-clock duration for standalone tasks.
 - `aom_delegate_batch` has an overall deadline (default 240 seconds, maximum 600 seconds) including queueing and dependencies; its items receive explicit remaining-budget limits. Omitting an item's timeout does not enable standalone adaptive extensions inside a batch.
 - `aom_wait_tasks.timeoutMs` is a wait window (default 60 seconds, maximum 300 seconds), not the worker execution deadline. Collect unfinished tasks later using their IDs.
 
