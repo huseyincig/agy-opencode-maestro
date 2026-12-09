@@ -1,0 +1,402 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
+import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
+import { persistTask } from "./recovery.js";
+import type { ManagedTask, RunnerState, WorktreeInfo } from "./types.js";
+
+const SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function isSafeWorktreeTaskId(taskId: string): boolean {
+  return SAFE_WORKTREE_TASK_ID_RE.test(taskId) && taskId !== "." && taskId !== "..";
+}
+
+// F18: Only reject exact parent-traversal paths, mirroring isPathInsideDir. A valid child
+// directory name such as "..cache" must NOT be treated as escaping the repository root.
+function isNonTraversingRelativePath(rel: string): boolean {
+  if (!rel || rel === ".") return false;
+  if (path.isAbsolute(rel)) return false;
+  if (rel === "..") return false;
+  return !rel.startsWith("../") && !rel.startsWith("..\\");
+}
+
+export function createCoderWorktree(
+  cwd: string,
+  dataDir: string,
+  taskId: string,
+): { worktreePath: string; worktreeExecDir: string; repoRoot: string; relSubdir: string } {
+  if (!isSafeWorktreeTaskId(taskId)) {
+    throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
+  }
+  const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 5000,
+  }).trim();
+  const realRepoRoot = fs.existsSync(repoRoot) ? fs.realpathSync(repoRoot) : path.resolve(repoRoot);
+  const realCwd = fs.existsSync(cwd) ? fs.realpathSync(cwd) : path.resolve(cwd);
+  const rawRel = path.relative(realRepoRoot, realCwd);
+  const relSubdir = isNonTraversingRelativePath(rawRel) ? rawRel : "";
+
+  const worktreesDir = path.join(dataDir, "worktrees");
+  fs.mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
+  const worktreePath = path.join(worktreesDir, taskId);
+  if (!isPathInsideDir(worktreePath, worktreesDir)) {
+    throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
+  }
+  execFileSync("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15_000,
+  });
+  const candidateExecDir = relSubdir ? path.join(worktreePath, relSubdir) : worktreePath;
+  // D013: Never silently fall back to worktree root if requested subdirectory does not exist in HEAD.
+  if (relSubdir && !fs.existsSync(candidateExecDir)) {
+    removeGitWorktree(repoRoot, worktreePath);
+    throw new Error(
+      `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in HEAD. Commit it or run from the repository root.`,
+    );
+  }
+  // F41: The mapped subdirectory may be a symlink committed in HEAD that escapes the worktree.
+  // Resolve it canonically and fail closed instead of dispatching work outside the worktree.
+  const realWorktreeRoot = fs.existsSync(worktreePath) ? fs.realpathSync(worktreePath) : path.resolve(worktreePath);
+  let realExecDir: string;
+  try {
+    realExecDir = fs.realpathSync(candidateExecDir);
+  } catch {
+    removeGitWorktree(repoRoot, worktreePath);
+    throw new Error(
+      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`,
+    );
+  }
+  if (!isPathInsideDir(realExecDir, realWorktreeRoot)) {
+    removeGitWorktree(repoRoot, worktreePath);
+    throw new Error(
+      `Refusing to dispatch coder task: mapped worktree subdirectory "${relSubdir || "."}" resolves outside worktree "${worktreePath}".`,
+    );
+  }
+  // N32: Mapped HEAD path must be an actual directory, not a regular file.
+  let mappedStat: fs.Stats;
+  try {
+    mappedStat = fs.statSync(realExecDir);
+  } catch {
+    removeGitWorktree(repoRoot, worktreePath);
+    throw new Error(
+      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`,
+    );
+  }
+  if (!mappedStat.isDirectory()) {
+    removeGitWorktree(repoRoot, worktreePath);
+    throw new Error(
+      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`,
+    );
+  }
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir };
+}
+
+export function removeGitWorktree(repoRoot: string | undefined, worktreePath: string): boolean {
+  if (!fs.existsSync(worktreePath)) return true;
+  if (repoRoot) {
+    try {
+      execFileSync("git", ["worktree", "remove", "--force", worktreePath], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10_000,
+      });
+      return true;
+    } catch {
+      // fall through to filesystem cleanup + prune
+    }
+  }
+  try {
+    fs.rmSync(worktreePath, { recursive: true, force: true });
+    if (repoRoot) {
+      execFileSync("git", ["worktree", "prune"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5_000,
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseNulSeparatedPorcelain(statusOut: string): string[] {
+  const changedPaths: string[] = [];
+  const tokens = statusOut.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (!entry || entry.length < 4) continue;
+    const statusXY = entry.slice(0, 2);
+    // F62: With -z entries are NUL-delimited and paths are verbatim. Never trim, so legal
+    // leading/trailing spaces in filenames survive losslessly.
+    const rel = entry.slice(3);
+    if (statusXY.includes("R") || statusXY.includes("C")) {
+      i++; // rename/copy source path follows as the next NUL token
+    }
+    if (rel) changedPaths.push(rel);
+  }
+  return changedPaths;
+}
+
+export function cleanupEmptyWorktree(repoRoot: string, worktreePath: string): { kept: boolean; changedPaths: string[] } {
+  try {
+    // F62: Force all untracked files and NUL-delimited output so a repo config such as
+    // status.showUntrackedFiles=no can never hide a dirty worktree and get it deleted.
+    const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+    });
+    if (!statusOut) {
+      // N31: Preserve clean worktrees holding detached/unintegrated commits not reachable from any ref.
+      if (hasUnintegratedCommits(worktreePath)) {
+        return { kept: true, changedPaths: [] };
+      }
+      // B12: Only report worktree removed if git/fs removal actually succeeded.
+      const removed = removeGitWorktree(repoRoot, worktreePath);
+      return { kept: !removed, changedPaths: [] };
+    }
+    return { kept: true, changedPaths: parseNulSeparatedPorcelain(statusOut) };
+  } catch {
+    return { kept: true, changedPaths: [] };
+  }
+}
+
+function readWorktreeChangedFiles(wtPath: string): { ok: boolean; changedFiles: string[] } {
+  try {
+    // F62: --untracked-files=all + -z ignores status.showUntrackedFiles=no and preserves paths.
+    const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+      cwd: wtPath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 3000,
+    });
+    return { ok: true, changedFiles: parseNulSeparatedPorcelain(statusOut) };
+  } catch {
+    // N35: Never treat a failed git status check as a clean worktree.
+    return { ok: false, changedFiles: [] };
+  }
+}
+
+function describeWorktreeEntry(worktreesDir: string, entry: string): WorktreeInfo | undefined {
+  const wtPath = path.join(worktreesDir, entry);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(wtPath);
+  } catch {
+    return undefined;
+  }
+  if (!stat.isDirectory()) return undefined;
+  const status = readWorktreeChangedFiles(wtPath);
+  return {
+    taskId: entry,
+    worktreePath: wtPath,
+    dirty: !status.ok || status.changedFiles.length > 0,
+    changedFiles: status.changedFiles,
+  };
+}
+
+export function listWorktrees(dataDir: string): WorktreeInfo[] {
+  const worktreesDir = path.join(dataDir, "worktrees");
+  if (!fs.existsSync(worktreesDir)) return [];
+  const results: WorktreeInfo[] = [];
+  try {
+    for (const entry of fs.readdirSync(worktreesDir)) {
+      const info = describeWorktreeEntry(worktreesDir, entry);
+      if (info) results.push(info);
+    }
+  } catch {
+    return [];
+  }
+  return results;
+}
+
+/**
+ * Post-restart cleanup has no in-memory ManagedTask (no `cwd`); derive the parent git repo root
+ * from `<worktreePath>/.git` so `git worktree remove/prune` can delete stale admin metadata.
+ */
+function deriveRepoRootFromWorktreeGitFile(worktreePath: string): string | undefined {
+  try {
+    const gitFile = path.join(worktreePath, ".git");
+    if (!fs.existsSync(gitFile) || !fs.statSync(gitFile).isFile()) return undefined;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitFile, "utf8"));
+    if (!match) return undefined;
+    const rawGitDir = match[1].trim();
+    const gitDir = path.isAbsolute(rawGitDir) ? rawGitDir : path.resolve(worktreePath, rawGitDir);
+    // Worktree admin dir layout: <repoRoot>/.git/worktrees/<id>
+    const dotGitDir = path.dirname(path.dirname(gitDir));
+    if (path.basename(dotGitDir) !== ".git") return undefined;
+    const repoRoot = path.dirname(dotGitDir);
+    return fs.existsSync(repoRoot) ? repoRoot : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function assertWorktreeCleanupAllowed(
+  state: RunnerState,
+  taskId: string,
+  t: ManagedTask | undefined,
+  allowFinalizing = false,
+): void {
+  const finalizingConfirmed =
+    allowFinalizing &&
+    t?.confirmedSessionTerminal === true &&
+    !t.needsReconciliation &&
+    !state.resumingTasks.has(taskId);
+  if (t && !finalizingConfirmed && (t.status === "queued" || t.status === "running" || state.resumingTasks.has(taskId))) {
+    throw new Error(`Cannot clean up worktree for active/resuming task "${taskId}" (status=${t.status}). Cancel the task first.`);
+  }
+  if (t?.needsReconciliation) {
+    throw new Error(
+      `Cannot clean up worktree for task "${taskId}" while session termination has not been confirmed (reconciliation pending).`,
+    );
+  }
+}
+
+function assertWorktreePathWithinRoot(worktreePath: string, worktreesRoot: string): void {
+  if (
+    !isPathInsideDir(worktreePath, worktreesRoot) ||
+    resolveCanonicalPath(worktreePath) === resolveCanonicalPath(worktreesRoot)
+  ) {
+    throw new Error(`Refusing to clean up worktree path outside managed worktrees root: "${worktreePath}"`);
+  }
+}
+
+function readDirtyFilesOrThrow(worktreePath: string, taskId: string): string[] {
+  try {
+    // F62: Never let status.showUntrackedFiles=no make a dirty worktree look clean.
+    const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 3000,
+    });
+    return parseNulSeparatedPorcelain(statusOut);
+  } catch {
+    throw new Error(
+      `Cannot verify cleanliness of worktree "${worktreePath}" for task "${taskId}". Pass force=true (or forceCleanupWorktree=true) to force removal.`,
+    );
+  }
+}
+
+// F54: A worktree may belong to a live foreign Maestro process whose task record is not in
+// this process's in-memory task map (e.g. immediately after a restart). Never delete it.
+function findForeignLiveOwner(state: RunnerState, taskId: string): PersistedTaskRecord | undefined {
+  try {
+    const rec = state.runLogs.loadIndex().find((r) => r.taskId === taskId);
+    if (!rec) return undefined;
+    if (rec.ownerInstanceId === state.instanceId) return undefined;
+    if (typeof rec.ownerPid !== "number" || !isProcessAlive(rec.ownerPid)) return undefined;
+    const active =
+      rec.status === "queued" ||
+      rec.status === "running" ||
+      rec.status === "needs_input" ||
+      rec.needsReconciliation === true;
+    return active ? rec : undefined;
+  } catch {
+    // Best-effort ownership lookup; path/dirty/reachability guards still apply.
+    return undefined;
+  }
+}
+
+// F66: A clean working tree can still hold detached commits that no branch/ref contains.
+// Removing such a worktree would silently discard unintegrated work.
+function hasUnintegratedCommits(worktreePath: string): boolean {
+  try {
+    // for-each-ref lists only real refs (unlike `git branch`, which prints "(no branch)" for a
+    // detached HEAD). Any containing branch/remote/tag means the commit is reachable.
+    const containingRefs = execFileSync(
+      "git",
+      ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
+      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000 },
+    ).trim();
+    return containingRefs.length === 0;
+  } catch {
+    // Fail closed when reachability cannot be verified.
+    return true;
+  }
+}
+
+function resolveCleanupRepoRoot(cwd: string | undefined, worktreePath: string): string | undefined {
+  let repoRoot: string | undefined;
+  if (cwd) {
+    try {
+      repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5000,
+      }).trim();
+    } catch {
+      repoRoot = undefined;
+    }
+  }
+  if (!repoRoot) {
+    repoRoot = deriveRepoRootFromWorktreeGitFile(worktreePath);
+  }
+  return repoRoot;
+}
+
+export function cleanupWorktree(
+  state: RunnerState,
+  taskId: string,
+  opts: { force?: boolean; allowFinalizing?: boolean } = {},
+): { taskId: string; removed: boolean; worktreePath?: string } {
+  if (!isSafeWorktreeTaskId(taskId)) {
+    throw new Error(`Invalid taskId for worktree cleanup: "${taskId}"`);
+  }
+  const t = state.tasks.get(taskId);
+  assertWorktreeCleanupAllowed(state, taskId, t, opts.allowFinalizing === true);
+  if (!t) {
+    const foreignOwner = findForeignLiveOwner(state, taskId);
+    if (foreignOwner) {
+      throw new Error(
+        `Cannot clean up worktree for task "${taskId}" owned by another live Maestro process (pid=${foreignOwner.ownerPid}, status=${foreignOwner.status}). Stop that process first.`,
+      );
+    }
+  }
+  const worktreesRoot = path.join(state.dataDir, "worktrees");
+  const worktreePath = t?.worktreePath ?? path.join(worktreesRoot, taskId);
+  assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
+  if (!fs.existsSync(worktreePath)) {
+    if (t) {
+      t.worktreePath = undefined;
+      t.worktreeExecDir = undefined;
+    }
+    return { taskId, removed: false };
+  }
+  if (!opts.force) {
+    const dirtyFiles = readDirtyFilesOrThrow(worktreePath, taskId);
+    if (dirtyFiles.length > 0) {
+      throw new Error(
+        `Worktree for task "${taskId}" has uncommitted changes ([${dirtyFiles.slice(0, 10).join(", ")}]). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
+      );
+    }
+    // F66: Preserve clean worktrees that still hold detached/unintegrated commits not
+    // reachable from any branch/ref — deleting them would silently discard committed work.
+    if (hasUnintegratedCommits(worktreePath)) {
+      throw new Error(
+        `Worktree for task "${taskId}" has commits not reachable from any branch/ref (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
+      );
+    }
+  }
+  const repoRoot = resolveCleanupRepoRoot(t?.cwd, worktreePath);
+  const removed = removeGitWorktree(repoRoot, worktreePath);
+  if (removed && t) {
+    t.worktreePath = undefined;
+    t.worktreeExecDir = undefined;
+    if (t.result) delete t.result.worktreePath;
+    persistTask(state, t, t.result);
+  }
+  return { taskId, removed, worktreePath };
+}

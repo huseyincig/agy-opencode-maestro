@@ -1,0 +1,165 @@
+import crypto from "node:crypto";
+import type { GoAccountUsage, GoUsageWindow, OpenCodeCredentialEntry } from "./go-quota.js";
+
+export const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+
+export function extractApiKey(cred: OpenCodeCredentialEntry): string | null {
+  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
+  }
+  return null;
+}
+
+/** N41: Non-reversible credential fingerprint so key material changes invalidate cache without logging keys. */
+export function hashCredentialKey(apiKey: string): string {
+  return crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+
+export async function defaultFetchGoUsage(apiKey: string, signal?: AbortSignal): Promise<GoAccountUsage> {
+  const timeout = AbortSignal.timeout(5000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const res = await fetch(OPENCODE_GO_USAGE_URL, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error",
+    signal: combined,
+  });
+  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
+  const parsed = parseGoUsagePayload(await res.json());
+  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
+  return parsed;
+}
+
+const RECOGNIZED_WINDOW_STATUSES = new Set(["ok", "rate-limited"]);
+
+function parseWindow(raw: unknown): GoUsageWindow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
+  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
+  const percent = r.percent;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  const resetsAt = typeof r.resetsAt === "string" && r.resetsAt.trim() ? r.resetsAt.trim() : null;
+  return { status, percent, resetsAt };
+}
+
+export function parseGoUsagePayload(raw: unknown): GoAccountUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw as Record<string, unknown>;
+  const u = (root.usage && typeof root.usage === "object" ? root.usage : root) as Record<string, unknown>;
+  const rolling = parseWindow(u.rolling);
+  const weekly = parseWindow(u.weekly);
+  const monthly = parseWindow(u.monthly);
+  if (!rolling || !weekly || !monthly) return null;
+  return { rolling, weekly, monthly };
+}
+
+export function isWindowDepleted(win: GoUsageWindow): boolean {
+  return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
+}
+
+export function isAccountHealthy(usage: GoAccountUsage): boolean {
+  return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
+}
+
+export function getDepletedResetTimestamp(usage: GoAccountUsage, nowMs: number): number | null {
+  const candidates: number[] = [];
+  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
+    if (!isWindowDepleted(win) || !win.resetsAt) continue;
+    const ts = Date.parse(win.resetsAt);
+    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
+  }
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+
+export function computeBottleneckPercent(usage: GoAccountUsage): number {
+  return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
+}
+
+function compareResetTs(a: GoUsageWindow, b: GoUsageWindow): number {
+  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.NaN;
+  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.NaN;
+  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
+  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
+  return va === vb ? 0 : va < vb ? -1 : 1;
+}
+
+export function selectBestHealthyAccount<T extends { id: string; usage: GoAccountUsage }>(candidates: T[]): T | null {
+  const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
+  if (healthy.length === 0) return null;
+  healthy.sort(
+    (a, b) =>
+      compareResetTs(a.usage.monthly, b.usage.monthly) ||
+      compareResetTs(a.usage.weekly, b.usage.weekly) ||
+      computeBottleneckPercent(a.usage) - computeBottleneckPercent(b.usage) ||
+      a.usage.monthly.percent - b.usage.monthly.percent ||
+      a.usage.weekly.percent - b.usage.weekly.percent ||
+      a.usage.rolling.percent - b.usage.rolling.percent,
+  );
+  return healthy[0];
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function quotaMetadata(meta: unknown): { text: string; retryAfterMs?: number } {
+  if (typeof meta === "string") return { text: meta };
+  if (!meta || typeof meta !== "object") return { text: "" };
+  const m = meta as Record<string, unknown>;
+  const text = [m.type, m.code, m.message, m.reason, m.name]
+    .filter((v): v is string => typeof v === "string")
+    .join(" ");
+  return { text, retryAfterMs: positiveNumber(m.retryAfterMs) };
+}
+
+export function isExplicitGoQuotaError(err: unknown): { explicit: boolean; retryAfterMs?: number } {
+  const msg = String((err as Error)?.message ?? err ?? "");
+  const meta = quotaMetadata((err as { quotaMeta?: unknown } | null)?.quotaMeta);
+  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
+  const retryAfterMs =
+    meta.retryAfterMs ??
+    positiveNumber((err as { retryAfterMs?: unknown } | null)?.retryAfterMs) ??
+    (messageRetry ? positiveNumber(Number(messageRetry[1])) : undefined);
+  const lower = `${msg} ${meta.text}`.toLowerCase();
+  const rawMeta = (err as { quotaMeta?: unknown } | null)?.quotaMeta;
+  const metaObj = rawMeta && typeof rawMeta === "object" ? (rawMeta as Record<string, unknown>) : null;
+  // N44: Bare retryAfterMs delay hints or generic upstream rate-limit JSON (e.g. code="rate_limit_exceeded")
+  // are NOT proof of Go account exhaustion. Require an explicit Go quota marker, or an unqualified
+  // structured quotaMeta carrying retryAfterMs without generic upstream/saturation labels.
+  const hasGoMarker =
+    lower.includes("provider.go-limit") ||
+    lower.includes("gousagelimiterror") ||
+    (lower.includes("opencode go") && lower.includes("usage limit reached"));
+  const hasNonGoLabel = Boolean(
+    (typeof metaObj?.type === "string" && metaObj.type.trim()) ||
+    (typeof metaObj?.code === "string" && metaObj.code.trim()),
+  );
+  const isGenericUpstream =
+    lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
+  const explicit =
+    hasGoMarker ||
+    (Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== undefined);
+  if (!explicit) return { explicit: false };
+  return { explicit: true, ...(retryAfterMs ? { retryAfterMs } : {}) };
+}
+
+export function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}

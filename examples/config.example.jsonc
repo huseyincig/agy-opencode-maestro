@@ -1,0 +1,329 @@
+// ============================================================================
+// Antigravity OpenCode Maestro — Annotated Configuration Reference (v0.1.0)
+// ============================================================================
+//
+// IMPORTANT:
+//   Runtime config files are parsed with standard JSON.parse() — comments are
+//   NOT supported in live config files.
+//   - Copy examples/config.example.json (conservative fresh-install defaults)
+//     or examples/config.trusted-local.example.json (trusted personal machine)
+//     to ${PLUGIN_DATA}/config.json (run `aom_doctor` to see configPaths.user).
+//   - Optional per-repo overrides live at <workspace>/.agy-opencode.json
+//     (user-only security flags and privilege keys are ignored with warnings there).
+//
+// Precedence: built-in defaults -> user config.json -> workspace .agy-opencode.json -> task args
+// ============================================================================
+{
+  "global": {
+    // Integer 1..16 (source default: 5). Maximum concurrent OpenCode worker sessions.
+    "maxConcurrency": 5,
+
+    // Integer 500..200000 (source default: 24000). Default summary truncation cap.
+    "maxOutputChars": 24000,
+
+    // Integer 1..10 (source default: 3). Maximum primary+fallback attempts per task on retryable errors.
+    "maxFallbackAttempts": 3,
+
+    // Integer 10000..600000 ms (source default: 120000). Idle event threshold before reporting stale: true (3x during reasoning).
+    "stallThresholdMs": 120000,
+
+    // Map of "provider/model" -> integer 1..16 (source default: {}). Optional per-model concurrency caps.
+    "modelConcurrency": {},
+
+    // Boolean (user-only, source default: true). Restrict workers to each role's configured main + fallbacks pool.
+    "strictModelPolicy": true,
+
+    // Boolean (user-only, source default: false). Allow per-task model overrides outside the role's configured pool.
+    "allowAdHocModelOverride": false,
+
+    // Boolean (user-only, source default: false). Allow workspace .agy-opencode.json to introduce models outside user pool.
+    "allowWorkspaceModelExpansion": false,
+
+    // Boolean (user-only, source default: false). Keep false on fresh/shared installs; set true directly in user config.json on trusted personal workstations to let Antigravity manage policy via aom_configure_role.
+    "allowAgentPolicyEscalation": false,
+
+    // Boolean (user-only, source default: false). Keep false on fresh/shared installs; set true directly in user config.json on trusted personal workstations to allow explicit cwd outside MCP roots.
+    "allowExternalCwd": false,
+
+    // Array of non-empty absolute directory paths (user-only, source default: []). Additional authorized roots when allowExternalCwd is false.
+    "allowedExternalRoots": [],
+
+    // Boolean (source default: true). Enable effort-based variant selection within configured models.
+    "autoRouting": true,
+
+    // Boolean (source default: true). Automatically inject high-confidence matching project/global/OpenCode skills when caller omits skills[].
+    "autoSelectSkills": true,
+
+    // Boolean (user-only, source default: true). Reactively verify & rotate OpenCode Go credentials via /api/credential + /zen/go/v1/usage on verified quota exhaustion.
+    "autoRotateGoAccounts": true,
+
+    // Array of non-empty relative path/glob strings (source default: []). Additional exclusions for architect/sentinel gitDiffScope capture.
+    "diffExcludePaths": []
+  },
+
+  "roles": {
+    // Read-only local + web/docs/MCP research analyst (built-in skill: codebase-investigation).
+    "explorer": {
+      "model": "opencode-go/beam-contributor",
+      "variant": "xhigh",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "xhigh",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/deepseek-v4.1-flash#high",
+        "opencode-go/muse-spark-1.3-contributor#xhigh"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "codebase-investigation"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      // Research MCP action patterns (user scope only; bare "*" is ignored).
+      "extraMcpAllows": [
+        "context7_*",
+        "deepwiki_*",
+        "gh_grep_*"
+      ]
+    },
+
+    // Read-only systems architect & blind architectural diff reviewer (built-in skill: architecture-review).
+    "architect": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "architecture-review"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+
+    // Read-only security specialist & trust-boundary diff auditor (built-in skill: security-assessment).
+    "sentinel": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/mimo-v2.6-flash",
+        "opencode-go/beam-contributor#max"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "security-assessment"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+
+    // Scoped software engineer with writeScope/worktree isolation & allowlisted shell (built-in skill: implementation-verification).
+    "coder": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "low",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "implementation-verification"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "**/*"
+      ],
+      // Subcommand-scoped test/build/lint/inspection allowlist (user scope only; bare "*" is ignored).
+      "allowedShellPatterns": [
+        "npm test*",
+        "npm run test*",
+        "npm run build*",
+        "npm run lint*",
+        "npm run typecheck*",
+        "npm run validate*",
+        "pnpm test*",
+        "pnpm run test*",
+        "pnpm run build*",
+        "pnpm run lint*",
+        "pnpm run typecheck*",
+        "pnpm run validate*",
+        "yarn test*",
+        "yarn build*",
+        "yarn lint*",
+        "yarn typecheck*",
+        "bun test*",
+        "pytest*",
+        "uv run pytest*",
+        "go test*",
+        "cargo test*",
+        "cargo check*",
+        "tsc*",
+        "npx tsc*",
+        "vitest*",
+        "npx vitest*",
+        "jest*",
+        "npx jest*",
+        "agy plugin validate*",
+        "git status*",
+        "git diff*",
+        "git log*",
+        "rg *"
+      ],
+      "extraMcpAllows": []
+    },
+
+    // Scoped UI/UX & frontend engineer with writeScope/worktree isolation (built-in skill: interface-design).
+    "designer": {
+      "model": "opencode-go/muse-spark-1.3-contributor",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "medium",
+        "balanced": "high",
+        "deep": "xhigh"
+      },
+      "fallbacks": [
+        "opencode-go/deepseek-v4.1-flash#high",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "interface-design"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "**/*"
+      ],
+      "allowedShellPatterns": [
+        "npm test*",
+        "npm run test*",
+        "npm run build*",
+        "npm run lint*",
+        "npm run typecheck*",
+        "npm run validate*",
+        "pnpm test*",
+        "pnpm run test*",
+        "pnpm run build*",
+        "pnpm run lint*",
+        "pnpm run typecheck*",
+        "pnpm run validate*",
+        "yarn test*",
+        "yarn build*",
+        "yarn lint*",
+        "yarn typecheck*",
+        "bun test*",
+        "pytest*",
+        "uv run pytest*",
+        "go test*",
+        "cargo test*",
+        "cargo check*",
+        "tsc*",
+        "npx tsc*",
+        "vitest*",
+        "npx vitest*",
+        "jest*",
+        "npx jest*",
+        "agy plugin validate*",
+        "git status*",
+        "git diff*",
+        "git log*",
+        "rg *"
+      ],
+      "extraMcpAllows": []
+    },
+
+    // Docs-only technical writer; source-code extensions and shell are blocked by the non-overridable floor (built-in skill: technical-writing).
+    "writer": {
+      "model": "opencode-go/hy4-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "none",
+        "balanced": "high",
+        "deep": "high"
+      },
+      "fallbacks": [
+        "opencode-go/beam-contributor#high",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "technical-writing"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "*.md",
+        "**/*.md",
+        "*.mdx",
+        "**/*.mdx",
+        "*.txt",
+        "**/*.txt"
+      ],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+
+    // Read-only visual artifact, UI screenshot, and diagram analyst (built-in skill: interface-inspection).
+    "vision": {
+      "model": "opencode-go/mimo-v2.6-flash",
+      "variant": null,
+      "variantsByEffort": {
+        "fast": null,
+        "balanced": null,
+        "deep": null
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#high",
+        "opencode-go/hy4-flash#high"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "interface-inspection"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    }
+  },
+
+  // Unlimited user-defined specialist roles inheriting one built-in permission profile via "extends".
+  // Example: "sql_auditor": { "extends": "architect", "description": "SQL query plan review", "routingKeywords": ["sqlite", "query plan"] }
+  "customRoles": {}
+}

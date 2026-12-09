@@ -1,0 +1,183 @@
+import type { BatchSlotLimiter } from "../batch.js";
+import type { LiveStatusWriter } from "../live-status.js";
+import type { FileOwnershipLockManager } from "../locks.js";
+import type { ModelCatalogService, ProviderCooldownTracker } from "../models.js";
+import type { OpenCodeClient } from "../opencode/client.js";
+import type { OpenCodeGoQuotaRotator } from "../opencode/go-quota.js";
+import type { RunLogStore } from "../run-log.js";
+import type {
+  EffortOption,
+  GitDiffScope,
+  OutputFormat,
+  RoleId,
+  RoleName,
+  RoleOption,
+  RoutingDecision,
+  TaskPhase,
+  TaskResult,
+  TaskStatus,
+} from "../types.js";
+import type { AsyncSemaphore } from "./admission.js";
+import type { CollaborationStore } from "./collaboration.js";
+import type { HandoffSource } from "./handoff.js";
+
+export interface TaskInput {
+  id?: string;
+  role?: RoleOption;
+  effort?: EffortOption;
+  prompt: string;
+  cwd?: string;
+  model?: string;
+  strictExplicitModel?: boolean;
+  agent?: string;
+  skills?: string[];
+  contextFiles?: string[];
+  writeScope?: string[];
+  useWorktree?: boolean;
+  handoffFromTaskIds?: string[];
+  /** Already-launched taskIds that must succeed before this task may acquire any execution resource. */
+  dependsOnTaskIds?: string[];
+  collaborationGroupId?: string;
+  outputFormat?: OutputFormat;
+  maxOutputChars?: number;
+  timeoutMs?: number;
+  gitDiffScope?: GitDiffScope;
+  upstreamContext?: string;
+  /** Internal structured evidence from upstream tasks; rendered through the unified handoff budget. */
+  upstreamSources?: HandoffSource[];
+}
+
+export interface TaskSnapshot {
+  taskId: string;
+  sessionId?: string;
+  role: RoleId;
+  baseRole: RoleName;
+  status: TaskStatus;
+  phase: TaskPhase;
+  modelUsed?: string;
+  worktreePath?: string;
+  elapsedMs: number;
+  queueMs?: number;
+  executionMs?: number;
+  lastEventAgeMs: number;
+  stale: boolean;
+  staleWarning?: string;
+  pendingQuestion?: string;
+  toolCount: number;
+  reasoningChars?: number;
+  outputChars?: number;
+  activeTools?: number;
+  activeBackgroundJobs?: number;
+  recentBreadcrumbs: string[];
+  result?: TaskResult;
+  waitingForTaskIds?: string[];
+  waitReason?: string;
+  dependencyWaitMs?: number;
+}
+
+export interface WorktreeInfo {
+  taskId: string;
+  worktreePath: string;
+  dirty: boolean;
+  changedFiles: string[];
+}
+
+export interface ManagedTask {
+  taskId: string;
+  role: RoleId;
+  baseRole: RoleName;
+  cwd: string;
+  lockRoot?: string;
+  mcpRoots?: string[];
+  workspaceRoots?: string[];
+  worktreePath?: string;
+  worktreeExecDir?: string;
+  writeScope?: string[];
+  writeScopeRecorded: boolean;
+  collaborationGroupId?: string;
+  agent?: string;
+  explicitAgent?: string;
+  requestedSkills?: string[];
+  hydratedFromDisk?: boolean;
+  sessionId?: string;
+  modelUsed: string;
+  permissionHash?: string;
+  stallThresholdMs: number;
+  status: TaskStatus;
+  phase: TaskPhase;
+  pendingQuestion?: string;
+  needsReconciliation?: boolean;
+  confirmedSessionTerminal?: boolean;
+  turnGeneration: number;
+  activeTurnGeneration?: number;
+  confirmedTouchedPaths: Set<string>;
+  confirmedTouchedPathsAt?: Map<string, number>;
+  startedAt: number;
+  turnStartedAt?: number;
+  execStartedAt?: number;
+  finishedAt?: number;
+  lastEventAt: number;
+  lastProgressAt?: number;
+  toolCount: number;
+  reasoningChars?: number;
+  outputChars?: number;
+  activeToolCalls?: number;
+  activeBackgroundJobs?: number;
+  timeoutExtendedMs?: number;
+  lastTool?: string;
+  recentBreadcrumbs: string[];
+  abortController: AbortController;
+  resumePrepPromise?: Promise<unknown>;
+  lifecycleTransition?: Promise<unknown>;
+  promise: Promise<TaskResult>;
+  result?: TaskResult;
+  waitingForTaskIds?: string[];
+  waitReason?: string;
+  dependencyWaitMs?: number;
+}
+
+export interface ReconcileResult {
+  status: "clean" | "quarantined" | "unknown";
+  checked: number;
+  interrupted: string[];
+  quarantined: string[];
+}
+
+export interface HydratedInFlightSession {
+  taskId: string;
+  sessionId: string;
+  baseRole: RoleName;
+  execDir: string;
+  workspaceRoots?: string[];
+}
+
+export interface RunnerState {
+  instanceId: string;
+  dataDir: string;
+  pluginRoot?: string;
+  getClient: () => Promise<OpenCodeClient>;
+  models: ModelCatalogService;
+  cooldowns: ProviderCooldownTracker;
+  goQuotaRotator: OpenCodeGoQuotaRotator;
+  runLogs: RunLogStore;
+  liveStatus: LiveStatusWriter;
+  semaphore: AsyncSemaphore;
+  workspaceSemaphores: Map<string, AsyncSemaphore>;
+  modelSemaphores: Map<string, AsyncSemaphore>;
+  fileLocks: FileOwnershipLockManager;
+  inflightInterrupts: Map<string, Promise<boolean>>;
+  resumingTasks: Set<string>;
+  tasks: Map<string, ManagedTask>;
+  /** Present on every runner-created state; optional only for lightweight test fixtures. */
+  collaboration?: CollaborationStore;
+  hydratedInFlightSessions: HydratedInFlightSession[];
+  reconcilePromise: Promise<ReconcileResult> | null;
+  maxRetainedTasks: number;
+}
+
+export interface RunSyncOptions {
+  signal?: AbortSignal;
+  mcpRoots?: string[];
+  allowCwdFallback?: boolean;
+  batchLimiter?: BatchSlotLimiter;
+}

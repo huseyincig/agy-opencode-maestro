@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Build and verify bundle reproducibility
+        run: |
+          npm run build
+          H1=$(sha256sum dist/server.mjs | awk '{print $1}')
+          npm run build
+          H2=$(sha256sum dist/server.mjs | awk '{print $1}')
+          test "$H1" = "$H2"
+          git diff --exit-code dist/server.mjs
+
+      - name: Validate plugin structure and bundled worker skills
+        run: npm run validate
+
+      - name: Verify examples JSON/JSONC parity
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const j1 = JSON.parse(fs.readFileSync("examples/config.example.json", "utf8"));
+            const j2 = JSON.parse(
+              fs.readFileSync("examples/config.example.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "")
+            );
+            const j3 = JSON.parse(fs.readFileSync("examples/config.trusted-local.example.json", "utf8"));
+            if (JSON.stringify(j1) !== JSON.stringify(j2)) {
+              throw new Error("examples/config.example.json and config.example.jsonc diverged");
+            }
+            if (JSON.stringify(j1.roles) !== JSON.stringify(j3.roles)) {
+              throw new Error("examples/config.trusted-local.example.json roles diverged");
+            }
+            console.log("Examples parity OK:", Object.keys(j1.roles).join(", "));
+          '

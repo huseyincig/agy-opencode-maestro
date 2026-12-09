@@ -1,0 +1,266 @@
+{
+  "global": {
+    "maxConcurrency": 5,
+    "maxOutputChars": 24000,
+    "maxFallbackAttempts": 3,
+    "stallThresholdMs": 120000,
+    "modelConcurrency": {},
+    "strictModelPolicy": true,
+    "allowAdHocModelOverride": false,
+    "allowWorkspaceModelExpansion": false,
+    "allowAgentPolicyEscalation": false,
+    "allowExternalCwd": false,
+    "allowedExternalRoots": [],
+    "autoRouting": true,
+    "autoSelectSkills": true,
+    "autoRotateGoAccounts": true,
+    "diffExcludePaths": []
+  },
+  "roles": {
+    "explorer": {
+      "model": "opencode-go/beam-contributor",
+      "variant": "xhigh",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "xhigh",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/deepseek-v4.1-flash#high",
+        "opencode-go/muse-spark-1.3-contributor#xhigh"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "codebase-investigation"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": [
+        "context7_*",
+        "deepwiki_*",
+        "gh_grep_*"
+      ]
+    },
+    "architect": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "architecture-review"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+    "sentinel": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "high",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/mimo-v2.6-flash",
+        "opencode-go/beam-contributor#max"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "security-assessment"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+    "coder": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "low",
+        "balanced": "high",
+        "deep": "max"
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "implementation-verification"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "**/*"
+      ],
+      "allowedShellPatterns": [
+        "npm test*",
+        "npm run test*",
+        "npm run build*",
+        "npm run lint*",
+        "npm run typecheck*",
+        "npm run validate*",
+        "pnpm test*",
+        "pnpm run test*",
+        "pnpm run build*",
+        "pnpm run lint*",
+        "pnpm run typecheck*",
+        "pnpm run validate*",
+        "yarn test*",
+        "yarn build*",
+        "yarn lint*",
+        "yarn typecheck*",
+        "bun test*",
+        "pytest*",
+        "uv run pytest*",
+        "go test*",
+        "cargo test*",
+        "cargo check*",
+        "tsc*",
+        "npx tsc*",
+        "vitest*",
+        "npx vitest*",
+        "jest*",
+        "npx jest*",
+        "agy plugin validate*",
+        "git status*",
+        "git diff*",
+        "git log*",
+        "rg *"
+      ],
+      "extraMcpAllows": []
+    },
+    "designer": {
+      "model": "opencode-go/muse-spark-1.3-contributor",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "medium",
+        "balanced": "high",
+        "deep": "xhigh"
+      },
+      "fallbacks": [
+        "opencode-go/deepseek-v4.1-flash#high",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "interface-design"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "**/*"
+      ],
+      "allowedShellPatterns": [
+        "npm test*",
+        "npm run test*",
+        "npm run build*",
+        "npm run lint*",
+        "npm run typecheck*",
+        "npm run validate*",
+        "pnpm test*",
+        "pnpm run test*",
+        "pnpm run build*",
+        "pnpm run lint*",
+        "pnpm run typecheck*",
+        "pnpm run validate*",
+        "yarn test*",
+        "yarn build*",
+        "yarn lint*",
+        "yarn typecheck*",
+        "bun test*",
+        "pytest*",
+        "uv run pytest*",
+        "go test*",
+        "cargo test*",
+        "cargo check*",
+        "tsc*",
+        "npx tsc*",
+        "vitest*",
+        "npx vitest*",
+        "jest*",
+        "npx jest*",
+        "agy plugin validate*",
+        "git status*",
+        "git diff*",
+        "git log*",
+        "rg *"
+      ],
+      "extraMcpAllows": []
+    },
+    "writer": {
+      "model": "opencode-go/hy4-flash",
+      "variant": "high",
+      "variantsByEffort": {
+        "fast": "none",
+        "balanced": "high",
+        "deep": "high"
+      },
+      "fallbacks": [
+        "opencode-go/beam-contributor#high",
+        "opencode-go/mimo-v2.6-flash"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "technical-writing"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [
+        "*.md",
+        "**/*.md",
+        "*.mdx",
+        "**/*.mdx",
+        "*.txt",
+        "**/*.txt"
+      ],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    },
+    "vision": {
+      "model": "opencode-go/mimo-v2.6-flash",
+      "variant": null,
+      "variantsByEffort": {
+        "fast": null,
+        "balanced": null,
+        "deep": null
+      },
+      "fallbacks": [
+        "opencode-go/muse-spark-1.3-contributor#high",
+        "opencode-go/hy4-flash#high"
+      ],
+      "agent": null,
+      "defaultSkills": [
+        "interface-inspection"
+      ],
+      "instructions": null,
+      "routingKeywords": [],
+      "outputFormat": "structured",
+      "allowedWriteGlobs": [],
+      "allowedShellPatterns": [],
+      "extraMcpAllows": []
+    }
+  },
+  "customRoles": {}
+}

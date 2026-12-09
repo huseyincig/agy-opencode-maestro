@@ -1,0 +1,119 @@
+import { z } from "zod";
+import { redactText } from "../security.js";
+
+export const RoleEnum = z.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
+export const RoleOptionSchema = z.string().min(1);
+export const EffortOptionEnum = z.enum(["auto", "fast", "balanced", "deep"]);
+export const OutputFormatEnum = z.enum(["summary", "structured", "bullets"]);
+
+export const GitDiffScopeSchema = z.object({
+  mode: z.enum(["working-tree", "branch"]),
+  baseRef: z.string().optional(),
+  excludeLockfiles: z
+    .boolean()
+    .optional()
+    .describe("Exclude common lockfiles and minified/sourcemap noise from the diff patch (default true)."),
+  excludePaths: z
+    .array(z.string().min(1))
+    .max(50)
+    .optional()
+    .describe("Additional relative glob patterns to exclude from the diff patch (e.g. dist/**, *.snap)."),
+  maxChars: z
+    .number()
+    .int()
+    .min(4_000)
+    .max(200_000)
+    .optional()
+    .describe("Max characters for the captured diff body (default 48000)."),
+});
+
+export const TaskPayloadFields = {
+  role: RoleOptionSchema.optional().describe(
+    'Specialist worker role: "auto" (default), built-in (explorer, architect, sentinel, coder, designer, writer, vision), or any configured customRole name.',
+  ),
+  effort: EffortOptionEnum.optional().describe(
+    'Reasoning effort tier: "auto" (default), fast, balanced, or deep — selects matching variant strictly within the role\'s configured model.',
+  ),
+  prompt: z.string().describe("Clear, self-contained task instruction for the worker."),
+  cwd: z.string().optional().describe("Workspace root directory (defaults to MCP workspace root)."),
+  model: z.string().optional().describe("Optional model in provider/model[#variant] format (must be in configured main/fallbacks unless allowAdHocModelOverride is enabled)."),
+  strictExplicitModel: z
+    .boolean()
+    .optional()
+    .describe("When true with explicit model, disables runtime fallback to other configured models (default false: keeps configured fallbacks on retryable errors)."),
+  agent: z.string().optional().describe("Optional native OpenCode agent id/name (discovered via aom_doctor / aom_list_roles); Maestro permissions remain enforced."),
+  skills: z.array(z.string()).optional().describe("Optional skill names from aom_find_skills to inject or recommend."),
+  contextFiles: z.array(z.string()).optional().describe("Workspace-relative file path hints for the worker to read."),
+  writeScope: z
+    .array(z.string().min(1))
+    .max(50)
+    .optional()
+    .describe("Optional workspace-relative file paths or globs this coder/designer/writer owns; enables parallel non-overlapping edits and enforces scope boundaries."),
+  useWorktree: z
+    .boolean()
+    .optional()
+    .describe("Coder/designer-only: run inside an isolated temporary git worktree for independent parallel refactors (default false)."),
+  handoffFromTaskIds: z
+    .array(z.string().min(1))
+    .max(5)
+    .optional()
+    .describe("Optional prior taskIds (even from previous MCP sessions) whose redacted summaries are injected as handoff context."),
+  dependsOnTaskIds: z
+    .array(z.string().min(1))
+    .max(10)
+    .optional()
+    .describe("Optional already-launched taskIds that must complete successfully before this task acquires any execution slot, file lock, session, or worktree."),
+  collaborationGroupId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional collaboration group id; the task is enrolled and receives bounded shared group context while staying workspace-scoped."),
+  outputFormat: OutputFormatEnum.optional().describe("Output style: summary, structured, or bullets."),
+  maxOutputChars: z.number().int().min(500).max(200_000).optional().describe("Max summary chars (default 24000, from global.maxOutputChars)."),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(1000)
+    .max(600_000)
+    .optional()
+    .describe(
+      "Optional hard execution timeout in ms (1000–600000). Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); setting an explicit value disables auto-extension.",
+    ),
+  gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
+};
+
+export const BatchItemSchema = z.object({
+  id: z.string().optional().describe("Unique item ID within this batch for dependsOn."),
+  dependsOn: z.array(z.string()).optional().describe("Upstream item IDs that must finish before this item starts."),
+  ...TaskPayloadFields,
+});
+
+function redactStringsOnly<T>(value: T, seen = new WeakSet<object>(), depth = 0): T {
+  if (typeof value === "string") return redactText(value) as T;
+  if (value === null || typeof value !== "object" || depth > 20) return value;
+  if (value instanceof Date || ArrayBuffer.isView(value)) return value;
+  if (seen.has(value as object)) return "[Circular]" as T;
+  seen.add(value as object);
+  try {
+    if (Array.isArray(value)) return value.map((item) => redactStringsOnly(item, seen, depth + 1)) as T;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactStringsOnly(v, seen, depth + 1);
+    }
+    return out as T;
+  } finally {
+    seen.delete(value as object);
+  }
+}
+
+export function jsonResult(data: unknown, isError = false) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(redactStringsOnly(data), null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+export function errorResult(err: unknown) {
+  const message = redactText(err instanceof Error ? err.message : String(err));
+  return jsonResult({ error: message }, true);
+}

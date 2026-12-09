@@ -1,0 +1,296 @@
+import type { EffectiveConfig, EffectiveRoleConfig } from "../config/schema.js";
+import type { OpenCodeClient } from "../opencode/client.js";
+import type { RunLogEntry } from "../run-log.js";
+import { parseModelString, redactText } from "../security.js";
+import { discoverSkills, loadSkillsForInjection } from "../skills.js";
+import type { VerifiedCommandRecord } from "../types.js";
+import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
+import { extractAssistantOutput } from "./output.js";
+import type { ManagedTask, RunnerState } from "./types.js";
+import { auditSessionFiles } from "./write-audit.js";
+import { cleanupWorktree } from "./worktree.js";
+
+const MAX_PARTIAL_COMMANDS = 30;
+const MAX_PARTIAL_SKILLS = 50;
+const MAX_PARTIAL_SUMMARY_CHARS = 8_000;
+const RESUME_WORKTREE_CLEANUP_STATUSES: ReadonlySet<string> = new Set(["completed", "empty"]);
+
+/** Resume preparation shares the task timeout budget, clamped so a hung client cannot block forever. */
+export function resumePrepTimeout(timeoutMsOverride?: number): number {
+  return Math.max(50, Math.min(600_000, Math.trunc(timeoutMsOverride ?? 120_000)));
+}
+
+/** Race a prep await against the prepared AbortSignal so getClient/reconcile cannot overrun the budget. */
+export function raceResumePrepWithAbort<T>(promise: Promise<T>, signal: AbortSignal, message: string): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error(message));
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const onAbort = () => finish(() => reject(new Error(message)));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (err) => finish(() => reject(err)),
+    );
+  });
+}
+
+/** Diagnostic log appends must never strand a resumed task that is already persisted as queued/running. */
+export function appendResumeRunLogSafely(
+  state: RunnerState,
+  taskId: string,
+  entry: RunLogEntry,
+  warnings: string[],
+): void {
+  try {
+    state.runLogs.append(taskId, entry);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code ?? "append error";
+    warnings.push(
+      `Failed to append diagnostic "${entry.type}" run-log entry for task "${taskId}" (${code}); task execution continues.`,
+    );
+  }
+}
+
+function verifiedCommandIdentity(command: VerifiedCommandRecord): string {
+  return `${command.command}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
+}
+
+/** Merge REST-context and SSE verified commands without dropping SSE failures. */
+export function mergeVerifiedCommandEvidence(
+  rest: VerifiedCommandRecord[],
+  sse: VerifiedCommandRecord[],
+): VerifiedCommandRecord[] {
+  const all: VerifiedCommandRecord[] = [];
+  const seen = new Set<string>();
+  for (const command of [...rest, ...sse]) {
+    if (!command || typeof command.command !== "string" || !command.command.trim()) continue;
+    const identity = verifiedCommandIdentity(command);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    all.push({ ...command, command: redactText(command.command).slice(0, 300) });
+  }
+  if (all.length <= MAX_PARTIAL_COMMANDS) return all;
+  // N15: Prioritize retaining nonzero exit-code failures within the bounded evidence window.
+  const failures = all.filter((c) => typeof c.exitCode === "number" && c.exitCode !== 0);
+  if (failures.length === 0) return all.slice(0, MAX_PARTIAL_COMMANDS);
+  if (failures.length >= MAX_PARTIAL_COMMANDS) return failures.slice(0, MAX_PARTIAL_COMMANDS);
+  const retained = new Set(failures);
+  const out: VerifiedCommandRecord[] = [];
+  let nonFailureBudget = MAX_PARTIAL_COMMANDS - failures.length;
+  for (const cmd of all) {
+    if (retained.has(cmd)) {
+      out.push(cmd);
+    } else if (nonFailureBudget > 0) {
+      out.push(cmd);
+      nonFailureBudget--;
+    }
+  }
+  return out;
+}
+
+export function boundedSkillsUsed(skills: Iterable<string>): string[] {
+  return Array.from(skills, (skill) => redactText(skill)).slice(0, MAX_PARTIAL_SKILLS);
+}
+
+interface ResumePartialOptions {
+  rotatedSession: boolean;
+  capturedBaseline?: { count: number; ids: Set<string> };
+  ssePartial?: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] };
+}
+
+/** Preserve bounded partial evidence from both REST context and SSE when a resumed turn fails. */
+export function absorbResumePartialEvidence(
+  partialMsgs: unknown[],
+  opts: ResumePartialOptions,
+  partialSkillsUsed: Set<string>,
+): {
+  partialTokens: ReturnType<typeof emptyTokens>;
+  partialCostUsd: number;
+  partialSummary: string;
+  partialVerifiedCommands: VerifiedCommandRecord[];
+} {
+  const result = {
+    partialTokens: emptyTokens(), partialCostUsd: 0, partialSummary: "",
+    partialVerifiedCommands: [] as VerifiedCommandRecord[],
+  };
+  for (const skill of opts.ssePartial?.skillsUsed ?? []) partialSkillsUsed.add(redactText(skill));
+  const sseCommands = opts.ssePartial?.verifiedCommands ?? [];
+  let restCommands: VerifiedCommandRecord[] = [];
+  const shouldExtract = partialMsgs.length > 0 && (opts.rotatedSession || Boolean(opts.capturedBaseline));
+  if (shouldExtract) {
+    const baselineOpts = opts.capturedBaseline
+      ? { baselineMessageCount: opts.capturedBaseline.count, baselineMessageIds: opts.capturedBaseline.ids }
+      : {};
+    const extracted = extractAssistantOutput(partialMsgs, baselineOpts);
+    result.partialTokens = extracted.tokens;
+    result.partialCostUsd = extracted.costUsd;
+    if (extracted.text.trim()) {
+      result.partialSummary = redactText(extracted.text).slice(0, MAX_PARTIAL_SUMMARY_CHARS);
+    }
+    for (const skill of extracted.skillsUsed) partialSkillsUsed.add(redactText(skill));
+    restCommands = extracted.verifiedCommands;
+  }
+  result.partialVerifiedCommands = mergeVerifiedCommandEvidence(restCommands, sseCommands);
+  return result;
+}
+
+interface ResumeFileAuditOptions {
+  state: RunnerState;
+  managed: ManagedTask;
+  client: OpenCodeClient;
+  sessionId: string;
+  baseRole: ManagedTask["baseRole"];
+  execDir: string;
+  allowedWriteGlobs: string[];
+  writeScope?: string[];
+  preDirtySnapshot?: Map<string, string>;
+  turnStartedAtMs?: number;
+  warnings: string[];
+}
+
+export async function collectResumeFileAudit(
+  opts: ResumeFileAuditOptions,
+): Promise<{ filesChanged: string[]; boundaryViolation: boolean }> {
+  const audit = await auditSessionFiles(opts.state, {
+    client: opts.client, managed: opts.managed, sessionId: opts.sessionId, baseRole: opts.baseRole,
+    execDir: opts.execDir, allowedWriteGlobs: opts.allowedWriteGlobs, writeScope: opts.writeScope,
+    sessionTouchedPaths: Array.from(opts.managed.confirmedTouchedPaths),
+    preDirtySnapshot: opts.preDirtySnapshot, turnStartedAtMs: opts.turnStartedAtMs,
+    signal: AbortSignal.timeout(2000), warnings: opts.warnings,
+  });
+  return { filesChanged: audit.filesChanged, boundaryViolation: audit.boundaryViolation };
+}
+
+export interface ResumeSkillPlan {
+  skillsInjected: string[];
+  skillsRecommended: string[];
+  skillBodies: Array<{ name: string; content: string }>;
+  warnings: string[];
+}
+
+/** Rebuild the skill set for a rotated session from current role defaults plus recorded task skills. */
+export async function planResumedSkills(opts: {
+  state: RunnerState;
+  client: OpenCodeClient;
+  managed: ManagedTask;
+  roleDefaultSkills: string[];
+  signal: AbortSignal;
+}): Promise<ResumeSkillPlan> {
+  const { managed } = opts;
+  const warnings: string[] = [];
+  const requested = new Set<string>(opts.roleDefaultSkills);
+  const autoSelected = managed.result?.routing?.autoSelectedSkills ?? [];
+  if (managed.requestedSkills !== undefined) {
+    for (const skill of managed.requestedSkills) requested.add(skill);
+    for (const skill of autoSelected) requested.add(skill);
+  } else if (autoSelected.length > 0) {
+    for (const skill of autoSelected) requested.add(skill);
+  } else {
+    warnings.push(
+      `Resumed task "${managed.taskId}" predates task-specific skill tracking; re-injected only current role default skills.`,
+    );
+  }
+  if (requested.size === 0) {
+    return { skillsInjected: [], skillsRecommended: [], skillBodies: [], warnings };
+  }
+  const opencodeSkills = await opts.client.listSkills(managed.cwd, opts.signal).catch(() => []);
+  const discovery = discoverSkills({
+    cwd: managed.cwd,
+    boundaryRoots: managed.workspaceRoots,
+    pluginRoot: opts.state.pluginRoot,
+    opencodeSkills,
+  });
+  const loaded = loadSkillsForInjection(discovery.skills, Array.from(requested));
+  warnings.push(...loaded.warnings);
+  return {
+    skillsInjected: loaded.injected.map((skill) => skill.name),
+    skillsRecommended: loaded.recommended.map((skill) => skill.name),
+    skillBodies: loaded.injected.map((skill) => ({ name: skill.name, content: skill.content })),
+    warnings,
+  };
+}
+
+export async function injectResumedSkillInstructions(
+  client: OpenCodeClient,
+  sessionId: string,
+  plan: ResumeSkillPlan,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const skill of plan.skillBodies) {
+    await client.putSessionInstruction(sessionId, toInstructionSkillKey(skill.name), skill.content, signal);
+  }
+}
+
+/** Only remove a clean worktree on terminal completion; needs_input and resumable outcomes keep it. */
+export function cleanupResumeWorktreeIfComplete(
+  state: RunnerState,
+  managed: ManagedTask,
+  status: string,
+  warnings: string[],
+): void {
+  if (!managed.worktreePath || managed.needsReconciliation) return;
+  if (!RESUME_WORKTREE_CLEANUP_STATUSES.has(status)) return;
+  try {
+    cleanupWorktree(state, managed.taskId, { allowFinalizing: managed.confirmedSessionTerminal === true });
+  } catch (err) {
+    warnings.push(
+      `Kept worktree "${managed.worktreePath}" for task "${managed.taskId}": ${redactText((err as Error).message)}`,
+    );
+  }
+}
+
+export function isResumeModelAuthorized(
+  config: EffectiveConfig,
+  roleCfg: EffectiveRoleConfig,
+  modelUsed: string,
+): boolean {
+  const allowedBaseKeys = new Set<string>();
+  for (const rawModel of [roleCfg.model, ...roleCfg.fallbacks]) {
+    const key = extractModelBaseKey(rawModel);
+    if (key) allowedBaseKeys.add(key);
+  }
+  const previousKey = extractModelBaseKey(modelUsed);
+  return Boolean(previousKey) && (config.allowAdHocModelOverride || allowedBaseKeys.has(previousKey!));
+}
+
+function extractModelBaseKey(modelStr: string | undefined): string | undefined {
+  if (!modelStr) return undefined;
+  try {
+    const ref = parseModelString(modelStr);
+    return `${ref.providerID}/${ref.modelID}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isPrevModelCoolingDown(state: RunnerState, modelUsed: string): boolean {
+  if (!modelUsed) return false;
+  try {
+    const parsed = parseModelString(modelUsed);
+    return state.cooldowns.isModelCoolingDown(parsed.providerID, parsed.modelID);
+  } catch {
+    return false;
+  }
+}
+
+export function assertResumedModelNotCoolingDown(state: RunnerState, modelUsed: string): void {
+  let parsed: ReturnType<typeof parseModelString>;
+  try {
+    parsed = parseModelString(modelUsed);
+  } catch {
+    return;
+  }
+  if (!state.cooldowns.isModelCoolingDown(parsed.providerID, parsed.modelID)) return;
+  const remainingSecs = Math.max(
+    1, Math.ceil(state.cooldowns.remainingMs(parsed.providerID, parsed.modelID) / 1000),
+  );
+  throw new Error(
+    `Model "${parsed.providerID}/${parsed.modelID}" entered rate-limit cooldown while resumed task waited for slots; retry in ~${remainingSecs}s.`,
+  );
+}

@@ -1,0 +1,270 @@
+# <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
+
+[![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
+[![Version: v0.1.0](https://img.shields.io/badge/Version-v0.1.0-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.4.6%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
+[![MCP Tools: 16 aom_*](https://img.shields.io/badge/MCP%20Tools-16%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-16-aom_-tools)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-16-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing)
+
+A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over MCP. The prebuilt distribution does not require `npm install` after plugin installation.
+
+**Antigravity is the Maestro:** it owns the user's objective, technical decisions, orchestration, integration and final acceptance. OpenCode supplies seven configurable specialists for research, architecture, security, implementation, interface design, documentation and visual inspection. Use direct Antigravity work for simple requests; delegate when specialization, parallelism or context isolation adds value. Configured custom roles can extend the built-in capability profiles.
+
+---
+
+## 📊 Verification & Live Acceptance
+
+![Recorded verification and live OpenCode v2.4.6 acceptance results](assets/verification-overview.svg)
+
+The project's recorded acceptance baseline on **9 December 2026** used **OpenCode v2.4.6** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
+
+- **Automated unit and regression suite:** 323/323 tests across 51 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
+- **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
+- **Live MCP/OpenCode acceptance:** recorded checks of discovery tools, unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
+- **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
+
+| Component | Acceptance baseline | Interface |
+| :--- | :--- | :--- |
+| OpenCode | v2.4.6 | Native `/api/*` HTTP and SSE, model/agent/skill/session discovery, credential activation |
+| Antigravity CLI | `agy` | Plugin validation and installation, MCP Stdio |
+| Runtime and toolchain | Node.js >=22 | Single-file ESM bundle, TypeScript, Vitest |
+
+Re-run the relevant checks below when changing the implementation or validating a new environment. Visual input and rendering access depend on the actual host/model capabilities; this acceptance baseline does not establish live visual coverage.
+
+---
+
+## ✨ Key Highlights
+
+- **Native integration:** 16 `aom_*` MCP tools; built distribution, rules, orchestration skill and seven bundled worker skills.
+- **Specialist autonomy:** each built-in role has its own engineering prompt and default methodology skill. Role, model, effort, skill, native-agent and permission settings remain configurable within the effective policy.
+- **Parallel work with ownership:** independent workers can run concurrently; overlapping shared-tree writers are serialized through repository-root ownership locks. Coder and designer can use optional separate Git worktrees.
+- **Ready-queue DAGs, selective handoff and asynchronous execution:** batch `dependsOn` and async `dependsOnTaskIds` release on the runtime success predicate; unified structured handoff transfers bounded, redacted, nonce-fenced evidence; optional single-process collaboration groups (`aom_team`, `aom_collab_publish`, `aom_collab_read`) support manager-mediated shared context with explicit open-idle and automatic batch closure semantics.
+- **Progress-aware execution:** queue and execution budgets are separate; default standalone tasks can receive bounded extensions when recent progress and active work are observed. Explicit timeouts and batch deadlines remain binding.
+- **Main-model preference and recovery:** configured model candidates, effort/variant mapping, model/provider cooldowns and optional native OpenCode Go account rotation.
+- **Skill discovery:** project, global, bundled and native OpenCode skill catalogs with bounded injection and separate injected/recommended/used reporting.
+- **Recoverable operational evidence:** persisted task records, redacted JSONL logs, bounded handoffs, reconciliation and optional live terminal statusline.
+
+---
+
+## 📦 Installation
+
+### Prerequisites
+
+- Antigravity (`agy`)
+- OpenCode v2 with at least one configured model provider (check `opencode --version`)
+- Node.js >=22.0.0
+
+### 1. Install from GitHub
+
+```bash
+agy plugin install https://github.com/huseyincig/agy-opencode-maestro
+```
+
+### 2. Install from a local clone
+
+```bash
+git clone https://github.com/huseyincig/agy-opencode-maestro.git
+cd agy-opencode-maestro
+agy plugin install .
+```
+
+### 3. Verify installation
+
+Ask Antigravity:
+
+> Run `aom_doctor` and show me the active OpenCode models and Maestro roles.
+
+On first run, Maestro materializes its user configuration if needed. Use `configPaths.user` from `aom_doctor` or `aom_list_roles` to locate the actual file. Existing user configuration is not replaced merely by updating the examples.
+
+### Rules and skills
+
+| File | Audience | Purpose |
+| :--- | :--- | :--- |
+| [`rules/GEMINI.md`](rules/GEMINI.md) | Antigravity | General, proportionate engineering principles shipped for plugin users |
+| [`rules/AGENTS.md`](rules/AGENTS.md) | Antigravity | Maestro-specific orchestration and acceptance behavior |
+| [`skills/agy-opencode-maestro/SKILL.md`](skills/agy-opencode-maestro/SKILL.md) | Antigravity | Operational tool selection and runtime usage |
+| [`src/roles/instructions.ts`](src/roles/instructions.ts) | OpenCode workers | Role-specific system instructions and task context |
+| [`worker-skills/`](worker-skills/) | OpenCode workers | Seven specialist methodology skills selected by effective role configuration |
+
+Antigravity handles plugin rule and skill loading. The bundled engineering rules are general-purpose and do not grant additional permissions or replace project instructions. If an identical global `GEMINI.md` is already active, keeping both copies is unnecessary; removing the global copy means these bundled principles will depend on the plugin remaining enabled. Do not remove unrelated global or project rules.
+
+Maestro injects worker role instructions and selected skill bodies through OpenCode session instruction entries; Antigravity's plugin rules are not automatically copied verbatim into worker sessions by this mechanism. Respect applicable project instructions and confirm actual worker/host behavior where that matters.
+
+### 4. Live terminal statusline (optional)
+
+For Antigravity CLI, add the following block to the CLI settings file (commonly `~/.gemini/antigravity-cli/settings.json`), adjusting the command path to your actual installed plugin location and preserving the rest of your settings:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node ~/.gemini/config/plugins/agy-opencode-maestro/scripts/statusline.mjs",
+    "stack_with_default": true
+  }
+}
+```
+
+The statusline displays active roles, models, phases and progress for the current workspace (pass `--all` to show workers across all workspaces); it hides the Maestro display when idle. Use the supported Antigravity statusline controls (such as `/statusline off` or `/statusline delete` where available) or remove the configuration to disable it.
+
+---
+
+## 🎯 Specialist Roles & Boundaries
+
+Every built-in role has a distinct system prompt and a configured default worker skill. Local read/search and native skill permissions are common to all roles. Custom roles inherit the selected built-in capability profile through `extends`.
+
+| Role | Bundled default skill | Responsibility | Capability profile |
+| :--- | :--- | :--- | :--- |
+| **`explorer`** | `codebase-investigation` | Source tracing, codebase and external technical research | Read-only; LSP, web, configured research MCPs |
+| **`architect`** | `architecture-review` | System design, algorithms, boundaries, trade-offs and independent correctness review | Read-only; LSP, `gitDiffScope`, parsed findings |
+| **`sentinel`** | `security-assessment` | Security assessment, trust boundaries, threat modeling and independent security review | Read-only; LSP, `gitDiffScope`, parsed findings |
+| **`coder`** | `implementation-verification` | Software engineering, debugging, refactoring and testing | Scoped direct writes, LSP, configured shell, diff audit, verification summary |
+| **`designer`** | `interface-design` | Interaction design, UI/UX, accessibility and frontend implementation | Same code-write capability profile as coder; interface-focused task intent |
+| **`writer`** | `technical-writing` | Technical documentation and specifications | Scoped direct writes; default Markdown/MDX/text globs; source extension denials; no shell |
+| **`vision`** | `interface-inspection` | Visual artifacts and observable interface assessment | Read-only; parsed findings when present; actual visual capability depends on host and model |
+
+For writing roles, task `writeScope` narrows direct writes to authorized role paths. It does not narrow normal read/LSP permissions. With no nonempty `writeScope`, the effective role write allowance applies; shared-tree writers can serialize. Coder/designer can use `useWorktree: true`. Neither a worktree nor a shell allowlist provides OS sandboxing.
+
+The task API accepts text prompts and workspace file hints, not direct image attachments. An available `vision` role and a tool-capable model do not establish image decoding, screenshot access, accessibility-tree access or browser control. Provide an accessible artifact and check actual support before making visual claims.
+
+Skill resolution is project → global → bundled → OpenCode catalog. Same-name higher-priority definitions can shadow bundled skills. User `defaultSkills` can replace or clear role defaults; workspace defaults are additive. Explicit task skills supplement effective defaults; a nonempty explicit list suppresses automatic relevance selection. Local skill bodies may be injected within runtime limits; native-only skills are recommended for the worker to load. `skillsInjected`, `skillsRecommended` and `skillsUsed` represent different evidence.
+
+---
+
+## 🛠️ MCP Tool Reference (16 `aom_*` Tools)
+
+The live tool schemas define supported arguments and limits. See the [operational skill](skills/agy-opencode-maestro/SKILL.md) for workflow guidance and examples.
+
+| Tool | Purpose |
+| :--- | :--- |
+| `aom_delegate_task` | Execute one task synchronously and return the result |
+| `aom_delegate_batch` | Execute up to 10 tasks with optional `id`, `dependsOn`, concurrency, batch deadline and optional collaboration group |
+| `aom_start_task` | Start one task or up to 10 tasks asynchronously, with optional `dependsOnTaskIds` and collaboration group enrollment |
+| `aom_wait_tasks` | Wait for up to 20 task IDs, mode `all` or `any`; return finished, running and missing tasks |
+| `aom_task_status` | Inspect task/session state, phase, dependency wait reason, progress, warnings and available results |
+| `aom_task_logs` | Inspect redacted JSONL logs using cursor, tail or limit |
+| `aom_steer_task` | Live steering, queued follow-up, answer `needs_input` or resume a prior task when supported |
+| `aom_cancel_task` | Interrupt a task (including waiting or `needs_input`) and optionally clean up a worktree; force cleanup can discard changes |
+| `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group |
+| `aom_collab_read` | Read bounded, paginated entries, peer membership and unresolved blockers/questions from an authorized collaboration group |
+| `aom_team` | Manager-only group lifecycle (`list`, `status`, `close`): inspect authorized groups, member/dependency/question state, and explicitly close settled groups |
+| `aom_doctor` | Inspect service connectivity, role/model health, configuration and recovery state |
+| `aom_list_roles` | List effective built-in/custom roles, models, skill defaults, permissions and native agents |
+| `aom_list_models` | Discover live model IDs, tool support and supported variants |
+| `aom_find_skills` | Search project, global, bundled and native OpenCode skills |
+| `aom_configure_role` | Persist authorized role/global changes to user/workspace configuration |
+
+### Choosing the execution shape
+
+Use synchronous delegation for a needed immediate result, batch for a bounded independent set or static DAG, and asynchronous start/wait for longer or uncertain-duration work. Both batch `dependsOn` (local item IDs) and async `dependsOnTaskIds` (up to 10 already-issued same-workspace task IDs) release on `completed` with no explicit failed structured verification; waiting async successors hold no execution slots, file locks or worktrees until ready. Direct worker-to-worker native tool communication over OpenCode v2.4.6 HTTP is currently unsupported (OpenCode v2.4.6 exposes no per-session HTTP tool/MCP caller identity); use manager-mediated `aom_collab_publish` / `aom_collab_read` and `aom_steer_task` when shared context is needed. See the operational skill for handoffs and recovery.
+
+### Timeouts and progress
+
+| Execution method | Current behavior |
+| :--- | :--- |
+| Standalone task, `timeoutMs` omitted | Initial 120 s execution budget; separate queue guard; progress-based extensions in up to 60 s steps, capped at 600 s of execution, plus a single final +30 s streaming finish grace (up to 630 s total) while output is actively streaming with recent progress; one wrap-up steer is sent 60 s before the cap on adaptive standalone tasks |
+| Explicit task/resume `timeoutMs` | Strict execution budget; separate queue/preparation guards; no progress-based extension |
+| Batch | Overall deadline, default 240 s and maximum 600 s, including dependencies and queueing; items receive explicit remaining-budget limits |
+| Wait | Observation window, default 60 s and maximum 300 s; expiry does not cancel the underlying worker |
+
+Extensions are conditional on recent observed progress and active work. A long task is not guaranteed ten minutes. Use asynchronous tasks with omitted task timeouts when adaptive execution is desired and no binding shorter deadline exists. All methods remain subject to host availability, configured concurrency and actual runtime limits.
+
+The runtime observes reasoning and output character counts, tools, compaction, background jobs and event age. `stale` is a diagnostic indication of missing events, not proof that a model has failed. Inspect task status and logs before steering, cancelling or retrying. Preserve the assigned primary model; normal slowness or reasoning is not a reason to select another model.
+
+### Results and continuation
+
+`completed` is execution status, not acceptance. Structured findings and verification are convenience evidence; inspect the actual artifacts and relevant checks. Continue workers with `aom_steer_task` when supported and inspect partial effects and reconciliation before retrying interrupted work. Cancellation does not automatically roll back files.
+
+---
+
+## 🏗️ Architecture & Execution Lifecycle
+
+```mermaid
+flowchart LR
+    AGY["Antigravity (Maestro)"] -->|MCP Stdio: 16 aom_* tools| SRV["Maestro Server (dist/server.mjs)"]
+    SRV --> CFG["Config & Policy Layer\n(defaults -> user -> workspace)"]
+    SRV --> DAG["Ready-Queue DAG & Admission\n(file locks, workspace/model/global caps)"]
+    DAG --> RUN["TaskRunner Execution & Recovery\n(session turns, quota recovery, diff audit)"]
+    RUN -->|HTTP + SSE /api/*| OC["OpenCode v2 Server"]
+    RUN -->|Reactive usage check| GO["OpenCode Go Usage API"]
+    RUN -->|Redacted JSONL + index.json| DISK["PLUGIN_DATA/runs & worktrees"]
+```
+
+1. **Resolve and admit:** load effective config, select role/effort/model, discover relevant skills, compile session permissions, validate work scope and acquire runtime capacity/ownership.
+2. **Execute and observe:** create or resume the OpenCode session, send instructions and prompt, observe native events and record compact progress and task evidence. Queue and execution budgets are tracked separately.
+3. **Recover:** classify supported retryable errors, keep configured model/fallback policy and prevent overlapping replacement sessions when prior termination is unconfirmed. Preserve partial work and reconcile interrupted sessions.
+4. **Collect and integrate:** return bounded summaries, evidence, changed paths and any preserved worktree. Antigravity integrates and validates the actual outcome. It must not infer successful integration merely from isolated worker completion.
+
+Admission semaphores and shared-tree file ownership locks are scoped per Maestro process. Separate simultaneous host processes editing the same repository are not coordinated by them; use `useWorktree: true` for those writers.
+
+### Go account recovery
+
+With user-only `global.autoRotateGoAccounts` enabled, qualifying Go rate-limit/quota errors may trigger native credential recovery. The implementation queries usage where available, distinguishes generic `429` with healthy quota from depletion, and preserves the active account when generic `429` cannot be verified. Explicit quota signals can trigger recovery even without a successful usage query. Candidate credentials with healthy reported usage are ranked by earliest monthly reset, then earliest weekly reset, then lowest bottleneck (`max(rolling, weekly, monthly)`), followed by monthly, weekly and rolling percentage tie-breaks. The runtime can retry the same model up to three times through this recovery path. This is separate from the model-candidate limit. If no healthy candidate is found while one or more candidate usage probes were unavailable, recovery falls back (`model_fallback` with `unverifiedCandidates: true`) rather than claiming all accounts are exhausted; `all_exhausted` is reported only when depletion was verified for every candidate.
+
+---
+
+## ⚙️ Configuration & Security Model
+
+### Configuration layers and precedence
+
+| Layer | Location | Scope |
+| :--- | :--- | :--- |
+| Built-in defaults | `src/config/defaults.ts`, `src/roles/definitions.ts`, config schema/resolve | Effective values for omitted settings |
+| User configuration | `${PLUGIN_DATA}/config.json` (reported by discovery tools) | Persistent operator choices, user-only settings and authorized capabilities |
+| Workspace configuration | `<workspace>/.agy-opencode.json` | Project overrides subject to effective user policy and runtime validation |
+| Task arguments | Live MCP schema | Task-specific role, effort, optional model/agent, skills, scope, output and time budget |
+
+Use standard JSON for runtime configuration. `strictModelPolicy` controls automatic catalog expansion; `allowAdHocModelOverride` separately controls explicit models outside the configured role pool. Workspace model expansion is governed by the user's policy. An explicit allowed model retains configured alternatives unless `strictExplicitModel: true`; that flag does not disable same-model quota recovery. Consult the live catalog for supported variants rather than guessing variant names.
+
+CWD authorization uses workspace roots and effective `allowedExternalRoots`/`allowExternalCwd`. Config mutation is subject to actual runtime policy; widening protected settings through MCP depends on user-granted `allowAgentPolicyEscalation` and supported fields. These are operator choices, not reasons to hardcode additional restrictions in prompts.
+
+### Ready-to-use configuration examples
+
+- [`examples/config.example.jsonc`](examples/config.example.jsonc) — annotated reference for global settings, built-in roles and custom roles; strip comments before using as runtime JSON.
+- [`examples/config.example.json`](examples/config.example.json) — copy-ready conservative fresh-install example with bundled default skills and subcommand-scoped shell patterns.
+- [`examples/config.trusted-local.example.json`](examples/config.trusted-local.example.json) — copy-ready trusted personal workstation example allowing broader configuration management and external CWDs while retaining its shell baseline.
+
+Choose the profile that fits the environment. Do not replace an existing user config simply to adopt an example; preserve the operator's intentional model, skill, permission and resource settings. Use `aom_list_roles` and `aom_doctor` to inspect the effective configuration.
+
+### Environment variables
+
+| Variable | Purpose |
+| :--- | :--- |
+| `OPENCODE_SERVER_URL` | Connect to a specified OpenCode server rather than auto-discover the local service |
+| `OPENCODE_PASSWORD` / `OPENCODE_SERVER_TOKEN` | Authentication for a custom/remote OpenCode server |
+| `OPENCODE_BIN` | Explicit OpenCode executable path |
+| `AGY_OPENCODE_DEBUG=1` | Debug diagnostics on stderr |
+
+### Trust boundaries and non-guarantees
+
+- **Host-enforced permissions:** Maestro compiles per-session OpenCode permission rules, including deny rules for protected paths, recursive worker tools and external directory access. Actual direct tool, shell and native-agent enforcement is performed by the connected OpenCode server. Read-only access profiles do not confer authorization for side-effecting external operations.
+- **Shell allowlists are not sandboxes:** build/test scripts and child processes can have effects beyond direct edit scopes. Post-run audits detect relevant changes; they do not prevent all filesystem effects or roll them back.
+- **Git worktrees are not sandboxes:** they provide separate working trees for coder/designer, not process, network or host isolation. Integrate intended changes before removing a dirty worktree. Force cleanup can permanently discard uncommitted changes.
+- **Model allowlists are not billing caps:** provider quotas and charges remain external. An enabled Go recovery policy can switch the shared native credential state; disable `autoRotateGoAccounts` if the active account must remain fixed.
+- **Best-effort redaction:** common sensitive tokens and headers are masked; arbitrary private formats and filenames are not guaranteed to be redacted. Use logs with appropriate care.
+
+---
+
+## ✅ Validation & Testing
+
+From a development checkout, run the checks relevant to your change. For a release or a change to worker instructions/runtime source, rebuild the distributable and validate installation as applicable:
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build
+npm run validate
+agy plugin validate . --strict
+```
+
+A successful build, passing regression tests and a real OpenCode/Antigravity session establish different kinds of evidence. Verify real host/model behavior when the change or claim depends on it.
+
+---
+
+## 📄 License
+
+[MIT](LICENSE)

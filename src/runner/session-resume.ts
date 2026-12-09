@@ -1,0 +1,495 @@
+import fs from "node:fs";
+import { getEffectiveRoleConfig, getUserConfigPath, isBuiltinRole, loadEffectiveConfig } from "../config.js";
+import type { OpenCodeClient } from "../opencode/client.js";
+import { buildRoleInstructions, compileRolePermissions, isWriteRole } from "../roles.js";
+import { formatModelRef, redactText, resolveSafeCwd } from "../security.js";
+import { extractStructuredOutput } from "../structured.js";
+import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
+import { acquireExecutionSlots } from "./admission.js";
+import {
+  buildTerminalFailureResult, computePermissionHash, createExecutionDeadline, emptyTokens,
+  extractModelBaseKey, snapshotTaskProgress, type ExecutionDeadlineController,
+} from "./helpers.js";
+import { fenceRawUpstreamContext } from "./handoff.js";
+import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
+import {
+  absorbResumePartialEvidence, appendResumeRunLogSafely, assertResumedModelNotCoolingDown, boundedSkillsUsed,
+  cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
+  isPrevModelCoolingDown, isResumeModelAuthorized, planResumedSkills, raceResumePrepWithAbort,
+  resumePrepTimeout,
+} from "./resume-helpers.js";
+import { runSessionTurn } from "./session-turn.js";
+import { pruneTaskMap } from "./task-store.js";
+import type { ManagedTask, RunnerState } from "./types.js";
+
+type Reconcile = Awaited<ReturnType<typeof reconcileHydratedTasks>>;
+
+interface PrepState {
+  state: RunnerState; t: ManagedTask; taskId: string; message: string; delivery: "steer" | "queue";
+  timeoutMsOverride?: number; liveMcpRoots?: string[]; allowCwdFallback: boolean; prepAbort: AbortController;
+  client?: OpenCodeClient; userPolicy?: ReturnType<typeof loadEffectiveConfig>;
+  config?: ReturnType<typeof loadEffectiveConfig>; roleCfg?: ReturnType<typeof getEffectiveRoleConfig>;
+  baseRole?: RoleName; timeoutMs?: number; execDir?: string; currentHash?: string;
+  resumedSessionId?: string; resumedModelUsed?: string; rotatedSession: boolean;
+  createdFreshSessionId?: string; prepWarnings: string[]; effectiveAgent?: string;
+  configCapturedAtMs?: number; skillsInjected: string[]; skillsRecommended: string[];
+}
+
+interface TurnRunState {
+  logPath: string; warnings: string[]; deadline: ExecutionDeadlineController;
+  releaseSlots: (() => void) | null; capturedPreDirty?: Map<string, string>;
+  ssePartial?: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] };
+  capturedBaseline?: { count: number; ids: Set<string> };
+  resumeExecStartMs?: number; resumeQueueMs?: number; turnDispatched: boolean;
+}
+
+async function runResumePrep(prep: PrepState, timeoutBudgetMs: number): Promise<void> {
+  const { state, t, taskId, prepAbort } = prep;
+  const client = await raceResumePrepWithAbort(
+    state.getClient(), prepAbort.signal, "Resume preparation timed out while waiting for the OpenCode client.",
+  );
+  prep.client = client;
+  if (prepAbort.signal.aborted) throw new Error("Resume was cancelled before starting.");
+  const reconcileResult = await raceResumePrepWithAbort(
+    reconcileHydratedTasks(state), prepAbort.signal, "Resume preparation timed out while reconciling OpenCode sessions.",
+  );
+  if (prepAbort.signal.aborted) throw new Error("Resume was cancelled before starting.");
+  if (t.needsReconciliation) {
+    throw new Error(`Cannot resume task "${taskId}" while its previous OpenCode session has not been confirmed stopped (reconciliation pending).`);
+  }
+  if (t.worktreePath && !fs.existsSync(t.worktreePath)) {
+    throw new Error(`Cannot resume task "${taskId}": its isolated worktree "${t.worktreePath}" no longer exists.`);
+  }
+  if (t.worktreeExecDir && !fs.existsSync(t.worktreeExecDir)) {
+    throw new Error(`Cannot resume task "${taskId}": its isolated worktree directory "${t.worktreeExecDir}" no longer exists.`);
+  }
+  loadResumeBasics(prep, reconcileResult, timeoutBudgetMs);
+  await prepareResumedSession(prep);
+  if (prepAbort.signal.aborted) throw new Error("Resume was cancelled before starting.");
+  commitResumeState(prep);
+}
+
+function loadResumeBasics(prep: PrepState, reconcileResult: Reconcile, timeoutBudgetMs: number): void {
+  const { state, t, taskId, liveMcpRoots } = prep;
+  const userPolicy = loadEffectiveConfig({ dataDir: state.dataDir, strictUserPolicy: true });
+  prep.userPolicy = userPolicy;
+  // D009: Authorize resume against LIVE MCP roots (when provided) + LIVE userPolicy, never stale cached roots.
+  const effectiveMcpRoots = liveMcpRoots !== undefined ? liveMcpRoots : t.mcpRoots;
+  resolveSafeCwd({
+    explicitCwd: t.cwd,
+    mcpRoots: effectiveMcpRoots,
+    pluginRoot: state.pluginRoot,
+    fallbackCwd: prep.allowCwdFallback ? process.cwd() : undefined,
+    allowExternalCwd: userPolicy.allowExternalCwd,
+    allowedExternalRoots: userPolicy.allowedExternalRoots,
+    requireAuthorizedRoot: true,
+  });
+  prep.execDir = t.worktreeExecDir ?? t.worktreePath ?? t.cwd;
+  const config = loadEffectiveConfig({ dataDir: state.dataDir, cwd: t.cwd, strictUserPolicy: true });
+  prep.config = config;
+  prep.configCapturedAtMs = Date.now();
+  prep.timeoutMs = timeoutBudgetMs;
+  const roleCfg = getEffectiveRoleConfig(config, t.role);
+  prep.roleCfg = roleCfg;
+  prep.baseRole = roleCfg.baseRole;
+  assertResumeRoleConfig(state, t, config, roleCfg.baseRole, taskId, reconcileResult);
+}
+
+function assertResumeRoleConfig(
+  state: RunnerState, t: ManagedTask, config: ReturnType<typeof loadEffectiveConfig>, baseRole: RoleName,
+  taskId: string, reconcileResult: Reconcile,
+): void {
+  if (!isBuiltinRole(t.role) && !Object.prototype.hasOwnProperty.call(config.customRoles, t.role)) {
+    throw new Error(`Cannot resume task "${taskId}": custom role "${t.role}" no longer exists in configuration.`);
+  }
+  if (hasUnknownWriteResumeState(baseRole, t, reconcileResult, state)) {
+    throw new Error(`Cannot safely resume ${baseRole} task "${taskId}" while OpenCode Server active session state is unknown (pre-restart write task reconciliation pending).`);
+  }
+  if (isWriteRole(baseRole) && !t.writeScopeRecorded) {
+    throw new Error(`Cannot safely resume legacy ${baseRole} task "${taskId}": persisted record predates writeScope tracking. Start a fresh task with explicit writeScope instead.`);
+  }
+}
+
+function hasUnknownWriteResumeState(baseRole: RoleName, t: ManagedTask, reconcileResult: Reconcile, state: RunnerState): boolean {
+  if (!isWriteRole(baseRole) || t.worktreePath || reconcileResult.status !== "unknown") return false;
+  return hasUnreconciledWriteSessions(state);
+}
+
+async function prepareResumedSession(prep: PrepState): Promise<void> {
+  const { state, t, config, roleCfg, baseRole } = prep;
+  const effectiveConfig = config!;
+  const effectiveRoleCfg = roleCfg!;
+  const currentPermissions = compileRolePermissions(baseRole!, {
+    allowedWriteGlobs: effectiveRoleCfg.allowedWriteGlobs,
+    allowedShellPatterns: effectiveRoleCfg.allowedShellPatterns,
+    extraMcpAllows: effectiveRoleCfg.extraMcpAllows,
+    writeScope: t.writeScope,
+  });
+  prep.effectiveAgent = t.explicitAgent ?? effectiveRoleCfg.agent ?? undefined;
+  prep.currentHash = computePermissionHash(
+    currentPermissions, effectiveConfig.strictModelPolicy,
+    [effectiveRoleCfg.model, ...effectiveRoleCfg.fallbacks],
+    { allowAdHocModelOverride: effectiveConfig.allowAdHocModelOverride, agent: prep.effectiveAgent ?? null },
+  );
+  const modelStillAuthorized = isResumeModelAuthorized(effectiveConfig, effectiveRoleCfg, t.modelUsed);
+  const prevModelCoolingDown = isPrevModelCoolingDown(state, t.modelUsed);
+  const agentDrifted = (t.agent ?? undefined) !== prep.effectiveAgent;
+  // F64: A legacy record without a permission hash can never be proven compatible; always rotate.
+  const policyDrifted = !t.permissionHash || t.permissionHash !== prep.currentHash ||
+    !modelStillAuthorized || prevModelCoolingDown || agentDrifted;
+  prep.resumedSessionId = t.sessionId!;
+  prep.resumedModelUsed = t.modelUsed;
+  const priorSummary = t.result?.summary ?? "";
+  prep.prepWarnings = [...effectiveConfig.warnings];
+  if (policyDrifted) await rotateResumeSession(prep, currentPermissions, priorSummary);
+}
+
+async function rotateResumeSession(
+  prep: PrepState,
+  currentPermissions: ReturnType<typeof compileRolePermissions>,
+  priorSummary: string,
+): Promise<void> {
+  const { state, t, client, config, roleCfg, baseRole, taskId, message, prepAbort } = prep;
+  const resolvedModels = await state.models.resolveModelChain({
+    directory: t.cwd,
+    role: t.role,
+    config: config!,
+    userConfigPath: getUserConfigPath(state.dataDir),
+    signal: prepAbort.signal,
+  });
+  if (resolvedModels.warnings.length > 0) prep.prepWarnings.push(...resolvedModels.warnings);
+  const freshModel = resolvedModels.selected;
+  const freshSession = await client!.createSession(
+    {
+      directory: prep.execDir!,
+      title: `[aom:${t.role}:resumed] ${message.replace(/\s+/g, " ").slice(0, 50)}`,
+      model: freshModel,
+      agent: prep.effectiveAgent,
+      permissions: currentPermissions,
+      metadata: { source: "agy-opencode-maestro", role: t.role, baseRole: baseRole!, taskId, rotatedFrom: t.sessionId },
+    },
+    prepAbort.signal,
+  );
+  prep.createdFreshSessionId = freshSession.id;
+  const roleInstructions = buildRoleInstructions(baseRole!, {
+    roleDisplayName: t.role,
+    customInstructions: roleCfg!.instructions ?? undefined,
+    outputFormat: roleCfg!.outputFormat,
+    writeScope: t.writeScope,
+    upstreamContext: priorSummary
+      ? `### Prior turn summary for task "${taskId}"\n${fenceRawUpstreamContext(priorSummary.slice(0, 4000))}`
+      : undefined,
+  });
+  await client!.putSessionInstruction(freshSession.id, "agy-role", roleInstructions, prepAbort.signal);
+  // F04: Re-inject the current role/task skills only for a freshly rotated session.
+  const skillPlan = await planResumedSkills({
+    state, client: client!, managed: t, roleDefaultSkills: roleCfg!.defaultSkills, signal: prepAbort.signal,
+  });
+  prep.prepWarnings.push(...skillPlan.warnings);
+  await injectResumedSkillInstructions(client!, freshSession.id, skillPlan, prepAbort.signal);
+  prep.skillsInjected = skillPlan.skillsInjected;
+  prep.skillsRecommended = skillPlan.skillsRecommended;
+  prep.resumedSessionId = freshSession.id;
+  prep.resumedModelUsed = formatModelRef(freshModel);
+  prep.rotatedSession = true;
+}
+
+function commitResumeState(prep: PrepState): void {
+  const { state, t, baseRole, config, currentHash, resumedSessionId, resumedModelUsed, effectiveAgent } = prep;
+  // D006: Commit in-memory task mutations ONLY together with strict persistence; rollback cleanly if persist fails!
+  const snapshot = {
+    baseRole: t.baseRole, agent: t.agent, stallThresholdMs: t.stallThresholdMs, sessionId: t.sessionId,
+    modelUsed: t.modelUsed, permissionHash: t.permissionHash, status: t.status, phase: t.phase,
+    finishedAt: t.finishedAt, pendingQuestion: t.pendingQuestion, result: t.result,
+    execStartedAt: t.execStartedAt, turnStartedAt: t.turnStartedAt, hydratedFromDisk: t.hydratedFromDisk,
+  };
+  t.baseRole = baseRole!;
+  t.agent = effectiveAgent;
+  t.stallThresholdMs = config!.stallThresholdMs;
+  t.sessionId = resumedSessionId;
+  t.modelUsed = resumedModelUsed!;
+  t.permissionHash = currentHash;
+  t.status = "queued";
+  t.phase = "queued";
+  t.hydratedFromDisk = false;
+  t.finishedAt = undefined;
+  t.pendingQuestion = undefined;
+  t.result = undefined;
+  // F13: A resumed turn starts fresh; keep the prior turn's execution boundary out of its queue metric.
+  t.execStartedAt = undefined;
+  t.turnStartedAt = Date.now();
+  t.lastEventAt = t.turnStartedAt;
+  try {
+    persistTask(state, t, undefined, { strict: true });
+  } catch (persistErr) {
+    Object.assign(t, snapshot);
+    throw persistErr;
+  }
+}
+
+function checkResumeDispatchGates(prep: PrepState, needsWriteLock: boolean): void {
+  const { state, t, taskId, resumedModelUsed } = prep;
+  // D011 + D016: Final dispatch gate AFTER acquiring slots — verify quarantine, reconciliation, and live cooldown.
+  if (needsWriteLock && state.fileLocks.isQuarantined(t.cwd, t.workspaceRoots)) {
+    throw new Error(`Workspace "${t.cwd}" entered quarantine while resumed task was waiting for slots.`);
+  }
+  if (t.needsReconciliation) {
+    throw new Error(`Task "${taskId}" has pending session reconciliation and cannot dispatch.`);
+  }
+  if (!resumedModelUsed) return;
+  assertResumedModelNotCoolingDown(state, resumedModelUsed);
+}
+
+async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promise<TaskResult> {
+  const { state, t, client, config, roleCfg, baseRole, resumedSessionId, resumedModelUsed, execDir, message, delivery } = prep;
+  return runSessionTurn(state, {
+    client: client!, managed: t, sessionId: resumedSessionId!, execDir: execDir!, promptText: message,
+    delivery, sendPrompt: true, isReusedSession: !prep.rotatedSession, resolvedRole: t.role, baseRole: baseRole!,
+    modelStr: resumedModelUsed!, fallbackUsed: false,
+    skillsInjected: prep.skillsInjected, skillsRecommended: prep.skillsRecommended,
+    allowedWriteGlobs: roleCfg!.allowedWriteGlobs, writeScope: t.writeScope, maxOutputChars: config!.maxOutputChars,
+    logPath: run.logPath, warnings: run.warnings, queueMs: run.resumeQueueMs!, execStartMs: run.resumeExecStartMs!,
+    onPreDirtySnapshot: (snap) => { run.capturedPreDirty = snap; },
+    onPartialEvidence: (ev) => { run.ssePartial = ev; },
+    onBaselineSnapshot: (b) => { run.capturedBaseline = b; },
+  });
+}
+
+async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnStartMs: number): Promise<TaskResult> {
+  const { state, t, userPolicy, config, baseRole, resumedModelUsed } = prep;
+  const modelBaseKey = extractModelBaseKey(resumedModelUsed!);
+  const needsWriteLock = !t.worktreePath && isWriteRole(baseRole!);
+  run.releaseSlots = await acquireExecutionSlots(state, {
+    needsWriteLock, lockDir: t.cwd, writeScope: t.writeScope ?? [], workspaceRoots: t.workspaceRoots, modelBaseKey,
+    userModelCap: modelBaseKey ? userPolicy!.modelConcurrency[modelBaseKey] : undefined,
+    workspaceModelCap: modelBaseKey ? config!.modelConcurrency[modelBaseKey] : undefined,
+    globalLimit: userPolicy!.maxConcurrency, workspaceLimit: config!.maxConcurrency,
+    configCapturedAtMs: prep.configCapturedAtMs, signal: t.abortController.signal,
+  });
+  checkResumeDispatchGates(prep, needsWriteLock);
+  const execStartMs = Date.now();
+  const queueMs = Math.max(0, execStartMs - turnStartMs);
+  run.resumeExecStartMs = execStartMs;
+  run.resumeQueueMs = queueMs;
+  run.deadline.startExecution(execStartMs);
+  t.status = "running";
+  t.phase = "running";
+  t.lastEventAt = execStartMs;
+  persistTask(state, t, undefined, { strict: true });
+  if (!prep.rotatedSession) {
+    await prep.client!.updateSession(prep.resumedSessionId!, { archived: false }, t.abortController.signal).catch(() => undefined);
+  }
+  run.turnDispatched = true;
+  return runResumedSessionTurn(prep, run);
+}
+
+async function collectResumePartial(prep: PrepState, run: TurnRunState): Promise<{
+  partialTokens: ReturnType<typeof emptyTokens>; partialCostUsd: number; partialSummary: string;
+  partialSkillsUsed: Set<string>; partialVerifiedCommands: VerifiedCommandRecord[];
+  filesChanged: string[]; boundaryViolation: boolean;
+}> {
+  const partialSkillsUsed = new Set<string>(run.ssePartial?.skillsUsed ?? []);
+  const partialMsgs = run.turnDispatched
+    ? await prep.client!.getSessionContext(prep.resumedSessionId!, AbortSignal.timeout(1500)).catch(() => [] as unknown[])
+    : [];
+  const evidence = absorbResumePartialEvidence(partialMsgs, {
+    rotatedSession: prep.rotatedSession,
+    capturedBaseline: run.capturedBaseline,
+    ssePartial: run.ssePartial,
+  }, partialSkillsUsed);
+  const { filesChanged, boundaryViolation } = await collectResumePartialFiles(prep, run);
+  return { ...evidence, partialSkillsUsed, filesChanged, boundaryViolation };
+}
+
+async function collectResumePartialFiles(
+  prep: PrepState, run: TurnRunState,
+): Promise<{ filesChanged: string[]; boundaryViolation: boolean }> {
+  if (!run.turnDispatched || !isWriteRole(prep.baseRole!)) return { filesChanged: [], boundaryViolation: false };
+  return collectResumeFileAudit({
+    state: prep.state, managed: prep.t, client: prep.client!, sessionId: prep.resumedSessionId!,
+    baseRole: prep.baseRole!, execDir: prep.execDir!, allowedWriteGlobs: prep.roleCfg!.allowedWriteGlobs,
+    writeScope: prep.t.writeScope, preDirtySnapshot: run.capturedPreDirty,
+    turnStartedAtMs: run.resumeExecStartMs, warnings: run.warnings,
+  });
+}
+
+async function handleResumeFailure(
+  prep: PrepState, run: TurnRunState, err: unknown, turnStartMs: number,
+): Promise<TaskResult> {
+  const { state, t, taskId, baseRole, resumedModelUsed } = prep;
+  const partial = await collectResumePartial(prep, run);
+  const now = Date.now();
+  const partialStructured =
+    partial.partialSummary.trim() || partial.partialVerifiedCommands.length > 0
+      ? extractStructuredOutput(baseRole!, redactText(partial.partialSummary), partial.partialVerifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })))
+      : undefined;
+  const { status, finalError, result: res } = buildTerminalFailureResult({
+    taskId,
+    sessionId: prep.resumedSessionId!,
+    role: t.role,
+    baseRole: baseRole!,
+    modelUsed: resumedModelUsed!,
+    fallbackUsed: false,
+    startedAt: t.startedAt,
+    queueMs: run.resumeQueueMs ?? Math.max(0, now - turnStartMs),
+    executionMs: run.resumeExecStartMs !== undefined ? Math.max(0, now - run.resumeExecStartMs) : undefined,
+    timeoutMs: run.deadline.getEffectiveBudgetMs(),
+    stallThresholdMs: t.stallThresholdMs,
+    signal: t.abortController.signal,
+    err,
+    logPath: run.logPath,
+    toolCount: t.toolCount,
+    tokens: partial.partialTokens,
+    costUsd: partial.partialCostUsd,
+    skillsInjected: prep.skillsInjected,
+    skillsUsed: boundedSkillsUsed(partial.partialSkillsUsed),
+    partialSummary: partial.partialSummary,
+    maxOutputChars: prep.config!.maxOutputChars,
+    structured: partialStructured,
+    progress: snapshotTaskProgress(t, now),
+    filesChanged: partial.filesChanged,
+    boundaryViolation: partial.boundaryViolation,
+    worktreePath: t.worktreePath,
+    warnings: run.warnings,
+  });
+  appendResumeRunLogSafely(state, taskId, {
+    ts: new Date().toISOString(), type: status, summary: finalError,
+  }, run.warnings);
+  return res;
+}
+
+async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): Promise<TaskResult> {
+  const { state, t } = prep;
+  const run: TurnRunState = {
+    logPath: state.runLogs.getLogPath(prep.taskId),
+    warnings: [...prep.prepWarnings],
+    deadline: undefined as unknown as ExecutionDeadlineController,
+    releaseSlots: null,
+    turnDispatched: false,
+  };
+  if (prep.rotatedSession) {
+    run.warnings.push(
+      "Permissions, agent, cooldown, or model policy changed since original session; started a fresh OpenCode session with updated rules.",
+    );
+  }
+  run.deadline = createExecutionDeadline({
+    managed: t,
+    baseTimeoutMs: prep.timeoutMs!,
+    explicitTimeout: prep.timeoutMsOverride !== undefined,
+    onExtend: ({ extendedByMs, totalBudgetMs, phase }) => {
+      const msg = `Extended resumed execution budget by ${Math.round(extendedByMs / 1000)}s (total ${Math.round(totalBudgetMs / 1000)}s) while worker actively progressed in phase=${phase}.`;
+      run.warnings.push(msg);
+      appendResumeRunLogSafely(prep.state, prep.taskId, {
+        ts: new Date().toISOString(), type: "progress", summary: msg,
+      }, run.warnings);
+    },
+  });
+  // Clear prior turn's touched paths before dispatch gates so pre-dispatch failures never inherit old edits.
+  t.confirmedTouchedPaths.clear();
+  let finalResult: TaskResult;
+  try {
+    finalResult = await executeResumedAttempt(prep, run, turnStartMs);
+  } catch (err) {
+    finalResult = await handleResumeFailure(prep, run, err, turnStartMs);
+  } finally {
+    run.deadline.clear();
+    if (run.releaseSlots) run.releaseSlots();
+  }
+  // Archive BEFORE publishing terminal status so a follow-up resume's archived:false cannot race this turn's archived:true.
+  cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
+  if (!t.needsReconciliation && t.confirmedSessionTerminal !== false) {
+    await prep.client!.updateSession(prep.resumedSessionId!, { archived: true }).catch(() => undefined);
+  }
+  finalizeResumedBookkeeping(state, t, finalResult);
+  return finalResult;
+}
+
+function isStateTaskActive(state: RunnerState, taskId: string): boolean {
+  const task = state.tasks.get(taskId);
+  if (!task) return false;
+  return task.status === "queued" || task.status === "running" ||
+    task.status === "needs_input" || state.resumingTasks.has(taskId);
+}
+
+function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalResult: TaskResult): void {
+  if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
+  t.result = finalResult;
+  t.status = finalResult.status;
+  t.phase = finalResult.status;
+  t.activeToolCalls = 0;
+  t.activeBackgroundJobs = 0;
+  t.finishedAt = Date.now();
+  try {
+    persistTask(state, t, finalResult);
+    pruneTaskMap(state);
+  } catch { /* In-memory terminal state remains authoritative if local persistence fails. */ }
+  try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
+}
+
+async function cleanupPrepFailure(prep: PrepState, prevAbortController: AbortController): Promise<void> {
+  if (prep.createdFreshSessionId && prep.client) {
+    await prep.client.updateSession(prep.createdFreshSessionId, { archived: true }).catch(() => undefined);
+  }
+  if (prep.t.abortController === prep.prepAbort) prep.t.abortController = prevAbortController;
+}
+
+export async function resumeTask(
+  state: RunnerState,
+  t: ManagedTask,
+  taskId: string,
+  message: string,
+  delivery: "steer" | "queue",
+  timeoutMsOverride?: number,
+  liveMcpRoots?: string[],
+  allowCwdFallback = true,
+): Promise<{ taskId: string; sessionId: string; status: string; delivery: "steer" | "queue"; rotatedSession?: boolean }> {
+  // D006: Caller (steerTask) synchronously claimed state.resumingTasks BEFORE any await.
+  const prevAbortController = t.abortController;
+  const prepAbort = new AbortController();
+  t.abortController = prepAbort;
+  const prep: PrepState = {
+    state, t, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback, prepAbort,
+    rotatedSession: false, prepWarnings: [], skillsInjected: [], skillsRecommended: [],
+  };
+  const timeoutBudgetMs = resumePrepTimeout(timeoutMsOverride);
+  const prepWork = runResumePrep(prep, timeoutBudgetMs);
+  t.resumePrepPromise = prepWork;
+  // Guard hung prep calls (getClient, reconcile, model chain, createSession, putSessionInstruction) from blocking resume indefinitely.
+  const prepTimer = setTimeout(() => prepAbort.abort("timeout"), timeoutBudgetMs);
+  try {
+    await prepWork;
+  } catch (prepErr) {
+    await cleanupPrepFailure(prep, prevAbortController);
+    throw prepErr;
+  } finally {
+    clearTimeout(prepTimer);
+    if (t.resumePrepPromise === prepWork) t.resumePrepPromise = undefined;
+    state.resumingTasks.delete(taskId);
+  }
+  // F38: A failed diagnostic append must never leave the persisted queued task without a live promise.
+  appendResumeRunLogSafely(state, taskId, {
+    ts: new Date().toISOString(),
+    type: "steer",
+    summary: `resume${prep.rotatedSession ? "(rotated-policy)" : ""} delivery=${delivery} ${message.slice(0, 200)}`,
+  }, prep.prepWarnings);
+  const turnStartMs = Date.now();
+  // F13: Scope queue/execution metrics to this resumed turn, not the original (possibly hours-old) start.
+  t.turnStartedAt = turnStartMs;
+  t.promise = runResumedTurnAndFinalize(prep, turnStartMs).catch((err) => {
+    const { result } = buildTerminalFailureResult({
+      taskId: t.taskId, sessionId: t.sessionId, role: t.role, baseRole: t.baseRole, modelUsed: t.modelUsed,
+      fallbackUsed: false, startedAt: turnStartMs, timeoutMs: timeoutMsOverride ?? 120_000,
+      signal: t.abortController.signal, err, logPath: state.runLogs.getLogPath(t.taskId), toolCount: t.toolCount,
+      tokens: emptyTokens(), costUsd: 0, filesChanged: [], warnings: prep.prepWarnings,
+    });
+    finalizeResumedBookkeeping(state, t, result);
+    return result;
+  });
+  return {
+    taskId,
+    sessionId: prep.resumedSessionId!,
+    status: t.status,
+    delivery,
+    ...(prep.rotatedSession ? { rotatedSession: true } : {}),
+  };
+}

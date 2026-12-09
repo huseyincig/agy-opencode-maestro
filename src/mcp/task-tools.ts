@@ -1,0 +1,419 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { executeBatch, type BatchTaskInput } from "../batch.js";
+import { validateWriteScope } from "../locks.js";
+import type { RunLogStore } from "../run-log.js";
+import type { TaskInput, TaskRunner } from "../runner.js";
+import { parseModelString, validateContextFiles } from "../security.js";
+import { runToolHandler, type ToolResult } from "./config-tools.js";
+import {
+  BatchItemSchema,
+  EffortOptionEnum,
+  GitDiffScopeSchema,
+  jsonResult,
+  OutputFormatEnum,
+  RoleOptionSchema,
+  TaskPayloadFields,
+} from "./schemas.js";
+
+export interface TaskToolDeps {
+  server: McpServer;
+  runner: TaskRunner;
+  runLogs: RunLogStore;
+  awaitRootsReady: () => Promise<void>;
+  getMcpRoots: () => string[];
+  isRootsFailClosed?: () => boolean;
+  resolveToolCwd: (explicitCwd?: string) => string;
+}
+
+interface TaskHandlerContext {
+  runner: TaskRunner;
+  runLogs: RunLogStore;
+  getMcpRoots: () => string[];
+  isRootsFailClosed?: () => boolean;
+  resolveToolCwd: (explicitCwd?: string) => string;
+}
+
+interface ToolExtra {
+  _meta?: { progressToken?: string | number };
+  sendNotification?: (notification: {
+    method: "notifications/progress";
+    params: { progressToken: string | number; progress: number; total?: number; message?: string };
+  }) => Promise<void>;
+  signal: AbortSignal;
+}
+
+type StartTaskArgs = Partial<Omit<TaskInput, "prompt">> & {
+  prompt?: string;
+  tasks?: TaskInput[];
+  createCollaborationGroup?: boolean;
+};
+
+/** Wait handlers must stay side-effect-free with respect to roots discovery. */
+const noRoots = async (): Promise<void> => undefined;
+
+function createProgressNotifier(extra: ToolExtra) {
+  const progressToken = extra._meta?.progressToken;
+  if (progressToken === undefined || typeof extra.sendNotification !== "function") return undefined;
+  const sendNotification = extra.sendNotification;
+  const token = progressToken;
+  return ({ completed, total, message }: { completed: number; total: number; message: string }) => {
+    void sendNotification({
+      method: "notifications/progress",
+      params: { progressToken: token, progress: completed, total, message },
+    }).catch(() => undefined);
+  };
+}
+
+function currentTaskIds(runner: TaskRunner): Set<string> {
+  const snaps = runner.getStatus();
+  return new Set((Array.isArray(snaps) ? snaps : [snaps]).map((s) => s.taskId));
+}
+
+async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: () => Promise<T>): Promise<T> {
+  const progressToken = extra._meta?.progressToken;
+  if (progressToken === undefined || typeof extra.sendNotification !== "function") {
+    return run();
+  }
+  const sendNotification = extra.sendNotification;
+  // F32: Snapshot tasks that already existed so progress only reports tasks launched by this invocation.
+  const preexisting = currentTaskIds(runner);
+  const runPromise = run();
+  let ticks = 0;
+  const timer = setInterval(() => {
+    const snaps = runner.getStatus();
+    const active = (Array.isArray(snaps) ? snaps : [snaps]).filter(
+      (s) =>
+        !preexisting.has(s.taskId) &&
+        (s.status === "queued" || s.status === "running" || s.status === "needs_input"),
+    );
+    if (active.length === 0) return;
+    ticks++;
+    const summary = active
+      .slice(0, 4)
+      .map((s) => `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1000)}s)`)
+      .join(", ");
+    void sendNotification({
+      method: "notifications/progress",
+      params: { progressToken, progress: ticks, message: `Maestro [${active.length}]: ${summary}` },
+    }).catch(() => undefined);
+  }, 2500);
+  timer.unref?.();
+  try {
+    return await runPromise;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+function validateTaskLaunch(input: TaskInput, resolveToolCwd: (explicitCwd?: string) => string): void {
+  const resolvedCwd = resolveToolCwd(input.cwd);
+  if (input.model) parseModelString(input.model);
+  if (input.contextFiles && input.contextFiles.length > 0) validateContextFiles(resolvedCwd, input.contextFiles);
+  if (input.writeScope && input.writeScope.length > 0) validateWriteScope(resolvedCwd, input.writeScope);
+}
+
+function allowCwdFallbackFor(ctx: TaskHandlerContext): boolean {
+  return ctx.isRootsFailClosed?.() !== true;
+}
+
+async function handleDelegateTask(ctx: TaskHandlerContext, args: TaskInput, extra: ToolExtra): Promise<ToolResult> {
+  const result = await withLiveProgress(ctx.runner, extra, () =>
+    ctx.runner.runSync(args, {
+      signal: extra.signal,
+      mcpRoots: ctx.getMcpRoots(),
+      allowCwdFallback: allowCwdFallbackFor(ctx),
+    }),
+  );
+  return jsonResult(result, result.status === "failed");
+}
+
+async function handleDelegateBatch(
+  ctx: TaskHandlerContext,
+  args: {
+    tasks: Array<Record<string, unknown>>;
+    maxConcurrency?: number;
+    timeoutMs?: number;
+    failFast?: boolean;
+    enableCollaborationGroup?: boolean;
+    collaborationGroupId?: string;
+  },
+  extra: ToolExtra,
+): Promise<ToolResult> {
+  const result = await withLiveProgress(ctx.runner, extra, () =>
+    executeBatch(ctx.runner, {
+      tasks: args.tasks as unknown as BatchTaskInput[],
+      maxConcurrency: args.maxConcurrency,
+      timeoutMs: args.timeoutMs,
+      failFast: args.failFast,
+      signal: extra.signal,
+      mcpRoots: ctx.getMcpRoots(),
+      allowCwdFallback: allowCwdFallbackFor(ctx),
+      enableCollaborationGroup: args.enableCollaborationGroup,
+      collaborationGroupId: args.collaborationGroupId,
+    }),
+  );
+  return jsonResult(result, result.status === "failed");
+}
+
+/** Exported for focused atomicity tests; always invoked through runToolHandler in production. */
+export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskArgs): Promise<ToolResult> {
+  const mcpRoots = ctx.getMcpRoots();
+  const allowCwdFallback = allowCwdFallbackFor(ctx);
+  if (args.tasks && args.tasks.length > 0) {
+    // N02: Pre-validate EVERY item (including derived/inherited group membership) before creating a group or launching any task.
+    for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd);
+    const validated = args.tasks.map((t) => ctx.runner.validateStartTask(t, { mcpRoots, allowCwdFallback }));
+    const existingDefaultGroup = args.collaborationGroupId ?? args.tasks.find((t) => t.collaborationGroupId)?.collaborationGroupId;
+    const creatingNewGroup = !existingDefaultGroup && args.createCollaborationGroup === true;
+    let plannedGroupCwd: string | undefined;
+    if (creatingNewGroup) {
+      plannedGroupCwd = args.cwd
+        ? ctx.runner.validateStartTask({ prompt: "", cwd: args.cwd }, { mcpRoots, allowCwdFallback }).cwd
+        : validated[0]!.cwd;
+      const inheritingCwds = args.tasks
+        .map((t, i) => (t.collaborationGroupId ? undefined : validated[i]!.cwd))
+        .filter((cwd): cwd is string => Boolean(cwd));
+      ctx.runner.validateCollaborationGroupCreation(plannedGroupCwd, inheritingCwds, { mcpRoots });
+    } else if (existingDefaultGroup) {
+      for (const t of args.tasks) {
+        if (!t.collaborationGroupId) {
+          ctx.runner.validateStartTask({ ...t, collaborationGroupId: existingDefaultGroup }, { mcpRoots, allowCwdFallback });
+        }
+      }
+    }
+    const groupId = creatingNewGroup
+      ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd! }).groupId
+      : existingDefaultGroup;
+    const tasks = groupId
+      ? args.tasks.map((t) => (t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId }))
+      : args.tasks;
+    const started = await Promise.all(tasks.map((t) => ctx.runner.startAsync(t, { mcpRoots, allowCwdFallback })));
+    // N01: Preserve each item's actual enrolled collaborationGroupId rather than overwriting explicit overrides with the default.
+    return jsonResult({
+      tasks: started.map((s, idx) => {
+        const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;
+        return actualGroupId ? { ...s, collaborationGroupId: actualGroupId } : s;
+      }),
+      ...(groupId ? { collaborationGroupId: groupId } : {}),
+    });
+  }
+  if (!args.prompt) {
+    throw new Error("Provide either `prompt` (with optional `role`) or `tasks[]` to aom_start_task.");
+  }
+  validateTaskLaunch(args as TaskInput, ctx.resolveToolCwd);
+  const validated = ctx.runner.validateStartTask(args as TaskInput, { mcpRoots, allowCwdFallback });
+  let groupId = args.collaborationGroupId;
+  if (!groupId && args.createCollaborationGroup === true) {
+    // Always hand the collaboration store a resolved filesystem cwd, never a raw file:// URI.
+    groupId = ctx.runner.createCollaborationGroup({ workspaceRoot: validated.cwd }).groupId;
+  }
+  const started = await ctx.runner.startAsync(
+    groupId ? { ...(args as TaskInput), collaborationGroupId: groupId } : (args as TaskInput),
+    { mcpRoots, allowCwdFallback },
+  );
+  return jsonResult(groupId ? { ...started, collaborationGroupId: groupId } : started);
+}
+
+async function handleWaitTasks(
+  ctx: TaskHandlerContext,
+  args: { taskIds: string[]; mode?: "all" | "any"; timeoutMs?: number },
+  extra: ToolExtra,
+): Promise<ToolResult> {
+  const result = await ctx.runner.waitTasks(args.taskIds, {
+    mode: args.mode,
+    timeoutMs: args.timeoutMs,
+    signal: extra.signal,
+    onProgress: createProgressNotifier(extra),
+  });
+  return jsonResult(result);
+}
+
+async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string }): Promise<ToolResult> {
+  return jsonResult(ctx.runner.getStatus(args.taskId));
+}
+
+async function handleTaskLogs(
+  ctx: TaskHandlerContext,
+  args: { taskId: string; cursor?: number; tail?: number; limit?: number },
+): Promise<ToolResult> {
+  return jsonResult(ctx.runLogs.readLogs(args.taskId, args));
+}
+
+async function handleSteerTask(
+  ctx: TaskHandlerContext,
+  args: { taskId: string; message: string; delivery?: "steer" | "queue"; timeoutMs?: number },
+): Promise<ToolResult> {
+  return jsonResult(
+    await ctx.runner.steerTask(
+      args.taskId,
+      args.message,
+      args.delivery,
+      args.timeoutMs,
+      ctx.getMcpRoots(),
+      allowCwdFallbackFor(ctx),
+    ),
+  );
+}
+
+async function handleCancelTask(
+  ctx: TaskHandlerContext,
+  args: { taskId: string; cleanupWorktree?: boolean; forceCleanupWorktree?: boolean },
+): Promise<ToolResult> {
+  return jsonResult(
+    await ctx.runner.cancelTask(args.taskId, {
+      cleanupWorktree: args.cleanupWorktree,
+      forceCleanupWorktree: args.forceCleanupWorktree,
+    }),
+  );
+}
+
+export function registerTaskTools(deps: TaskToolDeps): void {
+  const { server, runner, runLogs, awaitRootsReady, getMcpRoots, isRootsFailClosed, resolveToolCwd } = deps;
+  const ctx: TaskHandlerContext = { runner, runLogs, getMcpRoots, isRootsFailClosed, resolveToolCwd };
+
+  // 1. aom_delegate_task
+  server.tool(
+    "aom_delegate_task",
+    "Run one specialist OpenCode v2 worker synchronously and return a compact structured summary.",
+    TaskPayloadFields,
+    (args, extra) => runToolHandler(awaitRootsReady, () => handleDelegateTask(ctx, args as TaskInput, extra)),
+  );
+
+  // 2. aom_delegate_batch
+  server.tool(
+    "aom_delegate_batch",
+    "Run up to 10 specialist OpenCode v2 tasks in parallel, with optional topological dependsOn waves.",
+    {
+      tasks: z.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
+      maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
+      timeoutMs: z.number().int().min(1000).max(600_000).optional().describe("Overall batch deadline in ms."),
+      failFast: z.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
+      enableCollaborationGroup: z
+        .boolean()
+        .optional()
+        .describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      collaborationGroupId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Apply an existing collaboration group to every item instead of creating a new one."),
+    },
+    (args, extra) =>
+      runToolHandler(awaitRootsReady, () => handleDelegateBatch(ctx, args, extra)),
+  );
+
+  // 3. aom_start_task
+  server.tool(
+    "aom_start_task",
+    "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately.",
+    {
+      role: RoleOptionSchema.optional().describe('Role for single-task launch (defaults to "auto", supports built-in and customRoles).'),
+      effort: EffortOptionEnum.optional().describe('Reasoning effort tier for single-task launch (defaults to "auto").'),
+      prompt: z.string().optional().describe("Prompt for single-task launch."),
+      cwd: z.string().optional(),
+      model: z.string().optional(),
+      strictExplicitModel: z.boolean().optional(),
+      agent: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      contextFiles: z.array(z.string()).optional(),
+      writeScope: z.array(z.string().min(1)).max(50).optional(),
+      useWorktree: z.boolean().optional(),
+      handoffFromTaskIds: z.array(z.string().min(1)).max(5).optional(),
+      dependsOnTaskIds: z.array(z.string().min(1)).max(10).optional(),
+      collaborationGroupId: z.string().min(1).optional().describe("Optional existing collaboration group to enroll this task in."),
+      createCollaborationGroup: z
+        .boolean()
+        .optional()
+        .describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
+      outputFormat: OutputFormatEnum.optional(),
+      maxOutputChars: z.number().int().min(500).max(200_000).optional(),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(1000)
+        .max(600_000)
+        .optional()
+        .describe(
+          "Optional hard execution timeout in ms (1000–600000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension.",
+        ),
+      gitDiffScope: GitDiffScopeSchema.optional(),
+      tasks: z.array(z.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel."),
+    },
+    (args) => runToolHandler(awaitRootsReady, () => handleStartTask(ctx, args as StartTaskArgs)),
+  );
+
+  // 4. aom_wait_tasks
+  server.tool(
+    "aom_wait_tasks",
+    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting.",
+    {
+      taskIds: z.array(z.string()).min(1).max(20).describe("Async taskIds to wait for."),
+      mode: z.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
+      timeoutMs: z.number().int().min(1000).max(300_000).optional().describe("Wait window in ms (default 60000)."),
+    },
+    (args, extra) => runToolHandler(noRoots, () => handleWaitTasks(ctx, args, extra)),
+  );
+
+  // 5. aom_task_status
+  server.tool(
+    "aom_task_status",
+    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks.",
+    {
+      taskId: z.string().optional().describe("Optional taskId; omit to list all active and recent tasks."),
+    },
+    (args) => runToolHandler(noRoots, () => handleTaskStatus(ctx, args)),
+  );
+
+  // 6. aom_task_logs
+  server.tool(
+    "aom_task_logs",
+    "Read cursor-paginated lossless JSONL logs and tool breadcrumbs for a task.",
+    {
+      taskId: z.string().describe("Task ID to read logs for."),
+      cursor: z.number().int().min(0).max(1_000_000).optional().describe("0-based line cursor to resume from."),
+      tail: z.number().int().min(1).max(200).optional().describe("Return the last N log entries."),
+      limit: z.number().int().min(1).max(200).optional().describe("Max entries to return (default 50)."),
+    },
+    (args) => runToolHandler(noRoots, () => handleTaskLogs(ctx, args)),
+  );
+
+  // 7. aom_steer_task
+  server.tool(
+    "aom_steer_task",
+    "Send a live course-correction, answer a worker's needs_input question, or resume a finished worker session.",
+    {
+      taskId: z.string().describe("Task ID to steer, answer, or resume."),
+      message: z.string().describe("Follow-up, answer, or steering instruction."),
+      delivery: z.enum(["steer", "queue"]).optional().describe("OpenCode V2 delivery mode (default steer)."),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(1000)
+        .max(600_000)
+        .optional()
+        .describe(
+          "Optional hard timeout in ms when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension.",
+        ),
+    },
+    (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args)),
+  );
+
+  // 8. aom_cancel_task
+  server.tool(
+    "aom_cancel_task",
+    "Interrupt a running OpenCode worker session, archive it, mark the task cancelled, and optionally clean up its worktree.",
+    {
+      taskId: z.string().describe("Task ID to cancel."),
+      cleanupWorktree: z
+        .boolean()
+        .optional()
+        .describe("Optional: also remove this task's preserved git worktree directory if clean (default false)."),
+      forceCleanupWorktree: z
+        .boolean()
+        .optional()
+        .describe("Optional: permanently remove the worktree even if it has uncommitted changes (requires cleanupWorktree=true)."),
+    },
+    (args) => runToolHandler(noRoots, () => handleCancelTask(ctx, args)),
+  );
+}

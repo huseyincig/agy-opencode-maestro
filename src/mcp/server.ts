@@ -1,0 +1,220 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ensureUserConfigFile, loadEffectiveConfig } from "../config.js";
+import { ModelCatalogService, ProviderCooldownTracker } from "../models.js";
+import { OpenCodeClient } from "../opencode/client.js";
+import { OpenCodeDaemonManager } from "../opencode/daemon.js";
+import { RunLogStore } from "../run-log.js";
+import { TaskRunner } from "../runner.js";
+import { resolveSafeCwd } from "../security.js";
+import { PLUGIN_VERSION } from "../version.js";
+import { registerConfigTools } from "./config-tools.js";
+import { registerCollabTools } from "./collab-tools.js";
+import { registerTaskTools } from "./task-tools.js";
+
+export interface CreateMaestroServerOptions {
+  dataDir: string;
+  pluginRoot?: string;
+  daemon?: OpenCodeDaemonManager;
+  client?: OpenCodeClient;
+}
+
+export function createMaestroServer(opts: CreateMaestroServerOptions): {
+  server: McpServer;
+  shutdown: () => Promise<void>;
+} {
+  const daemon = opts.daemon ?? new OpenCodeDaemonManager({ dataDir: opts.dataDir });
+  try {
+    ensureUserConfigFile(opts.dataDir);
+  } catch {
+    // non-fatal if dataDir is temporarily read-only
+  }
+  let cachedClient: OpenCodeClient | null = opts.client ?? null;
+  let cachedEndpointKey: string | null = null;
+  let lastEndpointUrl: string | null = null;
+  let mcpRoots: string[] = [];
+  let rootsGeneration = 0;
+  let rootsCommittedGeneration = 0;
+  let rootsSupported = false;
+  let rootsFailed = false;
+  let rootsReadyPromise: Promise<void> = Promise.resolve();
+
+  // F39: OpenCodeClient keeps its normalized base URL private, so read it via a narrow structural probe.
+  const readClientBaseUrl = (client: OpenCodeClient): string => {
+    const candidate = (client as unknown as { baseUrl?: unknown }).baseUrl;
+    return typeof candidate === "string" ? candidate : "";
+  };
+
+  const getClient = async (): Promise<OpenCodeClient> => {
+    if (opts.client) return opts.client;
+    const ep = await daemon.ensureEndpoint();
+    const epKey = `${ep.url}|${JSON.stringify(ep.headers)}`;
+    if (cachedClient && cachedEndpointKey === epKey) {
+      return cachedClient;
+    }
+    const endpointChanged = cachedEndpointKey !== null && cachedEndpointKey !== epKey;
+    if (cachedClient) {
+      cachedClient.close();
+    }
+    cachedEndpointKey = epKey;
+    cachedClient = new OpenCodeClient({ baseUrl: ep.url, headers: ep.headers });
+    const resolvedUrl = readClientBaseUrl(cachedClient);
+    // F39 + N53: Invalidate cached model catalog whenever endpoint URL OR auth headers change.
+    if (endpointChanged || (lastEndpointUrl !== null && lastEndpointUrl !== resolvedUrl)) {
+      models.invalidate();
+    }
+    lastEndpointUrl = resolvedUrl;
+    return cachedClient;
+  };
+
+  const cooldowns = new ProviderCooldownTracker();
+  const models = new ModelCatalogService({ client: getClient, cooldowns });
+  const runLogs = new RunLogStore(opts.dataDir, 50);
+  const runner = new TaskRunner({
+    dataDir: opts.dataDir,
+    pluginRoot: opts.pluginRoot,
+    getClient,
+    models,
+    cooldowns,
+    runLogs,
+  });
+
+  const server = new McpServer(
+    {
+      name: "agy-opencode-maestro",
+      version: PLUGIN_VERSION,
+    },
+    {
+      instructions:
+        "Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro.",
+    },
+  );
+
+  const isStaleRootsGeneration = (generation: number): boolean =>
+    generation < rootsGeneration || generation < rootsCommittedGeneration;
+
+  const refreshRoots = async (): Promise<void> => {
+    // F09: Every refresh owns a monotonic generation so late/stale roots/list responses cannot overwrite newer roots.
+    const generation = ++rootsGeneration;
+    let caps: ReturnType<typeof server.server.getClientCapabilities>;
+    try {
+      caps = server.server.getClientCapabilities();
+    } catch {
+      return;
+    }
+    // Hosts that never declared roots support keep the intentional CWD fallback; only roots-capable hosts fail closed.
+    if (!caps?.roots) return;
+    rootsSupported = true;
+    try {
+      const res = await server.server.listRoots();
+      if (isStaleRootsGeneration(generation)) return;
+      mcpRoots = (res.roots ?? []).map((r) => r.uri).filter(Boolean);
+      rootsCommittedGeneration = generation;
+      rootsFailed = false;
+    } catch {
+      if (isStaleRootsGeneration(generation)) return;
+      // Fail closed after roots were previously supported; a newer successful refresh restores roots.
+      if (rootsSupported) {
+        mcpRoots = [];
+        rootsFailed = true;
+      }
+    }
+  };
+
+  server.server.oninitialized = () => {
+    rootsReadyPromise = refreshRoots();
+  };
+  server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    // F09: Await the active refresh directly instead of racing it against an arbitrary timeout.
+    rootsReadyPromise = refreshRoots();
+    await rootsReadyPromise;
+  });
+
+  const awaitRootsReady = async (): Promise<void> => {
+    // Follow the promise chain until no newer refresh superseded the one we awaited.
+    let pending = rootsReadyPromise;
+    while (pending) {
+      await pending;
+      if (pending === rootsReadyPromise) return;
+      pending = rootsReadyPromise;
+    }
+  };
+
+  const isRootsFailClosed = (): boolean => rootsFailed || (rootsSupported && mcpRoots.length === 0);
+
+  const resolveToolCwd = (explicitCwd?: string): string => {
+    const userPolicy = loadEffectiveConfig({ dataDir: opts.dataDir });
+    return resolveSafeCwd({
+      explicitCwd,
+      mcpRoots,
+      pluginRoot: opts.pluginRoot,
+      // Keep the intentional CWD fallback only for hosts that never declared roots; fail closed on roots error or empty roots.
+      fallbackCwd: isRootsFailClosed() ? undefined : process.cwd(),
+      allowExternalCwd: userPolicy.allowExternalCwd,
+      allowedExternalRoots: userPolicy.allowedExternalRoots,
+      requireAuthorizedRoot: true,
+    });
+  };
+
+  registerTaskTools({
+    server,
+    runner,
+    runLogs,
+    awaitRootsReady,
+    getMcpRoots: () => mcpRoots,
+    isRootsFailClosed,
+    resolveToolCwd,
+  });
+
+  const getAuthorizedWorkspaceRoots = (): string[] => {
+    if (isRootsFailClosed()) return [];
+    const userPolicy = loadEffectiveConfig({ dataDir: opts.dataDir });
+    if (rootsSupported) {
+      return [...mcpRoots, ...userPolicy.allowedExternalRoots];
+    }
+    return [process.cwd(), ...userPolicy.allowedExternalRoots];
+  };
+
+  registerCollabTools({
+    server,
+    runner,
+    awaitRootsReady,
+    getMcpRoots: getAuthorizedWorkspaceRoots,
+  });
+
+  registerConfigTools({
+    server,
+    dataDir: opts.dataDir,
+    pluginRoot: opts.pluginRoot,
+    daemon,
+    models,
+    runner,
+    runLogs,
+    getClient,
+    awaitRootsReady,
+    getMcpRoots: () => mcpRoots,
+    resolveToolCwd,
+  });
+
+  // F17: Reuse one in-flight cleanup promise so concurrent close/signal handlers await the same cleanup.
+  let shutdownPromise: Promise<void> | null = null;
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      await runner.cancelAll().catch(() => undefined);
+      if (cachedClient && !opts.client) {
+        cachedClient.close();
+        cachedClient = null;
+      }
+      await daemon.shutdown().catch(() => undefined);
+      await server.close().catch(() => undefined);
+    })();
+    return shutdownPromise;
+  };
+
+  server.server.onclose = () => {
+    void shutdown();
+  };
+
+  return { server, shutdown };
+}

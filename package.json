@@ -1,0 +1,45 @@
+{
+  "name": "agy-opencode-maestro",
+  "version": "0.1.0",
+  "description": "Native Antigravity plugin orchestrating 7 permission-bounded OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision) with built-in skills over MCP.",
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "opencode",
+    "opencode-v2",
+    "mcp",
+    "mcp-server",
+    "multi-agent",
+    "subagents",
+    "orchestration",
+    "ai-agents",
+    "typescript"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "author": "Hüseyin Hadi Çığ <https://github.com/huseyincig>",
+  "homepage": "https://github.com/huseyincig/agy-opencode-maestro#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/huseyincig/agy-opencode-maestro.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "validate": "node scripts/validate-plugin.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

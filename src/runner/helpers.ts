@@ -1,0 +1,397 @@
+import crypto from "node:crypto";
+import type { ProviderCooldownTracker } from "../models.js";
+import { OpenCodeHttpError, type OpenCodeClient, type OpenCodeEvent } from "../opencode/client.js";
+import type { OpenCodeGoQuotaRotator } from "../opencode/go-quota.js";
+import { formatModelRef, parseModelString, redactText } from "../security.js";
+import type { ModelRef, TaskPhase, TaskProgressInfo, TokenUsage } from "../types.js";
+import type { ManagedTask } from "./types.js";
+
+export function emptyTokens(): TokenUsage {
+  return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+}
+
+export function addTokens(a: TokenUsage, b: TokenUsage): TokenUsage {
+  const input = a.input + b.input;
+  const output = a.output + b.output;
+  const reasoning = a.reasoning + b.reasoning;
+  const cacheRead = a.cacheRead + b.cacheRead;
+  const cacheWrite = a.cacheWrite + b.cacheWrite;
+  return {
+    input,
+    output,
+    reasoning,
+    cacheRead,
+    cacheWrite,
+    total: input + output + reasoning + cacheRead + cacheWrite,
+  };
+}
+
+export function extractModelBaseKey(modelStr: string | undefined): string | undefined {
+  if (!modelStr) return undefined;
+  try {
+    const ref = parseModelString(modelStr);
+    return `${ref.providerID}/${ref.modelID}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getEventPayload(event: OpenCodeEvent): Record<string, unknown> {
+  if (event.data && typeof event.data === "object") {
+    return event.data as Record<string, unknown>;
+  }
+  if (event.properties && typeof event.properties === "object") {
+    return event.properties;
+  }
+  return event as Record<string, unknown>;
+}
+
+const asSessionId = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+function nestedSessionId(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  return asSessionId((value as Record<string, unknown>).sessionID);
+}
+
+export function extractEventSessionId(event: OpenCodeEvent): string | undefined {
+  const payload = getEventPayload(event);
+  // OpenCode v2.4+ nests sessionID inside data.form (form.created) and data.info (experimental.job.updated).
+  return asSessionId(event.sessionID) ?? asSessionId(payload.sessionID) ?? asSessionId(payload.sessionId)
+    ?? nestedSessionId(payload.form) ?? nestedSessionId(payload.info);
+}
+
+const STRUCTURED_ERROR_FIELDS: ReadonlyArray<{ key: string; format: (value: unknown) => string | undefined }> = [
+  { key: "type", format: (value) => (typeof value === "string" ? value : undefined) },
+  { key: "status", format: (value) => (typeof value === "number" ? `HTTP ${value}` : undefined) },
+  { key: "message", format: (value) => (typeof value === "string" ? value : undefined) },
+];
+
+function formatStructuredError(obj: Record<string, unknown>): string {
+  const parts = STRUCTURED_ERROR_FIELDS
+    .map(({ key, format }) => format(obj[key]))
+    .filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? parts.join(": ") : safelyStringify(obj);
+}
+
+function safelyStringify(obj: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(obj);
+  } catch {
+    return "Session execution failed";
+  }
+}
+
+export function extractStructuredError(raw: unknown): string {
+  if (!raw) return "Session execution failed";
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "object") return formatStructuredError(raw as Record<string, unknown>);
+  return String(raw);
+}
+
+export function toInstructionSkillKey(skillName: string): string {
+  // OpenCode v2.4.6 InstructionEntry.Key requires ^[a-z0-9][a-z0-9._-]*$
+  // D031: Preserve backward-compatible key for already-canonical names, append a short deterministic hash when sanitization alters the name.
+  const lower = skillName.toLowerCase();
+  const safe = lower
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/-+$/, "");
+  if (safe && safe === lower) {
+    return `agy-skill.${safe}`;
+  }
+  const suffix = crypto.createHash("sha256").update(skillName).digest("hex").slice(0, 6);
+  return `agy-skill.${safe || "skill"}-${suffix}`;
+}
+
+export function formatToolBreadcrumb(event: OpenCodeEvent, toolNameByCallId: Map<string, string>): string {
+  const payload = getEventPayload(event);
+  const callId = typeof payload.id === "string" ? payload.id : "";
+  const tool = String(
+    payload.tool ?? payload.name ?? (callId ? toolNameByCallId.get(callId) : undefined) ?? "tool",
+  );
+  const input = (payload.input ?? {}) as Record<string, unknown>;
+  const target =
+    input.filePath ??
+    input.path ??
+    input.pattern ??
+    input.command ??
+    input.name ??
+    input.url ??
+    input.query ??
+    "";
+  // N19: Redact full raw target before clipping so secrets spanning the 100-char boundary never leak.
+  const shortTarget = redactText(String(target)).replace(/\s+/g, " ").slice(0, 100);
+  return shortTarget ? `-> [${tool}] ${shortTarget}` : `-> [${tool}]`;
+}
+
+export function isShellToolName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === "bash" || lower === "shell" || lower === "terminal" || lower === "run_command";
+}
+
+const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "edit", "multiedit", "patch", "apply_patch", "create", "delete", "file_write", "file_edit"]);
+
+export function isWriteToolName(name: string): boolean {
+  return WRITE_TOOL_NAMES.has(name.toLowerCase());
+}
+
+export function parseExitCodeFromUnknown(val: unknown): number | undefined {
+  // F60 + N24: Only finite safe integers are valid process exit codes; reject overflowed strings and fractions.
+  if (typeof val === "number") return Number.isSafeInteger(val) ? val : undefined;
+  if (typeof val === "string" && /^-?\d+$/.test(val.trim())) {
+    const n = Number(val.trim());
+    return Number.isSafeInteger(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+const RATE_LIMIT_SUBSTRINGS: readonly string[] = ["429", "rate limit", "rate-limit", "go-limit", "gousagelimiterror", "usage limit", "quota"];
+
+const LOCAL_DISK_QUOTA_SUBSTRINGS: readonly string[] = ["disk quota exceeded", "no space left on device", "enospc", "edquot"];
+
+// F59: Local filesystem/OS quota errors (EDQUOT/ENOSPC) are NOT provider rate-limit/quota errors.
+function isLocalDiskQuotaError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+    ?? ((err as { cause?: NodeJS.ErrnoException } | undefined)?.cause)?.code;
+  if (code === "EDQUOT" || code === "ENOSPC") return true;
+  const msg = String((err as Error)?.message ?? err).toLowerCase();
+  return LOCAL_DISK_QUOTA_SUBSTRINGS.some((needle) => msg.includes(needle));
+}
+
+export function isRateLimitOrQuotaError(err: unknown): boolean {
+  if (err instanceof OpenCodeHttpError && err.status === 429) return true;
+  if (isLocalDiskQuotaError(err)) return false;
+  const msg = String((err as Error)?.message ?? err).toLowerCase();
+  return RATE_LIMIT_SUBSTRINGS.some((needle) => msg.includes(needle));
+}
+
+export function isRetryableProviderError(err: unknown): boolean {
+  if (err instanceof OpenCodeHttpError) {
+    return err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504;
+  }
+  if (isRateLimitOrQuotaError(err)) return true;
+  const msg = String((err as Error)?.message ?? err).toLowerCase();
+  return msg.includes("unavailable") || msg.includes("overloaded");
+}
+
+const PROVIDER_WIDE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+const PROVIDER_WIDE_SUBSTRINGS: readonly string[] = ["provider", "account", "organization", "billing", "service unavailable", "bad gateway"];
+
+export function isProviderWideError(err: unknown): boolean {
+  if (err instanceof OpenCodeHttpError && PROVIDER_WIDE_STATUSES.has(err.status)) return true;
+  const msg = String((err as Error)?.message ?? err).toLowerCase();
+  return PROVIDER_WIDE_SUBSTRINGS.some((needle) => msg.includes(needle));
+}
+
+interface AttemptRecoveryOptions {
+  err: unknown; client: OpenCodeClient; cooldowns: ProviderCooldownTracker; goQuotaRotator: OpenCodeGoQuotaRotator;
+  chosenModel: ModelRef; attempt: number; attemptCandidates: ModelRef[]; goAccountRotations: number;
+  autoRotateGoAccounts?: boolean; signal: AbortSignal; warnings: string[];
+}
+
+interface RecoveryResult { nextAttempt: number | null; goAccountRotations: number; overrideError?: Error }
+
+function shouldAttemptGoRotation(opts: AttemptRecoveryOptions): boolean {
+  return (
+    opts.autoRotateGoAccounts !== false &&
+    opts.chosenModel.providerID === "opencode-go" &&
+    isRateLimitOrQuotaError(opts.err) &&
+    opts.goAccountRotations < 3
+  );
+}
+
+function findNextNonGoCandidate(candidates: ModelRef[], attempt: number): number | null {
+  const idx = candidates.findIndex((c, idx) => idx > attempt && c.providerID !== "opencode-go");
+  return idx === -1 ? null : idx;
+}
+
+async function applyGoRotation(opts: AttemptRecoveryOptions): Promise<{ handled: boolean; result?: RecoveryResult }> {
+  if (!shouldAttemptGoRotation(opts)) return { handled: false };
+  const rot = await opts.goQuotaRotator.handleRateLimitError(opts.client, opts.err, opts.signal);
+  if (rot.action === "retry_same_model") {
+    // F57: Rotation only proves the provider/account is reachable again; keep unrelated model-scoped cooldowns.
+    opts.cooldowns.clearProviderOnly("opencode-go");
+    opts.warnings.push(rot.reason);
+    return { handled: true, result: { nextAttempt: opts.attempt, goAccountRotations: opts.goAccountRotations + 1 } };
+  }
+  if (rot.action === "all_exhausted") {
+    opts.warnings.push(rot.reason);
+    opts.cooldowns.markCooldown("opencode-go", 45_000);
+    const nextNonGo = findNextNonGoCandidate(opts.attemptCandidates, opts.attempt);
+    return {
+      handled: true,
+      result: {
+        nextAttempt: nextNonGo, goAccountRotations: opts.goAccountRotations,
+        ...(nextNonGo === null ? { overrideError: new Error(rot.reason) } : {}),
+      },
+    };
+  }
+  // model_fallback: active Go account quota is healthy (e.g. DeepSeek burst 429) -> model-scoped cooldown only!
+  // F07: Unverified candidates never prove all accounts are exhausted, so surface the reason and never
+  // apply a provider-wide cooldown that would strand the whole provider.
+  if (rot.unverifiedCandidates === true) opts.warnings.push(rot.reason);
+  opts.cooldowns.markModelCooldown(opts.chosenModel.providerID, opts.chosenModel.modelID, 45_000);
+  return { handled: true };
+}
+
+function markCooldownForError(err: unknown, chosenModel: ModelRef, cooldowns: ProviderCooldownTracker): void {
+  if (isProviderWideError(err)) cooldowns.markCooldown(chosenModel.providerID, 45_000);
+  else cooldowns.markModelCooldown(chosenModel.providerID, chosenModel.modelID, 45_000);
+}
+
+function advanceFallbackAttempt(opts: AttemptRecoveryOptions, modelBaseKey: string): RecoveryResult {
+  if (opts.attempt + 1 >= opts.attemptCandidates.length) {
+    return { nextAttempt: null, goAccountRotations: opts.goAccountRotations };
+  }
+  opts.warnings.push(
+    `Model "${modelBaseKey}" returned retryable error (${redactText((opts.err as Error).message)}); retrying with "${formatModelRef(opts.attemptCandidates[opts.attempt + 1])}".`,
+  );
+  return { nextAttempt: opts.attempt + 1, goAccountRotations: opts.goAccountRotations };
+}
+
+export async function decideAttemptRecovery(opts: AttemptRecoveryOptions): Promise<RecoveryResult> {
+  const { err, chosenModel, signal } = opts;
+  const modelBaseKey = `${chosenModel.providerID}/${chosenModel.modelID}`;
+  if (signal.aborted || !isRetryableProviderError(err)) {
+    return { nextAttempt: null, goAccountRotations: opts.goAccountRotations };
+  }
+  const rotation = await applyGoRotation(opts);
+  if (rotation.result) return rotation.result;
+  if (!rotation.handled) markCooldownForError(err, chosenModel, opts.cooldowns);
+  return advanceFallbackAttempt(opts, modelBaseKey);
+}
+
+export function snapshotTaskProgress(managed: ManagedTask, now = Date.now()): TaskProgressInfo {
+  return {
+    phase: managed.phase,
+    reasoningChars: managed.reasoningChars ?? 0,
+    outputChars: managed.outputChars ?? 0,
+    activeTools: managed.activeToolCalls ?? 0,
+    activeBackgroundJobs: managed.activeBackgroundJobs ?? 0,
+    lastEventAgeMs: Math.max(0, now - managed.lastEventAt),
+    ...(managed.timeoutExtendedMs ? { timeoutExtendedMs: managed.timeoutExtendedMs } : {}),
+  };
+}
+
+export interface ExecutionDeadlineController {
+  startExecution(execStartMs: number): void;
+  clear(): void;
+  getEffectiveBudgetMs(): number;
+}
+
+/**
+ * Separates queue waiting from actual execution time.
+ * - Explicit caller/batch timeouts are strictly enforced from execution start.
+ * - Default timeouts (when omitted) grant controlled grace extensions up to hardCapMs
+ *   ONLY while the primary model is actively making real progress (reasoning/text/tools/compaction/jobs).
+ */
+interface ExecutionDeadlineOptions {
+  managed: ManagedTask; baseTimeoutMs: number; explicitTimeout: boolean; hardCapMs?: number; extensionStepMs?: number;
+  streamingGraceMs?: number;
+  onExtend?: (info: { extendedByMs: number; totalBudgetMs: number; phase: TaskPhase }) => void;
+  onWrapUp?: (info: { remainingMs: number; phase: TaskPhase }) => void;
+}
+
+function isInFlightToolOrJob(managed: ManagedTask): boolean {
+  return (
+    managed.phase === "compacting" ||
+    (managed.activeToolCalls ?? 0) > 0 ||
+    (managed.activeBackgroundJobs ?? 0) > 0
+  );
+}
+
+function computeActiveWindowMs(managed: ManagedTask): number {
+  return isInFlightToolOrJob(managed)
+    ? managed.stallThresholdMs * 3
+    : Math.min(managed.stallThresholdMs, 60_000);
+}
+
+function computeExtensionStep(opts: {
+  managed: ManagedTask;
+  now: number;
+  execStartedAt: number;
+  hardCapMs: number;
+  effectiveBudgetMs: number;
+  extensionStepMs: number;
+}): number | null {
+  const { managed, now, execStartedAt, hardCapMs, effectiveBudgetMs } = opts;
+  const lastProg = managed.lastProgressAt ?? execStartedAt;
+  const hasRecentProgress = lastProg > execStartedAt && now - lastProg <= computeActiveWindowMs(managed);
+  const remainingCap = hardCapMs - effectiveBudgetMs;
+  if (!hasRecentProgress || managed.phase === "needs_input" || remainingCap <= 0) return null;
+  return Math.min(opts.extensionStepMs, remainingCap);
+}
+
+export function createExecutionDeadline(opts: ExecutionDeadlineOptions): ExecutionDeadlineController {
+  const { managed, baseTimeoutMs, explicitTimeout } = opts;
+  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 600_000);
+  const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 60_000);
+  const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? (hardCapMs >= 180_000 ? 30_000 : 0));
+  let effectiveBudgetMs = baseTimeoutMs;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let execStartedAt: number | null = null;
+  let cleared = false;
+  let wrapUpSent = false;
+  let streamingGraceUsed = false;
+
+  const arm = (delayMs: number, cb: () => void) => {
+    if (timer) clearTimeout(timer);
+    if (cleared) return;
+    timer = setTimeout(cb, delayMs);
+  };
+
+  // Guard queue/lock waiting separately: default tasks can wait up to hardCapMs while active slots finish,
+  // whereas explicit caller/batch timeouts retain bounded queue wait matching baseTimeoutMs.
+  const queueBudgetMs = explicitTimeout ? baseTimeoutMs : Math.max(baseTimeoutMs, hardCapMs);
+  arm(queueBudgetMs, () => {
+    if (!cleared && execStartedAt === null) managed.abortController.abort("timeout");
+  });
+
+  const onExecutionTick = () => {
+    if (cleared || execStartedAt === null) return;
+    if (!explicitTimeout) {
+      const now = Date.now();
+      const step = computeExtensionStep({ managed, now, execStartedAt, hardCapMs, effectiveBudgetMs, extensionStepMs });
+      if (step !== null) {
+        effectiveBudgetMs += step;
+        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
+        opts.onExtend?.({ extendedByMs: step, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
+        if (!wrapUpSent && hardCapMs >= 180_000 && effectiveBudgetMs >= hardCapMs && managed.phase !== "streaming_output") {
+          wrapUpSent = true;
+          opts.onWrapUp?.({ remainingMs: step, phase: managed.phase });
+        }
+        arm(step, onExecutionTick);
+        return;
+      }
+      const lastProg = managed.lastProgressAt ?? execStartedAt;
+      if (!streamingGraceUsed && streamingGraceMs > 0 && managed.phase === "streaming_output" && now - lastProg <= computeActiveWindowMs(managed)) {
+        streamingGraceUsed = true;
+        effectiveBudgetMs += streamingGraceMs;
+        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
+        opts.onExtend?.({ extendedByMs: streamingGraceMs, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
+        arm(streamingGraceMs, onExecutionTick);
+        return;
+      }
+    }
+    managed.abortController.abort("timeout");
+  };
+
+  return {
+    startExecution(startMs: number) {
+      if (cleared || execStartedAt !== null) return;
+      execStartedAt = startMs;
+      managed.execStartedAt = startMs;
+      managed.lastProgressAt = startMs;
+      managed.timeoutExtendedMs = 0;
+      arm(baseTimeoutMs, onExecutionTick);
+    },
+    clear() {
+      cleared = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+    },
+    getEffectiveBudgetMs() { return effectiveBudgetMs; },
+  };
+}
+
+export { buildTerminalFailureResult, computePermissionHash } from "./execution-helpers.js";
+export type { TerminalFailureOptions } from "./execution-helpers.js";

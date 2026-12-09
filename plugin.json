@@ -1,0 +1,29 @@
+{
+  "name": "agy-opencode-maestro",
+  "displayName": "Antigravity OpenCode Maestro",
+  "version": "0.1.0",
+  "description": "Turn Antigravity into the Maestro orchestrating parallel OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision, and custom roles) with built-in specialist skills, file ownership, and strict model budgets.",
+  "logo": "assets/logo.svg",
+  "category": "Developer Tools",
+  "keywords": [
+    "antigravity",
+    "opencode",
+    "mcp",
+    "subagents",
+    "maestro",
+    "orchestration",
+    "parallel"
+  ],
+  "suggestedPrompts": [
+    "Run aom_doctor and show me the active OpenCode models and Maestro roles",
+    "Explore this repository in parallel and generate an architecture overview in docs/OVERVIEW.md",
+    "Configure the explorer role to use my preferred fast OpenCode model"
+  ],
+  "author": {
+    "name": "Hüseyin Hadi Çığ",
+    "url": "https://github.com/huseyincig"
+  },
+  "homepage": "https://github.com/huseyincig/agy-opencode-maestro#readme",
+  "repository": "https://github.com/huseyincig/agy-opencode-maestro",
+  "license": "MIT"
+}

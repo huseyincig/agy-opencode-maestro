@@ -1,0 +1,232 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Portable ESM directory resolution.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const errors = [];
+const warnings = [];
+let manifestVersion = null;
+
+function fail(msg) {
+  errors.push(msg);
+}
+
+function warn(msg) {
+  warnings.push(msg);
+}
+
+function assertNoBom(filePath) {
+  const buf = fs.readFileSync(filePath);
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    fail(`UTF-8 BOM detected in ${path.relative(root, filePath)}`);
+  }
+}
+
+function walkFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if ([".git", "node_modules", ".vitest", "dist"].includes(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const target = fs.realpathSync(full);
+      const rel = path.relative(root, target);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) {
+        fail(`Symlink escapes plugin root: ${path.relative(root, full)}`);
+      }
+      continue;
+    }
+    if (entry.isDirectory()) walkFiles(full, out);
+    else if (entry.isFile()) out.push(full);
+  }
+  return out;
+}
+
+// 1. Validate plugin.json
+const pluginJsonPath = path.join(root, "plugin.json");
+if (!fs.existsSync(pluginJsonPath)) {
+  fail("Missing plugin.json at plugin root");
+} else {
+  assertNoBom(pluginJsonPath);
+  const manifest = JSON.parse(fs.readFileSync(pluginJsonPath, "utf8"));
+  manifestVersion = typeof manifest.version === "string" ? manifest.version : null;
+  if (manifest.name !== "agy-opencode-maestro") {
+    fail(`Expected plugin.json name "agy-opencode-maestro", got "${manifest.name}"`);
+  }
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.version ?? "")) {
+    fail(`Invalid semver version in plugin.json: "${manifest.version}"`);
+  }
+  const pkgJsonPath = path.join(root, "package.json");
+  const versionTsPath = path.join(root, "src", "version.ts");
+  if (fs.existsSync(pkgJsonPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
+    if (pkg.version !== manifest.version) {
+      fail(`Version mismatch: plugin.json="${manifest.version}" vs package.json="${pkg.version}"`);
+    }
+  }
+  if (fs.existsSync(versionTsPath)) {
+    const vText = fs.readFileSync(versionTsPath, "utf8");
+    const m = vText.match(/PLUGIN_VERSION\s*=\s*"([^"]+)"/);
+    if (!m || m[1] !== manifest.version) {
+      fail(`Version mismatch: plugin.json="${manifest.version}" vs src/version.ts="${m?.[1] ?? "missing"}"`);
+    }
+  }
+  if (!manifest.displayName || !manifest.description) {
+    fail("plugin.json must define displayName and description");
+  }
+  if (!Array.isArray(manifest.suggestedPrompts) || manifest.suggestedPrompts.length !== 3) {
+    fail("plugin.json must define exactly 3 suggestedPrompts");
+  }
+  if (!manifest.logo || !fs.existsSync(path.join(root, manifest.logo))) {
+    fail(`plugin.json logo missing on disk: "${manifest.logo}"`);
+  }
+  for (const urlField of ["homepage", "repository"]) {
+    const val = typeof manifest[urlField] === "string" ? manifest[urlField] : manifest[urlField]?.url;
+    if (val && !val.startsWith("https://")) {
+      fail(`plugin.json ${urlField} must use https://: "${val}"`);
+    }
+  }
+}
+
+// 2. Validate mcp_config.json
+const mcpConfigPath = path.join(root, "mcp_config.json");
+if (!fs.existsSync(mcpConfigPath)) {
+  fail("Missing mcp_config.json at plugin root");
+} else {
+  assertNoBom(mcpConfigPath);
+  const raw = fs.readFileSync(mcpConfigPath, "utf8");
+  const mcp = JSON.parse(raw);
+  const srv = mcp?.mcpServers?.["aom"];
+  if (!srv) {
+    fail('mcp_config.json must define mcpServers["aom"]');
+  } else {
+    if (srv.eager === true) {
+      fail('mcp_config.json must NOT set "eager": true (Antigravity drops eager tools)');
+    }
+    if (srv.command !== "node") {
+      fail(`Expected mcp_config command "node", got "${srv.command}"`);
+    }
+    const args = Array.isArray(srv.args) ? srv.args : [];
+    if (!args.includes("${PLUGIN_ROOT}/dist/server.mjs")) {
+      fail('mcp_config.json args must include "${PLUGIN_ROOT}/dist/server.mjs"');
+    }
+    if (!args.some((a) => String(a).includes("${PLUGIN_DATA}"))) {
+      fail('mcp_config.json args must pass "${PLUGIN_DATA}"');
+    }
+    if (typeof srv.timeoutSeconds !== "number" || srv.timeoutSeconds < 60) {
+      warn("mcp_config.json should set timeoutSeconds >= 60 (recommended 3660)");
+    }
+  }
+}
+
+// 3. Validate dist/server.mjs bundle (B15.6: verify version parity & source freshness)
+const bundlePath = path.join(root, "dist", "server.mjs");
+if (!fs.existsSync(bundlePath)) {
+  fail("Missing dist/server.mjs (run npm run build)");
+} else {
+  const helpRes = spawnSync(process.execPath, [bundlePath, "--help"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (helpRes.error || helpRes.status !== 0) {
+    fail(`dist/server.mjs failed --help check: ${helpRes.error?.message ?? `exit ${helpRes.status}`}`);
+  } else {
+    const combinedHelp = `${helpRes.stdout ?? ""}\n${helpRes.stderr ?? ""}`;
+    if (manifestVersion && !combinedHelp.includes(`v${manifestVersion}`)) {
+      fail(`dist/server.mjs --help reported wrong version (expected v${manifestVersion}); re-run npm run build`);
+    }
+    const bundleMtime = fs.statSync(bundlePath).mtimeMs;
+    const srcFiles = walkFiles(path.join(root, "src"));
+    const newestSrc = srcFiles.reduce((max, f) => Math.max(max, fs.statSync(f).mtimeMs), 0);
+    if (newestSrc > bundleMtime + 1000) {
+      fail("dist/server.mjs is older than src/ files (re-run npm run build)");
+    }
+  }
+}
+
+// 4. Validate rules/AGENTS.md (plain Markdown, NO frontmatter)
+const rulesPath = path.join(root, "rules", "AGENTS.md");
+if (!fs.existsSync(rulesPath)) {
+  fail("Missing rules/AGENTS.md");
+} else {
+  assertNoBom(rulesPath);
+  const rulesText = fs.readFileSync(rulesPath, "utf8");
+  if (rulesText.startsWith("---")) {
+    fail("rules/AGENTS.md must be plain Markdown with NO YAML frontmatter");
+  }
+}
+
+// 5. Validate skills/agy-opencode-maestro/SKILL.md and bundled worker-skills/
+const skillPath = path.join(root, "skills", "agy-opencode-maestro", "SKILL.md");
+if (!fs.existsSync(skillPath)) {
+  fail("Missing skills/agy-opencode-maestro/SKILL.md");
+} else {
+  assertNoBom(skillPath);
+  const skillText = fs.readFileSync(skillPath, "utf8");
+  if (!skillText.startsWith("---\n") || !skillText.includes("name: agy-opencode-maestro") || !skillText.includes("description:")) {
+    fail("skills/agy-opencode-maestro/SKILL.md must have valid frontmatter with name and description");
+  }
+}
+
+const REQUIRED_WORKER_SKILLS = [
+  "codebase-investigation",
+  "architecture-review",
+  "security-assessment",
+  "implementation-verification",
+  "interface-design",
+  "technical-writing",
+  "interface-inspection",
+];
+for (const ws of REQUIRED_WORKER_SKILLS) {
+  const wsPath = path.join(root, "worker-skills", ws, "SKILL.md");
+  if (!fs.existsSync(wsPath)) {
+    fail(`Missing bundled worker skill: worker-skills/${ws}/SKILL.md`);
+  } else {
+    assertNoBom(wsPath);
+    const wsText = fs.readFileSync(wsPath, "utf8");
+    if (!wsText.startsWith("---\n") || !wsText.includes(`name: ${ws}`) || !wsText.includes("description:")) {
+      fail(`worker-skills/${ws}/SKILL.md must have valid frontmatter with name: ${ws} and description`);
+    }
+  }
+}
+
+// 6. Scan tracked source/docs/assets for leaked host paths, console.log on stdout, and 500-line ceiling
+const MAX_HANDWRITTEN_LINES = 500;
+const leakedPathRe = /(?:\b\/Users\/|\b\/root\/|[A-Z]:\\Users\\|\$\{CLAUDE_PLUGIN_ROOT\})/;
+for (const file of walkFiles(root)) {
+  const rel = path.relative(root, file).replace(/\\/g, "/");
+  const text = fs.readFileSync(file, "utf8");
+  if (
+    (rel.startsWith("src/") && rel.endsWith(".ts")) ||
+    (rel.startsWith("tests/") && rel.endsWith(".ts")) ||
+    (rel.startsWith("scripts/") && rel.endsWith(".mjs"))
+  ) {
+    const lineCount = text.length === 0 ? 0 : text.replace(/\r?\n$/, "").split(/\r?\n/).length;
+    if (lineCount > MAX_HANDWRITTEN_LINES) {
+      fail(`File exceeds ${MAX_HANDWRITTEN_LINES}-line ceiling (${lineCount} lines): ${rel}`);
+    }
+  }
+  if (rel === "scripts/validate-plugin.mjs") continue;
+  assertNoBom(file);
+  if (leakedPathRe.test(text)) {
+    fail(`Leaked machine-specific path or legacy variable in ${rel}`);
+  }
+  if (rel.startsWith("src/") && /\bconsole\.log\s*\(/.test(text)) {
+    fail(`Forbidden console.log() in ${rel} (stdout is reserved for MCP stdio frames)`);
+  }
+}
+
+for (const w of warnings) {
+  process.stderr.write(`WARN: ${w}\n`);
+}
+if (errors.length > 0) {
+  for (const e of errors) {
+    process.stderr.write(`ERROR: ${e}\n`);
+  }
+  process.exit(1);
+}
+
+// B15.5: Report actual warning count instead of hardcoded 0.
+const warnLabel = warnings.length === 1 ? "warning" : "warnings";
+process.stdout.write(`Plugin validation passed with 0 errors and ${warnings.length} ${warnLabel}.\n`);

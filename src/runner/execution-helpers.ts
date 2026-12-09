@@ -1,0 +1,286 @@
+import crypto from "node:crypto";
+import type { BatchSlotLimiter } from "../batch.js";
+import {
+  DEFAULT_MAX_OUTPUT_CHARS,
+  DEFAULT_STALL_THRESHOLD_MS,
+  getUserConfigPath,
+  type EffectiveConfig,
+  type EffectiveRoleConfig,
+} from "../config.js";
+import { buildRoleInstructions, compileRolePermissions, isWriteRole } from "../roles.js";
+import { autoSelectRelevantSkills } from "../router.js";
+import { redactText } from "../security.js";
+import { discoverSkills, loadSkillsForInjection } from "../skills.js";
+import { classifyErrorCategory } from "../structured.js";
+import { truncateSummary, type RunLogEntry } from "../run-log.js";
+import type {
+  ModelRef,
+  PermissionRule,
+  RoleId,
+  RoleName,
+  RoutingDecision,
+  StructuredTaskOutput,
+  TaskResult,
+  TaskStatus,
+  TokenUsage,
+  VerifiedCommandRecord,
+} from "../types.js";
+import type { OpenCodeClient } from "../opencode/client.js";
+import type { ExecutionDeadlineController } from "./helpers.js";
+import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
+
+export interface ExecCtx {
+  state: RunnerState; managed: ManagedTask; input: TaskInput; batchLimiter?: BatchSlotLimiter;
+  userPolicy: EffectiveConfig; config: EffectiveConfig;
+  configCapturedAtMs?: number;
+  maxOutputChars: number; warnings: string[]; logPath: string; deadline: ExecutionDeadlineController;
+  routing?: RoutingDecision; resolvedRole: RoleId; baseRole: RoleName; fallbackRoleModel: string;
+  fallbackUsed: boolean; fallbackReason?: string; execDir: string; worktreeRepoRoot?: string;
+  accTokens: TokenUsage; accCostUsd: number; skillsInjected: string[]; skillsRecommended: string[];
+  skillBodies: Array<{ name: string; content: string }>; partialSkillsUsed: Set<string>;
+  partialVerifiedCommands: VerifiedCommandRecord[]; partialSummaryText: string; firstExecStartMs?: number;
+  lastQueueMs?: number; partialModifiedFiles: Set<string>; priorBoundaryViolation: boolean;
+  releaseOuterWriteLock: (() => void) | null; roleCfg: EffectiveRoleConfig;
+  resolvedAgent?: string; permissions: PermissionRule[]; roleInstructions: string;
+  attemptCandidates: ModelRef[]; lastError?: unknown; goAccountRotations: number;
+  validatedContextFiles?: string[]; validatedWriteScope?: string[]; useCodeWorktree: boolean;
+  isWriteTask: boolean; needsWriteLock: boolean; client: OpenCodeClient;
+  combinedUpstreamContext?: string; fencedDiff?: string;
+}
+
+export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
+  const { state, managed, input, config, roleCfg } = ctx;
+  const client = await state.getClient();
+  ctx.client = client;
+  const resolvedModels = await state.models.resolveModelChain({
+    directory: managed.cwd, role: ctx.resolvedRole, config, explicitModel: input.model,
+    strictExplicitModel: input.strictExplicitModel, preferredVariant: ctx.routing!.preferredVariant,
+    userConfigPath: getUserConfigPath(state.dataDir), signal: managed.abortController.signal,
+  });
+  if (resolvedModels.warnings.length > 0) ctx.warnings.push(...resolvedModels.warnings);
+  ctx.fallbackUsed = resolvedModels.fallbackUsed;
+  ctx.fallbackReason = resolvedModels.fallbackReason;
+  ctx.attemptCandidates = resolvedModels.candidates.slice(0, config.maxFallbackAttempts);
+  const explicitSkills = input.skills ?? [];
+  const shouldAutoSelect = config.autoSelectSkills && explicitSkills.length === 0;
+  if (shouldAutoSelect || roleCfg.defaultSkills.length > 0 || explicitSkills.length > 0) {
+    const ocSkills = await client.listSkills(managed.cwd, managed.abortController.signal).catch(() => []);
+    const discovery = discoverSkills({
+      cwd: managed.cwd, boundaryRoots: managed.workspaceRoots, pluginRoot: state.pluginRoot, opencodeSkills: ocSkills,
+    });
+    if (shouldAutoSelect) {
+      ctx.routing!.autoSelectedSkills = autoSelectRelevantSkills(input.prompt, discovery.skills);
+      // N22: Record auto-selected skills so fresh resumed/rotated sessions retain them.
+      if (ctx.routing!.autoSelectedSkills.length > 0) {
+        managed.requestedSkills = Array.from(
+          new Set([...(managed.requestedSkills ?? []), ...ctx.routing!.autoSelectedSkills]),
+        );
+      }
+    }
+    const requestedSkills = Array.from(
+      new Set([...roleCfg.defaultSkills, ...explicitSkills, ...ctx.routing!.autoSelectedSkills]),
+    );
+    if (requestedSkills.length > 0) {
+      const loaded = loadSkillsForInjection(discovery.skills, requestedSkills);
+      ctx.skillsInjected = loaded.injected.map((s) => s.name);
+      ctx.skillsRecommended = loaded.recommended.map((s) => s.name);
+      ctx.skillBodies = loaded.injected.map((s) => ({ name: s.name, content: s.content }));
+      ctx.warnings.push(...loaded.warnings);
+    }
+  }
+}
+
+export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<void> {
+  const { state, managed, input, config, roleCfg, baseRole, resolvedRole } = ctx;
+  const permissions = compileRolePermissions(baseRole, {
+    allowedWriteGlobs: roleCfg.allowedWriteGlobs, allowedShellPatterns: roleCfg.allowedShellPatterns,
+    extraMcpAllows: roleCfg.extraMcpAllows, writeScope: ctx.validatedWriteScope,
+  });
+  ctx.permissions = permissions;
+  const resolvedAgent = input.agent?.trim() || roleCfg.agent || undefined;
+  ctx.resolvedAgent = resolvedAgent;
+  managed.agent = resolvedAgent;
+  managed.permissionHash = computePermissionHash(
+    permissions, config.strictModelPolicy, [roleCfg.model, ...roleCfg.fallbacks],
+    { allowAdHocModelOverride: config.allowAdHocModelOverride, agent: resolvedAgent ?? null },
+  );
+  ctx.roleInstructions = buildRoleInstructions(baseRole, {
+    roleDisplayName: resolvedRole, customInstructions: roleCfg.instructions ?? undefined,
+    outputFormat: input.outputFormat ?? roleCfg.outputFormat, contextFiles: ctx.validatedContextFiles,
+    writeScope: ctx.validatedWriteScope, recommendedSkills: ctx.skillsRecommended,
+    upstreamContext: ctx.combinedUpstreamContext, fencedDiff: ctx.fencedDiff,
+  });
+  ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
+  if (ctx.needsWriteLock) {
+    ctx.releaseOuterWriteLock = await state.fileLocks.acquire(
+      managed.cwd, ctx.validatedWriteScope ?? [], managed.abortController.signal, managed.workspaceRoots,
+    );
+  }
+}
+
+export function cooldownAction(
+  ctx: ExecCtx, chosenModel: ModelRef, attempt: number, modelBaseKey: string, phase: "queued" | "slot",
+): "skip" | undefined {
+  const { state, attemptCandidates, warnings } = ctx;
+  // A07: Re-check live cooldown right before dispatch after waiting on locks/slots.
+  if (!state.cooldowns.isModelCoolingDown(chosenModel.providerID, chosenModel.modelID)) return;
+  const hasAnotherReady = attemptCandidates
+    .slice(attempt + 1)
+    .some((c) => !state.cooldowns.isModelCoolingDown(c.providerID, c.modelID));
+  if (hasAnotherReady) {
+    const where = phase === "queued" ? "task was queued" : "waiting for slot";
+    warnings.push(`Model "${modelBaseKey}" entered rate-limit cooldown while ${where}; advancing to next fallback.`);
+    ctx.fallbackUsed = true;
+    return "skip";
+  }
+  const remSecs = Math.max(1, Math.ceil(state.cooldowns.remainingMs(chosenModel.providerID, chosenModel.modelID) / 1000));
+  if (phase === "queued") {
+    throw new Error(
+      `All configured models for role "${ctx.resolvedRole}" entered rate-limit cooldown while task was queued; retry in ~${remSecs}s.`,
+    );
+  }
+  throw new Error(`Model "${modelBaseKey}" entered rate-limit cooldown while waiting for slot; retry in ~${remSecs}s.`);
+}
+
+export function buildTurnParams(
+  ctx: ExecCtx, sessionId: string, modelStr: string, queueMs: number, execStartMs: number,
+  onPreDirty: (snap: Map<string, string>) => void,
+  onPartial: (ev: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] }) => void,
+) {
+  return {
+    client: ctx.client, managed: ctx.managed, sessionId, execDir: ctx.execDir, promptText: ctx.input.prompt,
+    sendPrompt: true, resolvedRole: ctx.resolvedRole, baseRole: ctx.baseRole, modelStr,
+    fallbackUsed: ctx.fallbackUsed, fallbackReason: ctx.fallbackReason, routing: ctx.routing,
+    skillsInjected: ctx.skillsInjected, skillsRecommended: ctx.skillsRecommended,
+    allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs, writeScope: ctx.validatedWriteScope,
+    maxOutputChars: ctx.maxOutputChars, logPath: ctx.logPath, warnings: ctx.warnings,
+    queueMs, execStartMs, priorTokens: ctx.accTokens, priorCostUsd: ctx.accCostUsd,
+    priorModifiedFiles: ctx.partialModifiedFiles, priorBoundaryViolation: ctx.priorBoundaryViolation,
+    priorSkillsUsed: ctx.partialSkillsUsed, priorVerifiedCommands: ctx.partialVerifiedCommands,
+    onPreDirtySnapshot: onPreDirty, onPartialEvidence: onPartial,
+  };
+}
+
+export function safeRunLogAppend(
+  state: RunnerState, taskId: string, entry: RunLogEntry, warnings?: string[],
+): void {
+  try {
+    state.runLogs.append(taskId, entry);
+  } catch (err) {
+    warnings?.push(
+      `Run log write failed (${redactText((err as Error)?.message ?? String(err))}); task result preserved.`,
+    );
+  }
+}
+
+export interface TerminalFailureOptions {
+  taskId: string; sessionId?: string; role: RoleId; baseRole: RoleName; modelUsed: string;
+  fallbackUsed: boolean; fallbackReason?: string; startedAt: number; queueMs?: number; executionMs?: number;
+  timeoutMs: number; stallThresholdMs?: number; signal: AbortSignal; err: unknown; logPath: string;
+  toolCount: number; tokens: TokenUsage; costUsd: number; skillsInjected?: string[]; skillsUsed?: string[];
+  partialSummary?: string; maxOutputChars?: number; structured?: StructuredTaskOutput;
+  progress?: TaskProgressInfoLike; filesChanged: string[]; boundaryViolation?: boolean;
+  worktreePath?: string; warnings: string[]; routing?: RoutingDecision;
+}
+
+type TaskProgressInfoLike = NonNullable<TaskResult["progress"]>;
+
+function resolveFailureStatus(opts: TerminalFailureOptions): TaskStatus {
+  if (opts.boundaryViolation === true) return "failed";
+  if (opts.signal.reason === "timeout") return "timed_out";
+  if (opts.signal.aborted) return "cancelled";
+  return "failed";
+}
+
+function resolveFailureMessage(opts: TerminalFailureOptions): string {
+  if (opts.signal.reason !== "timeout") {
+    return redactText(opts.err instanceof Error ? opts.err.message : String(opts.err));
+  }
+  if (opts.executionMs === undefined) {
+    return `Task timed out while queued after ${opts.timeoutMs}ms`;
+  }
+  if (!opts.progress) {
+    return `Task timed out after ${opts.timeoutMs}ms`;
+  }
+  const p = opts.progress;
+  const stallCap = opts.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS;
+  const unresponsive = p.lastEventAgeMs >= stallCap && p.activeTools === 0 && p.activeBackgroundJobs === 0;
+  const baseMsg = unresponsive
+    ? `Task timed out after ${opts.timeoutMs}ms of execution (unresponsive for ${Math.round(p.lastEventAgeMs / 1000)}s, phase=${p.phase}, tools=${opts.toolCount})`
+    : `Task timed out after ${opts.timeoutMs}ms of execution (phase=${p.phase}, reasoningChars=${p.reasoningChars}, outputChars=${p.outputChars}, tools=${opts.toolCount})`;
+  return opts.boundaryViolation === true
+    ? `${baseMsg}; boundary audit also detected disallowed workspace file change(s)`
+    : baseMsg;
+}
+
+function truncatePartialOutput(opts: TerminalFailureOptions): { summary: string; truncated: boolean } {
+  return opts.partialSummary?.trim()
+    ? truncateSummary(redactText(opts.partialSummary), opts.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS, opts.logPath)
+    : { summary: "", truncated: false };
+}
+
+/** Keeps only present optional TaskResult fields so the emitted object matches the original conditional spreads. */
+function presentFailureOptionals(entries: Partial<TaskResult>): Partial<TaskResult> {
+  return Object.fromEntries(
+    Object.entries(entries).filter(([, value]) => value !== undefined && value !== ""),
+  ) as Partial<TaskResult>;
+}
+
+function buildFailureTaskResult(
+  opts: TerminalFailureOptions, status: TaskStatus, finalError: string,
+  boundaryViolation: boolean, truncatedPartial: { summary: string; truncated: boolean },
+): TaskResult {
+  const skillsUsed = opts.skillsUsed && opts.skillsUsed.length > 0 ? opts.skillsUsed : undefined;
+  return {
+    taskId: opts.taskId, sessionId: opts.sessionId, role: opts.role, baseRole: opts.baseRole, status,
+    modelUsed: opts.modelUsed, fallbackUsed: opts.fallbackUsed,
+    ...presentFailureOptionals({ fallbackReason: opts.fallbackReason }),
+    durationMs: Date.now() - opts.startedAt,
+    ...presentFailureOptionals({ queueMs: opts.queueMs, executionMs: opts.executionMs }),
+    skillsInjected: opts.skillsInjected ?? [],
+    ...presentFailureOptionals({ skillsUsed }),
+    summary: truncatedPartial.summary, truncated: truncatedPartial.truncated,
+    logPath: opts.logPath, toolCount: opts.toolCount, tokens: opts.tokens, costUsd: opts.costUsd,
+    filesChanged: opts.filesChanged,
+    ...presentFailureOptionals({ worktreePath: opts.worktreePath, structured: opts.structured }),
+    warnings: opts.warnings, error: finalError,
+    errorCategory: classifyErrorCategory({ status, error: finalError, boundaryViolation }),
+    ...presentFailureOptionals({
+      boundaryViolation: boundaryViolation ? true : undefined,
+      progress: opts.progress,
+      routing: opts.routing,
+    }),
+  };
+}
+
+export function buildTerminalFailureResult(opts: TerminalFailureOptions): {
+  status: TaskStatus; finalError: string; result: TaskResult;
+} {
+  const status = resolveFailureStatus(opts);
+  const finalError = resolveFailureMessage(opts);
+  const boundaryViolation = opts.boundaryViolation === true;
+  const truncatedPartial = truncatePartialOutput(opts);
+  const result = buildFailureTaskResult(opts, status, finalError, boundaryViolation, truncatedPartial);
+  return { status, finalError, result };
+}
+
+export function computePermissionHash(
+  permissions: PermissionRule[],
+  strictModelPolicy: boolean,
+  allowedModels: string[],
+  opts: { allowAdHocModelOverride?: boolean; agent?: string | null } = {},
+): string {
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        permissions,
+        strictModelPolicy,
+        allowAdHocModelOverride: opts.allowAdHocModelOverride === true,
+        allowedModels,
+        agent: opts.agent ?? null,
+      }),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
