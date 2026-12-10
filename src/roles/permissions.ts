@@ -229,6 +229,7 @@ function pushCodeWriteRules(
   for (const pat of patterns) {
     if (!pat || pat === "*") continue;
     rules.push({ action: "shell", resource: pat, effect: "allow" });
+    rules.push({ action: "bash", resource: pat, effect: "allow" });
   }
 }
 

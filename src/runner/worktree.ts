@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
+import { matchesGlobPattern } from "../roles/permissions.js";
 import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
 import { persistTask } from "./recovery.js";
@@ -21,19 +23,104 @@ function isNonTraversingRelativePath(rel: string): boolean {
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
 
+export interface CreateCoderWorktreeOptions {
+  base?: "head" | "working-tree";
+  writeScope?: string[];
+}
+
+function listDirtyRepoPaths(repoRoot: string): string[] {
+  try {
+    const out = execFileSync("git", ["status", "--porcelain", "-uall", "-z"], {
+      cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
+    });
+    const tokens = out.split("\0");
+    const rels: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const entry = tokens[i];
+      if (!entry || entry.length < 4) continue;
+      const xy = entry.slice(0, 2);
+      const rel = entry.slice(3).replace(/\\/g, "/");
+      if (xy.includes("R") || xy.includes("C")) i++;
+      if (rel) rels.push(rel);
+    }
+    return rels;
+  } catch {
+    return [];
+  }
+}
+
+function buildHeadDirtyWarning(dirtyPaths: string[], relSubdir: string, writeScope?: string[]): string | undefined {
+  if (dirtyPaths.length === 0) return undefined;
+  const normSub = relSubdir ? `${relSubdir.replace(/\\/g, "/").replace(/\/+$/, "")}/` : "";
+  const overlapping = (writeScope && writeScope.length > 0)
+    ? dirtyPaths.filter((p) => {
+        const scoped = normSub && p.startsWith(normSub) ? p.slice(normSub.length) : p;
+        return writeScope.some((pat) => matchesGlobPattern(scoped, pat) || matchesGlobPattern(p, pat));
+      })
+    : [];
+  const sample = (overlapping.length > 0 ? overlapping : dirtyPaths).slice(0, 8);
+  const more = (overlapping.length > 0 ? overlapping.length : dirtyPaths.length) - sample.length;
+  const suffix = more > 0 ? `, +${more} more` : "";
+  if (overlapping.length > 0) {
+    return `Worktree branched from HEAD while ${overlapping.length} uncommitted file(s) overlap writeScope (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" or commit first if needed).`;
+  }
+  return `Worktree branched from HEAD while main working tree has ${dirtyPaths.length} uncommitted change(s) (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" if needed).`;
+}
+
+function applyWorkingTreeToWorktree(
+  realRepoRoot: string, realWorktreeRoot: string, warnings: string[],
+): void {
+  const patch = execFileSync("git", ["diff", "--binary", "HEAD"], {
+    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (patch.length > 0) {
+    execFileSync("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
+      cwd: realWorktreeRoot, input: patch, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000,
+    });
+  }
+  const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, maxBuffer: 4 * 1024 * 1024,
+  }).split("\0").filter(Boolean);
+  const skipped: string[] = [];
+  for (const rel of untracked) {
+    const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!norm || FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(norm, pat))) {
+      skipped.push(norm || rel);
+      continue;
+    }
+    const src = path.resolve(realRepoRoot, rel);
+    const dst = path.resolve(realWorktreeRoot, rel);
+    if (!isPathInsideDir(src, realRepoRoot) || !isPathInsideDir(dst, realWorktreeRoot)) {
+      skipped.push(norm);
+      continue;
+    }
+    try {
+      const lst = fs.lstatSync(src);
+      if (lst.isSymbolicLink() || !lst.isFile()) { skipped.push(norm); continue; }
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    } catch {
+      skipped.push(norm);
+    }
+  }
+  if (skipped.length > 0) {
+    const shown = skipped.slice(0, 6).join(", ");
+    const more = skipped.length > 6 ? `, +${skipped.length - 6} more` : "";
+    warnings.push(`worktreeBase="working-tree" skipped ${skipped.length} untracked non-regular/secret-floor path(s): ${shown}${more}.`);
+  }
+}
+
 export function createCoderWorktree(
   cwd: string,
   dataDir: string,
   taskId: string,
-): { worktreePath: string; worktreeExecDir: string; repoRoot: string; relSubdir: string } {
-  if (!isSafeWorktreeTaskId(taskId)) {
-    throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
-  }
+  options: CreateCoderWorktreeOptions = {},
+): { worktreePath: string; worktreeExecDir: string; repoRoot: string; relSubdir: string; warnings: string[] } {
+  const warnings: string[] = [];
+  const base = options.base ?? "head";
+  if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5000,
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
   }).trim();
   const realRepoRoot = fs.existsSync(repoRoot) ? fs.realpathSync(repoRoot) : path.resolve(repoRoot);
   const realCwd = fs.existsSync(cwd) ? fs.realpathSync(cwd) : path.resolve(cwd);
@@ -46,55 +133,53 @@ export function createCoderWorktree(
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
+  const dirtyPaths = base === "head" ? listDirtyRepoPaths(realRepoRoot) : [];
   execFileSync("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
+    cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000,
   });
+  const realWorktreeRoot = fs.existsSync(worktreePath) ? fs.realpathSync(worktreePath) : path.resolve(worktreePath);
+  if (base === "working-tree") {
+    try {
+      applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
+    } catch (err) {
+      removeGitWorktree(repoRoot, worktreePath);
+      throw new Error(`Failed to snapshot working tree into worktree: ${(err as Error).message}`);
+    }
+  } else {
+    const dirtyWarn = buildHeadDirtyWarning(dirtyPaths, relSubdir, options.writeScope);
+    if (dirtyWarn) warnings.push(dirtyWarn);
+  }
   const candidateExecDir = relSubdir ? path.join(worktreePath, relSubdir) : worktreePath;
   // D013: Never silently fall back to worktree root if requested subdirectory does not exist in HEAD.
   if (relSubdir && !fs.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in HEAD. Commit it or run from the repository root.`,
+      `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in ${base === "working-tree" ? "working tree" : "HEAD"}. Commit it or run from the repository root.`,
     );
   }
   // F41: The mapped subdirectory may be a symlink committed in HEAD that escapes the worktree.
   // Resolve it canonically and fail closed instead of dispatching work outside the worktree.
-  const realWorktreeRoot = fs.existsSync(worktreePath) ? fs.realpathSync(worktreePath) : path.resolve(worktreePath);
   let realExecDir: string;
-  try {
-    realExecDir = fs.realpathSync(candidateExecDir);
-  } catch {
+  try { realExecDir = fs.realpathSync(candidateExecDir); }
+  catch {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`,
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`);
   }
   if (!isPathInsideDir(realExecDir, realWorktreeRoot)) {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Refusing to dispatch coder task: mapped worktree subdirectory "${relSubdir || "."}" resolves outside worktree "${worktreePath}".`,
-    );
+    throw new Error(`Refusing to dispatch coder task: mapped worktree subdirectory "${relSubdir || "."}" resolves outside worktree "${worktreePath}".`);
   }
-  // N32: Mapped HEAD path must be an actual directory, not a regular file.
   let mappedStat: fs.Stats;
-  try {
-    mappedStat = fs.statSync(realExecDir);
-  } catch {
+  try { mappedStat = fs.statSync(realExecDir); }
+  catch {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`,
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`);
   }
   if (!mappedStat.isDirectory()) {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`,
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`);
   }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir };
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, warnings };
 }
 
 export function removeGitWorktree(repoRoot: string | undefined, worktreePath: string): boolean {

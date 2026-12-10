@@ -53,6 +53,10 @@ export const TaskPayloadFields = {
     .boolean()
     .optional()
     .describe("Coder/designer-only: run inside an isolated temporary git worktree for independent parallel refactors (default false)."),
+  worktreeBase: z
+    .enum(["head", "working-tree"])
+    .optional()
+    .describe('When useWorktree is true: "head" (default) branches from HEAD and warns if uncommitted changes exist; "working-tree" snapshots current uncommitted tracked and safe untracked changes into the isolated worktree.'),
   handoffFromTaskIds: z
     .array(z.string().min(1))
     .max(5)

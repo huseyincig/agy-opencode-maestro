@@ -48,7 +48,8 @@ interface ConfigHandlerContext {
 
 type EffectiveConfig = ReturnType<typeof loadEffectiveConfig>;
 type Reconciled = Awaited<ReturnType<TaskRunner["reconcileHydratedTasks"]>>;
-type NativeAgent = { id: string; name?: string; description?: string };
+type NativeAgent = { id: string; name?: string; description?: string; mode?: string };
+const STANDARD_OPENCODE_AGENTS = new Set(["build", "plan", "explore", "general", "compaction", "title", "summary"]);
 
 /** Run a tool body after roots are ready, converting thrown errors into an MCP error result. */
 export async function runToolHandler(
@@ -93,22 +94,12 @@ function buildGlobalSettings(cfg: EffectiveConfig, includeMaxOutputChars: boolea
 
 function buildConfigPaths(dataDir: string, cwd?: string) {
   const workspace = cwd ? getWorkspaceConfigPath(cwd) : null;
-  return {
-    user: getUserConfigPath(dataDir),
-    workspace,
-    workspaceExists: workspace ? fs.existsSync(workspace) : false,
-  };
+  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs.existsSync(workspace) : false };
 }
 
 function loadConfigWithFallback(dataDir: string, cwd: string | undefined) {
-  try {
-    return { cfg: loadEffectiveConfig({ dataDir, cwd, strictUserPolicy: true }) };
-  } catch (err) {
-    return {
-      cfg: loadEffectiveConfig({ dataDir, cwd }),
-      configError: redactText((err as Error).message),
-    };
-  }
+  try { return { cfg: loadEffectiveConfig({ dataDir, cwd, strictUserPolicy: true }) }; }
+  catch (err) { return { cfg: loadEffectiveConfig({ dataDir, cwd }), configError: redactText((err as Error).message) }; }
 }
 
 async function runReconciliation(
@@ -132,25 +123,25 @@ async function runReconciliation(
 }
 
 interface ModelHealth {
-  modelCount: number;
-  modelError?: string;
-  roleModelHealth: Record<string, RoleModelHealthSummary>;
-  suggestedLiveModels: string[];
+  modelCount: number; modelError?: string; warmingUp?: boolean;
+  roleModelHealth: Record<string, RoleModelHealthSummary>; suggestedLiveModels: string[];
 }
 
 async function collectModelHealth(
-  models: ModelCatalogService,
-  cwd: string | undefined,
-  cfg: EffectiveConfig,
-  warnings: string[],
+  models: ModelCatalogService, cwd: string | undefined, cfg: EffectiveConfig, warnings: string[],
 ): Promise<ModelHealth> {
   const roleModelHealth: Record<string, RoleModelHealthSummary> = {};
   try {
-    const list = await models.listModels(cwd ?? "");
+    let list = await models.listModels(cwd ?? "");
+    for (let attempt = 0; list.length === 0 && attempt < 2; attempt++) {
+      await new Promise((r) => setTimeout(r, 600));
+      models.invalidate(cwd ?? "");
+      list = await models.listModels(cwd ?? "");
+    }
     if (list.length === 0) {
-      const modelError = "OpenCode returned an empty model catalog (0 models); configure at least one provider in OpenCode.";
+      const modelError = "OpenCode returned an empty model catalog (0 models) after brief warm-up retry; if the service just restarted, retry aom_doctor in a few seconds or configure a provider in OpenCode.";
       warnings.push(modelError);
-      return { modelCount: 0, modelError, roleModelHealth, suggestedLiveModels: [] };
+      return { modelCount: 0, modelError, warmingUp: true, roleModelHealth, suggestedLiveModels: [] };
     }
     const catalogMap = new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m]));
     const cooldowns = models.getCooldownTracker();
@@ -197,7 +188,7 @@ interface DoctorState {
   cwd: string | undefined; probe: DaemonProbe; cfg: EffectiveConfig; configError?: string;
   daemonWarnings: string[]; doctorWarnings: string[];
   reconciliation: Reconciled | null; reconciliationError?: string;
-  modelCount: number; modelError?: string; roleModelHealth: Record<string, RoleModelHealthSummary>;
+  modelCount: number; modelError?: string; warmingUp?: boolean; roleModelHealth: Record<string, RoleModelHealthSummary>;
   suggestedLiveModels: string[]; nativeAgents: NativeAgent[];
   opencodeGoAccounts: Awaited<ReturnType<TaskRunner["getGoAccountsSummary"]>>;
 }
@@ -208,6 +199,16 @@ async function collectConnectedDoctorState(ctx: ConfigHandlerContext, state: Doc
   state.reconciliationError = reconciled.reconciliationError;
   Object.assign(state, await collectModelHealth(ctx.models, state.cwd, state.cfg, state.doctorWarnings));
   state.nativeAgents = await collectNativeAgents(ctx.getClient, state.cwd);
+  const hasBuild = state.nativeAgents.some((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+  const customPrimary = state.nativeAgents.filter((a) => {
+    const label = a.name || a.id;
+    return label && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(label);
+  });
+  if (hasBuild && customPrimary.length > 0 && (["coder", "designer", "writer"] as const).some((r) => !state.cfg.roles[r].agent)) {
+    state.doctorWarnings.push(
+      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.name || a.id).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`,
+    );
+  }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);
 }
 
@@ -234,6 +235,7 @@ function summarizeDoctorState(ctx: ConfigHandlerContext, state: DoctorState): To
     ...(state.probe.error ? { error: state.probe.error } : {}),
     ...(state.configError ? { configError: state.configError } : {}),
     ...(state.modelError ? { modelError: state.modelError } : {}),
+    ...(state.warmingUp ? { warmingUp: true } : {}),
   });
 }
 

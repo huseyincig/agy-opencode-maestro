@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-10
+
+Operational reliability improvements for isolated worktrees, parallel shared-tree auditing, verification shell commands, reviewer diffs, and OpenCode service warm-up.
+
+### Added
+
+- **Working-tree snapshot option for worktrees (`worktreeBase`):** `aom_delegate_task`, `aom_start_task`, and `aom_delegate_batch` now accept `worktreeBase: "head" | "working-tree"` when `useWorktree: true`. The default `"head"` mode warns whenever uncommitted edits in the main working tree (especially overlapping `writeScope`) are absent from the worktree; `"working-tree"` snapshots tracked changes and safe non-secret untracked files into the isolated worktree.
+
+### Fixed
+
+- **False-positive `boundary_violation` on parallel shared-tree tasks:** Sibling write-role attribution now respects each sibling's effective write globs (even when a sibling such as `writer` runs without an explicit `writeScope` override) and recognizes finalized `filesChanged` from siblings completed during the current turn window, preventing a sibling's authorized edits from being flagged as a boundary violation on a parallel coder.
+- **Write-role agent conflict with custom primary OpenCode agents:** When a write role (`coder`, `designer`, `writer`) has no explicit `agent` configured and OpenCode exposes the native `"build"` primary agent, Maestro automatically selects `"build"` so write tasks are not blocked by read-only or custom orchestrator default agents. `aom_doctor` also notes when custom primary agents are present alongside `"build"`.
+- **Verification shell execution for `coder` and `designer`:** Compiled shell allowlists now permit both `shell` and `bash` permission actions for allowlisted verification patterns, expanded defaults to include `node --test*`, `oxlint*`, `npx oxlint*`, `eslint*`, `npx eslint*`, `biome*`, `npx biome*`, and `* check*`, and included the active allowlist guidance in worker instructions so workers use `read`/`glob`/`grep` for inspection instead of hitting denials on `ls`/`wc`.
+- **Complete changed-file visibility on truncated reviewer diffs:** `gitDiffScope` now uses wider `--stat=200,160` formatting so long file paths are not elided and appends an explicit list of file paths whose patch bodies were omitted when `maxChars` truncates the diff.
+- **Cold-start false alarms in `aom_doctor`:** When the OpenCode server is reachable right after a restart but returns an empty model catalog (`0` models), `aom_doctor` now performs a brief bounded retry with cache invalidation and reports `warmingUp: true` if providers are still loading.
+
 ## [0.1.2] - 2026-12-09
 
 Follow-up reliability fixes for partial log archival, partial structured findings, long-streaming reports, and non-blocking task startup.
@@ -48,7 +64,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/huseyincig/agy-opencode-maestro/releases/tag/v0.1.0

@@ -11,7 +11,7 @@ import {
   type EffectiveConfig,
   type EffectiveRoleConfig,
 } from "../config.js";
-import { buildRoleInstructions, compileRolePermissions, isWriteRole } from "../roles.js";
+import { buildRoleInstructions, compileRolePermissions, isCodeWriteRole, isWriteRole } from "../roles.js";
 import { autoSelectRelevantSkills } from "../router.js";
 import { redactText } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
@@ -148,6 +148,19 @@ export async function readGitHeadSummary(cwd: string): Promise<string | undefine
   }
 }
 
+async function resolveDefaultWriteAgent(
+  client: OpenCodeClient, cwd: string, baseRole: RoleName, signal: AbortSignal,
+): Promise<string | undefined> {
+  if (!isWriteRole(baseRole)) return undefined;
+  try {
+    const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
+    const buildAgent = agents.find((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+    return buildAgent ? "build" : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<void> {
   const { state, managed, input, config, roleCfg, baseRole, resolvedRole } = ctx;
   const permissions = compileRolePermissions(baseRole, {
@@ -155,7 +168,9 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
     extraMcpAllows: roleCfg.extraMcpAllows, writeScope: ctx.validatedWriteScope,
   });
   ctx.permissions = permissions;
-  const resolvedAgent = input.agent?.trim() || roleCfg.agent || undefined;
+  const explicitOrConfiguredAgent = input.agent?.trim() || roleCfg.agent || undefined;
+  const resolvedAgent = explicitOrConfiguredAgent
+    ?? await resolveDefaultWriteAgent(ctx.client, managed.cwd, baseRole, managed.abortController.signal);
   ctx.resolvedAgent = resolvedAgent;
   managed.agent = resolvedAgent;
   managed.permissionHash = computePermissionHash(
@@ -165,7 +180,9 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
   ctx.roleInstructions = buildRoleInstructions(baseRole, {
     roleDisplayName: resolvedRole, customInstructions: roleCfg.instructions ?? undefined,
     outputFormat: input.outputFormat ?? roleCfg.outputFormat, contextFiles: ctx.validatedContextFiles,
-    writeScope: ctx.validatedWriteScope, recommendedSkills: ctx.skillsRecommended,
+    writeScope: ctx.validatedWriteScope,
+    allowedShellPatterns: isCodeWriteRole(baseRole) ? roleCfg.allowedShellPatterns : undefined,
+    recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext, fencedDiff: ctx.fencedDiff,
     gitHead: await readGitHeadSummary(managed.cwd),
   });

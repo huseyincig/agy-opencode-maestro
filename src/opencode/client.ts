@@ -169,7 +169,7 @@ export class OpenCodeClient {
   async listAgents(
     directory?: string,
     signal?: AbortSignal,
-  ): Promise<Array<{ id: string; name?: string; description?: string }>> {
+  ): Promise<Array<{ id: string; name?: string; description?: string; mode?: string }>> {
     const raw = await this.requestJson<unknown>("GET", "/api/agent", {
       query: directory ? { "location[directory]": directory } : undefined,
       signal,
@@ -182,6 +182,7 @@ export class OpenCodeClient {
         id: String(a.id ?? a.name ?? ""),
         name: typeof a.name === "string" ? a.name : undefined,
         description: typeof a.description === "string" ? a.description : undefined,
+        ...(typeof a.mode === "string" ? { mode: a.mode } : {}),
       }))
       .filter((a) => a.id.length > 0);
   }

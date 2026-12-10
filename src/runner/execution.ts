@@ -23,7 +23,7 @@ import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } fro
 import { captureReviewerGitDiff } from "./reviewer-diff.js";
 import { runSessionTurn } from "./session-turn.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
-import { cleanupEmptyWorktree, createCoderWorktree } from "./worktree.js";
+import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
 
 function createExecContext(
   state: RunnerState, managed: ManagedTask, input: TaskInput, batchLimiter?: BatchSlotLimiter,
@@ -89,6 +89,7 @@ async function prepareRouting(ctx: ExecCtx): Promise<void> {
   managed.baseRole = routing.baseRole;
   const roleCfg = getEffectiveRoleConfig(config, routing.resolvedRole);
   ctx.roleCfg = roleCfg;
+  managed.allowedWriteGlobs = [...roleCfg.allowedWriteGlobs];
   ctx.fallbackRoleModel = roleCfg.model;
   // D047: useWorktree=true is strictly limited to code-write tasks (coder/designer); writers never bypass recovery guards.
   if (input.useWorktree === true && !isCodeWriteRole(routing.baseRole)) {
@@ -219,11 +220,15 @@ async function dispatchAttempt(
   ctx.lastQueueMs = queueMs;
   ctx.deadline.startExecution(execStartMs);
   if (isCodeWriteRole(baseRole) && input.useWorktree === true && !managed.worktreePath) {
-    const wt = createCoderWorktree(managed.cwd, state.dataDir, managed.taskId);
+    const wt = createCoderWorktree(managed.cwd, state.dataDir, managed.taskId, {
+      base: input.worktreeBase,
+      writeScope: ctx.validatedWriteScope,
+    });
     ctx.execDir = wt.worktreeExecDir;
     ctx.worktreeRepoRoot = wt.repoRoot;
     managed.worktreePath = wt.worktreePath;
     managed.worktreeExecDir = wt.worktreeExecDir;
+    ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running";
   managed.phase = "running";
@@ -269,10 +274,21 @@ function isResumableOutcome(status: TaskResult["status"]): boolean {
 }
 
 function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): void {
-  const { managed } = ctx;
+  const { managed, input } = ctx;
   if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
   // F02/F66: A resumable task still needs its worktree; never clean it up on an intermediate/retry path.
   if (isResumableOutcome(runOutcome.status)) return;
+  if (input.worktreeBase === "working-tree") {
+    if (runOutcome.filesChanged.length === 0) {
+      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
+      managed.worktreePath = undefined;
+      managed.worktreeExecDir = undefined;
+      delete runOutcome.worktreePath;
+    } else {
+      runOutcome.worktreePath = managed.worktreePath;
+    }
+    return;
+  }
   const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
   if (!wtCleanup.kept) {
     managed.worktreePath = undefined;

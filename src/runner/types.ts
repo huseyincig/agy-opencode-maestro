@@ -34,6 +34,7 @@ export interface TaskInput {
   contextFiles?: string[];
   writeScope?: string[];
   useWorktree?: boolean;
+  worktreeBase?: "head" | "working-tree";
   handoffFromTaskIds?: string[];
   /** Already-launched taskIds that must succeed before this task may acquire any execution resource. */
   dependsOnTaskIds?: string[];
@@ -92,6 +93,7 @@ export interface ManagedTask {
   workspaceRoots?: string[];
   worktreePath?: string;
   worktreeExecDir?: string;
+  allowedWriteGlobs?: string[];
   writeScope?: string[];
   writeScopeRecorded: boolean;
   collaborationGroupId?: string;

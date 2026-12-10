@@ -202,7 +202,8 @@ function getOverlappingSiblings(state: RunnerState, managed: ManagedTask, now: n
     if (other.taskId === managed.taskId) continue;
     if (other.worktreePath) continue;
     if (!isWriteRole(other.baseRole)) continue;
-    if (!other.writeScope || other.writeScope.length === 0) continue;
+    const hasScope = (other.writeScope?.length ?? 0) > 0 || (other.allowedWriteGlobs?.length ?? 0) > 0;
+    if (!hasScope) continue;
     const otherRoot = state.fileLocks.resolveLockRoot(other.cwd, other.workspaceRoots);
     if (otherRoot !== selfRoot) continue;
     const otherEnd = other.finishedAt ?? now;
@@ -221,12 +222,16 @@ function toCanonicalAbs(baseDir: string, relOrAbs: string): string {
 }
 
 function resolveSiblingExecDir(other: ManagedTask, targetAbs: string): string | null {
-  const otherScope = other.writeScope ?? [];
-  if (otherScope.length === 0) return null;
+  const otherScope = other.writeScope && other.writeScope.length > 0 ? other.writeScope : undefined;
+  const otherAllowed = other.allowedWriteGlobs && other.allowedWriteGlobs.length > 0 ? other.allowedWriteGlobs : undefined;
+  if (!otherScope && !otherAllowed) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
   const relInOther = path.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
-  if (auditCoderDiff(otherExecDir, [relInOther], otherScope).violations.length > 0) return null;
+  const audit = other.baseRole === "writer"
+    ? auditWriterDiff(otherExecDir, [relInOther], otherAllowed ?? otherScope ?? [], otherScope)
+    : auditCoderDiff(otherExecDir, [relInOther], otherScope, otherAllowed);
+  if (audit.violations.length > 0) return null;
   return otherExecDir;
 }
 
@@ -268,6 +273,13 @@ function hasConfirmedTouchedPath(
     if (sinceMs === undefined) return true;
     const at = other.confirmedTouchedPathsAt?.get(tp);
     if (at !== undefined ? at >= sinceMs : other.activeTurnGeneration !== undefined) return true;
+  }
+  // If a sibling already completed inside our turn window, its finalized filesChanged is positive evidence
+  // even after its OpenCode session has been archived.
+  if (other.result?.filesChanged?.length && other.finishedAt !== undefined && (sinceMs === undefined || other.finishedAt >= sinceMs)) {
+    for (const fc of other.result.filesChanged) {
+      if (toCanonicalAbs(otherExecDir, fc) === targetAbs) return true;
+    }
   }
   return false;
 }

@@ -230,17 +230,40 @@ function buildLocalCoverageNotice(
   return `\n[Local diff coverage limits: ${parts.join("; ")} — use your read tool to inspect omitted paths before flagging missing context]`;
 }
 
+function findOmittedDiffFiles(keptPatchSlice: string, candidateFiles: string[]): string[] {
+  if (candidateFiles.length === 0) return [];
+  const omitted: string[] = [];
+  for (const rel of candidateFiles) {
+    if (!keptPatchSlice.includes(`diff --git a/${rel} b/${rel}`) && !keptPatchSlice.includes(`+++ b/${rel}`)) {
+      omitted.push(rel);
+    }
+  }
+  return omitted;
+}
+
 function assembleDiffBody(
   patchBody: string,
   untrackedBody: string,
   header: string,
   maxChars: number,
+  candidateFiles: string[] = [],
 ): { combined: string; warning?: string } {
-  let combined = `${header}${[patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n")}`;
+  const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
+  const combined = `${header}${bodies}`;
   if (combined.length <= maxChars) return { combined };
-  const truncNotice = `\n\n[diff truncated at ${maxChars} chars — use your read tool to inspect omitted files listed in the diff summary above before flagging missing context]`;
-  combined = `${combined.slice(0, Math.max(0, maxChars - truncNotice.length))}${truncNotice}`;
-  return { combined, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
+  const baseNotice = `\n\n[diff truncated at ${maxChars} chars — use your read tool to inspect omitted files listed in the diff summary above before flagging missing context]`;
+  const prelimKeep = Math.max(0, maxChars - baseNotice.length);
+  const prelimBodySlice = prelimKeep > header.length ? bodies.slice(0, prelimKeep - header.length) : "";
+  const omitted = findOmittedDiffFiles(prelimBodySlice, candidateFiles);
+  const omittedClause = omitted.length > 0
+    ? `\nOmitted patch bodies (${omitted.length} file(s)): ${omitted.slice(0, 30).join(", ")}${omitted.length > 30 ? `, ... (+${omitted.length - 30} more)` : ""}`
+    : "";
+  const truncNotice = `\n\n[diff truncated at ${maxChars} chars${omittedClause} — use your read tool to inspect omitted files before flagging missing context]`;
+  const keepBudget = Math.max(0, maxChars - truncNotice.length);
+  const kept = header.length <= keepBudget
+    ? `${header}${bodies.slice(0, keepBudget - header.length)}`
+    : combined.slice(0, keepBudget);
+  return { combined: `${kept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
 }
 
 export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenced: string; warning?: string } {
@@ -251,7 +274,7 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
 
     if (!fullStat && untrackedFiles.length === 0) {
@@ -289,7 +312,8 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
       };
     }
 
-    const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars);
+    const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
+    const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
     return { fenced: fenceUntrustedContent("GIT DIFF", combined).fenced, warning };
   } catch (err) {
     return {

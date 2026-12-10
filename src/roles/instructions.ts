@@ -1,5 +1,5 @@
 import type { OutputFormat, RoleName } from "../types.js";
-import { isWriteRole } from "./definitions.js";
+import { isCodeWriteRole, isWriteRole } from "./definitions.js";
 
 const ROLE_PROMPTS: Record<RoleName, string> = {
   explorer: [
@@ -60,6 +60,7 @@ export function buildRoleInstructions(
     outputFormat: OutputFormat;
     contextFiles?: string[];
     writeScope?: string[];
+    allowedShellPatterns?: string[];
     recommendedSkills?: string[];
     upstreamContext?: string;
     fencedDiff?: string;
@@ -103,6 +104,19 @@ export function buildRoleInstructions(
     parts.push(
       `Assigned file ownership (writeScope — modify ONLY matching workspace-relative paths):\n${options.writeScope.map((p) => `- ${p}`).join("\n")}`,
     );
+  }
+
+  if (isCodeWriteRole(role) && options.allowedShellPatterns !== undefined) {
+    const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
+    if (pats.length > 0) {
+      parts.push(
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection — do not run shell ls/wc/find; run only matching verification commands directly without shell chaining or leading cd):\n${pats.join(", ")}`,
+      );
+    } else {
+      parts.push(
+        "Shell execution is disabled for this role by configuration; do not attempt shell commands — report verification commands as NOT_RUN for the orchestrator.",
+      );
+    }
   }
 
   if (options.recommendedSkills && options.recommendedSkills.length > 0) {

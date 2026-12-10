@@ -1,7 +1,7 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.1.2](https://img.shields.io/badge/Version-v0.1.2-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.1.3](https://img.shields.io/badge/Version-v0.1.3-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.4.6%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 16 aom_*](https://img.shields.io/badge/MCP%20Tools-16%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-16-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -22,7 +22,7 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 The project's recorded acceptance baseline on **9 December 2026** used **OpenCode v2.4.6** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 334/334 tests across 53 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
+- **Automated unit and regression suite:** 340/340 tests across 54 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
 - **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
 - **Live MCP/OpenCode acceptance:** recorded checks of discovery tools, unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
@@ -126,7 +126,7 @@ Every built-in role has a distinct system prompt and a configured default worker
 | **`writer`** | `technical-writing` | Technical documentation and specifications | Scoped direct writes; default Markdown/MDX/text globs; source extension denials; no shell |
 | **`vision`** | `interface-inspection` | Visual artifacts and observable interface assessment | Read-only; parsed findings when present; actual visual capability depends on host and model |
 
-For writing roles, task `writeScope` narrows direct writes to authorized role paths. It does not narrow normal read/LSP permissions. With no nonempty `writeScope`, the effective role write allowance applies; shared-tree writers can serialize. Coder/designer can use `useWorktree: true`. Neither a worktree nor a shell allowlist provides OS sandboxing.
+For writing roles, task `writeScope` narrows direct writes to authorized role paths. It does not narrow normal read/LSP permissions. With no nonempty `writeScope`, the effective role write allowance applies; shared-tree writers can serialize. Coder/designer can use `useWorktree: true` (default `worktreeBase: "head"` with dirty-tree warnings, or `worktreeBase: "working-tree"` to snapshot safe uncommitted changes into the isolated worktree). Neither a worktree nor a shell allowlist provides OS sandboxing.
 
 The task API accepts text prompts and workspace file hints, not direct image attachments. An available `vision` role and a tool-capable model do not establish image decoding, screenshot access, accessibility-tree access or browser control. Provide an accessible artifact and check actual support before making visual claims.
 

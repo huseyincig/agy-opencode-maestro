@@ -22372,18 +22372,27 @@ var DEFAULT_SHELL_PATTERNS = [
   "npm run build*",
   "npm run lint*",
   "npm run typecheck*",
+  "npm run check*",
   "npm run validate*",
   "pnpm test*",
   "pnpm run test*",
   "pnpm run build*",
   "pnpm run lint*",
   "pnpm run typecheck*",
+  "pnpm run check*",
   "pnpm run validate*",
   "yarn test*",
   "yarn build*",
   "yarn lint*",
   "yarn typecheck*",
+  "yarn check*",
   "bun test*",
+  "bun run test*",
+  "bun run build*",
+  "bun run lint*",
+  "bun run typecheck*",
+  "bun run check*",
+  "node --test*",
   "pytest*",
   "uv run pytest*",
   "go test*",
@@ -22395,6 +22404,12 @@ var DEFAULT_SHELL_PATTERNS = [
   "npx vitest*",
   "jest*",
   "npx jest*",
+  "oxlint*",
+  "npx oxlint*",
+  "eslint*",
+  "npx eslint*",
+  "biome*",
+  "npx biome*",
   "agy plugin validate*",
   "git status*",
   "git diff*",
@@ -23149,6 +23164,7 @@ function pushCodeWriteRules(rules, options, def) {
   for (const pat of patterns) {
     if (!pat || pat === "*") continue;
     rules.push({ action: "shell", resource: pat, effect: "allow" });
+    rules.push({ action: "bash", resource: pat, effect: "allow" });
   }
 }
 function pushWriterCodeExtensionFloor(rules) {
@@ -24851,7 +24867,8 @@ var OpenCodeClient = class {
     return list.filter((a) => Boolean(a && typeof a === "object")).map((a) => ({
       id: String(a.id ?? a.name ?? ""),
       name: typeof a.name === "string" ? a.name : void 0,
-      description: typeof a.description === "string" ? a.description : void 0
+      description: typeof a.description === "string" ? a.description : void 0,
+      ...typeof a.mode === "string" ? { mode: a.mode } : {}
     })).filter((a) => a.id.length > 0);
   }
   async listModels(directory, signal) {
@@ -26624,6 +26641,19 @@ function buildRoleInstructions(role, options) {
       `Assigned file ownership (writeScope \u2014 modify ONLY matching workspace-relative paths):
 ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
     );
+  }
+  if (isCodeWriteRole(role) && options.allowedShellPatterns !== void 0) {
+    const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
+    if (pats.length > 0) {
+      parts.push(
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 do not run shell ls/wc/find; run only matching verification commands directly without shell chaining or leading cd):
+${pats.join(", ")}`
+      );
+    } else {
+      parts.push(
+        "Shell execution is disabled for this role by configuration; do not attempt shell commands \u2014 report verification commands as NOT_RUN for the orchestrator."
+      );
+    }
   }
   if (options.recommendedSkills && options.recommendedSkills.length > 0) {
     parts.push(
@@ -30247,6 +30277,16 @@ async function readGitHeadSummary(cwd) {
     return cacheGitHead(cwd, void 0, now);
   }
 }
+async function resolveDefaultWriteAgent(client, cwd, baseRole, signal) {
+  if (!isWriteRole(baseRole)) return void 0;
+  try {
+    const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
+    const buildAgent = agents.find((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+    return buildAgent ? "build" : void 0;
+  } catch {
+    return void 0;
+  }
+}
 async function preparePermissionsAndInstructions(ctx) {
   const { state, managed, input, config: config2, roleCfg, baseRole, resolvedRole } = ctx;
   const permissions = compileRolePermissions(baseRole, {
@@ -30256,7 +30296,8 @@ async function preparePermissionsAndInstructions(ctx) {
     writeScope: ctx.validatedWriteScope
   });
   ctx.permissions = permissions;
-  const resolvedAgent = input.agent?.trim() || roleCfg.agent || void 0;
+  const explicitOrConfiguredAgent = input.agent?.trim() || roleCfg.agent || void 0;
+  const resolvedAgent = explicitOrConfiguredAgent ?? await resolveDefaultWriteAgent(ctx.client, managed.cwd, baseRole, managed.abortController.signal);
   ctx.resolvedAgent = resolvedAgent;
   managed.agent = resolvedAgent;
   managed.permissionHash = computePermissionHash(
@@ -30271,6 +30312,7 @@ async function preparePermissionsAndInstructions(ctx) {
     outputFormat: input.outputFormat ?? roleCfg.outputFormat,
     contextFiles: ctx.validatedContextFiles,
     writeScope: ctx.validatedWriteScope,
+    allowedShellPatterns: isCodeWriteRole(baseRole) ? roleCfg.allowedShellPatterns : void 0,
     recommendedSkills: ctx.skillsRecommended,
     upstreamContext: ctx.combinedUpstreamContext,
     fencedDiff: ctx.fencedDiff,
@@ -31762,7 +31804,8 @@ function getOverlappingSiblings(state, managed, now) {
     if (other.taskId === managed.taskId) continue;
     if (other.worktreePath) continue;
     if (!isWriteRole(other.baseRole)) continue;
-    if (!other.writeScope || other.writeScope.length === 0) continue;
+    const hasScope = (other.writeScope?.length ?? 0) > 0 || (other.allowedWriteGlobs?.length ?? 0) > 0;
+    if (!hasScope) continue;
     const otherRoot = state.fileLocks.resolveLockRoot(other.cwd, other.workspaceRoots);
     if (otherRoot !== selfRoot) continue;
     const otherEnd = other.finishedAt ?? now;
@@ -31777,12 +31820,14 @@ function toCanonicalAbs(baseDir, relOrAbs) {
   return path13.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path13.resolve(realBase, relOrAbs));
 }
 function resolveSiblingExecDir(other, targetAbs) {
-  const otherScope = other.writeScope ?? [];
-  if (otherScope.length === 0) return null;
+  const otherScope = other.writeScope && other.writeScope.length > 0 ? other.writeScope : void 0;
+  const otherAllowed = other.allowedWriteGlobs && other.allowedWriteGlobs.length > 0 ? other.allowedWriteGlobs : void 0;
+  if (!otherScope && !otherAllowed) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
   const relInOther = path13.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
-  if (auditCoderDiff(otherExecDir, [relInOther], otherScope).violations.length > 0) return null;
+  const audit = other.baseRole === "writer" ? auditWriterDiff(otherExecDir, [relInOther], otherAllowed ?? otherScope ?? [], otherScope) : auditCoderDiff(otherExecDir, [relInOther], otherScope, otherAllowed);
+  if (audit.violations.length > 0) return null;
   return otherExecDir;
 }
 function messageCreatedAtMs(raw) {
@@ -31814,6 +31859,11 @@ function hasConfirmedTouchedPath(other, otherExecDir, targetAbs, sinceMs) {
     if (sinceMs === void 0) return true;
     const at = other.confirmedTouchedPathsAt?.get(tp);
     if (at !== void 0 ? at >= sinceMs : other.activeTurnGeneration !== void 0) return true;
+  }
+  if (other.result?.filesChanged?.length && other.finishedAt !== void 0 && (sinceMs === void 0 || other.finishedAt >= sinceMs)) {
+    for (const fc of other.result.filesChanged) {
+      if (toCanonicalAbs(otherExecDir, fc) === targetAbs) return true;
+    }
   }
   return false;
 }
@@ -32281,10 +32331,103 @@ function isNonTraversingRelativePath(rel) {
   if (rel === "..") return false;
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
-function createCoderWorktree(cwd, dataDir, taskId) {
-  if (!isSafeWorktreeTaskId(taskId)) {
-    throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
+function listDirtyRepoPaths(repoRoot) {
+  try {
+    const out = execFileSync6("git", ["status", "--porcelain", "-uall", "-z"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5e3
+    });
+    const tokens = out.split("\0");
+    const rels = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const entry = tokens[i];
+      if (!entry || entry.length < 4) continue;
+      const xy = entry.slice(0, 2);
+      const rel = entry.slice(3).replace(/\\/g, "/");
+      if (xy.includes("R") || xy.includes("C")) i++;
+      if (rel) rels.push(rel);
+    }
+    return rels;
+  } catch {
+    return [];
   }
+}
+function buildHeadDirtyWarning(dirtyPaths, relSubdir, writeScope) {
+  if (dirtyPaths.length === 0) return void 0;
+  const normSub = relSubdir ? `${relSubdir.replace(/\\/g, "/").replace(/\/+$/, "")}/` : "";
+  const overlapping = writeScope && writeScope.length > 0 ? dirtyPaths.filter((p) => {
+    const scoped = normSub && p.startsWith(normSub) ? p.slice(normSub.length) : p;
+    return writeScope.some((pat) => matchesGlobPattern(scoped, pat) || matchesGlobPattern(p, pat));
+  }) : [];
+  const sample = (overlapping.length > 0 ? overlapping : dirtyPaths).slice(0, 8);
+  const more = (overlapping.length > 0 ? overlapping.length : dirtyPaths.length) - sample.length;
+  const suffix = more > 0 ? `, +${more} more` : "";
+  if (overlapping.length > 0) {
+    return `Worktree branched from HEAD while ${overlapping.length} uncommitted file(s) overlap writeScope (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" or commit first if needed).`;
+  }
+  return `Worktree branched from HEAD while main working tree has ${dirtyPaths.length} uncommitted change(s) (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" if needed).`;
+}
+function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
+  const patch = execFileSync6("git", ["diff", "--binary", "HEAD"], {
+    cwd: realRepoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 1e4,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  if (patch.length > 0) {
+    execFileSync6("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
+      cwd: realWorktreeRoot,
+      input: patch,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 1e4
+    });
+  }
+  const untracked = execFileSync6("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+    cwd: realRepoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 5e3,
+    maxBuffer: 4 * 1024 * 1024
+  }).split("\0").filter(Boolean);
+  const skipped = [];
+  for (const rel of untracked) {
+    const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!norm || FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(norm, pat))) {
+      skipped.push(norm || rel);
+      continue;
+    }
+    const src = path14.resolve(realRepoRoot, rel);
+    const dst = path14.resolve(realWorktreeRoot, rel);
+    if (!isPathInsideDir(src, realRepoRoot) || !isPathInsideDir(dst, realWorktreeRoot)) {
+      skipped.push(norm);
+      continue;
+    }
+    try {
+      const lst = fs17.lstatSync(src);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        skipped.push(norm);
+        continue;
+      }
+      fs17.mkdirSync(path14.dirname(dst), { recursive: true });
+      fs17.copyFileSync(src, dst);
+    } catch {
+      skipped.push(norm);
+    }
+  }
+  if (skipped.length > 0) {
+    const shown = skipped.slice(0, 6).join(", ");
+    const more = skipped.length > 6 ? `, +${skipped.length - 6} more` : "";
+    warnings.push(`worktreeBase="working-tree" skipped ${skipped.length} untracked non-regular/secret-floor path(s): ${shown}${more}.`);
+  }
+}
+function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
+  const warnings = [];
+  const base = options.base ?? "head";
+  if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   const repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
@@ -32301,51 +32444,55 @@ function createCoderWorktree(cwd, dataDir, taskId) {
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
+  const dirtyPaths = base === "head" ? listDirtyRepoPaths(realRepoRoot) : [];
   execFileSync6("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 15e3
   });
+  const realWorktreeRoot = fs17.existsSync(worktreePath) ? fs17.realpathSync(worktreePath) : path14.resolve(worktreePath);
+  if (base === "working-tree") {
+    try {
+      applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
+    } catch (err) {
+      removeGitWorktree(repoRoot, worktreePath);
+      throw new Error(`Failed to snapshot working tree into worktree: ${err.message}`);
+    }
+  } else {
+    const dirtyWarn = buildHeadDirtyWarning(dirtyPaths, relSubdir, options.writeScope);
+    if (dirtyWarn) warnings.push(dirtyWarn);
+  }
   const candidateExecDir = relSubdir ? path14.join(worktreePath, relSubdir) : worktreePath;
   if (relSubdir && !fs17.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in HEAD. Commit it or run from the repository root.`
+      `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in ${base === "working-tree" ? "working tree" : "HEAD"}. Commit it or run from the repository root.`
     );
   }
-  const realWorktreeRoot = fs17.existsSync(worktreePath) ? fs17.realpathSync(worktreePath) : path14.resolve(worktreePath);
   let realExecDir;
   try {
     realExecDir = fs17.realpathSync(candidateExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`);
   }
   if (!isPathInsideDir(realExecDir, realWorktreeRoot)) {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Refusing to dispatch coder task: mapped worktree subdirectory "${relSubdir || "."}" resolves outside worktree "${worktreePath}".`
-    );
+    throw new Error(`Refusing to dispatch coder task: mapped worktree subdirectory "${relSubdir || "."}" resolves outside worktree "${worktreePath}".`);
   }
   let mappedStat;
   try {
     mappedStat = fs17.statSync(realExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`);
   }
   if (!mappedStat.isDirectory()) {
     removeGitWorktree(repoRoot, worktreePath);
-    throw new Error(
-      `Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`
-    );
+    throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`);
   }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir };
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, warnings };
 }
 function removeGitWorktree(repoRoot, worktreePath) {
   if (!fs17.existsSync(worktreePath)) return true;
@@ -35120,14 +35267,34 @@ function buildLocalCoverageNotice(untrackedFiles, sections) {
   return `
 [Local diff coverage limits: ${parts.join("; ")} \u2014 use your read tool to inspect omitted paths before flagging missing context]`;
 }
-function assembleDiffBody(patchBody, untrackedBody, header, maxChars) {
-  let combined = `${header}${[patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n")}`;
+function findOmittedDiffFiles(keptPatchSlice, candidateFiles) {
+  if (candidateFiles.length === 0) return [];
+  const omitted = [];
+  for (const rel of candidateFiles) {
+    if (!keptPatchSlice.includes(`diff --git a/${rel} b/${rel}`) && !keptPatchSlice.includes(`+++ b/${rel}`)) {
+      omitted.push(rel);
+    }
+  }
+  return omitted;
+}
+function assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles = []) {
+  const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
+  const combined = `${header}${bodies}`;
   if (combined.length <= maxChars) return { combined };
-  const truncNotice = `
+  const baseNotice = `
 
 [diff truncated at ${maxChars} chars \u2014 use your read tool to inspect omitted files listed in the diff summary above before flagging missing context]`;
-  combined = `${combined.slice(0, Math.max(0, maxChars - truncNotice.length))}${truncNotice}`;
-  return { combined, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
+  const prelimKeep = Math.max(0, maxChars - baseNotice.length);
+  const prelimBodySlice = prelimKeep > header.length ? bodies.slice(0, prelimKeep - header.length) : "";
+  const omitted = findOmittedDiffFiles(prelimBodySlice, candidateFiles);
+  const omittedClause = omitted.length > 0 ? `
+Omitted patch bodies (${omitted.length} file(s)): ${omitted.slice(0, 30).join(", ")}${omitted.length > 30 ? `, ... (+${omitted.length - 30} more)` : ""}` : "";
+  const truncNotice = `
+
+[diff truncated at ${maxChars} chars${omittedClause} \u2014 use your read tool to inspect omitted files before flagging missing context]`;
+  const keepBudget = Math.max(0, maxChars - truncNotice.length);
+  const kept = header.length <= keepBudget ? `${header}${bodies.slice(0, keepBudget - header.length)}` : combined.slice(0, keepBudget);
+  return { combined: `${kept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
 }
 function captureReviewerGitDiff(cwd, scope) {
   const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? 48e3)));
@@ -35136,7 +35303,7 @@ function captureReviewerGitDiff(cwd, scope) {
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync7("git", ["diff", "--no-ext-diff", "--stat", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync7("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
     if (!fullStat && untrackedFiles.length === 0) {
       return {
@@ -35164,7 +35331,8 @@ function captureReviewerGitDiff(cwd, scope) {
         warning: excludedFiles.length > 0 ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).` : "Requested gitDiffScope produced an empty diff."
       };
     }
-    const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars);
+    const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
+    const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
     return { fenced: fenceUntrustedContent("GIT DIFF", combined).fenced, warning };
   } catch (err) {
     return {
@@ -35279,6 +35447,7 @@ async function prepareRouting(ctx) {
   managed.baseRole = routing.baseRole;
   const roleCfg = getEffectiveRoleConfig(config2, routing.resolvedRole);
   ctx.roleCfg = roleCfg;
+  managed.allowedWriteGlobs = [...roleCfg.allowedWriteGlobs];
   ctx.fallbackRoleModel = roleCfg.model;
   if (input.useWorktree === true && !isCodeWriteRole(routing.baseRole)) {
     throw new Error(`Option useWorktree=true is only supported for "coder" or "designer" tasks (resolved baseRole="${routing.baseRole}").`);
@@ -35406,11 +35575,15 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
   ctx.lastQueueMs = queueMs;
   ctx.deadline.startExecution(execStartMs);
   if (isCodeWriteRole(baseRole) && input.useWorktree === true && !managed.worktreePath) {
-    const wt = createCoderWorktree(managed.cwd, state.dataDir, managed.taskId);
+    const wt = createCoderWorktree(managed.cwd, state.dataDir, managed.taskId, {
+      base: input.worktreeBase,
+      writeScope: ctx.validatedWriteScope
+    });
     ctx.execDir = wt.worktreeExecDir;
     ctx.worktreeRepoRoot = wt.repoRoot;
     managed.worktreePath = wt.worktreePath;
     managed.worktreeExecDir = wt.worktreeExecDir;
+    ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running";
   managed.phase = "running";
@@ -35470,9 +35643,20 @@ function isResumableOutcome(status) {
   return status === "needs_input";
 }
 function finalizeAttemptSuccess(ctx, runOutcome) {
-  const { managed } = ctx;
+  const { managed, input } = ctx;
   if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
   if (isResumableOutcome(runOutcome.status)) return;
+  if (input.worktreeBase === "working-tree") {
+    if (runOutcome.filesChanged.length === 0) {
+      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
+      managed.worktreePath = void 0;
+      managed.worktreeExecDir = void 0;
+      delete runOutcome.worktreePath;
+    } else {
+      runOutcome.worktreePath = managed.worktreePath;
+    }
+    return;
+  }
   const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
   if (!wtCleanup.kept) {
     managed.worktreePath = void 0;
@@ -36055,7 +36239,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.2";
+var PLUGIN_VERSION = "0.1.3";
 
 // src/mcp/config-tools.ts
 import fs20 from "node:fs";
@@ -36088,6 +36272,7 @@ var TaskPayloadFields = {
   contextFiles: external_exports.array(external_exports.string()).optional().describe("Workspace-relative file path hints for the worker to read."),
   writeScope: external_exports.array(external_exports.string().min(1)).max(50).optional().describe("Optional workspace-relative file paths or globs this coder/designer/writer owns; enables parallel non-overlapping edits and enforces scope boundaries."),
   useWorktree: external_exports.boolean().optional().describe("Coder/designer-only: run inside an isolated temporary git worktree for independent parallel refactors (default false)."),
+  worktreeBase: external_exports.enum(["head", "working-tree"]).optional().describe('When useWorktree is true: "head" (default) branches from HEAD and warns if uncommitted changes exist; "working-tree" snapshots current uncommitted tracked and safe untracked changes into the isolated worktree.'),
   handoffFromTaskIds: external_exports.array(external_exports.string().min(1)).max(5).optional().describe("Optional prior taskIds (even from previous MCP sessions) whose redacted summaries are injected as handoff context."),
   dependsOnTaskIds: external_exports.array(external_exports.string().min(1)).max(10).optional().describe("Optional already-launched taskIds that must complete successfully before this task acquires any execution slot, file lock, session, or worktree."),
   collaborationGroupId: external_exports.string().min(1).optional().describe("Optional collaboration group id; the task is enrolled and receives bounded shared group context while staying workspace-scoped."),
@@ -36132,6 +36317,7 @@ function errorResult(err) {
 }
 
 // src/mcp/config-tools.ts
+var STANDARD_OPENCODE_AGENTS = /* @__PURE__ */ new Set(["build", "plan", "explore", "general", "compaction", "title", "summary"]);
 async function runToolHandler(awaitRootsReady, handler) {
   try {
     await awaitRootsReady();
@@ -36173,20 +36359,13 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
 }
 function buildConfigPaths(dataDir, cwd) {
   const workspace = cwd ? getWorkspaceConfigPath(cwd) : null;
-  return {
-    user: getUserConfigPath(dataDir),
-    workspace,
-    workspaceExists: workspace ? fs20.existsSync(workspace) : false
-  };
+  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs20.existsSync(workspace) : false };
 }
 function loadConfigWithFallback(dataDir, cwd) {
   try {
     return { cfg: loadEffectiveConfig({ dataDir, cwd, strictUserPolicy: true }) };
   } catch (err) {
-    return {
-      cfg: loadEffectiveConfig({ dataDir, cwd }),
-      configError: redactText(err.message)
-    };
+    return { cfg: loadEffectiveConfig({ dataDir, cwd }), configError: redactText(err.message) };
   }
 }
 async function runReconciliation(runner, warnings) {
@@ -36208,11 +36387,16 @@ async function runReconciliation(runner, warnings) {
 async function collectModelHealth(models, cwd, cfg, warnings) {
   const roleModelHealth = {};
   try {
-    const list = await models.listModels(cwd ?? "");
+    let list = await models.listModels(cwd ?? "");
+    for (let attempt = 0; list.length === 0 && attempt < 2; attempt++) {
+      await new Promise((r) => setTimeout(r, 600));
+      models.invalidate(cwd ?? "");
+      list = await models.listModels(cwd ?? "");
+    }
     if (list.length === 0) {
-      const modelError = "OpenCode returned an empty model catalog (0 models); configure at least one provider in OpenCode.";
+      const modelError = "OpenCode returned an empty model catalog (0 models) after brief warm-up retry; if the service just restarted, retry aom_doctor in a few seconds or configure a provider in OpenCode.";
       warnings.push(modelError);
-      return { modelCount: 0, modelError, roleModelHealth, suggestedLiveModels: [] };
+      return { modelCount: 0, modelError, warmingUp: true, roleModelHealth, suggestedLiveModels: [] };
     }
     const catalogMap = new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m]));
     const cooldowns = models.getCooldownTracker();
@@ -36251,6 +36435,16 @@ async function collectConnectedDoctorState(ctx, state) {
   state.reconciliationError = reconciled.reconciliationError;
   Object.assign(state, await collectModelHealth(ctx.models, state.cwd, state.cfg, state.doctorWarnings));
   state.nativeAgents = await collectNativeAgents(ctx.getClient, state.cwd);
+  const hasBuild = state.nativeAgents.some((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+  const customPrimary = state.nativeAgents.filter((a) => {
+    const label = a.name || a.id;
+    return label && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(label);
+  });
+  if (hasBuild && customPrimary.length > 0 && ["coder", "designer", "writer"].some((r) => !state.cfg.roles[r].agent)) {
+    state.doctorWarnings.push(
+      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.name || a.id).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`
+    );
+  }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);
 }
 function summarizeDoctorState(ctx, state) {
@@ -36286,7 +36480,8 @@ function summarizeDoctorState(ctx, state) {
     configWarnings: state.doctorWarnings,
     ...state.probe.error ? { error: state.probe.error } : {},
     ...state.configError ? { configError: state.configError } : {},
-    ...state.modelError ? { modelError: state.modelError } : {}
+    ...state.modelError ? { modelError: state.modelError } : {},
+    ...state.warmingUp ? { warmingUp: true } : {}
   });
 }
 async function handleDoctor(ctx, args) {
