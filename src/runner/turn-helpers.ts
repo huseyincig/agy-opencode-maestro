@@ -18,12 +18,19 @@ const FAILED_TOOL_STATUSES: ReadonlySet<string> = new Set([
   "error", "failed", "rejected", "denied", "pending", "running", "aborted", "cancelled", "canceled",
 ]);
 
+const SUCCEEDED_TOOL_STATUSES: ReadonlySet<string> = new Set(["completed", "succeeded", "success"]);
+
 export function isToolEventFailed(
   type: string, payload: Record<string, unknown>, evStatus: string,
 ): boolean {
   if (type === "session.tool.failed") return true;
-  if (payload.executed === false || payload.error || payload.isError === true) return true;
-  return FAILED_TOOL_STATUSES.has(evStatus);
+  if (payload.error || payload.isError === true || FAILED_TOOL_STATUSES.has(evStatus)) return true;
+  // OpenCode v2.5 sets `executed: false` on host-executed tools even on `session.tool.success`
+  // or `status: "completed"`; only treat `executed: false` as failed when status is ambiguous.
+  if (payload.executed === false && type !== "session.tool.success" && !SUCCEEDED_TOOL_STATUSES.has(evStatus)) {
+    return true;
+  }
+  return false;
 }
 
 export function extractShellOutput(payload: Record<string, unknown>): string | undefined {

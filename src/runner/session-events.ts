@@ -200,7 +200,7 @@ function registerToolStart(ctx: EventCtx, callId: string, isDuplicate: boolean):
 }
 function recordSkillInput(ctx: EventCtx, toolName: string, callId: string, input: Record<string, unknown>): void {
   if (toolName.toLowerCase() !== "skill") return;
-  const sName = String(input.name ?? input.skill ?? "").trim();
+  const sName = String(input.id ?? input.name ?? input.skill ?? "").trim();
   if (sName && callId) ctx.skillNameByCallId.set(callId, sName);
 }
 
@@ -259,8 +259,9 @@ function recordSkillCompletion(
 ): void {
   if (toolName.toLowerCase() !== "skill" && !(callId && ctx.skillNameByCallId.has(callId))) return;
   if (toolFailed) return;
+  const input = payload.input as Record<string, unknown> | undefined;
   const sName =
-    ctx.skillNameByCallId.get(callId) ?? String((payload.input as Record<string, unknown> | undefined)?.name ?? "").trim();
+    ctx.skillNameByCallId.get(callId) ?? String(input?.id ?? input?.name ?? input?.skill ?? "").trim();
   if (sName) ctx.sseSkillsUsed.add(sName);
 }
 
@@ -299,7 +300,6 @@ function recordShellCompletion(
   if (!isShellToolName(toolName) && !(callId && ctx.shellCmdByCallId.has(callId))) return;
   const evStatus = String(payload.status ?? "").toLowerCase();
   const notExecuted =
-    payload.executed === false ||
     evStatus === "rejected" ||
     evStatus === "denied" ||
     evStatus === "pending" ||

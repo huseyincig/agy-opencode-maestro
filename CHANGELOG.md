@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-10
+
+OpenCode v2.5 tool-event wire-format parity and broader polyglot verification shell defaults.
+
+### Fixed
+
+- **OpenCode v2.5 completed host-tool recognition (`executed: false`):** OpenCode v2.5 marks all host-executed tools (`edit`, `write`, `shell`, `skill`, `read`) with `executed: false` (meaning not provider-executed) alongside `state.status: "completed"` and `metadata.exit`. Maestro now distinguishes completed host tools from unexecuted/rejected calls across both SSE and REST extraction, fixing:
+  - False-positive `boundary_violation` failures between parallel shared-tree (`useWorktree: false`) coders with disjoint `writeScope`s.
+  - Missing `verifiedByToolEvents` / `verificationEvidence` telemetry on completed shell verification commands, and extracting stdout excerpts from OpenCode v2.5's `state.content` blocks.
+  - Missing `skillsUsed` entries and blank `[skill]` breadcrumbs by reading OpenCode v2.5's `input.id` field alongside `input.name` and `input.skill`.
+
+### Changed
+
+- **Broader polyglot verification shell allowlist:** Expanded default `allowedShellPatterns` for `coder` and `designer` to cover standard read-only/verification/test/lint/typecheck/syntax/build commands across Node/JS/TS, Python (`pytest`, `unittest`, `py_compile`, `ruff`, `mypy`, `pyright`, `flake8`), Go (`go test`, `go vet`, `go build`, `golangci-lint`, `staticcheck`), Rust (`cargo test/check/clippy/build/fmt --check`), shell syntax (`bash -n`, `sh -n`, `shellcheck`), Make, Gradle/Maven, .NET, Ruby, Elixir, Swift, Zig, and PHP, while keeping arbitrary code execution (`node -e`, `python -c`, `bash -c`, etc.) excluded.
+
 ## [0.1.3] - 2026-12-10
 
 Operational reliability improvements for isolated worktrees, parallel shared-tree auditing, verification shell commands, reviewer diffs, and OpenCode service warm-up.
@@ -64,7 +79,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.0...v0.1.1

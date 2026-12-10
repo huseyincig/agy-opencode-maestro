@@ -3,7 +3,7 @@ import { formatModelRef, redactText } from "../security.js";
 import type { RoleName, TokenUsage, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, isShellToolName, isWriteToolName, parseExitCodeFromUnknown } from "./helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
-import { accumulateMessageTokens, mergeVerifiedCommands, readAssistantError } from "./turn-helpers.js";
+import { accumulateMessageTokens, extractShellOutput, mergeVerifiedCommands, readAssistantError } from "./turn-helpers.js";
 import { auditSessionFiles } from "./write-audit.js";
 
 export { buildPartialStructured } from "./turn-helpers.js";
@@ -111,13 +111,18 @@ const UNSUCCESSFUL_TOOL_STATUSES: ReadonlySet<string> = new Set([
   "cancelled", "canceled", "aborted", "interrupted", "timed_out", "timeout",
 ]);
 
+const COMPLETED_TOOL_STATUSES: ReadonlySet<string> = new Set(["completed", "succeeded", "success"]);
+
 function hasUnsuccessfulStatus(state: Record<string, unknown>, part: Record<string, unknown>): boolean {
   const status = readToolStatus(state, part);
+  // OpenCode v2.5 sets `executed: false` on every host-executed tool part (meaning not
+  // provider-executed) while marking actual completion via `state.status: "completed"`.
+  const unexecutedFlag =
+    (state.executed === false || part.executed === false) && !COMPLETED_TOOL_STATUSES.has(status);
   return Boolean(
     state.error ||
       part.error ||
-      state.executed === false ||
-      part.executed === false ||
+      unexecutedFlag ||
       part.isError === true ||
       UNSUCCESSFUL_TOOL_STATUSES.has(status),
   );
@@ -135,7 +140,7 @@ function processSkillTool(
   acc: ExtractionAccumulator,
 ): void {
   if (hasUnsuccessfulStatus(state, part)) return;
-  const skillName = String(toolInput.name ?? toolInput.skill ?? "").trim();
+  const skillName = String(toolInput.id ?? toolInput.name ?? toolInput.skill ?? "").trim();
   if (skillName) acc.skillsUsed.add(skillName);
 }
 
@@ -168,15 +173,14 @@ function readShellStatus(state: Record<string, unknown>, part: Record<string, un
       shellStatus === "interrupted" ||
       shellStatus === "timed_out" ||
       shellStatus === "timeout",
-    // F46: rejected/denied/unexecuted shell calls are never verified, even if a
-    // spurious numeric exit code accompanies them.
+    // F46: rejected/denied/pending/running shell calls are never verified, even if a
+    // spurious numeric exit code accompanies them. OpenCode v2.5 sets `executed: false`
+    // on completed/errored host tools, so rely on explicit status + integer exit code.
     notExecuted:
       shellStatus === "rejected" ||
       shellStatus === "denied" ||
       shellStatus === "pending" ||
-      shellStatus === "running" ||
-      state.executed === false ||
-      part.executed === false,
+      shellStatus === "running",
   };
 }
 
@@ -200,8 +204,10 @@ function readShellOutput(
   part: Record<string, unknown>,
   outputObj: Record<string, unknown>,
 ): string | undefined {
-  if (typeof state.output === "string") return state.output;
-  if (typeof part.output === "string") return part.output;
+  const fromState = extractShellOutput(state);
+  if (fromState !== undefined) return fromState;
+  const fromPart = extractShellOutput(part);
+  if (fromPart !== undefined) return fromPart;
   if (typeof outputObj.stdout === "string") return outputObj.stdout;
   return undefined;
 }

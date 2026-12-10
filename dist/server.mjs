@@ -22367,6 +22367,7 @@ var DEFAULT_EXPLORER_MCPS = [
   "gh_grep_*"
 ];
 var DEFAULT_SHELL_PATTERNS = [
+  // Node / JS / TS package-manager verification scripts
   "npm test*",
   "npm run test*",
   "npm run build*",
@@ -22374,6 +22375,7 @@ var DEFAULT_SHELL_PATTERNS = [
   "npm run typecheck*",
   "npm run check*",
   "npm run validate*",
+  "npm run format:check*",
   "pnpm test*",
   "pnpm run test*",
   "pnpm run build*",
@@ -22381,39 +22383,101 @@ var DEFAULT_SHELL_PATTERNS = [
   "pnpm run typecheck*",
   "pnpm run check*",
   "pnpm run validate*",
+  "pnpm run format:check*",
   "yarn test*",
   "yarn build*",
   "yarn lint*",
   "yarn typecheck*",
   "yarn check*",
+  "yarn validate*",
   "bun test*",
   "bun run test*",
   "bun run build*",
   "bun run lint*",
   "bun run typecheck*",
   "bun run check*",
+  "bun run validate*",
+  // Direct JS / TS test, syntax, typecheck & lint runners
   "node --test*",
-  "pytest*",
-  "uv run pytest*",
-  "go test*",
-  "cargo test*",
-  "cargo check*",
+  "node --check*",
   "tsc*",
   "npx tsc*",
+  "vue-tsc*",
+  "npx vue-tsc*",
+  "svelte-check*",
+  "npx svelte-check*",
   "vitest*",
   "npx vitest*",
   "jest*",
   "npx jest*",
+  "mocha*",
+  "npx mocha*",
+  "playwright test*",
+  "npx playwright test*",
   "oxlint*",
   "npx oxlint*",
   "eslint*",
   "npx eslint*",
   "biome*",
   "npx biome*",
+  "prettier --check*",
+  "npx prettier --check*",
+  // Python
+  "pytest*",
+  "uv run pytest*",
+  "python -m pytest*",
+  "python3 -m pytest*",
+  "python -m unittest*",
+  "python3 -m unittest*",
+  "python -m py_compile*",
+  "python3 -m py_compile*",
+  "ruff check*",
+  "ruff format --check*",
+  "uv run ruff*",
+  "mypy*",
+  "uv run mypy*",
+  "pyright*",
+  "uv run pyright*",
+  "flake8*",
+  // Go
+  "go test*",
+  "go vet*",
+  "go build*",
+  "golangci-lint run*",
+  "staticcheck*",
+  // Rust
+  "cargo test*",
+  "cargo check*",
+  "cargo clippy*",
+  "cargo build*",
+  "cargo fmt --check*",
+  // Shell syntax & static lint (read-only)
+  "bash -n*",
+  "sh -n*",
+  "shellcheck*",
+  // Polyglot build & test runners
+  "make test*",
+  "make check*",
+  "make lint*",
+  "make build*",
+  "gradle test*",
+  "./gradlew test*",
+  "mvn test*",
+  "dotnet test*",
+  "dotnet build*",
+  "bundle exec rspec*",
+  "mix test*",
+  "swift test*",
+  "swift build*",
+  "zig build test*",
+  "phpunit*",
+  "composer test*",
+  // Plugin validation & read-only Git / search
   "agy plugin validate*",
   "git status*",
   "git diff*",
   "git log*",
+  "git show*",
   "rg *"
 ];
 function isCodeWriteRole(role) {
@@ -30556,7 +30620,7 @@ function formatToolBreadcrumb(event, toolNameByCallId) {
     payload.tool ?? payload.name ?? (callId ? toolNameByCallId.get(callId) : void 0) ?? "tool"
   );
   const input = payload.input ?? {};
-  const target = input.filePath ?? input.path ?? input.pattern ?? input.command ?? input.name ?? input.url ?? input.query ?? "";
+  const target = input.filePath ?? input.path ?? input.pattern ?? input.command ?? input.id ?? input.name ?? input.url ?? input.query ?? "";
   const shortTarget = redactText(String(target)).replace(/\s+/g, " ").slice(0, 100);
   return shortTarget ? `-> [${tool}] ${shortTarget}` : `-> [${tool}]`;
 }
@@ -31486,10 +31550,14 @@ var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set([
   "cancelled",
   "canceled"
 ]);
+var SUCCEEDED_TOOL_STATUSES = /* @__PURE__ */ new Set(["completed", "succeeded", "success"]);
 function isToolEventFailed(type, payload, evStatus) {
   if (type === "session.tool.failed") return true;
-  if (payload.executed === false || payload.error || payload.isError === true) return true;
-  return FAILED_TOOL_STATUSES.has(evStatus);
+  if (payload.error || payload.isError === true || FAILED_TOOL_STATUSES.has(evStatus)) return true;
+  if (payload.executed === false && type !== "session.tool.success" && !SUCCEEDED_TOOL_STATUSES.has(evStatus)) {
+    return true;
+  }
+  return false;
 }
 function extractShellOutput(payload) {
   if (typeof payload.output === "string") return payload.output;
@@ -32069,10 +32137,12 @@ var UNSUCCESSFUL_TOOL_STATUSES = /* @__PURE__ */ new Set([
   "timed_out",
   "timeout"
 ]);
+var COMPLETED_TOOL_STATUSES = /* @__PURE__ */ new Set(["completed", "succeeded", "success"]);
 function hasUnsuccessfulStatus(state, part) {
   const status = readToolStatus(state, part);
+  const unexecutedFlag = (state.executed === false || part.executed === false) && !COMPLETED_TOOL_STATUSES.has(status);
   return Boolean(
-    state.error || part.error || state.executed === false || part.executed === false || part.isError === true || UNSUCCESSFUL_TOOL_STATUSES.has(status)
+    state.error || part.error || unexecutedFlag || part.isError === true || UNSUCCESSFUL_TOOL_STATUSES.has(status)
   );
 }
 function resolveToolInput(state, part) {
@@ -32081,7 +32151,7 @@ function resolveToolInput(state, part) {
 }
 function processSkillTool(state, part, toolInput, acc) {
   if (hasUnsuccessfulStatus(state, part)) return;
-  const skillName = String(toolInput.name ?? toolInput.skill ?? "").trim();
+  const skillName = String(toolInput.id ?? toolInput.name ?? toolInput.skill ?? "").trim();
   if (skillName) acc.skillsUsed.add(skillName);
 }
 function processWriteToolPart(state, part, toolInput, acc) {
@@ -32094,9 +32164,10 @@ function readShellStatus(state, part) {
   return {
     notCompleted: shellStatus === "pending" || shellStatus === "running",
     failed: shellStatus === "error" || shellStatus === "failed" || shellStatus === "rejected" || shellStatus === "denied" || shellStatus === "cancelled" || shellStatus === "canceled" || shellStatus === "aborted" || shellStatus === "interrupted" || shellStatus === "timed_out" || shellStatus === "timeout",
-    // F46: rejected/denied/unexecuted shell calls are never verified, even if a
-    // spurious numeric exit code accompanies them.
-    notExecuted: shellStatus === "rejected" || shellStatus === "denied" || shellStatus === "pending" || shellStatus === "running" || state.executed === false || part.executed === false
+    // F46: rejected/denied/pending/running shell calls are never verified, even if a
+    // spurious numeric exit code accompanies them. OpenCode v2.5 sets `executed: false`
+    // on completed/errored host tools, so rely on explicit status + integer exit code.
+    notExecuted: shellStatus === "rejected" || shellStatus === "denied" || shellStatus === "pending" || shellStatus === "running"
   };
 }
 function extractShellExitCode(state, part, outputObj) {
@@ -32104,8 +32175,10 @@ function extractShellExitCode(state, part, outputObj) {
   return parseExitCodeFromUnknown(meta.exit) ?? parseExitCodeFromUnknown(meta.exitCode) ?? parseExitCodeFromUnknown(state.exitCode) ?? parseExitCodeFromUnknown(outputObj.exitCode) ?? parseExitCodeFromUnknown(part.exitCode);
 }
 function readShellOutput(state, part, outputObj) {
-  if (typeof state.output === "string") return state.output;
-  if (typeof part.output === "string") return part.output;
+  const fromState = extractShellOutput(state);
+  if (fromState !== void 0) return fromState;
+  const fromPart = extractShellOutput(part);
+  if (fromPart !== void 0) return fromPart;
   if (typeof outputObj.stdout === "string") return outputObj.stdout;
   return void 0;
 }
@@ -33091,7 +33164,7 @@ function registerToolStart(ctx, callId, isDuplicate) {
 }
 function recordSkillInput(ctx, toolName, callId, input) {
   if (toolName.toLowerCase() !== "skill") return;
-  const sName = String(input.name ?? input.skill ?? "").trim();
+  const sName = String(input.id ?? input.name ?? input.skill ?? "").trim();
   if (sName && callId) ctx.skillNameByCallId.set(callId, sName);
 }
 function recordWriteInput(ctx, toolName, callId, input) {
@@ -33138,7 +33211,8 @@ function decrementActiveTool(ctx, callId) {
 function recordSkillCompletion(ctx, toolName, callId, payload, toolFailed) {
   if (toolName.toLowerCase() !== "skill" && !(callId && ctx.skillNameByCallId.has(callId))) return;
   if (toolFailed) return;
-  const sName = ctx.skillNameByCallId.get(callId) ?? String(payload.input?.name ?? "").trim();
+  const input = payload.input;
+  const sName = ctx.skillNameByCallId.get(callId) ?? String(input?.id ?? input?.name ?? input?.skill ?? "").trim();
   if (sName) ctx.sseSkillsUsed.add(sName);
 }
 function recordWriteCompletion(ctx, toolName, callId, payload, toolFailed) {
@@ -33167,7 +33241,7 @@ function shellCommandForCall(ctx, callId, payload) {
 function recordShellCompletion(ctx, toolName, callId, payload) {
   if (!isShellToolName(toolName) && !(callId && ctx.shellCmdByCallId.has(callId))) return;
   const evStatus = String(payload.status ?? "").toLowerCase();
-  const notExecuted = payload.executed === false || evStatus === "rejected" || evStatus === "denied" || evStatus === "pending" || evStatus === "running";
+  const notExecuted = evStatus === "rejected" || evStatus === "denied" || evStatus === "pending" || evStatus === "running";
   if (notExecuted) return;
   const cmd = shellCommandForCall(ctx, callId, payload);
   if (!cmd) return;
@@ -36239,7 +36313,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.3";
+var PLUGIN_VERSION = "0.1.4";
 
 // src/mcp/config-tools.ts
 import fs20 from "node:fs";

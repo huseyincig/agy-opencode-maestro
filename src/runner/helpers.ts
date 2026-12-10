@@ -115,6 +115,7 @@ export function formatToolBreadcrumb(event: OpenCodeEvent, toolNameByCallId: Map
     input.path ??
     input.pattern ??
     input.command ??
+    input.id ??
     input.name ??
     input.url ??
     input.query ??
