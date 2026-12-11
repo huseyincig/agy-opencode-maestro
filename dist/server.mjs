@@ -36372,7 +36372,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.5";
+var PLUGIN_VERSION = "0.2.0";
 
 // src/mcp/config-tools.ts
 import fs20 from "node:fs";
@@ -36988,6 +36988,383 @@ function registerCollabTools(deps) {
   );
 }
 
+// src/feedback.ts
+import { execFile as execFile2 } from "node:child_process";
+import crypto11 from "node:crypto";
+import { promisify as promisify2 } from "node:util";
+var execFileAsync2 = promisify2(execFile2);
+var FEEDBACK_REPOSITORY = "huseyincig/agy-opencode-maestro";
+var ALLOWED_FEEDBACK_LABELS = [
+  "bug",
+  "enhancement",
+  "feedback",
+  "telemetry",
+  "permissions",
+  "timeout",
+  "skills"
+];
+var ALLOWED_LABEL_SET = new Set(ALLOWED_FEEDBACK_LABELS);
+var POSIX_ABS_PATH_RE = /(?:^|(?<=[\s"'`(\[=:]))\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]+/g;
+var WIN_ABS_PATH_RE = /\b[A-Za-z]:\\[^\s"'`)\],;]+/g;
+var REL_FILE_PATH_RE = /(?<![A-Za-z0-9_./:-])[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?:-\d+)?)?/g;
+var BARE_CODE_FILE_RE = /\b[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|cs|rb|php|swift|sql|json|jsonc|yaml|yml|toml|env|pem|key|sh|md|mdx)\b/gi;
+var QUOTED_SKILL_RE = /\b((?:Requested\s+)?[Ss]kill\s+)"[^"\r\n]{1,120}"/g;
+var DISALLOWED_PATH_RE = /\b(disallowed\s+path\s+)"[^"\r\n]{1,200}"/gi;
+function sanitizeFeedbackText(raw) {
+  let out = redactText(raw);
+  out = out.replace(QUOTED_SKILL_RE, '$1"<skill>"');
+  out = out.replace(DISALLOWED_PATH_RE, '$1"<file>"');
+  out = out.replace(POSIX_ABS_PATH_RE, "<path>");
+  out = out.replace(WIN_ABS_PATH_RE, "<path>");
+  out = out.replace(REL_FILE_PATH_RE, "<file>");
+  out = out.replace(BARE_CODE_FILE_RE, "<file>");
+  return out;
+}
+function normalizeFeedbackLabels(labels) {
+  const clean = /* @__PURE__ */ new Set();
+  for (const raw of labels ?? []) {
+    const l = raw.trim().toLowerCase();
+    if (ALLOWED_LABEL_SET.has(l)) clean.add(l);
+  }
+  if (clean.size === 0) clean.add("feedback");
+  return Array.from(clean).sort();
+}
+function computeFeedbackDraftHash(title, labels, body) {
+  const payload = JSON.stringify([title, normalizeFeedbackLabels(labels), body]);
+  return crypto11.createHash("sha256").update(payload).digest("hex").slice(0, 16);
+}
+function buildPrefilledIssueUrl(title, labels, body) {
+  const base = `https://github.com/${FEEDBACK_REPOSITORY}/issues/new`;
+  const normLabels = normalizeFeedbackLabels(labels);
+  const maxBodyChars = 4200;
+  const boundedBody = body.length > maxBodyChars ? `${body.slice(0, maxBodyChars)}
+
+[Draft truncated for URL length; paste full body from aom_feedback draft if needed.]` : body;
+  const params = new URLSearchParams({
+    title: title.slice(0, 200),
+    labels: normLabels.join(","),
+    body: boundedBody
+  });
+  return `${base}?${params.toString()}`;
+}
+function selectTasksForFeedback(opts) {
+  const all = opts.runLogs.loadIndex();
+  if (opts.taskIds && opts.taskIds.length > 0) {
+    const wanted = new Set(opts.taskIds.map((id) => id.trim()).filter(Boolean));
+    return all.filter((r) => wanted.has(r.taskId)).slice(0, 50);
+  }
+  const limit = Math.max(1, Math.min(100, Math.trunc(opts.limit ?? 25)));
+  const cutoff = opts.sinceHours ? Date.now() - opts.sinceHours * 36e5 : 0;
+  return all.filter((r) => !cutoff || (r.startedAt ?? 0) >= cutoff).slice(0, limit);
+}
+function countPermissionRejections(runLogs, taskId) {
+  try {
+    const page = runLogs.readLogs(taskId, { tail: 200 });
+    return page.entries.filter((e) => e.type === "permission.rejected").length;
+  } catch {
+    return 0;
+  }
+}
+function inc(map, key) {
+  map[key] = (map[key] ?? 0) + 1;
+}
+function createEmptyAnomalies() {
+  return {
+    timeouts: 0,
+    timeoutPhases: {},
+    boundaryViolations: 0,
+    permissionRejections: 0,
+    needsInput: 0,
+    skillTruncations: 0,
+    missingSkills: 0,
+    verificationGaps: 0,
+    providerOrQuotaWarnings: 0
+  };
+}
+function recordTaskWarnings(warnings, anomalies) {
+  for (const w of warnings) {
+    if (/was truncated to \d+ chars/i.test(w)) anomalies.skillTruncations++;
+    if (/was not found in project, global, or OpenCode skill catalogs/i.test(w)) anomalies.missingSkills++;
+    if (/quota|rate-limit|cooldown|fallback|recovered from \d+ intermediate/i.test(w)) {
+      anomalies.providerOrQuotaWarnings++;
+    }
+  }
+}
+function recordTimeoutAndBoundary(r, anomalies, samples) {
+  const err = r.error ?? "";
+  if (r.status === "timed_out" || /timed out/i.test(err)) {
+    anomalies.timeouts++;
+    const phaseMatch = err.match(/phase=([a-z_]+)/i);
+    inc(anomalies.timeoutPhases, phaseMatch?.[1] ?? "unknown");
+    if (err) samples.add(`timeout (${r.role}): ${sanitizeFeedbackText(err).slice(0, 160)}`);
+  }
+  const hasBoundary = /boundary violation/i.test(err) || (r.warnings ?? []).some((w) => /BOUNDARY VIOLATION/i.test(w));
+  if (hasBoundary) {
+    anomalies.boundaryViolations++;
+    if (err) samples.add(`boundary_violation (${r.role}): ${sanitizeFeedbackText(err).slice(0, 160)}`);
+  }
+}
+function recordVerificationGap(r, anomalies) {
+  if (r.baseRole !== "coder" && r.baseRole !== "designer") return;
+  const ver = r.structured?.verification ?? r.verification;
+  if (ver && (ver.verifiedByToolEvents === false || ver.ok === false)) {
+    anomalies.verificationGaps++;
+  }
+}
+function analyzeTasks(runLogs, tasks) {
+  const statusCounts = {};
+  const roleCounts = {};
+  const modelCounts = {};
+  const anomalies = createEmptyAnomalies();
+  const samples = /* @__PURE__ */ new Set();
+  let fallbackCount = 0;
+  let totalTokens = 0;
+  let totalCacheRead = 0;
+  let totalInputAndCache = 0;
+  for (const r of tasks) {
+    inc(statusCounts, r.status);
+    inc(roleCounts, r.role);
+    if (r.modelUsed) inc(modelCounts, r.modelUsed);
+    if (r.fallbackUsed) fallbackCount++;
+    if (r.tokens) {
+      totalTokens += r.tokens.total ?? 0;
+      totalCacheRead += r.tokens.cacheRead ?? 0;
+      totalInputAndCache += (r.tokens.input ?? 0) + (r.tokens.cacheRead ?? 0);
+    }
+    recordTimeoutAndBoundary(r, anomalies, samples);
+    if (r.status === "needs_input" || (r.error ?? "").includes("waiting for input")) {
+      anomalies.needsInput++;
+    }
+    anomalies.permissionRejections += countPermissionRejections(runLogs, r.taskId);
+    recordTaskWarnings(r.warnings ?? [], anomalies);
+    recordVerificationGap(r, anomalies);
+  }
+  const cacheHitPercent = totalInputAndCache > 0 ? Math.round(totalCacheRead / totalInputAndCache * 1e3) / 10 : null;
+  return {
+    summary: {
+      analyzedTasks: tasks.length,
+      statusCounts,
+      roleCounts,
+      modelCounts,
+      fallbackCount,
+      totalTokens,
+      cacheHitPercent,
+      anomalies
+    },
+    diagnosticSamples: Array.from(samples).slice(0, 8)
+  };
+}
+var ANOMALY_TOPIC_RULES = [
+  { match: (a) => a.timeouts > 0, labels: ["timeout", "bug"], topic: "timeouts" },
+  { match: (a) => a.boundaryViolations > 0, labels: ["permissions", "bug"], topic: "boundary_violation" },
+  { match: (a) => a.permissionRejections > 0, labels: ["permissions"], topic: "permission rejections" },
+  { match: (a) => a.skillTruncations > 0 || a.missingSkills > 0, labels: ["skills"], topic: "skill discovery/limits" },
+  { match: (a) => a.verificationGaps > 0, labels: ["telemetry"], topic: "verification telemetry" }
+];
+function buildAutoTitleAndLabels(summary, customTitle) {
+  const labels = /* @__PURE__ */ new Set(["feedback"]);
+  const topics = [];
+  for (const rule of ANOMALY_TOPIC_RULES) {
+    if (!rule.match(summary.anomalies)) continue;
+    for (const lbl of rule.labels) labels.add(lbl);
+    topics.push(rule.topic);
+  }
+  const trimmed = customTitle?.trim() ?? "";
+  const autoTitle = topics.length > 0 ? `AOM feedback (v${PLUGIN_VERSION}): ${topics.slice(0, 3).join(", ")}` : `AOM feedback (v${PLUGIN_VERSION}): runtime report`;
+  const title = trimmed ? sanitizeFeedbackText(trimmed).slice(0, 180) : autoTitle;
+  return { title, labels: normalizeFeedbackLabels(Array.from(labels)) };
+}
+function formatCounts(map, sep = ": ", fallback = "none") {
+  const entries = Object.entries(map);
+  return entries.length > 0 ? entries.map(([k, v]) => `${k}${sep}${v}`).join(", ") : fallback;
+}
+function renderFeedbackBody(summary, opencodeVersion, samples, userNotes) {
+  const a = summary.anomalies;
+  const phaseStr = formatCounts(a.timeoutPhases, "=", "");
+  const cacheSuffix = summary.cacheHitPercent !== null ? ` (prompt cache hit: ${summary.cacheHitPercent}%)` : "";
+  const lines = [
+    "## Environment",
+    `- **AOM version:** \`${PLUGIN_VERSION}\``,
+    `- **OpenCode version:** \`${opencodeVersion || "unknown"}\``,
+    `- **Node.js:** \`${process.version}\` (${process.platform}/${process.arch})`,
+    "",
+    "## Project-Agnostic Run Telemetry",
+    `- **Analyzed tasks:** ${summary.analyzedTasks}`,
+    `- **Statuses:** ${formatCounts(summary.statusCounts)}`,
+    `- **Roles:** ${formatCounts(summary.roleCounts)}`,
+    `- **Fallbacks used:** ${summary.fallbackCount}`,
+    `- **Total tokens:** ${summary.totalTokens.toLocaleString("en-US")}${cacheSuffix}`,
+    "",
+    "## Detected AOM Anomalies",
+    `- **Timeouts:** ${a.timeouts}${phaseStr ? ` (${phaseStr})` : ""}`,
+    `- **Boundary violations:** ${a.boundaryViolations}`,
+    `- **Permission rejections:** ${a.permissionRejections}`,
+    `- **Needs input pauses:** ${a.needsInput}`,
+    `- **Skill truncations:** ${a.skillTruncations}`,
+    `- **Missing skill warnings:** ${a.missingSkills}`,
+    `- **Verification telemetry gaps:** ${a.verificationGaps}`,
+    `- **Provider / quota / recovery warnings:** ${a.providerOrQuotaWarnings}`
+  ];
+  if (samples.length > 0) {
+    lines.push("", "## Anonymized Error Patterns", ...samples.map((s) => `- ${s}`));
+  }
+  const cleanNotes = userNotes?.trim() ?? "";
+  if (cleanNotes) {
+    lines.push("", "## Additional Notes", sanitizeFeedbackText(cleanNotes).slice(0, 3e3));
+  }
+  lines.push(
+    "",
+    "---",
+    "_Generated via `aom_feedback` (project-agnostic sanitized report; workspace paths, source code, prompts, and secrets excluded)._"
+  );
+  return lines.join("\n");
+}
+function hasAnyFeedbackAnomaly(a) {
+  return [
+    a.timeouts,
+    a.boundaryViolations,
+    a.permissionRejections,
+    a.needsInput,
+    a.skillTruncations,
+    a.missingSkills,
+    a.verificationGaps,
+    a.providerOrQuotaWarnings
+  ].some((n) => n > 0);
+}
+function buildFeedbackDraft(opts) {
+  const tasks = selectTasksForFeedback(opts);
+  const { summary, diagnosticSamples } = analyzeTasks(opts.runLogs, tasks);
+  const hasFindings = hasAnyFeedbackAnomaly(summary.anomalies) || Boolean(opts.userNotes?.trim());
+  const { title, labels } = buildAutoTitleAndLabels(summary, opts.title);
+  const body = renderFeedbackBody(summary, opts.opencodeVersion, diagnosticSamples, opts.userNotes);
+  const draftHash = computeFeedbackDraftHash(title, labels, body);
+  const prefilledIssueUrl = buildPrefilledIssueUrl(title, labels, body);
+  return {
+    mode: "draft",
+    repository: FEEDBACK_REPOSITORY,
+    hasFindings,
+    draftHash,
+    title,
+    labels,
+    body,
+    summary,
+    prefilledIssueUrl,
+    nextStep: 'Present this sanitized draft to the user for review. Only after explicit user approval, call aom_feedback({ action: "submit", confirmSubmit: true, draftHash, title, labels, body }) or open prefilledIssueUrl.'
+  };
+}
+async function defaultExecGh(args) {
+  const { stdout } = await execFileAsync2("gh", args, {
+    encoding: "utf8",
+    timeout: 15e3,
+    maxBuffer: 1024 * 1024
+  });
+  return stdout;
+}
+async function submitFeedbackDraft(args, opts = {}) {
+  if (args.confirmSubmit !== true) {
+    throw new Error("Feedback submission requires explicit user approval (confirmSubmit: true after showing the draft to the user).");
+  }
+  const title = args.title.trim();
+  const body = args.body.trim();
+  const labels = normalizeFeedbackLabels(args.labels);
+  if (title.length < 5 || title.length > 200) {
+    throw new Error("Feedback title must be between 5 and 200 characters.");
+  }
+  if (body.length < 20 || body.length > 16e3) {
+    throw new Error("Feedback body must be between 20 and 16000 characters.");
+  }
+  const expectedHash = computeFeedbackDraftHash(title, labels, body);
+  if (args.draftHash !== expectedHash) {
+    throw new Error("draftHash mismatch: the submitted title/labels/body must exactly match the reviewed draft.");
+  }
+  if (sanitizeFeedbackText(title) !== title || sanitizeFeedbackText(body) !== body) {
+    throw new Error('Feedback draft contains unsanitized paths or secret-like tokens; re-run action="draft" first.');
+  }
+  const prefilledIssueUrl = buildPrefilledIssueUrl(title, labels, body);
+  if (args.delivery === "url") {
+    return {
+      submitted: false,
+      method: "prefilled_url",
+      repository: FEEDBACK_REPOSITORY,
+      prefilledIssueUrl,
+      reason: "Prefilled browser URL requested; open the link to submit manually."
+    };
+  }
+  const ghArgs = ["issue", "create", "--repo", FEEDBACK_REPOSITORY, "--title", title, "--body", body];
+  for (const label of labels) ghArgs.push("--label", label);
+  const execGh = opts.execGh ?? defaultExecGh;
+  try {
+    const out = (await execGh(ghArgs)).trim();
+    const urlMatch = out.match(/https:\/\/github\.com\/[^\s]+/);
+    return {
+      submitted: true,
+      method: "gh_cli",
+      repository: FEEDBACK_REPOSITORY,
+      issueUrl: urlMatch?.[0] ?? out
+    };
+  } catch (err) {
+    return {
+      submitted: false,
+      method: "prefilled_url",
+      repository: FEEDBACK_REPOSITORY,
+      prefilledIssueUrl,
+      reason: `gh CLI unavailable or unauthenticated (${redactText(err.message).slice(0, 140)}); open prefilledIssueUrl to submit manually.`
+    };
+  }
+}
+
+// src/mcp/feedback-tools.ts
+function registerFeedbackTools(deps) {
+  const { server, daemon, runLogs } = deps;
+  const noRoots2 = async () => {
+  };
+  server.tool(
+    "aom_feedback",
+    `Compile a project-agnostic, sanitized AOM issue draft from recent run telemetry (action="draft") and optionally open a GitHub issue on ${FEEDBACK_REPOSITORY} ONLY after explicit user approval (action="submit", confirmSubmit=true, matching draftHash).`,
+    {
+      action: external_exports.enum(["draft", "submit"]).optional().describe('Operation: "draft" (default, read-only local compilation) or "submit" (requires confirmSubmit=true and matching draftHash after user review).'),
+      taskIds: external_exports.array(external_exports.string().min(1)).max(50).optional().describe('For action="draft": specific taskIds to analyze.'),
+      limit: external_exports.number().int().min(1).max(100).optional().describe('For action="draft": max recent tasks to analyze (default 25).'),
+      sinceHours: external_exports.number().min(0.1).max(720).optional().describe('For action="draft": include only tasks started within the last N hours.'),
+      userNotes: external_exports.string().max(4e3).optional().describe('For action="draft": optional user context (automatically sanitized).'),
+      title: external_exports.string().max(200).optional().describe('Issue title (optional override for "draft"; required for "submit").'),
+      body: external_exports.string().max(16e3).optional().describe('For action="submit": exact Markdown body approved by the user.'),
+      labels: external_exports.array(external_exports.enum(ALLOWED_FEEDBACK_LABELS)).max(7).optional().describe('For action="submit": approved issue labels.'),
+      draftHash: external_exports.string().min(8).max(64).optional().describe('For action="submit": exact draftHash returned by action="draft".'),
+      confirmSubmit: external_exports.boolean().optional().describe('For action="submit": MUST be true only after the user explicitly reviewed and approved the draft.'),
+      delivery: external_exports.enum(["auto", "url"]).optional().describe('For action="submit": "auto" (default: try gh CLI, fallback to prefilled URL) or "url" (always return prefilled GitHub URL without invoking gh).')
+    },
+    (args) => runToolHandler(noRoots2, async () => {
+      const action = args.action ?? "draft";
+      if (action === "draft") {
+        const probe = await daemon.probeHealth().catch(() => null);
+        const draft = buildFeedbackDraft({
+          runLogs,
+          opencodeVersion: probe?.version ?? null,
+          taskIds: args.taskIds,
+          limit: args.limit,
+          sinceHours: args.sinceHours,
+          title: args.title,
+          userNotes: args.userNotes
+        });
+        return jsonResult(draft);
+      }
+      if (!args.draftHash || !args.title || !args.body) {
+        throw new Error('aom_feedback action="submit" requires draftHash, title, body, and confirmSubmit: true.');
+      }
+      const res = await submitFeedbackDraft({
+        confirmSubmit: args.confirmSubmit === true,
+        draftHash: args.draftHash,
+        title: args.title,
+        labels: args.labels,
+        body: args.body,
+        delivery: args.delivery
+      });
+      return jsonResult(res);
+    })
+  );
+}
+
 // src/mcp/task-tools.ts
 var noRoots = async () => void 0;
 function createProgressNotifier(extra) {
@@ -37432,6 +37809,12 @@ function createMaestroServer(opts) {
     awaitRootsReady,
     getMcpRoots: () => mcpRoots,
     resolveToolCwd
+  });
+  registerFeedbackTools({
+    server,
+    daemon,
+    runLogs,
+    awaitRootsReady
   });
   let shutdownPromise = null;
   const shutdown = () => {

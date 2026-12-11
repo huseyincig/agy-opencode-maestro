@@ -1,14 +1,14 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.1.5](https://img.shields.io/badge/Version-v0.1.5-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.2.0](https://img.shields.io/badge/Version-v0.2.0-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.4.6%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
-[![MCP Tools: 16 aom_*](https://img.shields.io/badge/MCP%20Tools-16%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-16-aom_-tools)
+[![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-16-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing) · [Changelog](CHANGELOG.md)
+[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-17-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing) · [Changelog](CHANGELOG.md)
 
 A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over MCP. The prebuilt distribution does not require `npm install` after plugin installation.
 
@@ -22,7 +22,7 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 The project's recorded acceptance baseline on **9 December 2026** used **OpenCode v2.4.6** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 349/349 tests across 56 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
+- **Automated unit and regression suite:** 354/354 tests across 57 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
 - **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
 - **Live MCP/OpenCode acceptance:** recorded checks of discovery tools, unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
@@ -39,7 +39,7 @@ Re-run the relevant checks below when changing the implementation or validating 
 
 ## ✨ Key Highlights
 
-- **Native integration:** 16 `aom_*` MCP tools; built distribution, rules, orchestration skill and seven bundled worker skills.
+- **Native integration:** 17 `aom_*` MCP tools; built distribution, rules, orchestration skill and seven bundled worker skills.
 - **Specialist autonomy:** each built-in role has its own engineering prompt and default methodology skill. Role, model, effort, skill, native-agent and permission settings remain configurable within the effective policy.
 - **Parallel work with ownership:** independent workers can run concurrently; overlapping shared-tree writers are serialized through repository-root ownership locks. Coder and designer can use optional separate Git worktrees.
 - **Ready-queue DAGs, selective handoff and asynchronous execution:** batch `dependsOn` and async `dependsOnTaskIds` release on the runtime success predicate; unified structured handoff transfers bounded, redacted, nonce-fenced evidence; optional single-process collaboration groups (`aom_team`, `aom_collab_publish`, `aom_collab_read`) support manager-mediated shared context with explicit open-idle and automatic batch closure semantics.
@@ -134,7 +134,7 @@ Skill resolution is project → global → bundled → OpenCode catalog. Same-na
 
 ---
 
-## 🛠️ MCP Tool Reference (16 `aom_*` Tools)
+## 🛠️ MCP Tool Reference (17 `aom_*` Tools)
 
 The live tool schemas define supported arguments and limits. See the [operational skill](skills/agy-opencode-maestro/SKILL.md) for workflow guidance and examples.
 
@@ -156,6 +156,7 @@ The live tool schemas define supported arguments and limits. See the [operationa
 | `aom_list_models` | Discover live model IDs, tool support and supported variants |
 | `aom_find_skills` | Search project, global, bundled and native OpenCode skills |
 | `aom_configure_role` | Persist authorized role/global changes to user/workspace configuration |
+| `aom_feedback` | Compile a project-agnostic, sanitized AOM issue draft from recent run logs (`action: "draft"`) and optionally submit a GitHub issue only after explicit user approval (`action: "submit"`, `confirmSubmit: true`, matching `draftHash`) |
 
 ### Choosing the execution shape
 
@@ -184,7 +185,7 @@ The runtime observes reasoning and output character counts, tools, compaction, b
 
 ```mermaid
 flowchart LR
-    AGY["Antigravity (Maestro)"] -->|MCP Stdio: 16 aom_* tools| SRV["Maestro Server (dist/server.mjs)"]
+    AGY["Antigravity (Maestro)"] -->|MCP Stdio: 17 aom_* tools| SRV["Maestro Server (dist/server.mjs)"]
     SRV --> CFG["Config & Policy Layer\n(defaults -> user -> workspace)"]
     SRV --> DAG["Ready-Queue DAG & Admission\n(file locks, workspace/model/global caps)"]
     DAG --> RUN["TaskRunner Execution & Recovery\n(session turns, quota recovery, diff audit)"]

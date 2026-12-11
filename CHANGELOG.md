@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+Adds a project-agnostic, privacy-sanitized, approval-gated GitHub issue feedback tool (`aom_feedback`).
+
+### Added
+
+- **`aom_feedback` MCP tool (17th `aom_*` tool):**
+  - **`action: "draft"` (read-only, local):** Scans recent Maestro run logs (`runs/index.json` + `.jsonl`) and compiles a project-agnostic GitHub issue draft covering environment versions, aggregate token/cache telemetry, and detected AOM anomalies (timeouts, boundary violations, permission rejections, needs-input pauses, skill truncation/discovery warnings, verification telemetry gaps, and provider/quota warnings). Automatically strips workspace paths, relative filenames, private skill names, prompts, code snippets, and secret tokens, returning a deterministic `draftHash` and a prefilled GitHub issue URL.
+  - **`action: "submit"` (explicit user approval required):** Fails closed unless `confirmSubmit: true`, a matching `draftHash`, and sanitized title/body are supplied. Files directly on `huseyincig/agy-opencode-maestro` via `gh issue create` when `gh` CLI is available and authenticated, or returns a ready-to-open prefilled GitHub issue URL when `gh` is unavailable or `delivery: "url"` is requested.
+
 ## [0.1.5] - 2026-12-11
 
 Removes operational friction on long refactors, nested `writeScope` globs, skill discovery/size caps, shell verification, and test-result accuracy.
@@ -97,7 +107,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...v0.1.3

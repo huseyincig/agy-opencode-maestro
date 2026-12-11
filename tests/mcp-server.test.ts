@@ -25,6 +25,7 @@ const EXPECTED_TOOLS = [
   "aom_collab_publish",
   "aom_collab_read",
   "aom_team",
+  "aom_feedback",
 ].sort();
 
 function assert32BitSchemaBounds(obj: unknown): void {

@@ -10,6 +10,7 @@ import { resolveSafeCwd } from "../security.js";
 import { PLUGIN_VERSION } from "../version.js";
 import { registerConfigTools } from "./config-tools.js";
 import { registerCollabTools } from "./collab-tools.js";
+import { registerFeedbackTools } from "./feedback-tools.js";
 import { registerTaskTools } from "./task-tools.js";
 
 export interface CreateMaestroServerOptions {
@@ -194,6 +195,13 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
     awaitRootsReady,
     getMcpRoots: () => mcpRoots,
     resolveToolCwd,
+  });
+
+  registerFeedbackTools({
+    server,
+    daemon,
+    runLogs,
+    awaitRootsReady,
   });
 
   // F17: Reuse one in-flight cleanup promise so concurrent close/signal handlers await the same cleanup.
