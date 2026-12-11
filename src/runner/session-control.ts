@@ -4,6 +4,7 @@ import { isWriteRole } from "../roles.js";
 import { resolveSafeCwd } from "../security.js";
 import type { RoleName, TaskStatus } from "../types.js";
 import { persistTask, registerUnreconciledSession } from "./recovery.js";
+import type { SteerTaskResult } from "./resume-helpers.js";
 import { resumeTask } from "./session-resume.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { cleanupWorktree } from "./worktree.js";
@@ -137,7 +138,7 @@ async function steerRunningTask(
   taskId: string,
   message: string,
   delivery: "steer" | "queue",
-): Promise<{ taskId: string; sessionId: string; status: string; delivery: "steer" | "queue" }> {
+): Promise<SteerTaskResult> {
   // D007: Snapshot monotonic turn generation before awaiting client/HTTP steer.
   const activeGen = t.activeTurnGeneration;
   if (activeGen === undefined || t.finishedAt !== undefined) {
@@ -159,7 +160,7 @@ async function steerRunningTask(
     summary: `delivery=${delivery} gen=${activeGen} ${message.slice(0, 200)}`,
   });
   if (t.status === "running" && t.activeTurnGeneration === activeGen) {
-    return { taskId, sessionId: t.sessionId!, status: t.status, delivery };
+    return { taskId, sessionId: t.sessionId!, status: t.status, delivery, sessionReused: true };
   }
   // D007: Report clearly that prompt was delivered while the turn ended (do NOT auto-resend).
   throw new Error(
@@ -175,7 +176,7 @@ export async function steerTask(
   timeoutMsOverride?: number,
   liveMcpRoots?: string[],
   allowCwdFallback = true,
-): Promise<{ taskId: string; sessionId: string; status: string; delivery: "steer" | "queue"; rotatedSession?: boolean }> {
+): Promise<SteerTaskResult> {
   const t = state.tasks.get(taskId);
   if (!t) {
     throw new Error(`Cannot steer task "${taskId}": task or OpenCode session not found.`);

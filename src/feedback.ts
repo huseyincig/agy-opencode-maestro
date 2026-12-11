@@ -87,6 +87,7 @@ export interface FeedbackSummary {
   modelCounts: Record<string, number>;
   fallbackCount: number;
   totalTokens: number;
+  cacheWriteTokens: number;
   cacheHitPercent: number | null;
   anomalies: FeedbackAnomalies;
 }
@@ -202,6 +203,7 @@ function analyzeTasks(runLogs: RunLogStore, tasks: PersistedTaskRecord[]): {
   let fallbackCount = 0;
   let totalTokens = 0;
   let totalCacheRead = 0;
+  let totalCacheWrite = 0;
   let totalInputAndCache = 0;
 
   for (const r of tasks) {
@@ -212,13 +214,17 @@ function analyzeTasks(runLogs: RunLogStore, tasks: PersistedTaskRecord[]): {
     if (r.tokens) {
       totalTokens += r.tokens.total ?? 0;
       totalCacheRead += r.tokens.cacheRead ?? 0;
+      totalCacheWrite += r.tokens.cacheWrite ?? 0;
       totalInputAndCache += (r.tokens.input ?? 0) + (r.tokens.cacheRead ?? 0);
     }
     recordTimeoutAndBoundary(r, anomalies, samples);
     if (r.status === "needs_input" || (r.error ?? "").includes("waiting for input")) {
       anomalies.needsInput++;
     }
-    anomalies.permissionRejections += countPermissionRejections(runLogs, r.taskId);
+    anomalies.permissionRejections +=
+      typeof r.permissionRejectionCount === "number"
+        ? r.permissionRejectionCount
+        : countPermissionRejections(runLogs, r.taskId);
     recordTaskWarnings(r.warnings ?? [], anomalies);
     recordVerificationGap(r, anomalies);
   }
@@ -233,6 +239,7 @@ function analyzeTasks(runLogs: RunLogStore, tasks: PersistedTaskRecord[]): {
       modelCounts,
       fallbackCount,
       totalTokens,
+      cacheWriteTokens: totalCacheWrite,
       cacheHitPercent,
       anomalies,
     },
@@ -282,7 +289,10 @@ function renderFeedbackBody(
 ): string {
   const a = summary.anomalies;
   const phaseStr = formatCounts(a.timeoutPhases, "=", "");
-  const cacheSuffix = summary.cacheHitPercent !== null ? ` (prompt cache hit: ${summary.cacheHitPercent}%)` : "";
+  const cacheBits: string[] = [];
+  if (summary.cacheHitPercent !== null) cacheBits.push(`prompt cache hit: ${summary.cacheHitPercent}%`);
+  if (summary.cacheWriteTokens > 0) cacheBits.push(`cache write: ${summary.cacheWriteTokens.toLocaleString("en-US")}`);
+  const cacheSuffix = cacheBits.length > 0 ? ` (${cacheBits.join(", ")})` : "";
   const lines = [
     "## Environment",
     `- **AOM version:** \`${PLUGIN_VERSION}\``,

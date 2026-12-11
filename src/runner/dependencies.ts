@@ -2,7 +2,7 @@ import { isBatchTaskSuccess } from "../batch.js";
 import { isProcessAlive } from "../run-log.js";
 import { redactText } from "../security.js";
 import type { TaskResult, TaskStatus } from "../types.js";
-import { emptyTokens } from "./helpers.js";
+import { awaitResumeChange, emptyTokens } from "./helpers.js";
 import { projectTaskResultToHandoffSource, resolveHandoffSourceById, type HandoffSource } from "./handoff.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 
@@ -136,15 +136,6 @@ function failureDetail(id: string, status: TaskStatus, error: string): Dependenc
   };
 }
 
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const onAbort = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
   if (signal?.aborted) return Promise.resolve(undefined);
   if (!signal) return promise.catch(() => undefined);
@@ -167,7 +158,7 @@ async function resolveManagedDependency(
   if (state.resumingTasks?.has(managed.taskId) || managed.resumePrepPromise) {
     let prep = managed.resumePrepPromise;
     while (!prep && state.resumingTasks?.has(managed.taskId) && !signal?.aborted) {
-      await sleepAbortable(5, signal);
+      await awaitResumeChange(state, managed.taskId, signal);
       prep = managed.resumePrepPromise;
     }
     if (signal?.aborted) {

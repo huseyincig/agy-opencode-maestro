@@ -5,6 +5,10 @@ import { isPathInsideDir, redactText, resolveCanonicalPath } from "../security.j
 import type {
   RoleId, StructuredFinding, StructuredTaskOutput, StructuredVerification, TaskResult, TaskStatus,
 } from "../types.js";
+import {
+  classifyEvidenceFreshness, formatFreshnessTag, normalizeEvidencePath, readShortGitHeadSync,
+  type EvidenceFreshness,
+} from "./handoff-freshness.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 
 export const MAX_TOTAL_HANDOFF_CHARS = 16_000;
@@ -19,6 +23,9 @@ export interface EvidenceReference {
 export interface HandoffSource {
   taskId: string; batchItemId?: string; role: RoleId; status: TaskStatus;
   sourceTurn?: number; sourceWorkspace?: string;
+  sourceRevision?: string; currentRevision?: string;
+  fileFingerprints?: Record<string, string>;
+  freshnessByFile?: Record<string, EvidenceFreshness>;
   artifactScope?: "shared-workspace" | "isolated-worktree" | "unknown";
   summary: string; truncated: boolean; findings: StructuredFinding[];
   verification?: StructuredVerification; filesChanged: string[]; warnings: string[];
@@ -30,16 +37,21 @@ export interface HandoffRenderResult {
 export interface HandoffConsumer { cwd: string; workspaceRoots?: string[] }
 export interface ProjectTaskResultOptions {
   sourceWorkspace: string; batchItemId?: string; sourceTurn?: number; isolatedWorktree?: boolean;
+  sourceRevision?: string; fileFingerprints?: Record<string, string>;
 }
 type Scope = "shared-workspace" | "isolated-worktree" | "unknown";
-function buildReferences(findings: StructuredFinding[], files: string[], scope: Scope): EvidenceReference[] {
+function buildReferences(findings: StructuredFinding[], files: string[], scope: Scope, revision?: string): EvidenceReference[] {
   const refs: EvidenceReference[] = [], seen = new Set<string>();
   const push = (ref: EvidenceReference) => {
     const key = `${ref.path}\n${ref.line ?? ""}\n${ref.endLine ?? ""}\n${ref.symbol ?? ""}`;
     if (!seen.has(key)) { seen.add(key); refs.push(ref); }
   };
-  for (const f of findings) if (f.file) push({ path: f.file, ...(f.line !== undefined ? { line: f.line } : {}), artifactScope: scope });
-  for (const file of files) if (file) push({ path: file, artifactScope: scope });
+  for (const f of findings) {
+    if (f.file) push({ path: f.file, ...(f.line !== undefined ? { line: f.line } : {}), ...(revision ? { revision } : {}), artifactScope: scope });
+  }
+  for (const file of files) {
+    if (file) push({ path: file, ...(revision ? { revision } : {}), artifactScope: scope });
+  }
   return refs;
 }
 
@@ -51,13 +63,16 @@ export function projectTaskResultToHandoffSource(res: TaskResult, opts: ProjectT
     taskId: res.taskId, ...(opts.batchItemId ? { batchItemId: opts.batchItemId } : {}),
     role: res.role, status: res.status,
     ...(opts.sourceTurn !== undefined ? { sourceTurn: opts.sourceTurn } : {}),
-    sourceWorkspace: opts.sourceWorkspace, artifactScope: scope, summary: res.summary ?? "",
+    sourceWorkspace: opts.sourceWorkspace,
+    ...(opts.sourceRevision ? { sourceRevision: opts.sourceRevision } : {}),
+    ...(opts.fileFingerprints ? { fileFingerprints: opts.fileFingerprints } : {}),
+    artifactScope: scope, summary: res.summary ?? "",
     truncated: res.truncated === true, findings,
     ...(res.structured?.verification ? { verification: { ...res.structured.verification } } : {}),
     filesChanged, warnings: [...(res.warnings ?? [])],
     ...(res.error ? { error: res.error } : {}), ...(res.boundaryViolation ? { boundaryViolation: true } : {}),
     ...(res.pendingQuestion ? { pendingQuestion: res.pendingQuestion } : {}),
-    references: buildReferences(findings, filesChanged, scope),
+    references: buildReferences(findings, filesChanged, scope, opts.sourceRevision),
   };
 }
 function structuredFromRecord(rec: PersistedTaskRecord): StructuredTaskOutput | undefined {
@@ -83,12 +98,14 @@ function projectPersistedRecord(rec: PersistedTaskRecord): HandoffSource {
   const filesChanged = [...(rec.filesChanged ?? [])];
   return {
     taskId: rec.taskId, role: rec.role, status: rec.status, sourceWorkspace: rec.cwd,
+    ...(rec.sourceRevision ? { sourceRevision: rec.sourceRevision } : {}),
+    ...(rec.fileFingerprints ? { fileFingerprints: rec.fileFingerprints } : {}),
     artifactScope: scope, summary: rec.summaryExcerpt ?? "", truncated: rec.truncated === true, findings,
     ...(structured?.verification ? { verification: { ...structured.verification } } : {}),
     filesChanged, warnings: [...(rec.warnings ?? [])],
     ...(rec.error ? { error: rec.error } : {}),
     ...(rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {}),
-    references: buildReferences(findings, filesChanged, scope),
+    references: buildReferences(findings, filesChanged, scope, rec.sourceRevision),
   };
 }
 function projectManagedTask(managed: ManagedTask): HandoffSource {
@@ -96,11 +113,15 @@ function projectManagedTask(managed: ManagedTask): HandoffSource {
   if (managed.result) {
     return projectTaskResultToHandoffSource(managed.result, {
       sourceWorkspace: managed.cwd, sourceTurn: managed.turnGeneration, isolatedWorktree: worktree,
+      sourceRevision: managed.sourceRevision, fileFingerprints: managed.fileFingerprints,
     });
   }
   return {
     taskId: managed.taskId, role: managed.role, status: managed.status, sourceTurn: managed.turnGeneration,
-    sourceWorkspace: managed.cwd, artifactScope: worktree ? "isolated-worktree" : "shared-workspace",
+    sourceWorkspace: managed.cwd,
+    ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
+    ...(managed.fileFingerprints ? { fileFingerprints: managed.fileFingerprints } : {}),
+    artifactScope: worktree ? "isolated-worktree" : "shared-workspace",
     summary: "", truncated: false, findings: [], filesChanged: Array.from(managed.confirmedTouchedPaths),
     warnings: [], ...(managed.pendingQuestion ? { pendingQuestion: managed.pendingQuestion } : {}), references: [],
   };
@@ -202,6 +223,12 @@ function headerLines(src: HandoffSource): Line[] {
   const bits = [`Source task: ${src.taskId}`, `role: ${src.role}`, `status: ${src.status}`];
   if (src.batchItemId) bits.push(`batchItem: ${src.batchItemId}`);
   if (src.sourceTurn !== undefined) bits.push(`turn: ${src.sourceTurn}`);
+  if (src.sourceRevision) {
+    const revNote = src.currentRevision && src.currentRevision !== src.sourceRevision
+      ? `revision: ${src.sourceRevision} (HEAD moved to ${src.currentRevision})`
+      : `revision: ${src.sourceRevision}`;
+    bits.push(revNote);
+  }
   if (src.artifactScope === "isolated-worktree") {
     bits.push("artifactScope: isolated-worktree (files live in an isolated worktree and are NOT automatically merged into the consumer workspace)");
   } else if (src.artifactScope) bits.push(`artifactScope: ${src.artifactScope}`);
@@ -257,7 +284,8 @@ function findingLines(src: HandoffSource): Line[] {
   const lines: Line[] = [{ text: "Worker claims (untrusted evidence; verify before acting):", priority: 4 }];
   for (const f of findings.slice(0, MAX_FINDINGS)) {
     const file = f.file ? redactText(f.file) : "";
-    const loc = file ? ` @ ${file}${f.line !== undefined ? `:${f.line}` : ""}` : "";
+    const tag = f.file ? formatFreshnessTag(src.freshnessByFile?.[normalizeEvidencePath(f.file)]) : "";
+    const loc = file ? ` @ ${file}${f.line !== undefined ? `:${f.line}` : ""}${tag}` : "";
     lines.push({ text: `- [${f.severity}] ${cap(f.message, 300)}${loc}`, priority: 4 });
   }
   if (findings.length > MAX_FINDINGS) lines.push({ text: `- (+${findings.length - MAX_FINDINGS} more findings omitted)`, priority: 4 });
@@ -267,7 +295,10 @@ function fileLines(src: HandoffSource): Line[] {
   const files = uniqueStrings((src.filesChanged ?? []).map((file) => redactText(file)));
   if (files.length === 0) return [];
   const lines: Line[] = [{ text: "Files changed (exact worker-reported paths):", priority: 5 }];
-  for (const file of files.slice(0, MAX_FILES)) lines.push({ text: `- ${file}`, priority: 5 });
+  for (const file of files.slice(0, MAX_FILES)) {
+    const tag = formatFreshnessTag(src.freshnessByFile?.[normalizeEvidencePath(file)]);
+    lines.push({ text: `- ${file}${tag}`, priority: 5 });
+  }
   if (files.length > MAX_FILES) lines.push({ text: `- (+${files.length - MAX_FILES} more changed files omitted)`, priority: 5 });
   if (src.artifactScope === "isolated-worktree") {
     lines.push({ text: "Note: listed paths are relative to the isolated worktree and are not present in the consumer workspace unless intentionally merged.", priority: 5 });
@@ -379,6 +410,32 @@ export function renderStructuredHandoff(
   return { fenced, sourceTaskIds: unique.map((s) => s.taskId), renderedChars: fenced.length, omittedCount };
 }
 
+function annotateSourcesFreshness(sources: HandoffSource[], consumerCwd?: string): HandoffSource[] {
+  if (!consumerCwd || sources.length === 0) return sources;
+  const currentRevision = readShortGitHeadSync(consumerCwd);
+  return sources.map((src) => {
+    const freshnessByFile: Record<string, EvidenceFreshness> = {};
+    const paths = new Set<string>([
+      ...(src.filesChanged ?? []),
+      ...(src.findings ?? []).map((f) => f.file).filter((f): f is string => Boolean(f)),
+      ...(src.references ?? []).map((r) => r.path),
+    ]);
+    for (const rawPath of paths) {
+      const norm = normalizeEvidencePath(rawPath);
+      if (!norm) continue;
+      freshnessByFile[norm] = classifyEvidenceFreshness({
+        filePath: norm,
+        artifactScope: src.artifactScope,
+        consumerCwd,
+        recordedFingerprint: src.fileFingerprints?.[norm],
+        recordedRevision: src.sourceRevision,
+        currentRevision,
+      });
+    }
+    return { ...src, ...(currentRevision ? { currentRevision } : {}), freshnessByFile };
+  });
+}
+
 export function buildHandoffContext(
   state: RunnerState, handoffFromTaskIds: string[] | undefined, warnings: string[],
   consumer?: HandoffConsumer, upstreamSources?: HandoffSource[],
@@ -410,5 +467,5 @@ export function buildHandoffContext(
       if (source) sources.push(source);
     }
   }
-  return renderStructuredHandoff(sources).fenced;
+  return renderStructuredHandoff(annotateSourcesFreshness(sources, consumer?.cwd)).fenced;
 }

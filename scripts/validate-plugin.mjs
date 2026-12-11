@@ -26,7 +26,8 @@ function assertNoBom(filePath) {
 
 function walkFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if ([".git", "node_modules", ".vitest", "dist"].includes(entry.name)) continue;
+    if (["node_modules", "dist"].includes(entry.name)) continue;
+    if (entry.isDirectory() && entry.name.startsWith(".") && entry.name !== ".github") continue;
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) {
       const target = fs.realpathSync(full);
@@ -193,7 +194,7 @@ for (const ws of REQUIRED_WORKER_SKILLS) {
 
 // 6. Scan tracked source/docs/assets for leaked host paths, console.log on stdout, and 500-line ceiling
 const MAX_HANDWRITTEN_LINES = 500;
-const leakedPathRe = /(?:\b\/Users\/|\b\/root\/|[A-Z]:\\Users\\|\$\{CLAUDE_PLUGIN_ROOT\})/;
+const leakedPathRe = /(?:(?:^|[\s"'(\[=:])(?:\/Users\/|\/root\/)|[A-Za-z]:\\Users\\|\$\{CLAUDE_PLUGIN_ROOT\})/;
 for (const file of walkFiles(root)) {
   const rel = path.relative(root, file).replace(/\\/g, "/");
   const text = fs.readFileSync(file, "utf8");

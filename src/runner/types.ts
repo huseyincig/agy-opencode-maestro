@@ -31,6 +31,7 @@ export interface TaskInput {
   strictExplicitModel?: boolean;
   agent?: string;
   skills?: string[];
+  attachments?: string[];
   contextFiles?: string[];
   writeScope?: string[];
   useWorktree?: boolean;
@@ -65,6 +66,7 @@ export interface TaskSnapshot {
   staleWarning?: string;
   pendingQuestion?: string;
   toolCount: number;
+  permissionRejectionCount?: number;
   reasoningChars?: number;
   outputChars?: number;
   activeTools?: number;
@@ -76,11 +78,24 @@ export interface TaskSnapshot {
   dependencyWaitMs?: number;
 }
 
+export type WorktreeIntegrationState =
+  | "active"
+  | "clean_empty"
+  | "isolated_changes_pending"
+  | "unintegrated_commits"
+  | "unknown";
+
 export interface WorktreeInfo {
   taskId: string;
   worktreePath: string;
   dirty: boolean;
   changedFiles: string[];
+  worktreeBase?: "head" | "working-tree";
+  baseRevision?: string;
+  currentMainHead?: string;
+  headDrifted?: boolean;
+  unintegratedCommitCount?: number;
+  integrationState: WorktreeIntegrationState;
 }
 
 export interface ManagedTask {
@@ -93,6 +108,8 @@ export interface ManagedTask {
   workspaceRoots?: string[];
   worktreePath?: string;
   worktreeExecDir?: string;
+  worktreeBase?: "head" | "working-tree";
+  worktreeBaseRevision?: string;
   allowedWriteGlobs?: string[];
   writeScope?: string[];
   writeScopeRecorded: boolean;
@@ -100,6 +117,8 @@ export interface ManagedTask {
   agent?: string;
   explicitAgent?: string;
   requestedSkills?: string[];
+  sourceRevision?: string;
+  fileFingerprints?: Record<string, string>;
   hydratedFromDisk?: boolean;
   sessionId?: string;
   modelUsed: string;
@@ -121,6 +140,7 @@ export interface ManagedTask {
   lastEventAt: number;
   lastProgressAt?: number;
   toolCount: number;
+  permissionRejectionCount?: number;
   reasoningChars?: number;
   outputChars?: number;
   activeToolCalls?: number;
@@ -169,6 +189,8 @@ export interface RunnerState {
   fileLocks: FileOwnershipLockManager;
   inflightInterrupts: Map<string, Promise<boolean>>;
   resumingTasks: Set<string>;
+  resumeSignals?: Map<string, Set<() => void>>;
+  progressListeners?: Set<(taskId: string) => void>;
   tasks: Map<string, ManagedTask>;
   /** Present on every runner-created state; optional only for lightweight test fixtures. */
   collaboration?: CollaborationStore;

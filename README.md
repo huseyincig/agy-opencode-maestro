@@ -1,8 +1,8 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.2.1](https://img.shields.io/badge/Version-v0.2.1-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
-[![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.4.6%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
+[![Version: v0.3.0](https://img.shields.io/badge/Version-v0.3.0-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
@@ -20,20 +20,20 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 ![Recorded verification and live OpenCode v2.4.6 acceptance results](assets/verification-overview.svg)
 
-The project's recorded acceptance baseline on **9 December 2026** used **OpenCode v2.4.6** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
+The project's recorded acceptance baseline on **11 December 2026** used **OpenCode v2.5.1** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 355/355 tests across 57 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
+- **Automated unit and regression suite:** 380/380 tests across 62 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
 - **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
-- **Live MCP/OpenCode acceptance:** recorded checks of discovery tools, unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
+- **Live MCP/OpenCode acceptance:** recorded checks of discovery tools (`aom_doctor` on OpenCode v2.5.1), end-to-end multimodal image inspection (`vision` role with native PNG `attachments[]`), unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
 
 | Component | Acceptance baseline | Interface |
 | :--- | :--- | :--- |
-| OpenCode | v2.4.6 | Native `/api/*` HTTP and SSE, model/agent/skill/session discovery, credential activation |
+| OpenCode | v2.5.1 | Native `/api/*` HTTP and SSE, model/agent/skill/session discovery, native `files[]`/`skills[]` attachments, credential activation |
 | Antigravity CLI | `agy` | Plugin validation and installation, MCP Stdio |
 | Runtime and toolchain | Node.js >=22 | Single-file ESM bundle, TypeScript, Vitest |
 
-Re-run the relevant checks below when changing the implementation or validating a new environment. Visual input and rendering access depend on the actual host/model capabilities; this acceptance baseline does not establish live visual coverage.
+Re-run the relevant checks below when changing the implementation or validating a new environment. Multimodal attachment support depends on the actual host version and target model's declared input modalities.
 
 ---
 
@@ -41,8 +41,9 @@ Re-run the relevant checks below when changing the implementation or validating 
 
 - **Native integration:** 17 `aom_*` MCP tools; built distribution, rules, orchestration skill and seven bundled worker skills.
 - **Specialist autonomy:** each built-in role has its own engineering prompt and default methodology skill. Role, model, effort, skill, native-agent and permission settings remain configurable within the effective policy.
-- **Parallel work with ownership:** independent workers can run concurrently; overlapping shared-tree writers are serialized through repository-root ownership locks. Coder and designer can use optional separate Git worktrees.
-- **Ready-queue DAGs, selective handoff and asynchronous execution:** batch `dependsOn` and async `dependsOnTaskIds` release on the runtime success predicate; unified structured handoff transfers bounded, redacted, nonce-fenced evidence; optional single-process collaboration groups (`aom_team`, `aom_collab_publish`, `aom_collab_read`) support manager-mediated shared context with explicit open-idle and automatic batch closure semantics.
+- **Parallel work with ownership:** independent workers can run concurrently; overlapping shared-tree writers are serialized both in-process and across concurrent local Maestro processes via repository-root write leases with dead-process OpenCode session reconciliation. Coder and designer can use optional separate Git worktrees with explicit integration status visibility (`active`, `clean_empty`, `isolated_changes_pending`, `unintegrated_commits`, `unknown`).
+- **Native multimodal & skill attachments:** `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` support local image (`.png`/`.jpg`/`.jpeg`/`.webp`/`.gif`) and `.pdf` attachments with distinct per-modality model validation and fail-closed host enforcement, plus native OpenCode prompt `skills[]` attachment for OpenCode-only skills without double-sending injected skill bodies.
+- **Ready-queue DAGs, revision-aware handoff and asynchronous execution:** batch `dependsOn` and async `dependsOnTaskIds` release on the runtime success predicate; unified structured handoff transfers bounded, redacted, nonce-fenced evidence with revision and file-fingerprint freshness tags (`valid`, `stale`, `missing`, `isolated`, `unverified`); optional single-process collaboration groups (`aom_team`, `aom_collab_publish`, `aom_collab_read`) support manager-mediated shared context with explicit open-idle and automatic batch closure semantics.
 - **Progress-aware execution:** queue and execution budgets are separate; default standalone tasks can receive bounded extensions when recent progress and active work are observed. Explicit timeouts and batch deadlines remain binding.
 - **Main-model preference and recovery:** configured model candidates, effort/variant mapping, model/provider cooldowns and optional native OpenCode Go account rotation.
 - **Skill discovery:** project, global, bundled and native OpenCode skill catalogs with bounded injection and separate injected/recommended/used reporting.
@@ -128,7 +129,7 @@ Every built-in role has a distinct system prompt and a configured default worker
 
 For writing roles, task `writeScope` narrows direct writes to authorized role paths. It does not narrow normal read/LSP permissions. With no nonempty `writeScope`, the effective role write allowance applies; shared-tree writers can serialize. Coder/designer can use `useWorktree: true` (default `worktreeBase: "head"` with dirty-tree warnings, or `worktreeBase: "working-tree"` to snapshot safe uncommitted changes into the isolated worktree). Neither a worktree nor a shell allowlist provides OS sandboxing.
 
-The task API accepts text prompts and workspace file hints, not direct image attachments. An available `vision` role and a tool-capable model do not establish image decoding, screenshot access, accessibility-tree access or browser control. Provide an accessible artifact and check actual support before making visual claims.
+Tasks across all roles accept optional native local `attachments` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`; up to 8 files, `<=10 MB` each, `<=20 MB` total) validated against workspace containment, secret-floor rules, and the target model's declared input modalities (`image` and `pdf` checked separately, failing closed on unsupported models or older hosts). Browser automation or live rendering still depends on host tooling.
 
 Skill resolution is project → global → bundled → OpenCode catalog. Same-name higher-priority definitions can shadow bundled skills. User `defaultSkills` can replace or clear role defaults; workspace defaults are additive. Explicit task skills supplement effective defaults; a nonempty explicit list suppresses automatic relevance selection. Local skill bodies may be injected within runtime limits; native-only skills are recommended for the worker to load. `skillsInjected`, `skillsRecommended` and `skillsUsed` represent different evidence.
 
@@ -160,7 +161,7 @@ The live tool schemas define supported arguments and limits. See the [operationa
 
 ### Choosing the execution shape
 
-Use synchronous delegation for a needed immediate result, batch for a bounded independent set or static DAG, and asynchronous start/wait for longer or uncertain-duration work. Both batch `dependsOn` (local item IDs) and async `dependsOnTaskIds` (up to 10 already-issued same-workspace task IDs) release on `completed` with no explicit failed structured verification; waiting async successors hold no execution slots, file locks or worktrees until ready. Direct worker-to-worker native tool communication over OpenCode v2.4.6 HTTP is currently unsupported (OpenCode v2.4.6 exposes no per-session HTTP tool/MCP caller identity); use manager-mediated `aom_collab_publish` / `aom_collab_read` and `aom_steer_task` when shared context is needed. See the operational skill for handoffs and recovery.
+Use synchronous delegation for a needed immediate result, batch for a bounded independent set or static DAG, and asynchronous start/wait for longer or uncertain-duration work. Both batch `dependsOn` (local item IDs) and async `dependsOnTaskIds` (up to 10 already-issued same-workspace task IDs) release on `completed` with no explicit failed structured verification; waiting async successors hold no execution slots, file locks or worktrees until ready. Worker-to-worker coordination remains manager-mediated via `aom_collab_publish` / `aom_collab_read` and `aom_steer_task`. See the operational skill for handoffs, multi-model consultation and recovery.
 
 ### Timeouts and progress
 
@@ -199,7 +200,7 @@ flowchart LR
 3. **Recover:** classify supported retryable errors, keep configured model/fallback policy and prevent overlapping replacement sessions when prior termination is unconfirmed. Preserve partial work and reconcile interrupted sessions.
 4. **Collect and integrate:** return bounded summaries, evidence, changed paths and any preserved worktree. Antigravity integrates and validates the actual outcome. It must not infer successful integration merely from isolated worker completion.
 
-Admission semaphores and shared-tree file ownership locks are scoped per Maestro process. Separate simultaneous host processes editing the same repository are not coordinated by them; use `useWorktree: true` for those writers.
+Admission semaphores are scoped per Maestro process. Shared-tree write-scope ownership is coordinated both in-process and across concurrent local Maestro processes via repository-root lease files with dead-process OpenCode session reconciliation; use `useWorktree: true` when parallel refactors should stay physically isolated.
 
 ### Go account recovery
 

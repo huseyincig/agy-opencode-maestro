@@ -1,0 +1,321 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { scopesConflict, toAbsoluteScopes } from "./locks.js";
+import { acquireIndexLock, isProcessAlive, releaseIndexLock } from "./run-log-lock.js";
+import { interruptAndGuard } from "./runner/session-control.js";
+import type { RunnerState } from "./runner/types.js";
+
+export interface WriteLeaseRecord {
+  leaseId: string;
+  pid: number;
+  instanceId: string;
+  taskId: string;
+  sessionId?: string;
+  lockRoot: string;
+  canonicalDir: string;
+  canonicalScopes: string[];
+  startedAt: number;
+}
+
+export interface CrossProcessLeaseHandle {
+  leaseId: string;
+  bindSession: (sessionId: string) => void;
+  release: () => void;
+}
+
+export interface AcquireCrossProcessLeaseOptions {
+  dataDir: string;
+  instanceId: string;
+  taskId: string;
+  sessionId?: string;
+  lockRoot: string;
+  canonicalDir: string;
+  canonicalScopes: string[];
+  signal?: AbortSignal;
+  pollMs?: number;
+  verifyDeadOwnerSession: (lease: WriteLeaseRecord) => Promise<{ canEvict: boolean; reason?: string }>;
+}
+
+const activeOwnedLeases = new Map<string, { dataDir: string; lockRoot: string }>();
+let exitHookRegistered = false;
+
+function registerExitCleanup(): void {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.once("exit", () => {
+    for (const [leaseId, info] of activeOwnedLeases) {
+      try {
+        removeLeaseRecord(info.dataDir, info.lockRoot, leaseId);
+      } catch {
+        // best-effort exit cleanup
+      }
+    }
+    activeOwnedLeases.clear();
+  });
+}
+
+function leaseFilePath(dataDir: string, lockRoot: string): string {
+  const dir = path.join(dataDir, "locks");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const hash = crypto.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
+  return path.join(dir, `${hash}.json`);
+}
+
+function parseLeaseArray(filePath: string): WriteLeaseRecord[] {
+  if (!fs.existsSync(filePath)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (entry): entry is WriteLeaseRecord =>
+        Boolean(entry && typeof entry === "object" && typeof (entry as WriteLeaseRecord).leaseId === "string" &&
+          typeof (entry as WriteLeaseRecord).pid === "number" &&
+          Array.isArray((entry as WriteLeaseRecord).canonicalScopes)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeLeaseArrayAtomic(filePath: string, records: WriteLeaseRecord[]): void {
+  if (records.length === 0) {
+    try { fs.unlinkSync(filePath); } catch { /* already gone */ }
+    return;
+  }
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+}
+
+function withLeaseFileLock<T>(dataDir: string, lockRoot: string, fn: (filePath: string) => T): T {
+  const filePath = leaseFilePath(dataDir, lockRoot);
+  const handle = acquireIndexLock(`${filePath}.lock`);
+  try {
+    return fn(filePath);
+  } finally {
+    releaseIndexLock(handle);
+  }
+}
+
+export function readActiveWriteLeases(dataDir: string, lockRoot: string): WriteLeaseRecord[] {
+  const filePath = leaseFilePath(dataDir, lockRoot);
+  return parseLeaseArray(filePath);
+}
+
+export function writeLeaseRecordForTest(dataDir: string, lockRoot: string, record: WriteLeaseRecord): void {
+  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+    const list = parseLeaseArray(filePath);
+    list.push(record);
+    writeLeaseArrayAtomic(filePath, list);
+  });
+}
+
+function removeLeaseRecord(dataDir: string, lockRoot: string, leaseId: string): void {
+  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+    const list = parseLeaseArray(filePath).filter((r) => r.leaseId !== leaseId);
+    writeLeaseArrayAtomic(filePath, list);
+  });
+}
+
+function updateLeaseSessionId(dataDir: string, lockRoot: string, leaseId: string, sessionId: string): void {
+  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+    const list = parseLeaseArray(filePath);
+    let updated = false;
+    for (const rec of list) {
+      if (rec.leaseId === leaseId) {
+        rec.sessionId = sessionId;
+        updated = true;
+      }
+    }
+    if (updated) writeLeaseArrayAtomic(filePath, list);
+  });
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Aborted while waiting for write lease"));
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted while waiting for write lease"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function tryClaimOrFindBlockers(opts: AcquireCrossProcessLeaseOptions, leaseId: string, verifiedDeadIds: Set<string>): {
+  claimed: boolean;
+  liveConflicts: WriteLeaseRecord[];
+  deadWithSession: WriteLeaseRecord[];
+} {
+  return withLeaseFileLock(opts.dataDir, opts.lockRoot, (filePath) => {
+    const existing = parseLeaseArray(filePath);
+    const kept: WriteLeaseRecord[] = [];
+    const liveConflicts: WriteLeaseRecord[] = [];
+    const deadWithSession: WriteLeaseRecord[] = [];
+    for (const rec of existing) {
+      if (rec.instanceId === opts.instanceId) {
+        kept.push(rec);
+        continue;
+      }
+      const overlaps = scopesConflict(rec.canonicalScopes, opts.canonicalScopes);
+      const alive = isProcessAlive(rec.pid);
+      if (!alive) {
+        if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue; // safe to drop dead lease
+        kept.push(rec);
+        if (overlaps) deadWithSession.push(rec);
+        continue;
+      }
+      kept.push(rec);
+      if (overlaps) liveConflicts.push(rec);
+    }
+    if (liveConflicts.length > 0 || deadWithSession.length > 0) {
+      writeLeaseArrayAtomic(filePath, kept);
+      return { claimed: false, liveConflicts, deadWithSession };
+    }
+    kept.push({
+      leaseId,
+      pid: process.pid,
+      instanceId: opts.instanceId,
+      taskId: opts.taskId,
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+      lockRoot: opts.lockRoot,
+      canonicalDir: opts.canonicalDir,
+      canonicalScopes: opts.canonicalScopes,
+      startedAt: Date.now(),
+    });
+    writeLeaseArrayAtomic(filePath, kept);
+    return { claimed: true, liveConflicts: [], deadWithSession: [] };
+  });
+}
+
+export async function acquireCrossProcessWriteLease(
+  opts: AcquireCrossProcessLeaseOptions,
+): Promise<CrossProcessLeaseHandle> {
+  const leaseId = `lease_${process.pid}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+  const verifiedDeadIds = new Set<string>();
+  const pollMs = Math.max(25, opts.pollMs ?? 80);
+
+  while (true) {
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason ?? new Error("Aborted before acquiring cross-process write lease");
+    }
+    const attempt = tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds);
+    if (attempt.claimed) break;
+
+    if (attempt.deadWithSession.length > 0) {
+      for (const dead of attempt.deadWithSession) {
+        const verdict = await opts.verifyDeadOwnerSession(dead);
+        if (!verdict.canEvict) {
+          throw new Error(
+            verdict.reason ??
+              `Cannot reclaim write lease from dead process pid=${dead.pid} (task=${dead.taskId}, session=${dead.sessionId}): OpenCode session could not be confirmed stopped.`,
+          );
+        }
+        verifiedDeadIds.add(dead.leaseId);
+      }
+      continue;
+    }
+
+    await sleepAbortable(pollMs, opts.signal);
+  }
+
+  registerExitCleanup();
+  activeOwnedLeases.set(leaseId, { dataDir: opts.dataDir, lockRoot: opts.lockRoot });
+  let released = false;
+  return {
+    leaseId,
+    bindSession(sessionId: string) {
+      if (released || !sessionId) return;
+      try { updateLeaseSessionId(opts.dataDir, opts.lockRoot, leaseId, sessionId); } catch { /* best-effort */ }
+    },
+    release() {
+      if (released) return;
+      released = true;
+      activeOwnedLeases.delete(leaseId);
+      try { removeLeaseRecord(opts.dataDir, opts.lockRoot, leaseId); } catch { /* best-effort */ }
+    },
+  };
+}
+
+export async function acquireSharedWriteOwnership(
+  state: RunnerState,
+  opts: {
+    taskId: string;
+    sessionId?: string;
+    dir: string;
+    writeScope: string[];
+    workspaceRoots?: string[];
+    signal?: AbortSignal;
+  },
+): Promise<{ release: () => void; bindSession: (sessionId: string) => void }> {
+  const releaseInProcess = await state.fileLocks.acquire(opts.dir, opts.writeScope, opts.signal, opts.workspaceRoots);
+  const canonicalDir = state.fileLocks.canonicalDir(opts.dir);
+  const lockRoot = state.fileLocks.resolveLockRoot(opts.dir, opts.workspaceRoots);
+  const canonicalScopes = toAbsoluteScopes(canonicalDir, opts.writeScope);
+  try {
+    const lease = await acquireCrossProcessWriteLease({
+      dataDir: state.dataDir,
+      instanceId: state.instanceId,
+      taskId: opts.taskId,
+      sessionId: opts.sessionId,
+      lockRoot,
+      canonicalDir,
+      canonicalScopes,
+      signal: opts.signal,
+      verifyDeadOwnerSession: async (dead) => verifyOrInterruptDeadOwnerSession(state, dead),
+    });
+    let released = false;
+    return {
+      bindSession: (sid: string) => lease.bindSession(sid),
+      release: () => {
+        if (released) return;
+        released = true;
+        lease.release();
+        releaseInProcess();
+      },
+    };
+  } catch (err) {
+    releaseInProcess();
+    throw err;
+  }
+}
+
+async function verifyOrInterruptDeadOwnerSession(
+  state: RunnerState,
+  dead: WriteLeaseRecord,
+): Promise<{ canEvict: boolean; reason?: string }> {
+  if (!dead.sessionId) return { canEvict: true };
+  let client;
+  let activeSessions: string[];
+  try {
+    client = await state.getClient();
+    activeSessions = typeof client.listActiveSessions === "function" ? await client.listActiveSessions() : [];
+  } catch {
+    return {
+      canEvict: false,
+      reason: `Cannot safely reclaim write lease from dead process pid=${dead.pid} (session=${dead.sessionId}): OpenCode active session state is unreachable.`,
+    };
+  }
+  if (!activeSessions.includes(dead.sessionId)) {
+    return { canEvict: true };
+  }
+  const confirmed = await interruptAndGuard(
+    state,
+    client,
+    dead.sessionId,
+    "coder",
+    dead.canonicalDir,
+    [dead.lockRoot],
+  );
+  if (confirmed) return { canEvict: true };
+  return {
+    canEvict: false,
+    reason: `Dead process pid=${dead.pid} still has active OpenCode session "${dead.sessionId}" that could not be confirmed interrupted; workspace quarantined.`,
+  };
+}

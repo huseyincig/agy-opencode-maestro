@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readonlyGitEnv } from "../git-env.js";
 import type { OpenCodeClient } from "../opencode/client.js";
 import { auditCoderDiff, auditWriterDiff, isWriteRole } from "../roles.js";
 import { isPathInsideDir, redactText, resolveCanonicalPath } from "../security.js";
@@ -112,6 +113,7 @@ function resolveGitTopLevel(execDir: string): string | null {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 3000,
+      env: readonlyGitEnv(),
     }).trim();
     return out ? resolveCanonicalPath(out) : null;
   } catch {
@@ -153,6 +155,7 @@ function readPorcelainTokens(execDir: string): string[] {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 3000,
+    env: readonlyGitEnv(),
   });
   return out.split("\0");
 }

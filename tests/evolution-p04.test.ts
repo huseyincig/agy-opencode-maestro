@@ -1,0 +1,256 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  acquireCrossProcessWriteLease,
+  readActiveWriteLeases,
+  writeLeaseRecordForTest,
+} from "../src/lock-leases.js";
+import { FileOwnershipLockManager } from "../src/locks.js";
+import { describeWorktreeStatus } from "../src/runner/worktree-status.js";
+import { createCoderWorktree, removeGitWorktree } from "../src/runner/worktree.js";
+
+const tmpDirs: string[] = [];
+
+function makeTmpDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aom-p04-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+function initGitRepo(dir: string): string {
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src", "a.ts"), "export const a = 1;\n");
+  fs.writeFileSync(path.join(dir, "src", "b.ts"), "export const b = 2;\n");
+  execFileSync("git", ["add", "."], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("P04 F-04: cross-process write-scope leases & dead-PID session reconciliation", () => {
+  it("serializes overlapping write scopes across two OS processes while allowing disjoint scopes immediately", async () => {
+    const dataDir = makeTmpDir();
+    const repo = makeTmpDir();
+    initGitRepo(repo);
+    const locks = new FileOwnershipLockManager();
+    const lockRoot = locks.resolveLockRoot(repo, [repo]);
+
+    // Spawn a real child Node process that holds a cross-process lease on src/a.ts for ~300ms.
+    const holderScript = `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const crypto = require("node:crypto");
+      const lockRoot = process.argv[1];
+      const dataDir = process.argv[2];
+      const leaseDir = path.join(dataDir, "locks");
+      fs.mkdirSync(leaseDir, { recursive: true });
+      const hash = crypto.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
+      const leaseFile = path.join(leaseDir, hash + ".json");
+      const record = [{
+        leaseId: "child_lease_1",
+        pid: process.pid,
+        instanceId: "inst_child",
+        taskId: "tsk_child",
+        lockRoot,
+        canonicalDir: lockRoot,
+        canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+        startedAt: Date.now()
+      }];
+      fs.writeFileSync(leaseFile, JSON.stringify(record), "utf8");
+      process.stdout.write("HELD\\n");
+      setTimeout(() => {
+        fs.writeFileSync(leaseFile, "[]", "utf8");
+        process.stdout.write("RELEASED\\n");
+        process.exit(0);
+      }, 300);
+    `;
+    const child = spawn(process.execPath, ["-e", holderScript, lockRoot, dataDir], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const childDone = new Promise<void>((resolve) => child.once("close", () => resolve()));
+
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (chunk.toString("utf8").includes("HELD")) resolve();
+      });
+      child.on("error", reject);
+    });
+
+    // Disjoint scope (src/b.ts) must acquire immediately without waiting for child!
+    const tDisjoint0 = Date.now();
+    const disjointLease = await acquireCrossProcessWriteLease({
+      dataDir,
+      instanceId: "inst_parent",
+      taskId: "tsk_disjoint",
+      lockRoot,
+      canonicalDir: lockRoot,
+      canonicalScopes: [path.join(lockRoot, "src", "b.ts")],
+      verifyDeadOwnerSession: async () => ({ canEvict: true }),
+    });
+    expect(Date.now() - tDisjoint0).toBeLessThan(180);
+    disjointLease.release();
+
+    // Overlapping scope (src/a.ts) must WAIT until child releases (~300ms).
+    const tOverlap0 = Date.now();
+    const overlapLease = await acquireCrossProcessWriteLease({
+      dataDir,
+      instanceId: "inst_parent",
+      taskId: "tsk_overlap",
+      lockRoot,
+      canonicalDir: lockRoot,
+      canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+      verifyDeadOwnerSession: async () => ({ canEvict: true }),
+    });
+    const waitedMs = Date.now() - tOverlap0;
+    expect(waitedMs).toBeGreaterThanOrEqual(200);
+    overlapLease.release();
+    expect(readActiveWriteLeases(dataDir, lockRoot)).toHaveLength(0);
+
+    await childDone;
+  });
+
+  it("verifies dead-PID OpenCode session before reclaiming lease and fails closed if session cannot be stopped", async () => {
+    const dataDir = makeTmpDir();
+    const repo = makeTmpDir();
+    initGitRepo(repo);
+    const locks = new FileOwnershipLockManager();
+    const lockRoot = locks.resolveLockRoot(repo, [repo]);
+
+    // Seed a lease from a dead PID with an active OpenCode sessionId.
+    writeLeaseRecordForTest(dataDir, lockRoot, {
+      leaseId: "dead_lease_1",
+      pid: 999_999,
+      instanceId: "inst_dead",
+      taskId: "tsk_dead",
+      sessionId: "ses_orphan_running",
+      lockRoot,
+      canonicalDir: lockRoot,
+      canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+      startedAt: Date.now() - 5_000,
+    });
+
+    // Case 1: OpenCode session could NOT be confirmed stopped -> MUST reject and preserve lease!
+    const failVerifier = vi.fn(async () => ({
+      canEvict: false,
+      reason: "Session ses_orphan_running is still active and could not be interrupted.",
+    }));
+    await expect(
+      acquireCrossProcessWriteLease({
+        dataDir,
+        instanceId: "inst_new",
+        taskId: "tsk_new_1",
+        lockRoot,
+        canonicalDir: lockRoot,
+        canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+        verifyDeadOwnerSession: failVerifier,
+      }),
+    ).rejects.toThrow(/ses_orphan_running|interrupt|active/i);
+    expect(failVerifier).toHaveBeenCalledTimes(1);
+    expect(readActiveWriteLeases(dataDir, lockRoot)).toHaveLength(1);
+
+    // Case 2: OpenCode session confirmed stopped -> reclaims lease and succeeds!
+    const okVerifier = vi.fn(async () => ({ canEvict: true }));
+    const acquired = await acquireCrossProcessWriteLease({
+      dataDir,
+      instanceId: "inst_new",
+      taskId: "tsk_new_2",
+      lockRoot,
+      canonicalDir: lockRoot,
+      canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+      verifyDeadOwnerSession: okVerifier,
+    });
+    expect(okVerifier).toHaveBeenCalledTimes(1);
+    acquired.bindSession("ses_new_2");
+    const active = readActiveWriteLeases(dataDir, lockRoot);
+    expect(active).toHaveLength(1);
+    expect(active[0].sessionId).toBe("ses_new_2");
+    acquired.release();
+    expect(readActiveWriteLeases(dataDir, lockRoot)).toHaveLength(0);
+  });
+});
+
+describe("P04 F-09: worktree integration state visibility", () => {
+  it("reports clean_empty, isolated_changes_pending, unintegrated_commits, headDrifted, and unknown states", () => {
+    const dataDir = makeTmpDir();
+    const repo = makeTmpDir();
+    const baseRev = initGitRepo(repo);
+
+    const wt = createCoderWorktree(repo, dataDir, "tsk_wt_vis_1");
+    expect(wt.baseRevision).toBe(baseRev);
+    try {
+      // 1. Clean empty worktree
+      const clean = describeWorktreeStatus({
+        taskId: "tsk_wt_vis_1",
+        worktreePath: wt.worktreePath,
+        baseRevision: wt.baseRevision,
+        worktreeBase: "head",
+      });
+      expect(clean.integrationState).toBe("clean_empty");
+      expect(clean.dirty).toBe(false);
+      expect(clean.unintegratedCommitCount).toBe(0);
+      expect(clean.headDrifted).toBe(false);
+
+      // 2. Uncommitted edit (zero new commits — typical worker workflow!)
+      fs.writeFileSync(path.join(wt.worktreePath, "src", "a.ts"), "export const a = 123;\n");
+      const pending = describeWorktreeStatus({
+        taskId: "tsk_wt_vis_1",
+        worktreePath: wt.worktreePath,
+        baseRevision: wt.baseRevision,
+        worktreeBase: "head",
+      });
+      expect(pending.integrationState).toBe("isolated_changes_pending");
+      expect(pending.dirty).toBe(true);
+      expect(pending.changedFiles).toContain("src/a.ts");
+      expect(pending.unintegratedCommitCount).toBe(0);
+
+      // 3. Detached commit in worktree (clean tree, unintegrated commit!)
+      execFileSync("git", ["add", "src/a.ts"], { cwd: wt.worktreePath });
+      execFileSync("git", ["commit", "-q", "-m", "detached work"], { cwd: wt.worktreePath });
+      const committed = describeWorktreeStatus({
+        taskId: "tsk_wt_vis_1",
+        worktreePath: wt.worktreePath,
+        baseRevision: wt.baseRevision,
+        worktreeBase: "head",
+      });
+      expect(committed.integrationState).toBe("unintegrated_commits");
+      expect(committed.dirty).toBe(false);
+      expect(committed.unintegratedCommitCount).toBe(1);
+
+      // 4. Parent repo HEAD advances -> headDrifted = true
+      fs.writeFileSync(path.join(repo, "src", "b.ts"), "export const b = 999;\n");
+      execFileSync("git", ["add", "src/b.ts"], { cwd: repo });
+      execFileSync("git", ["commit", "-q", "-m", "main advanced"], { cwd: repo });
+      const drifted = describeWorktreeStatus({
+        taskId: "tsk_wt_vis_1",
+        worktreePath: wt.worktreePath,
+        baseRevision: wt.baseRevision,
+        worktreeBase: "head",
+      });
+      expect(drifted.headDrifted).toBe(true);
+      expect(drifted.currentMainHead).not.toBe(baseRev);
+    } finally {
+      removeGitWorktree(wt.repoRoot, wt.worktreePath);
+    }
+
+    // 5. Non-git broken folder -> integrationState = "unknown"
+    const brokenDir = path.join(dataDir, "worktrees", "tsk_broken");
+    fs.mkdirSync(brokenDir, { recursive: true });
+    const unknown = describeWorktreeStatus({
+      taskId: "tsk_broken",
+      worktreePath: brokenDir,
+    });
+    expect(unknown.integrationState).toBe("unknown");
+  });
+});

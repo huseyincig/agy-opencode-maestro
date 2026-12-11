@@ -7,16 +7,16 @@ import { extractStructuredOutput } from "../structured.js";
 import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
 import {
-  buildTerminalFailureResult, computePermissionHash, createExecutionDeadline, emptyTokens,
-  extractModelBaseKey, snapshotTaskProgress, type ExecutionDeadlineController,
+  buildSessionIdempotencyId, buildTerminalFailureResult, computePermissionHash, createExecutionDeadline, emptyTokens,
+  extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
 } from "./helpers.js";
 import { fenceRawUpstreamContext } from "./handoff.js";
 import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import {
-  absorbResumePartialEvidence, appendResumeRunLogSafely, assertResumedModelNotCoolingDown, boundedSkillsUsed,
-  cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
-  isPrevModelCoolingDown, isResumeModelAuthorized, planResumedSkills, raceResumePrepWithAbort,
-  resumePrepTimeout,
+  absorbResumePartialEvidence, appendResumeRunLogSafely, archiveOrphanedFreshSession, assertResumedModelNotCoolingDown,
+  boundedSkillsUsed, cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
+  isPrevModelCoolingDown, isResumeModelAuthorized, isStateTaskActive, planResumedSkills, raceResumePrepWithAbort,
+  resumePrepTimeout, verifySessionReusable, type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
 import { runSessionTurn } from "./session-turn.js";
 import { pruneTaskMap } from "./task-store.js";
@@ -30,7 +30,7 @@ interface PrepState {
   client?: OpenCodeClient; userPolicy?: ReturnType<typeof loadEffectiveConfig>;
   config?: ReturnType<typeof loadEffectiveConfig>; roleCfg?: ReturnType<typeof getEffectiveRoleConfig>;
   baseRole?: RoleName; timeoutMs?: number; execDir?: string; currentHash?: string;
-  resumedSessionId?: string; resumedModelUsed?: string; rotatedSession: boolean;
+  resumedSessionId?: string; resumedModelUsed?: string; rotatedSession: boolean; rotationReason?: RotationReason;
   createdFreshSessionId?: string; prepWarnings: string[]; effectiveAgent?: string;
   configCapturedAtMs?: number; skillsInjected: string[]; skillsRecommended: string[];
 }
@@ -141,7 +141,20 @@ async function prepareResumedSession(prep: PrepState): Promise<void> {
   prep.resumedModelUsed = t.modelUsed;
   const priorSummary = t.result?.summary ?? "";
   prep.prepWarnings = [...effectiveConfig.warnings];
-  if (policyDrifted) await rotateResumeSession(prep, currentPermissions, priorSummary);
+  if (policyDrifted) {
+    prep.rotationReason = "policy_or_model_drift";
+    await rotateResumeSession(prep, currentPermissions, priorSummary);
+    return;
+  }
+  const reuse = await verifySessionReusable({
+    state, client: prep.client!, sessionId: t.sessionId!, cwd: t.cwd,
+    modelUsed: t.modelUsed, signal: prep.prepAbort.signal,
+  });
+  if (!reuse.reusable) {
+    prep.prepWarnings.push(reuse.warning);
+    prep.rotationReason = reuse.reason;
+    await rotateResumeSession(prep, currentPermissions, priorSummary);
+  }
 }
 
 async function rotateResumeSession(
@@ -161,6 +174,7 @@ async function rotateResumeSession(
   const freshModel = resolvedModels.selected;
   const freshSession = await client!.createSession(
     {
+      id: buildSessionIdempotencyId(taskId, t.turnGeneration + 1, "rot"),
       directory: prep.execDir!,
       title: `[aom:${t.role}:resumed] ${message.replace(/\s+/g, " ").slice(0, 50)}`,
       model: freshModel,
@@ -260,7 +274,8 @@ async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnSta
   const modelBaseKey = extractModelBaseKey(resumedModelUsed!);
   const needsWriteLock = !t.worktreePath && isWriteRole(baseRole!);
   run.releaseSlots = await acquireExecutionSlots(state, {
-    needsWriteLock, lockDir: t.cwd, writeScope: t.writeScope ?? [], workspaceRoots: t.workspaceRoots, modelBaseKey,
+    needsWriteLock, taskId: t.taskId, sessionId: prep.resumedSessionId,
+    lockDir: t.cwd, writeScope: t.writeScope ?? [], workspaceRoots: t.workspaceRoots, modelBaseKey,
     userModelCap: modelBaseKey ? userPolicy!.modelConcurrency[modelBaseKey] : undefined,
     workspaceModelCap: modelBaseKey ? config!.modelConcurrency[modelBaseKey] : undefined,
     globalLimit: userPolicy!.maxConcurrency, workspaceLimit: config!.maxConcurrency,
@@ -276,9 +291,6 @@ async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnSta
   t.phase = "running";
   t.lastEventAt = execStartMs;
   persistTask(state, t, undefined, { strict: true });
-  if (!prep.rotatedSession) {
-    await prep.client!.updateSession(prep.resumedSessionId!, { archived: false }, t.abortController.signal).catch(() => undefined);
-  }
   run.turnDispatched = true;
   return runResumedSessionTurn(prep, run);
 }
@@ -367,7 +379,7 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
     releaseSlots: null,
     turnDispatched: false,
   };
-  if (prep.rotatedSession) {
+  if (prep.rotatedSession && prep.rotationReason === "policy_or_model_drift") {
     run.warnings.push(
       "Permissions, agent, cooldown, or model policy changed since original session; started a fresh OpenCode session with updated rules.",
     );
@@ -404,13 +416,6 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
   return finalResult;
 }
 
-function isStateTaskActive(state: RunnerState, taskId: string): boolean {
-  const task = state.tasks.get(taskId);
-  if (!task) return false;
-  return task.status === "queued" || task.status === "running" ||
-    task.status === "needs_input" || state.resumingTasks.has(taskId);
-}
-
 function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalResult: TaskResult): void {
   if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
   t.result = finalResult;
@@ -426,13 +431,6 @@ function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalRes
   try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 
-async function cleanupPrepFailure(prep: PrepState, prevAbortController: AbortController): Promise<void> {
-  if (prep.createdFreshSessionId && prep.client) {
-    await prep.client.updateSession(prep.createdFreshSessionId, { archived: true }).catch(() => undefined);
-  }
-  if (prep.t.abortController === prep.prepAbort) prep.t.abortController = prevAbortController;
-}
-
 export async function resumeTask(
   state: RunnerState,
   t: ManagedTask,
@@ -442,7 +440,7 @@ export async function resumeTask(
   timeoutMsOverride?: number,
   liveMcpRoots?: string[],
   allowCwdFallback = true,
-): Promise<{ taskId: string; sessionId: string; status: string; delivery: "steer" | "queue"; rotatedSession?: boolean }> {
+): Promise<SteerTaskResult> {
   // D006: Caller (steerTask) synchronously claimed state.resumingTasks BEFORE any await.
   const prevAbortController = t.abortController;
   const prepAbort = new AbortController();
@@ -454,17 +452,20 @@ export async function resumeTask(
   const timeoutBudgetMs = resumePrepTimeout(timeoutMsOverride);
   const prepWork = runResumePrep(prep, timeoutBudgetMs);
   t.resumePrepPromise = prepWork;
+  signalResumeChange(state, taskId);
   // Guard hung prep calls (getClient, reconcile, model chain, createSession, putSessionInstruction) from blocking resume indefinitely.
   const prepTimer = setTimeout(() => prepAbort.abort("timeout"), timeoutBudgetMs);
   try {
     await prepWork;
   } catch (prepErr) {
-    await cleanupPrepFailure(prep, prevAbortController);
+    await archiveOrphanedFreshSession(prep.client, prep.createdFreshSessionId);
+    if (prep.t.abortController === prep.prepAbort) prep.t.abortController = prevAbortController;
     throw prepErr;
   } finally {
     clearTimeout(prepTimer);
     if (t.resumePrepPromise === prepWork) t.resumePrepPromise = undefined;
     state.resumingTasks.delete(taskId);
+    signalResumeChange(state, taskId);
   }
   // F38: A failed diagnostic append must never leave the persisted queued task without a live promise.
   appendResumeRunLogSafely(state, taskId, {
@@ -490,6 +491,7 @@ export async function resumeTask(
     sessionId: prep.resumedSessionId!,
     status: t.status,
     delivery,
-    ...(prep.rotatedSession ? { rotatedSession: true } : {}),
+    sessionReused: !prep.rotatedSession,
+    ...(prep.rotatedSession ? { rotatedSession: true, ...(prep.rotationReason ? { rotationReason: prep.rotationReason } : {}) } : {}),
   };
 }

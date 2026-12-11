@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { acquireIndexLock, releaseIndexLock } from "../run-log-lock.js";
 import type { GoAccountUsage, GoUsageWindow, OpenCodeCredentialEntry } from "./go-quota.js";
 
 export const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
@@ -161,5 +164,53 @@ export function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSign
         reject(err);
       },
     );
+  });
+}
+
+/**
+ * Coordinates cross-process OpenCode Go credential activation around the brief
+ * re-check + activateCredential critical section so concurrent Maestro processes
+ * never thrash shared OpenCode Server credentials.
+ */
+export async function withGoRotationLock<T>(
+  dataDir: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!dataDir) return fn();
+  const dir = path.join(dataDir, "locks");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = path.join(dir, "go-rotation.lock");
+  let handle: ReturnType<typeof acquireIndexLock> | null = null;
+  try {
+    handle = acquireIndexLock(lockPath);
+  } catch {
+    // If lock acquisition times out under extreme contention, still run fn() so the re-check decides safely.
+  }
+  try {
+    return await fn();
+  } finally {
+    if (handle) releaseIndexLock(handle);
+  }
+}
+
+export async function verifyAndActivateGoCredential(opts: {
+  dataDir?: string;
+  listGoCredentials: () => Promise<OpenCodeCredentialEntry[]>;
+  activateCredential: (id: string) => Promise<void>;
+  expectedActiveId: string;
+  bestId: string;
+}): Promise<{ status: "activated" } | { status: "already_changed"; current: OpenCodeCredentialEntry }> {
+  return withGoRotationLock(opts.dataDir, async () => {
+    try {
+      const liveCreds = await opts.listGoCredentials();
+      const liveActive = liveCreds.filter((c) => c.active);
+      if (liveActive.length === 1 && liveActive[0].id !== opts.expectedActiveId) {
+        return { status: "already_changed", current: liveActive[0] };
+      }
+    } catch {
+      // If re-listing fails transiently, proceed with activation attempt.
+    }
+    await opts.activateCredential(opts.bestId);
+    return { status: "activated" };
   });
 }

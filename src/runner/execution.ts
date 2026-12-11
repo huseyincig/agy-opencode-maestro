@@ -8,8 +8,8 @@ import type { ModelRef, RoleName, TaskResult, TokenUsage, VerifiedCommandRecord 
 import type { OpenCodeClient } from "../opencode/client.js";
 import { acquireExecutionSlots } from "./admission.js";
 import {
-  addTokens, createExecutionDeadline, decideAttemptRecovery, emptyTokens, isRetryableProviderError,
-  snapshotTaskProgress, toInstructionSkillKey, type ExecutionDeadlineController,
+  addTokens, buildSessionIdempotencyId, createExecutionDeadline, decideAttemptRecovery, emptyTokens,
+  isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey, type ExecutionDeadlineController,
 } from "./helpers.js";
 import {
   buildTerminalFailureResult, buildTurnParams, cooldownAction, prepareModelsAndSkills,
@@ -63,7 +63,7 @@ function createExecContext(
     state, managed, input, batchLimiter, userPolicy, config, configCapturedAtMs, maxOutputChars, warnings, logPath, deadline,
     routing: undefined, resolvedRole: managed.role, baseRole: managed.baseRole, fallbackRoleModel: "",
     fallbackUsed: false, fallbackReason: undefined, execDir: managed.cwd, worktreeRepoRoot: undefined,
-    accTokens: emptyTokens(), accCostUsd: 0, skillsInjected: [], skillsRecommended: [], skillBodies: [],
+    accTokens: emptyTokens(), accCostUsd: 0, skillsInjected: [], skillsRecommended: [], nativeSkillAttachments: [], skillBodies: [],
     partialSkillsUsed: new Set(), partialVerifiedCommands: [], partialSummaryText: "", firstExecStartMs: undefined,
     lastQueueMs: undefined, partialModifiedFiles: new Set(), priorBoundaryViolation: false,
     releaseOuterWriteLock: null, roleCfg: undefined as unknown as ExecCtx["roleCfg"],
@@ -228,6 +228,8 @@ async function dispatchAttempt(
     ctx.worktreeRepoRoot = wt.repoRoot;
     managed.worktreePath = wt.worktreePath;
     managed.worktreeExecDir = wt.worktreeExecDir;
+    managed.worktreeBase = wt.worktreeBase;
+    managed.worktreeBaseRevision = wt.baseRevision;
     ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running";
@@ -244,6 +246,7 @@ async function dispatchAttempt(
   const shortTitle = `[aom:${resolvedRole}] ${input.prompt.replace(/\s+/g, " ").slice(0, 60)}`;
   const session = await client.createSession(
     {
+      id: buildSessionIdempotencyId(managed.taskId, attempt),
       directory: ctx.execDir, title: shortTitle, model: chosenModel, agent: ctx.resolvedAgent,
       permissions: ctx.permissions,
       metadata: {
@@ -254,6 +257,7 @@ async function dispatchAttempt(
     managed.abortController.signal,
   );
   managed.sessionId = session.id;
+  ctx.bindWriteLeaseSession?.(session.id);
   return runTurnForAttempt(ctx, session.id, modelStr, attempt, queueMs, execStartMs);
 }
 
@@ -325,7 +329,7 @@ async function runTurnForAttempt(
     // F01: Hand off partial writes on every new session, including same-model account recovery at attempt 0.
     await injectAttemptInstructions(ctx, sessionId, buildPartialHandoffInstructions(ctx, ctx.roleInstructions));
     const params = buildTurnParams(
-      ctx, sessionId, modelStr, queueMs, execStartMs,
+      ctx, sessionId, modelStr, attempt, queueMs, execStartMs,
       (snap) => { attemptPreDirty = snap; }, (ev) => { ssePartial = ev; },
     );
     const runOutcome = await runSessionTurn(ctx.state, params);

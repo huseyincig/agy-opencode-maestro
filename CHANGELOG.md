@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+Native OpenCode v2.5 multimodal and skill attachments, deterministic idempotency IDs, revision-aware handoff freshness, cross-process shared-tree write leases, worktree integration visibility, verified session reuse, and unified event-driven progress.
+
+### Added
+
+- **Native multimodal attachments (`attachments[]`) across all task tools:** `aom_delegate_task`, `aom_delegate_batch`, and `aom_start_task` now accept up to 8 authorized workspace local image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) or `.pdf` files (`<=10 MB` each, `<=20 MB` total), normalized with canonical containment, symlink, regular-file, and secret-floor checks. Model input modalities (`image` vs. `pdf`) are parsed from OpenCode's catalog and checked separately, failing closed when a model or older OpenCode server does not support the required modality; `aom_doctor` also flags text-only `vision` primary models.
+- **Native OpenCode `skills[]` prompt attachment:** OpenCode-native-only skills (not already injected as full local markdown bodies) are now passed via OpenCode's native `skills[]` prompt field without double-sending injected skills, with automatic warning and fallback on older servers.
+- **Deterministic session and per-turn message idempotency IDs:** Session creation and prompt dispatch now supply OpenCode-compatible deterministic session IDs (`ses_...`) and unique per-turn message IDs (`msg_...`), never stripping IDs on uncertain failures and never reusing a message ID across different prompt payloads.
+- **Revision- and file-fingerprint-aware handoff freshness:** Completed tasks persist their short Git `HEAD` revision and capped SHA-256 file fingerprints; structured handoff blocks annotate every referenced file as `valid`, `stale` (including uncommitted edits when `HEAD` has not moved), `missing`, `isolated`, or `unverified`.
+- **Cross-process shared-tree write-scope leases with session reconciliation:** Concurrent local Maestro processes sharing a repository now coordinate overlapping `writeScope` edits through atomic lease files (`${PLUGIN_DATA}/locks/`). Dead-process leases with an attached `sessionId` are never evicted blindly — Maestro verifies active OpenCode session state and interrupts/quarantines still-running orphan sessions before admitting a conflicting writer, while isolated `useWorktree: true` tasks remain unblocked.
+- **Worktree integration visibility:** Worktree listings now record `worktreeBase` and `baseRevision` and report `currentMainHead`, `headDrifted`, `unintegratedCommitCount`, uncommitted `changedFiles`, and an explicit `integrationState` (`active`, `clean_empty`, `isolated_changes_pending`, `unintegrated_commits`, or `unknown`).
+
+### Changed
+
+- **Verified session reuse and native context-saturation rotation:** `aom_steer_task` now verifies session unarchiving and checks actual native OpenCode message token usage against the model's `contextLimit` before reusing an existing session, rotating cleanly when unarchiving fails or native context reaches saturation and returning explicit `sessionReused` and `rotationReason` fields.
+- **Event-driven progress notifications & fair multi-task wait budgets:** Unified MCP progress updates onto event-driven OpenCode SSE transitions (with redacted `needs_input` question snippets and a single 10 s keepalive scoped to active requests), replaced 5–10 ms `resumingTasks` spin loops with direct signal wakeups, and added water-filling fair summary budgeting (`48,000` chars) for multi-task `aom_wait_tasks` `"full"` responses.
+- **Completed persisted telemetry & Go credential rotation coordination:** Persisted `actualModelUsed`, `queueMs`, `executionMs`, and `permissionRejectionCount` on task index records, added `cacheWriteTokens` reporting to `aom_feedback`, and added active-credential re-checking plus a brief cross-process rotation lock around OpenCode Go credential activation.
+- **Read-only Git lock optimization & effort routing refinement:** All read-only `git` subprocesses now run with `GIT_OPTIONAL_LOCKS=0` to prevent `.git/index.lock` contention during parallel reviews/audits; removed arbitrary prompt-length/bullet-count triggers from automatic `effort: "deep"` classification while preserving explicit `effort` selections; deduplicated `aom_start_task` schema fields.
+
+### Fixed
+
+- **OpenCode v2.5 built-in agent classification:** Agent matching in `aom_doctor` and default `"build"` write-agent selection now prioritize canonical agent `id` over display `name` case-insensitively, eliminating false custom-agent warnings when OpenCode v2.5 returns capitalized agent names.
+- **Reviewer diff inline secret redaction & validator path-leak regex:** `gitDiffScope` now applies secret redaction before untrusted-content fencing so `[REDACTED]` markers remain visible to `sentinel` without exposing raw secret values, and `scripts/validate-plugin.mjs` properly anchors absolute path-leak checks across macOS, Linux, and Windows paths.
+
 ## [0.2.1] - 2026-12-11
 
 Fixes a race condition in parallel write-scope boundary auditing when two shared-tree writers finish nearly simultaneously.
@@ -115,7 +140,9 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...v0.1.4

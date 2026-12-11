@@ -155,6 +155,7 @@ async function collectModelHealth(
       } else if (health.status === "cooling_down") {
         warnings.push(`Role "${rc.role}" configured models are currently in rate-limit cooldown ([${(health.coolingDownModels ?? []).join(", ")}]).`);
       }
+      if (health.modalityWarnings) warnings.push(...health.modalityWarnings);
       roleModelHealth[rc.role] = health;
     }
     const suggestedLiveModels = anyUnavailable
@@ -199,14 +200,15 @@ async function collectConnectedDoctorState(ctx: ConfigHandlerContext, state: Doc
   state.reconciliationError = reconciled.reconciliationError;
   Object.assign(state, await collectModelHealth(ctx.models, state.cwd, state.cfg, state.doctorWarnings));
   state.nativeAgents = await collectNativeAgents(ctx.getClient, state.cwd);
-  const hasBuild = state.nativeAgents.some((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+  const canonicalAgentKey = (a: NativeAgent): string => (a.id?.trim() || a.name?.trim() || "").toLowerCase();
+  const hasBuild = state.nativeAgents.some((a) => canonicalAgentKey(a) === "build" && a.mode !== "subagent");
   const customPrimary = state.nativeAgents.filter((a) => {
-    const label = a.name || a.id;
-    return label && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(label);
+    const key = canonicalAgentKey(a);
+    return key.length > 0 && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(key);
   });
   if (hasBuild && customPrimary.length > 0 && (["coder", "designer", "writer"] as const).some((r) => !state.cfg.roles[r].agent)) {
     state.doctorWarnings.push(
-      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.name || a.id).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`,
+      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.id || a.name).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`,
     );
   }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);

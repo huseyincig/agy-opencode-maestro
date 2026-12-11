@@ -4,6 +4,7 @@ import type { OpenCodeClient } from "../opencode/client.js";
 import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { classifyErrorCategory } from "../structured.js";
 import type { RoleName, TaskResult, TaskStatus } from "../types.js";
+import { captureEvidenceSnapshot } from "./handoff-freshness.js";
 import { emptyTokens } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
 import type { HydratedInFlightSession, ManagedTask, ReconcileResult, RunnerState } from "./types.js";
@@ -24,6 +25,8 @@ function buildPersistedWorkspace(managed: ManagedTask) {
     ...(managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {}),
     ...(managed.worktreePath ? { worktreePath: managed.worktreePath } : {}),
     ...(managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {}),
+    ...(managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {}),
+    ...(managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {}),
     ...(managed.writeScope ? { writeScope: managed.writeScope } : {}),
     writeScopeRecorded: managed.writeScopeRecorded,
     ...(managed.agent ? { agent: managed.agent } : {}),
@@ -42,13 +45,17 @@ function buildPersistedOwnership(state: RunnerState) {
 function buildPersistedExecution(managed: ManagedTask, result: TaskResult | undefined) {
   return {
     modelUsed: result?.modelUsed ?? managed.modelUsed,
+    ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
     ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
     status: result?.status ?? managed.status,
     startedAt: managed.startedAt,
     updatedAt: Date.now(),
     ...(result ? { finishedAt: managed.finishedAt ?? Date.now() } : {}),
     durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
+    ...(result?.queueMs !== undefined ? { queueMs: result.queueMs } : {}),
+    ...(result?.executionMs !== undefined ? { executionMs: result.executionMs } : {}),
     toolCount: result?.toolCount ?? managed.toolCount,
+    ...(managed.permissionRejectionCount !== undefined ? { permissionRejectionCount: managed.permissionRejectionCount } : {}),
   };
 }
 
@@ -91,7 +98,22 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
     ...(result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
     ...(result?.structured ? { structured: result.structured } : {}),
     ...(verification ? { verification } : {}),
+    ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
+    ...(managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0
+      ? { fileFingerprints: managed.fileFingerprints }
+      : {}),
   };
+}
+
+function captureResultEvidence(managed: ManagedTask, result: TaskResult | undefined): void {
+  if (!result) return;
+  const refs = [
+    ...(result.filesChanged ?? []),
+    ...(result.structured?.findings ?? []).map((f) => f.file).filter((f): f is string => Boolean(f)),
+  ];
+  const snap = captureEvidenceSnapshot(managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd, refs);
+  if (snap.revision) managed.sourceRevision = snap.revision;
+  if (snap.fileFingerprints) managed.fileFingerprints = snap.fileFingerprints;
 }
 
 export function persistTask(
@@ -100,6 +122,7 @@ export function persistTask(
   result?: TaskResult,
   opts: { strict?: boolean } = {},
 ): void {
+  captureResultEvidence(managed, result);
   const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
   managed.lockRoot = lockRoot;
   const record: PersistedTaskRecord = {
@@ -205,9 +228,12 @@ function buildReconstructedResult(
     baseRole,
     status,
     modelUsed: rec.modelUsed,
+    ...(rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {}),
     // F15-recovery: Restore persisted evidence fields, with safe defaults for legacy records.
     fallbackUsed: rec.fallbackUsed === true,
     durationMs: rec.durationMs,
+    ...(rec.queueMs !== undefined ? { queueMs: rec.queueMs } : {}),
+    ...(rec.executionMs !== undefined ? { executionMs: rec.executionMs } : {}),
     skillsInjected: rec.skillsInjected ?? [],
     ...(rec.skillsRecommended !== undefined ? { skillsRecommended: rec.skillsRecommended } : {}),
     ...(rec.skillsUsed !== undefined ? { skillsUsed: rec.skillsUsed } : {}),
@@ -246,12 +272,16 @@ function buildManagedTask(
     workspaceRoots: recoveryRoots,
     worktreePath: rec.worktreePath,
     worktreeExecDir: rec.worktreeExecDir,
+    worktreeBase: rec.worktreeBase,
+    worktreeBaseRevision: rec.worktreeBaseRevision,
     writeScope: rec.writeScope,
     writeScopeRecorded: rec.writeScopeRecorded === true,
     ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
     agent: rec.agent,
     explicitAgent: rec.explicitAgent,
     requestedSkills: rec.requestedSkills,
+    sourceRevision: rec.sourceRevision,
+    fileFingerprints: rec.fileFingerprints,
     hydratedFromDisk: true,
     sessionId: rec.sessionId,
     modelUsed: rec.modelUsed,
@@ -268,6 +298,7 @@ function buildManagedTask(
     lastEventAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
     lastProgressAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
     toolCount: rec.toolCount ?? 0,
+    ...(rec.permissionRejectionCount !== undefined ? { permissionRejectionCount: rec.permissionRejectionCount } : {}),
     reasoningChars: 0,
     outputChars: 0,
     activeToolCalls: 0,

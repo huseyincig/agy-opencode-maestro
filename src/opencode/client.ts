@@ -30,6 +30,17 @@ export class OpenCodeHttpError extends Error {
   }
 }
 
+export interface PromptFileAttachment {
+  uri: string;
+  name?: string;
+  description?: string;
+}
+
+export interface PromptSkillAttachment {
+  id: string;
+  mention?: string;
+}
+
 export interface OpenCodeClientOptions {
   baseUrl: string;
   headers?: Record<string, string>;
@@ -245,6 +256,7 @@ export class OpenCodeClient {
   }
   async createSession(
     input: {
+      id?: string;
       directory: string;
       title: string;
       model: ModelRef;
@@ -262,6 +274,7 @@ export class OpenCodeClient {
       modelPayload.variant = input.model.variant;
     }
     const body: Record<string, unknown> = {
+      ...(input.id && input.id.trim() ? { id: input.id.trim() } : {}),
       location: { directory: input.directory },
       title: input.title,
       model: modelPayload,
@@ -288,7 +301,13 @@ export class OpenCodeClient {
   }
   async promptSession(
     sessionID: string,
-    input: { text: string; delivery?: "steer" | "queue"; id?: string },
+    input: {
+      text: string;
+      delivery?: "steer" | "queue";
+      id?: string;
+      files?: PromptFileAttachment[];
+      skills?: PromptSkillAttachment[];
+    },
     signal?: AbortSignal,
   ): Promise<void> {
     await this.requestJson("POST", `/api/session/${encodeURIComponent(sessionID)}/prompt`, {

@@ -1,5 +1,6 @@
 import { redactText } from "../security.js";
 import type { TaskPhase, TaskResult } from "../types.js";
+import { awaitResumeChange, subscribeTaskProgress } from "./helpers.js";
 import type { ManagedTask, RunnerState, TaskSnapshot } from "./types.js";
 
 const IN_FLIGHT_PHASES: ReadonlySet<TaskPhase> = new Set(["receiving_reasoning", "streaming_output", "compacting"]);
@@ -173,8 +174,8 @@ async function waitForTrackedOutcome(state: RunnerState, t: ManagedTask, signal:
     // F63: A committed resume preparation means the old terminal result is stale; wait for the new generation.
     if (state.resumingTasks.has(t.taskId)) {
       const prep = t.resumePrepPromise;
-      if (prep) await prep.catch(() => undefined);
-      else await sleepUntilSignal(10, signal);
+      if (prep) await Promise.race([prep.catch(() => undefined), sleepUntilSignal(2 ** 31 - 1, signal)]);
+      else await awaitResumeChange(state, t.taskId, signal);
       continue;
     }
     if (t.result !== undefined) return;
@@ -183,7 +184,7 @@ async function waitForTrackedOutcome(state: RunnerState, t: ManagedTask, signal:
     if (signal.aborted) return;
     if (t.promise !== activePromise || state.resumingTasks.has(t.taskId)) continue;
     if (t.result !== undefined) return;
-    await sleepUntilSignal(10, signal);
+    await awaitResumeChange(state, t.taskId, signal);
   }
 }
 
@@ -226,8 +227,20 @@ export async function waitTasks(
     });
   };
 
-  const progressTimer = setInterval(emitProgress, 10_000);
-  emitProgress();
+  const trackedSet = new Set(tracked.map((t) => t.taskId));
+  let lastProgressEmitAt = 0;
+  const emitProgressThrottled = (changedTaskId?: string) => {
+    if (!opts.onProgress) return;
+    if (changedTaskId && !trackedSet.has(changedTaskId)) return;
+    const now = Date.now();
+    if (changedTaskId && now - lastProgressEmitAt < 500) return;
+    lastProgressEmitAt = now;
+    emitProgress();
+  };
+
+  const progressTimer = setInterval(() => emitProgressThrottled(), 10_000);
+  const unsubscribeProgress = opts.onProgress ? subscribeTaskProgress(state, (id) => emitProgressThrottled(id)) : () => undefined;
+  emitProgressThrottled();
 
   const waitCtl = new AbortController();
   const stopWait = () => {
@@ -254,6 +267,7 @@ export async function waitTasks(
     emitProgress();
   } finally {
     stopWait();
+    unsubscribeProgress();
     clearInterval(progressTimer);
     if (deadlineTimer) clearTimeout(deadlineTimer);
     if (onSignalAbort) opts.signal?.removeEventListener("abort", onSignalAbort);

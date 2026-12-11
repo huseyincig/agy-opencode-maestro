@@ -3260,8 +3260,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path17) {
-      let input = path17;
+    function removeDotSegments(path22) {
+      let input = path22;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3335,11 +3335,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path17) {
-      if (path17 === "" || path17[0] === "/") {
-        return removeDotSegments(path17);
+    function removeDotSegmentsRelative(path22) {
+      if (path22 === "" || path22[0] === "/") {
+        return removeDotSegments(path22);
       }
-      const segments = path17.split("/");
+      const segments = path22.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3702,8 +3702,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path17 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path17 && path17 !== "/" ? path17 : void 0;
+        const path22 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path22 && path22 !== "/" ? path22 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7240,12 +7240,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs21, exportName) {
+    function addFormats(ajv, list, fs26, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs21[f]);
+        ajv.addFormat(f, fs26[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7452,10 +7452,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path17) {
-  if (!path17)
+function getElementAtPath(obj, path22) {
+  if (!path22)
     return obj;
-  return path17.reduce((acc, key) => acc?.[key], obj);
+  return path22.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7775,11 +7775,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path17, issues) {
+function prefixIssues(path22, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path17);
+    iss.path.unshift(path22);
     return iss;
   });
 }
@@ -13394,8 +13394,8 @@ var StdioServerTransport = class {
 
 // src/index.ts
 import os3 from "node:os";
-import path16 from "node:path";
-import { fileURLToPath as fileURLToPath6 } from "node:url";
+import path21 from "node:path";
+import { fileURLToPath as fileURLToPath7 } from "node:url";
 
 // node_modules/zod/v3/external.js
 var external_exports = {};
@@ -13875,8 +13875,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path17, errorMaps, issueData } = params;
-  const fullPath = [...path17, ...issueData.path || []];
+  const { data, path: path22, errorMaps, issueData } = params;
+  const fullPath = [...path22, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -13992,11 +13992,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path17, key) {
+  constructor(parent, value, path22, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path17;
+    this._path = path22;
     this._key = key;
   }
   get path() {
@@ -17568,11 +17568,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path17) {
-  if (path17.length === 0) {
+function getDotPath(path22) {
+  if (path22.length === 0) {
     return "object root";
   }
-  return path17.reduce((acc, seg, index) => {
+  return path22.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -23902,7 +23902,8 @@ var ProviderCooldownTracker = class {
 function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
   const coolingDownModels = [];
   const toolIncapableModels = [];
-  const checkModel = (raw) => {
+  const modalityWarnings = [];
+  const checkModel = (raw, isPrimary) => {
     try {
       const ref = parseModelString(raw);
       const key = `${ref.providerID}/${ref.modelID}`;
@@ -23911,6 +23912,11 @@ function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
       if (!info.supportsTools) {
         if (!toolIncapableModels.includes(key)) toolIncapableModels.push(key);
         return "no_tools";
+      }
+      if (isPrimary && rc.baseRole === "vision" && info.inputModalities && !info.inputModalities.includes("image")) {
+        modalityWarnings.push(
+          `Vision primary model "${key}" declares inputModalities=[${info.inputModalities.join(", ")}] without "image" support; multimodal image attachments will be rejected.`
+        );
       }
       if (cooldowns.isModelCoolingDown(ref.providerID, ref.modelID)) {
         if (!coolingDownModels.includes(key)) coolingDownModels.push(key);
@@ -23921,10 +23927,10 @@ function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
       return "missing";
     }
   };
-  const primaryState = checkModel(rc.model);
+  const primaryState = checkModel(rc.model, true);
   const availableFallbacks = [];
   for (const fb of rc.fallbacks) {
-    if (checkModel(fb) === "ready") availableFallbacks.push(fb);
+    if (checkModel(fb, false) === "ready") availableFallbacks.push(fb);
   }
   const primaryAvailable = primaryState === "ready";
   const status = primaryAvailable ? "ok" : availableFallbacks.length > 0 ? "fallback_only" : coolingDownModels.length > 0 ? "cooling_down" : "unavailable";
@@ -23933,7 +23939,8 @@ function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
     primaryAvailable,
     availableFallbacks,
     ...coolingDownModels.length > 0 ? { coolingDownModels } : {},
-    ...toolIncapableModels.length > 0 ? { toolIncapableModels } : {}
+    ...toolIncapableModels.length > 0 ? { toolIncapableModels } : {},
+    ...modalityWarnings.length > 0 ? { modalityWarnings } : {}
   };
 }
 
@@ -24731,12 +24738,24 @@ function readDefaultModelRef(data) {
   const variant = stringField(data.variant, "") || void 0;
   return variant ? { providerID, modelID, variant } : { providerID, modelID };
 }
+function normalizeInputModalities(raw) {
+  const cap2 = raw.capabilities;
+  const rawInput = cap2?.input;
+  if (!Array.isArray(rawInput)) return void 0;
+  const mods = Array.from(
+    new Set(
+      rawInput.filter((v) => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0)
+    )
+  );
+  return mods;
+}
 function normalizeModel(raw) {
   const ids = extractModelIds(raw);
   if (!ids) return null;
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : ids.fullId;
   const limit = raw.limit;
   const contextLimit = typeof limit?.context === "number" ? limit.context : void 0;
+  const inputModalities = normalizeInputModalities(raw);
   return {
     id: ids.fullId,
     providerID: ids.providerID,
@@ -24745,6 +24764,7 @@ function normalizeModel(raw) {
     isFree: isModelMarkedFree(raw, ids.modelID, name),
     contextLimit,
     supportsTools: supportsModelTools(raw),
+    ...inputModalities ? { inputModalities } : {},
     variants: normalizeVariants(raw)
   };
 }
@@ -25018,6 +25038,7 @@ var OpenCodeClient = class {
       modelPayload.variant = input.model.variant;
     }
     const body = {
+      ...input.id && input.id.trim() ? { id: input.id.trim() } : {},
       location: { directory: input.directory },
       title: input.title,
       model: modelPayload,
@@ -25939,15 +25960,19 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "lockRoot",
   "worktreePath",
   "worktreeExecDir",
+  "worktreeBase",
+  "worktreeBaseRevision",
   "collaborationGroupId",
   "agent",
   "explicitAgent",
   "ownerInstanceId",
+  "actualModelUsed",
   "permissionHash",
   "pendingQuestion",
-  "error"
+  "error",
+  "sourceRevision"
 ];
-var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid"];
+var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "queueMs", "executionMs", "permissionRejectionCount"];
 var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"];
 var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots",
@@ -25971,6 +25996,14 @@ function hasValidOptionalTaskFields(record2) {
   }
   if (record2.structured !== void 0 && !isStructuredTaskOutput(record2.structured)) return false;
   if (record2.verification !== void 0 && !isVerificationSummary(record2.verification)) return false;
+  if (record2.fileFingerprints !== void 0) {
+    if (!record2.fileFingerprints || typeof record2.fileFingerprints !== "object" || Array.isArray(record2.fileFingerprints)) {
+      return false;
+    }
+    for (const v of Object.values(record2.fileFingerprints)) {
+      if (typeof v !== "string") return false;
+    }
+  }
   return true;
 }
 function isPersistedTaskRecord(value) {
@@ -26314,7 +26347,7 @@ function truncateSummary(text, maxChars, logPath) {
 }
 
 // src/runner/index.ts
-import crypto10 from "node:crypto";
+import crypto12 from "node:crypto";
 
 // src/live-status.ts
 import fs9 from "node:fs";
@@ -26525,6 +26558,11 @@ import { execFileSync as execFileSync4 } from "node:child_process";
 import fs11 from "node:fs";
 import path8 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/git-env.ts
+function readonlyGitEnv(base = process.env) {
+  return { ...base, GIT_OPTIONAL_LOCKS: "0" };
+}
 
 // src/roles/write-audit.ts
 import fs10 from "node:fs";
@@ -26916,7 +26954,8 @@ function resolveGitRoot(canonicalDir) {
       cwd: canonicalDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3e3
+      timeout: 3e3,
+      env: readonlyGitEnv()
     }).trim();
     if (!top || !fs11.existsSync(top)) return null;
     const realTop = fs11.realpathSync(top);
@@ -27156,6 +27195,8 @@ var FileOwnershipLockManager = class {
 
 // src/opencode/go-quota-helpers.ts
 import crypto4 from "node:crypto";
+import fs12 from "node:fs";
+import path9 from "node:path";
 var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 function extractApiKey(cred) {
   for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
@@ -27280,9 +27321,40 @@ function awaitWithCallerSignal(promise, signal) {
     );
   });
 }
+async function withGoRotationLock(dataDir, fn) {
+  if (!dataDir) return fn();
+  const dir = path9.join(dataDir, "locks");
+  fs12.mkdirSync(dir, { recursive: true, mode: 448 });
+  const lockPath = path9.join(dir, "go-rotation.lock");
+  let handle = null;
+  try {
+    handle = acquireIndexLock(lockPath);
+  } catch {
+  }
+  try {
+    return await fn();
+  } finally {
+    if (handle) releaseIndexLock(handle);
+  }
+}
+async function verifyAndActivateGoCredential(opts) {
+  return withGoRotationLock(opts.dataDir, async () => {
+    try {
+      const liveCreds = await opts.listGoCredentials();
+      const liveActive = liveCreds.filter((c) => c.active);
+      if (liveActive.length === 1 && liveActive[0].id !== opts.expectedActiveId) {
+        return { status: "already_changed", current: liveActive[0] };
+      }
+    } catch {
+    }
+    await opts.activateCredential(opts.bestId);
+    return { status: "activated" };
+  });
+}
 
 // src/opencode/go-quota.ts
 var OpenCodeGoQuotaRotator = class {
+  dataDir;
   fetchUsage;
   now;
   healthyTtlMs;
@@ -27299,6 +27371,7 @@ var OpenCodeGoQuotaRotator = class {
     return next;
   }
   constructor(opts = {}) {
+    this.dataDir = opts.dataDir;
     this.fetchUsage = opts.fetchUsage ?? defaultFetchGoUsage;
     this.now = opts.now ?? (() => Date.now());
     this.healthyTtlMs = opts.healthyTtlMs ?? 5 * 6e4;
@@ -27533,7 +27606,22 @@ var OpenCodeGoQuotaRotator = class {
       };
     }
     try {
-      await client.activateCredential(best.id, signal);
+      const outcome = await verifyAndActivateGoCredential({
+        dataDir: this.dataDir,
+        listGoCredentials: () => this.listGoCredentials(client, signal),
+        activateCredential: (id) => client.activateCredential(id, signal),
+        expectedActiveId: active.id,
+        bestId: best.id
+      });
+      if (outcome.status === "already_changed") {
+        return {
+          action: "retry_same_model",
+          rotated: false,
+          alreadyRotated: true,
+          toLabel: outcome.current.label,
+          reason: `Active OpenCode Go account already changed to "${outcome.current.label}" during rotation check.`
+        };
+      }
     } catch (actErr) {
       return {
         action: "model_fallback",
@@ -27698,13 +27786,13 @@ function findSkills(catalog, opts = {}) {
 }
 
 // src/skills.ts
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 import os2 from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var VALID_SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 var MAX_SKILL_FILE_BYTES = 256 * 1024;
-var PROJECT_SKILL_SUBDIRS = [path9.join(".agents", "skills"), path9.join(".opencode", "skills"), path9.join(".claude", "skills")];
+var PROJECT_SKILL_SUBDIRS = [path10.join(".agents", "skills"), path10.join(".opencode", "skills"), path10.join(".claude", "skills")];
 function isSensitiveSecretPath(filePath) {
   const normalized = filePath.replace(/\\/g, "/").toLowerCase();
   if (normalized === "/etc" || normalized.startsWith("/etc/")) return true;
@@ -27717,42 +27805,42 @@ function assertSafeCanonical(canonical, expected) {
   if (isSensitiveSecretPath(canonical)) throw new Error("resolves to a sensitive system or secret path");
 }
 function readVerifiedFd(fd, expected) {
-  const st = fs12.fstatSync(fd);
+  const st = fs13.fstatSync(fd);
   if (!st.isFile()) throw new Error("SKILL.md is not a regular file");
   if (st.size > MAX_SKILL_FILE_BYTES) throw new Error(`SKILL.md exceeds ${MAX_SKILL_FILE_BYTES} byte limit`);
   try {
-    assertSafeCanonical(fs12.realpathSync(`/proc/self/fd/${fd}`), expected);
+    assertSafeCanonical(fs13.realpathSync(`/proc/self/fd/${fd}`), expected);
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
-  return fs12.readFileSync(fd, "utf8");
+  return fs13.readFileSync(fd, "utf8");
 }
 function readSkillFileSafely(filePath, discoveredRealPath) {
-  const canonical = fs12.realpathSync(filePath);
+  const canonical = fs13.realpathSync(filePath);
   assertSafeCanonical(canonical, discoveredRealPath ?? canonical);
-  const fd = fs12.openSync(filePath, fs12.constants.O_RDONLY | (fs12.constants.O_NONBLOCK ?? 0));
+  const fd = fs13.openSync(filePath, fs13.constants.O_RDONLY | (fs13.constants.O_NONBLOCK ?? 0));
   try {
     return readVerifiedFd(fd, discoveredRealPath ?? canonical);
   } finally {
-    fs12.closeSync(fd);
+    fs13.closeSync(fd);
   }
 }
 function defaultGlobalSkillDirs(homeDir = os2.homedir()) {
-  const dirs = [path9.join(homeDir, ".gemini", "config", "skills"), path9.join(homeDir, ".config", "opencode", "skills")];
-  const pluginsDir = path9.join(homeDir, ".gemini", "config", "plugins");
+  const dirs = [path10.join(homeDir, ".gemini", "config", "skills"), path10.join(homeDir, ".config", "opencode", "skills")];
+  const pluginsDir = path10.join(homeDir, ".gemini", "config", "plugins");
   try {
-    for (const entry of fs12.readdirSync(pluginsDir, { withFileTypes: true })) {
+    for (const entry of fs13.readdirSync(pluginsDir, { withFileTypes: true })) {
       if (!entry.isDirectory() && !entry.isSymbolicLink() || entry.name === "agy-opencode-maestro") continue;
-      const skillDir = path9.join(pluginsDir, entry.name, "skills");
-      if (fs12.existsSync(skillDir)) dirs.push(skillDir);
+      const skillDir = path10.join(pluginsDir, entry.name, "skills");
+      if (fs13.existsSync(skillDir)) dirs.push(skillDir);
     }
   } catch {
   }
   return dirs;
 }
 function defaultBuiltinSkillDir(pluginRoot) {
-  if (pluginRoot) return path9.join(pluginRoot, "worker-skills");
-  return path9.resolve(path9.dirname(fileURLToPath3(import.meta.url)), "..", "worker-skills");
+  if (pluginRoot) return path10.join(pluginRoot, "worker-skills");
+  return path10.resolve(path10.dirname(fileURLToPath3(import.meta.url)), "..", "worker-skills");
 }
 function isBlockScalar(val) {
   return val === ">" || val === ">-" || val === "|" || val === "|-";
@@ -27810,8 +27898,8 @@ function extractFirstLine(body) {
 function resolveBoundaryCandidate(raw, canonicalCwd) {
   try {
     const candidate = raw.startsWith("file://") ? fileURLToPath3(raw) : raw;
-    if (!candidate || !fs12.existsSync(candidate) || !fs12.statSync(candidate).isDirectory()) return null;
-    const realRoot = fs12.realpathSync(candidate);
+    if (!candidate || !fs13.existsSync(candidate) || !fs13.statSync(candidate).isDirectory()) return null;
+    const realRoot = fs13.realpathSync(candidate);
     return isPathInsideDir(canonicalCwd, realRoot) ? realRoot : null;
   } catch {
     return null;
@@ -27834,12 +27922,12 @@ function collectProjectRoots(cwd, boundaryRoots) {
   let foundGit = false;
   for (let depth = 0; depth < 25; depth++) {
     roots.push(cursor);
-    if (fs12.existsSync(path9.join(cursor, ".git"))) {
+    if (fs13.existsSync(path10.join(cursor, ".git"))) {
       foundGit = true;
       break;
     }
     if (cursor === boundary) break;
-    const parent = path9.dirname(cursor);
+    const parent = path10.dirname(cursor);
     if (parent === cursor || !isPathInsideDir(parent, boundary)) break;
     cursor = parent;
   }
@@ -27847,16 +27935,16 @@ function collectProjectRoots(cwd, boundaryRoots) {
 }
 function readSkillDefinition(skillFile) {
   try {
-    const st = fs12.statSync(skillFile);
+    const st = fs13.statSync(skillFile);
     if (!st.isFile()) return { skip: { path: skillFile, reason: "SKILL.md is not a regular file" } };
     if (st.size > MAX_SKILL_FILE_BYTES) {
       return { skip: { path: skillFile, reason: `SKILL.md exceeds ${MAX_SKILL_FILE_BYTES} byte discovery limit` } };
     }
-    const discoveredRealPath = fs12.realpathSync(skillFile);
+    const discoveredRealPath = fs13.realpathSync(skillFile);
     if (isSensitiveSecretPath(skillFile) || isSensitiveSecretPath(discoveredRealPath)) {
       return { skip: { path: skillFile, reason: "SKILL.md resolves to a sensitive system or secret path" } };
     }
-    return { raw: fs12.readFileSync(discoveredRealPath, "utf8"), discoveredRealPath };
+    return { raw: fs13.readFileSync(discoveredRealPath, "utf8"), discoveredRealPath };
   } catch (err) {
     return { skip: { path: skillFile, reason: `Read error: ${err.message}` } };
   }
@@ -27884,10 +27972,10 @@ function claimSkillName(ctx, skillFile, skillName) {
 }
 function scanSkillEntry(rootDir, entry, source, ctx) {
   if (!isScannableSkillEntry(entry)) return;
-  const entryPath = path9.join(rootDir, entry.name);
+  const entryPath = path10.join(rootDir, entry.name);
   if (escapesTrustedRoot(ctx, entryPath, rootDir, "Symlink escapes trusted skill root")) return;
-  const skillFile = path9.join(entryPath, "SKILL.md");
-  if (!fs12.existsSync(skillFile)) return;
+  const skillFile = path10.join(entryPath, "SKILL.md");
+  if (!fs13.existsSync(skillFile)) return;
   if (escapesTrustedRoot(ctx, skillFile, rootDir, "SKILL.md symlink escapes trusted skill root")) return;
   const read = readSkillDefinition(skillFile);
   if ("skip" in read) {
@@ -27903,20 +27991,20 @@ function scanSkillEntry(rootDir, entry, source, ctx) {
     description,
     source,
     path: read.discoveredRealPath,
-    ...ctx.strictContainment ? { rootBoundary: fs12.realpathSync(rootDir) } : {},
+    ...ctx.strictContainment ? { rootBoundary: fs13.realpathSync(rootDir) } : {},
     discoveredRealPath: read.discoveredRealPath,
     excerpt: parsed.body.slice(0, 800)
   });
 }
 function scanSkillsDirectory(rootDir, source, seenNames, skills, skipped, strictContainment, repoBoundaryDir) {
-  if (!fs12.existsSync(rootDir)) return;
+  if (!fs13.existsSync(rootDir)) return;
   if (strictContainment && repoBoundaryDir && !isPathInsideDir(rootDir, repoBoundaryDir)) {
     skipped.push({ path: rootDir, reason: "Symlinked skill root escapes repository boundary" });
     return;
   }
   let entries;
   try {
-    entries = fs12.readdirSync(rootDir, { withFileTypes: true });
+    entries = fs13.readdirSync(rootDir, { withFileTypes: true });
   } catch (err) {
     skipped.push({ path: rootDir, reason: `Cannot read skill directory: ${err.message}` });
     return;
@@ -27926,12 +28014,12 @@ function scanSkillsDirectory(rootDir, source, seenNames, skills, skipped, strict
   for (const entry of entries) scanSkillEntry(rootDir, entry, source, ctx);
 }
 function scanProjectSkills(opts, seenNames, skills, skipped) {
-  if (!opts.cwd || !fs12.existsSync(opts.cwd)) return;
+  if (!opts.cwd || !fs13.existsSync(opts.cwd)) return;
   const projectDirs = collectProjectRoots(opts.cwd, opts.boundaryRoots);
   const repoBoundary = projectDirs.at(-1) ?? resolveCanonicalPath(opts.cwd);
   for (const dir of projectDirs) {
     for (const relSub of PROJECT_SKILL_SUBDIRS) {
-      scanSkillsDirectory(path9.join(dir, relSub), "project", seenNames, skills, skipped, true, repoBoundary);
+      scanSkillsDirectory(path10.join(dir, relSub), "project", seenNames, skills, skipped, true, repoBoundary);
     }
   }
 }
@@ -28326,10 +28414,6 @@ function classifyEffort(opts) {
   if ((opts.contextFiles?.length ?? 0) >= 6) {
     return { effort: "deep", reason: `Broad file scope (${opts.contextFiles.length} contextFiles).` };
   }
-  const listItems = (opts.prompt.match(/(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/g) ?? []).length;
-  if (opts.prompt.length >= 600 || listItems >= 4) {
-    return { effort: "deep", reason: "Multi-part or long task specification." };
-  }
   if (FAST_EFFORT_RE.test(folded) && opts.prompt.length < 260 && (opts.contextFiles?.length ?? 0) <= 2) {
     return { effort: "fast", reason: "Short, targeted check/summary request." };
   }
@@ -28502,1498 +28586,10 @@ function analyzeTaskRouting(opts) {
   };
 }
 
-// src/runner/admission.ts
-var AsyncSemaphore = class {
-  active = 0;
-  queue = [];
-  limit;
-  constructor(limit) {
-    this.limit = Math.max(1, limit);
-  }
-  setLimit(limit) {
-    this.limit = Math.max(1, limit);
-    this.drain();
-  }
-  async acquire(signal) {
-    if (signal?.aborted) {
-      throw signal.reason ?? new Error("Aborted while waiting for semaphore");
-    }
-    const createRelease = () => {
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        this.release();
-      };
-    };
-    if (this.active < this.limit) {
-      this.active++;
-      return createRelease();
-    }
-    await new Promise((resolve, reject) => {
-      const onAbort = () => {
-        const idx = this.queue.indexOf(grant);
-        if (idx !== -1) this.queue.splice(idx, 1);
-        reject(signal?.reason ?? new Error("Aborted while queued"));
-      };
-      const grant = () => {
-        signal?.removeEventListener("abort", onAbort);
-        this.active++;
-        resolve();
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.queue.push(grant);
-    });
-    return createRelease();
-  }
-  release() {
-    this.active = Math.max(0, this.active - 1);
-    this.drain();
-  }
-  drain() {
-    while (this.active < this.limit && this.queue.length > 0) {
-      const next = this.queue.shift();
-      next();
-    }
-  }
-};
-function getModelSemaphore(state, modelKey, limit, updateLimit = true) {
-  let sem = state.modelSemaphores.get(modelKey);
-  if (!sem) {
-    sem = new AsyncSemaphore(limit);
-    state.modelSemaphores.set(modelKey, sem);
-  } else if (updateLimit) {
-    sem.setLimit(limit);
-  }
-  return sem;
-}
-function getWorkspaceSemaphore(state, workspaceKey, limit, updateLimit = true) {
-  let sem = state.workspaceSemaphores.get(workspaceKey);
-  if (!sem) {
-    sem = new AsyncSemaphore(limit);
-    state.workspaceSemaphores.set(workspaceKey, sem);
-  } else if (updateLimit) {
-    sem.setLimit(limit);
-  }
-  return sem;
-}
-var latestConfigCaptureByState = /* @__PURE__ */ new WeakMap();
-var activeModelCapKeysByState = /* @__PURE__ */ new WeakMap();
-var activeWorkspaceCapKeysByState = /* @__PURE__ */ new WeakMap();
-function getCapSet(map, state) {
-  let set = map.get(state);
-  if (!set) {
-    set = /* @__PURE__ */ new Set();
-    map.set(state, set);
-  }
-  return set;
-}
-function canApplyLimits(state, configCapturedAtMs) {
-  if (typeof configCapturedAtMs !== "number" || !Number.isFinite(configCapturedAtMs)) return true;
-  const latest = latestConfigCaptureByState.get(state);
-  if (latest !== void 0 && configCapturedAtMs < latest) return false;
-  latestConfigCaptureByState.set(state, configCapturedAtMs);
-  return true;
-}
-function releaseAll(releases) {
-  for (let i = releases.length - 1; i >= 0; i--) releases[i]();
-}
-function startWriteLock(state, opts) {
-  if (!opts.needsWriteLock) return null;
-  return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);
-}
-function startWorkspaceModelSlot(state, opts, wsKey, wsModelCap, globalModelCap, applyLimits) {
-  if (!opts.modelBaseKey) return null;
-  const semKey = `${wsKey}::${opts.modelBaseKey}`;
-  const activeCaps = getCapSet(activeModelCapKeysByState, state);
-  const wanted = typeof wsModelCap === "number" && wsModelCap > 0 && wsModelCap !== globalModelCap;
-  if (applyLimits) {
-    if (!wanted) {
-      activeCaps.delete(semKey);
-      return null;
-    }
-    activeCaps.add(semKey);
-    return getModelSemaphore(state, semKey, wsModelCap, true).acquire(opts.signal);
-  }
-  if (activeCaps.has(semKey)) {
-    const existing = state.modelSemaphores.get(semKey);
-    if (existing) return existing.acquire(opts.signal);
-  }
-  if (!wanted) return null;
-  return getModelSemaphore(state, semKey, wsModelCap, false).acquire(opts.signal);
-}
-function startGlobalModelSlot(state, opts, globalModelCap, applyLimits) {
-  if (!opts.modelBaseKey) return null;
-  const semKey = opts.modelBaseKey;
-  const activeCaps = getCapSet(activeModelCapKeysByState, state);
-  const wanted = typeof globalModelCap === "number" && globalModelCap > 0;
-  if (applyLimits) {
-    if (!wanted) {
-      activeCaps.delete(semKey);
-      return null;
-    }
-    activeCaps.add(semKey);
-    return getModelSemaphore(state, semKey, globalModelCap, true).acquire(opts.signal);
-  }
-  if (activeCaps.has(semKey)) {
-    const existing = state.modelSemaphores.get(semKey);
-    if (existing) return existing.acquire(opts.signal);
-  }
-  if (!wanted) return null;
-  return getModelSemaphore(state, semKey, globalModelCap, false).acquire(opts.signal);
-}
-function startWorkspaceSlot(state, opts, wsKey, applyLimits) {
-  const activeCaps = getCapSet(activeWorkspaceCapKeysByState, state);
-  const wanted = typeof opts.workspaceLimit === "number" && opts.workspaceLimit > 0 && (typeof opts.globalLimit !== "number" || opts.workspaceLimit < opts.globalLimit);
-  if (applyLimits) {
-    if (!wanted) {
-      activeCaps.delete(wsKey);
-      return null;
-    }
-    activeCaps.add(wsKey);
-    return getWorkspaceSemaphore(state, wsKey, opts.workspaceLimit, true).acquire(opts.signal);
-  }
-  if (activeCaps.has(wsKey)) {
-    const existing = state.workspaceSemaphores.get(wsKey);
-    if (existing) return existing.acquire(opts.signal);
-  }
-  if (!wanted) return null;
-  return getWorkspaceSemaphore(state, wsKey, opts.workspaceLimit, false).acquire(opts.signal);
-}
-function startBatchSlot(opts) {
-  if (!opts.batchLimiter) return null;
-  return opts.batchLimiter.acquire(opts.signal);
-}
-async function acquireExecutionSlots(state, opts) {
-  const applyLimits = canApplyLimits(state, opts.configCapturedAtMs);
-  if (applyLimits && typeof opts.globalLimit === "number" && opts.globalLimit > 0) {
-    state.semaphore.setLimit(opts.globalLimit);
-  }
-  const wsKey = state.fileLocks.resolveLockRoot(opts.lockDir, opts.workspaceRoots);
-  const globalModelCap = opts.userModelCap ?? opts.modelCap;
-  const wsModelCap = opts.workspaceModelCap;
-  const releases = [];
-  const steps = [
-    () => startWriteLock(state, opts),
-    () => startWorkspaceModelSlot(state, opts, wsKey, wsModelCap, globalModelCap, applyLimits),
-    () => startGlobalModelSlot(state, opts, globalModelCap, applyLimits),
-    () => startWorkspaceSlot(state, opts, wsKey, applyLimits),
-    () => startBatchSlot(opts),
-    () => state.semaphore.acquire(opts.signal)
-  ];
-  try {
-    for (const step of steps) {
-      const pending = step();
-      if (pending) releases.push(await pending);
-    }
-  } catch (err) {
-    releaseAll(releases);
-    throw err;
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    releaseAll(releases);
-  };
-}
-
-// src/runner/collaboration.ts
-import crypto6 from "node:crypto";
-import fs14 from "node:fs";
-import path11 from "node:path";
-
-// src/runner/collaboration-helpers.ts
-import fs13 from "node:fs";
-import path10 from "node:path";
-
-// src/runner/handoff.ts
-import crypto5 from "node:crypto";
-import { fileURLToPath as fileURLToPath4 } from "node:url";
-var MAX_TOTAL_HANDOFF_CHARS = 16e3;
-var DEFAULT_PER_SOURCE_CHARS = 4e3;
-var MAX_SOURCES = 5;
-var FENCE_OVERHEAD = 168;
-var MAX_WARNINGS = 8;
-var MAX_COMMANDS = 8;
-var MAX_FAILING_TESTS = 12;
-var MAX_FINDINGS = 12;
-var MAX_FILES = 30;
-function buildReferences(findings, files, scope) {
-  const refs = [], seen = /* @__PURE__ */ new Set();
-  const push = (ref) => {
-    const key = `${ref.path}
-${ref.line ?? ""}
-${ref.endLine ?? ""}
-${ref.symbol ?? ""}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      refs.push(ref);
-    }
-  };
-  for (const f of findings) if (f.file) push({ path: f.file, ...f.line !== void 0 ? { line: f.line } : {}, artifactScope: scope });
-  for (const file of files) if (file) push({ path: file, artifactScope: scope });
-  return refs;
-}
-function projectTaskResultToHandoffSource(res, opts) {
-  const findings = (res.structured?.findings ?? []).map((f) => ({ ...f }));
-  const scope = opts.isolatedWorktree ? "isolated-worktree" : "shared-workspace";
-  const filesChanged = [...res.filesChanged ?? []];
-  return {
-    taskId: res.taskId,
-    ...opts.batchItemId ? { batchItemId: opts.batchItemId } : {},
-    role: res.role,
-    status: res.status,
-    ...opts.sourceTurn !== void 0 ? { sourceTurn: opts.sourceTurn } : {},
-    sourceWorkspace: opts.sourceWorkspace,
-    artifactScope: scope,
-    summary: res.summary ?? "",
-    truncated: res.truncated === true,
-    findings,
-    ...res.structured?.verification ? { verification: { ...res.structured.verification } } : {},
-    filesChanged,
-    warnings: [...res.warnings ?? []],
-    ...res.error ? { error: res.error } : {},
-    ...res.boundaryViolation ? { boundaryViolation: true } : {},
-    ...res.pendingQuestion ? { pendingQuestion: res.pendingQuestion } : {},
-    references: buildReferences(findings, filesChanged, scope)
-  };
-}
-function structuredFromRecord(rec) {
-  const merged = rec.structured ? { ...rec.structured } : {};
-  const v = rec.verification;
-  if (v) {
-    const existing = merged.verification;
-    const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
-    merged.verification = {
-      ...existing,
-      ok: v.ok,
-      failingTests: v.failedTests ?? existing?.failingTests ?? [],
-      ...v.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: v.verifiedByToolEvents } : {},
-      ...!hasRichCommands && v.commands ? { verifiedCommands: v.commands.map((command) => ({ command })) } : {}
-    };
-  }
-  return merged.findings || merged.verification ? merged : void 0;
-}
-function projectPersistedRecord(rec) {
-  const structured = structuredFromRecord(rec);
-  const findings = (structured?.findings ?? []).map((f) => ({ ...f }));
-  const scope = rec.worktreePath ? "isolated-worktree" : "shared-workspace";
-  const filesChanged = [...rec.filesChanged ?? []];
-  return {
-    taskId: rec.taskId,
-    role: rec.role,
-    status: rec.status,
-    sourceWorkspace: rec.cwd,
-    artifactScope: scope,
-    summary: rec.summaryExcerpt ?? "",
-    truncated: rec.truncated === true,
-    findings,
-    ...structured?.verification ? { verification: { ...structured.verification } } : {},
-    filesChanged,
-    warnings: [...rec.warnings ?? []],
-    ...rec.error ? { error: rec.error } : {},
-    ...rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {},
-    references: buildReferences(findings, filesChanged, scope)
-  };
-}
-function projectManagedTask(managed) {
-  const worktree = Boolean(managed.worktreePath ?? managed.result?.worktreePath);
-  if (managed.result) {
-    return projectTaskResultToHandoffSource(managed.result, {
-      sourceWorkspace: managed.cwd,
-      sourceTurn: managed.turnGeneration,
-      isolatedWorktree: worktree
-    });
-  }
-  return {
-    taskId: managed.taskId,
-    role: managed.role,
-    status: managed.status,
-    sourceTurn: managed.turnGeneration,
-    sourceWorkspace: managed.cwd,
-    artifactScope: worktree ? "isolated-worktree" : "shared-workspace",
-    summary: "",
-    truncated: false,
-    findings: [],
-    filesChanged: Array.from(managed.confirmedTouchedPaths),
-    warnings: [],
-    ...managed.pendingQuestion ? { pendingQuestion: managed.pendingQuestion } : {},
-    references: []
-  };
-}
-function normalizeWorkspaceRoot(raw) {
-  if (!raw || !raw.trim()) return null;
-  const trimmed = raw.trim();
-  let candidate = trimmed;
-  if (/^file:\/\//i.test(trimmed)) {
-    try {
-      candidate = fileURLToPath4(trimmed);
-    } catch {
-      return null;
-    }
-  }
-  try {
-    return resolveCanonicalPath(candidate);
-  } catch {
-    return null;
-  }
-}
-function canonicalRoots(values) {
-  const roots = [];
-  for (const raw of values) {
-    const normalized = normalizeWorkspaceRoot(raw);
-    if (normalized && !roots.includes(normalized)) roots.push(normalized);
-  }
-  return roots;
-}
-function narrowestRootContaining(target, roots) {
-  let best;
-  for (const root of roots) {
-    if (!isPathInsideDir(target, root)) continue;
-    if (best === void 0 || root.length > best.length) best = root;
-  }
-  return best;
-}
-function authorizeSource(sourceWorkspace, _sourceRoots, consumer) {
-  if (!sourceWorkspace || !sourceWorkspace.trim()) return "missing source workspace metadata";
-  const canonicalSource = normalizeWorkspaceRoot(sourceWorkspace);
-  if (!canonicalSource) return "source workspace could not be verified";
-  const canonicalConsumer = normalizeWorkspaceRoot(consumer.cwd);
-  if (!canonicalConsumer) return "consumer has no authorized workspace root";
-  const authorizedRoots = canonicalRoots([consumer.cwd, ...consumer.workspaceRoots ?? []]);
-  if (authorizedRoots.length === 0) return "consumer has no authorized workspace root";
-  const sourceRoot = narrowestRootContaining(canonicalSource, authorizedRoots);
-  if (!sourceRoot) return "source workspace is outside the consumer's authorized workspace boundary";
-  const consumerRoot = narrowestRootContaining(canonicalConsumer, authorizedRoots);
-  if (!consumerRoot) return "consumer has no authorized workspace root";
-  if (sourceRoot === consumerRoot) return null;
-  if (isPathInsideDir(sourceRoot, consumerRoot) || isPathInsideDir(consumerRoot, sourceRoot)) return null;
-  return "source workspace is outside the consumer's authorized workspace boundary";
-}
-function recordRoots(rec) {
-  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
-  return rec.lockRoot ? [rec.lockRoot] : [];
-}
-function resolveHandoffSourceById(state, rawId, consumer, warnings) {
-  const id = rawId.trim();
-  if (!id) return void 0;
-  const managed = state.tasks.get(id);
-  if (managed) {
-    const rejected2 = authorizeSource(managed.cwd, managed.workspaceRoots ?? [], consumer);
-    if (rejected2) {
-      warnings.push(`Handoff taskId "${id}" was rejected (${rejected2}); no private task content was exposed.`);
-      return void 0;
-    }
-    return projectManagedTask(managed);
-  }
-  const record2 = state.runLogs.getTaskRecord(id);
-  if (!record2) {
-    warnings.push(`Handoff taskId "${id}" was not found in task history.`);
-    return void 0;
-  }
-  const rejected = authorizeSource(record2.cwd, recordRoots(record2), consumer);
-  if (rejected) {
-    warnings.push(`Handoff taskId "${id}" was rejected (${rejected}); no private task content was exposed.`);
-    return void 0;
-  }
-  return projectPersistedRecord(record2);
-}
-function uniqueStrings(values) {
-  const seen = /* @__PURE__ */ new Set(), out = [];
-  for (const value of values) {
-    if (typeof value !== "string" || value.length === 0 || seen.has(value)) continue;
-    seen.add(value);
-    out.push(value);
-  }
-  return out;
-}
-function truncateSafe(text, max) {
-  if (max <= 0) return "";
-  if (text.length <= max) return text;
-  const slice = text.slice(0, max), boundary = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
-  return boundary > max * 0.6 ? slice.slice(0, boundary) : slice;
-}
-function cap(text, max) {
-  const redacted = redactText(text ?? "");
-  return redacted.length <= max ? redacted : `${truncateSafe(redacted, max)}\u2026`;
-}
-var RANK = { critical: 0, important: 1, minor: 2, info: 3 };
-function dedupeFindings(findings) {
-  const seen = /* @__PURE__ */ new Set(), out = [];
-  for (const f of findings) {
-    const key = `${f.severity}
-${f.file ?? ""}
-${f.line ?? ""}
-${f.message}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(f);
-    }
-  }
-  return out.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
-}
-function headerLines(src) {
-  const bits = [`Source task: ${src.taskId}`, `role: ${src.role}`, `status: ${src.status}`];
-  if (src.batchItemId) bits.push(`batchItem: ${src.batchItemId}`);
-  if (src.sourceTurn !== void 0) bits.push(`turn: ${src.sourceTurn}`);
-  if (src.artifactScope === "isolated-worktree") {
-    bits.push("artifactScope: isolated-worktree (files live in an isolated worktree and are NOT automatically merged into the consumer workspace)");
-  } else if (src.artifactScope) bits.push(`artifactScope: ${src.artifactScope}`);
-  return [
-    { text: bits.join(" | "), priority: 0 },
-    { text: `### Handoff from prior task "${src.taskId}" (role: ${src.role}, status: ${src.status})`, priority: 0 }
-  ];
-}
-function safetyLines(src) {
-  const lines = [];
-  if (src.boundaryViolation) lines.push({ text: "Safety: boundaryViolation=true", priority: 1 });
-  if (src.error) lines.push({ text: `Error: ${cap(src.error, 600)}`, priority: 1 });
-  if (src.pendingQuestion) lines.push({ text: `Pending question (untrusted worker claim): ${cap(src.pendingQuestion, 400)}`, priority: 1 });
-  const warnings = uniqueStrings(src.warnings ?? []);
-  if (warnings.length > 0) {
-    lines.push({ text: "Warnings:", priority: 2 });
-    for (const w of warnings.slice(0, MAX_WARNINGS)) lines.push({ text: `- ${cap(w, 240)}`, priority: 2 });
-    if (warnings.length > MAX_WARNINGS) lines.push({ text: `- (+${warnings.length - MAX_WARNINGS} more warnings omitted)`, priority: 3 });
-  }
-  return lines;
-}
-function verificationLines(src) {
-  const v = src.verification;
-  if (!v) return [];
-  const provenance = v.verifiedByToolEvents === true ? "tool-observed" : "text-inferred (unverified by tool events)";
-  const counts = [`ok=${v.ok === void 0 ? "unknown" : v.ok}`];
-  if (v.passed !== void 0) counts.push(`passed=${v.passed}`);
-  if (v.failed !== void 0) counts.push(`failed=${v.failed}`);
-  if (v.skipped !== void 0) counts.push(`skipped=${v.skipped}`);
-  const lines = [{ text: `Verification (${provenance}): ${counts.join(", ")}`, priority: 1 }];
-  const seen = /* @__PURE__ */ new Set();
-  let omittedCommands = 0;
-  for (const c of v.verifiedCommands ?? []) {
-    const key = `${c.command}
-${c.exitCode ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (seen.size > MAX_COMMANDS) {
-      omittedCommands++;
-      continue;
-    }
-    const exit = c.exitCode === void 0 ? "exit unknown" : `exit ${c.exitCode}`;
-    lines.push({ text: `- command: ${cap(c.command, 200)} -> ${exit}`, priority: 3 });
-  }
-  if (omittedCommands > 0) lines.push({ text: `- (+${omittedCommands} more verified commands omitted)`, priority: 3 });
-  const failing = uniqueStrings(v.failingTests ?? []);
-  if (failing.length > 0) {
-    lines.push({ text: "Failing tests:", priority: 1 });
-    for (const t of failing.slice(0, MAX_FAILING_TESTS)) lines.push({ text: `- ${cap(t, 220)}`, priority: 2 });
-    if (failing.length > MAX_FAILING_TESTS) lines.push({ text: `- (+${failing.length - MAX_FAILING_TESTS} more failing tests omitted)`, priority: 3 });
-  }
-  return lines;
-}
-function findingLines(src) {
-  const findings = dedupeFindings(src.findings ?? []);
-  if (findings.length === 0) return [];
-  const lines = [{ text: "Worker claims (untrusted evidence; verify before acting):", priority: 4 }];
-  for (const f of findings.slice(0, MAX_FINDINGS)) {
-    const file = f.file ? redactText(f.file) : "";
-    const loc = file ? ` @ ${file}${f.line !== void 0 ? `:${f.line}` : ""}` : "";
-    lines.push({ text: `- [${f.severity}] ${cap(f.message, 300)}${loc}`, priority: 4 });
-  }
-  if (findings.length > MAX_FINDINGS) lines.push({ text: `- (+${findings.length - MAX_FINDINGS} more findings omitted)`, priority: 4 });
-  return lines;
-}
-function fileLines(src) {
-  const files = uniqueStrings((src.filesChanged ?? []).map((file) => redactText(file)));
-  if (files.length === 0) return [];
-  const lines = [{ text: "Files changed (exact worker-reported paths):", priority: 5 }];
-  for (const file of files.slice(0, MAX_FILES)) lines.push({ text: `- ${file}`, priority: 5 });
-  if (files.length > MAX_FILES) lines.push({ text: `- (+${files.length - MAX_FILES} more changed files omitted)`, priority: 5 });
-  if (src.artifactScope === "isolated-worktree") {
-    lines.push({ text: "Note: listed paths are relative to the isolated worktree and are not present in the consumer workspace unless intentionally merged.", priority: 5 });
-  }
-  return lines;
-}
-function joinLines(lines) {
-  return lines.map((line) => line.text).join("\n");
-}
-function trimLinesToBudget(lines, budget) {
-  const result = [...lines];
-  while (joinLines(result).length > budget) {
-    let removable = -1, highest = 1;
-    for (let i = result.length - 1; i >= 0; i--) {
-      if (result[i].priority > highest) {
-        highest = result[i].priority;
-        removable = i;
-      }
-    }
-    if (removable === -1) break;
-    result.splice(removable, 1);
-  }
-  const text = joinLines(result);
-  return text.length > budget ? [{ text: truncateSafe(text, budget), priority: 0 }] : result;
-}
-function buildSkeleton(src, budget) {
-  return joinLines(trimLinesToBudget([
-    ...headerLines(src),
-    ...safetyLines(src),
-    ...verificationLines(src),
-    ...findingLines(src),
-    ...fileLines(src)
-  ], budget));
-}
-function allocateSummaryBudgets(rooms, total) {
-  const allocation = rooms.map(() => 0);
-  let remaining = Math.max(0, total);
-  while (remaining > 0) {
-    const active = rooms.map((room, index) => ({ room: room - allocation[index], index })).filter((entry) => entry.room > 0);
-    if (active.length === 0) break;
-    const share = Math.max(1, Math.floor(remaining / active.length));
-    let progressed = false;
-    for (const entry of active) {
-      if (remaining <= 0) break;
-      const give = Math.min(share, entry.room, remaining);
-      if (give > 0) {
-        allocation[entry.index] += give;
-        remaining -= give;
-        progressed = true;
-      }
-    }
-    if (!progressed) break;
-  }
-  return allocation;
-}
-function buildSummary(src, budget) {
-  const redacted = redactText(src.summary ?? "");
-  if (redacted.length === 0) return { omitted: false };
-  if (redacted.length <= budget) return { text: redacted, omitted: false };
-  const omitted = Math.max(0, redacted.length - Math.max(0, budget));
-  const marker = `
-...[handoff summary for task ${src.taskId} truncated: omitted ${omitted} chars]`;
-  if (budget <= marker.length) return { text: `[handoff summary omitted for task ${src.taskId}]`, omitted: true };
-  return { text: `${truncateSafe(redacted, budget - marker.length)}${marker}`, omitted: true };
-}
-function dedupeSources(sources) {
-  const byId = /* @__PURE__ */ new Map(), order = [];
-  for (const source of sources) {
-    if (!source || typeof source.taskId !== "string" || source.taskId.length === 0) continue;
-    const existing = byId.get(source.taskId);
-    if (!existing) {
-      byId.set(source.taskId, { ...source });
-      order.push(source.taskId);
-      continue;
-    }
-    byId.set(source.taskId, {
-      ...existing,
-      ...existing.batchItemId || !source.batchItemId ? {} : { batchItemId: source.batchItemId },
-      summary: existing.summary || source.summary,
-      findings: existing.findings.length >= source.findings.length ? existing.findings : source.findings,
-      filesChanged: existing.filesChanged.length >= source.filesChanged.length ? existing.filesChanged : source.filesChanged,
-      warnings: existing.warnings.length >= source.warnings.length ? existing.warnings : source.warnings,
-      ...existing.error || !source.error ? {} : { error: source.error },
-      ...existing.pendingQuestion || !source.pendingQuestion ? {} : { pendingQuestion: source.pendingQuestion },
-      ...existing.verification || !source.verification ? {} : { verification: source.verification },
-      ...existing.boundaryViolation || !source.boundaryViolation ? {} : { boundaryViolation: true }
-    });
-  }
-  return order.map((id) => byId.get(id));
-}
-function fenceHandoffContent(content) {
-  const nonce = crypto5.randomBytes(12).toString("hex");
-  return `<<<AOM_UNTRUSTED_HANDOFF_${nonce}>>>
-${content}
-<<<END_AOM_UNTRUSTED_HANDOFF_${nonce}>>>`;
-}
-function fenceRawUpstreamContext(raw) {
-  return fenceHandoffContent(redactText(raw));
-}
-function renderStructuredHandoff(sources, opts = {}) {
-  const unique = dedupeSources(sources);
-  if (unique.length === 0) return { sourceTaskIds: [], renderedChars: 0, omittedCount: 0 };
-  const maxTotal = Math.max(256, Math.trunc(opts.maxTotalChars ?? MAX_TOTAL_HANDOFF_CHARS));
-  const maxPerSource = Math.max(128, Math.trunc(opts.maxPerSourceChars ?? DEFAULT_PER_SOURCE_CHARS));
-  const separators = 2 * (unique.length - 1);
-  const contentBudget = Math.max(64, maxTotal - FENCE_OVERHEAD - separators);
-  const skeletonBudget = Math.max(200, Math.min(maxPerSource, Math.floor(contentBudget / unique.length)));
-  const skeletons = unique.map((source) => buildSkeleton(source, skeletonBudget));
-  const skeletonTotal = skeletons.reduce((sum, text) => sum + text.length, 0);
-  const rooms = unique.map((_s, i) => Math.max(0, maxPerSource - skeletons[i].length));
-  const summaryBudgets = allocateSummaryBudgets(rooms, Math.max(0, contentBudget - skeletonTotal));
-  let omittedCount = 0;
-  const blocks = unique.map((source, i) => {
-    const summary = buildSummary(source, summaryBudgets[i]);
-    if (summary.omitted) omittedCount++;
-    return summary.text ? `${skeletons[i]}
-${summary.text}` : skeletons[i];
-  });
-  let content = blocks.join("\n\n");
-  if (content.length > contentBudget) {
-    const marker = `
-...[handoff content truncated: ${content.length - contentBudget} chars omitted]`;
-    content = contentBudget > marker.length ? `${truncateSafe(content, contentBudget - marker.length)}${marker}` : truncateSafe(content, contentBudget);
-  }
-  const fenced = fenceHandoffContent(content);
-  return { fenced, sourceTaskIds: unique.map((s) => s.taskId), renderedChars: fenced.length, omittedCount };
-}
-function buildHandoffContext(state, handoffFromTaskIds, warnings, consumer, upstreamSources) {
-  const ids = (handoffFromTaskIds ?? []).slice(0, MAX_SOURCES);
-  const sources = [];
-  for (const upstream of upstreamSources ?? []) {
-    if (!consumer) {
-      if (upstream.sourceWorkspace) {
-        warnings.push(`Upstream handoff "${upstream.taskId}" skipped: no consumer workspace was provided.`);
-        continue;
-      }
-      sources.push(upstream);
-      continue;
-    }
-    const rejected = authorizeSource(upstream.sourceWorkspace, [], consumer);
-    if (rejected) {
-      warnings.push(`Upstream handoff "${upstream.taskId}" was rejected (${rejected}); no private task content was exposed.`);
-      continue;
-    }
-    sources.push(upstream);
-  }
-  if (ids.length > 0 && !consumer) {
-    warnings.push("Handoff request skipped: no consumer workspace was provided for same-workspace authorization.");
-  } else if (consumer) {
-    for (const rawId of ids) {
-      const source = resolveHandoffSourceById(state, rawId, consumer, warnings);
-      if (source) sources.push(source);
-    }
-  }
-  return renderStructuredHandoff(sources).fenced;
-}
-
-// src/runner/collaboration-helpers.ts
-var MAX_COLLAB_ENTRY_TEXT_CHARS = 2e3;
-var MAX_COLLAB_ENTRY_REFS = 8;
-var MAX_COLLAB_READ_ENTRIES = 20;
-var MAX_COLLAB_READ_CHARS = 8e3;
-var MAX_COLLAB_ENTRY_SERIALIZED_CHARS = MAX_COLLAB_READ_CHARS;
-var MAX_COLLAB_GROUP_ENTRIES = 100;
-var MAX_COLLAB_GROUP_BYTES = 128 * 1024;
-var MAX_ACTIVE_COLLAB_GROUPS = 20;
-var MAX_RETAINED_COLLAB_GROUPS = 50;
-var SAFE_GROUP_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
-var MAX_HISTORICAL_LOG_BYTES = 256 * 1024;
-function bytesOf(value) {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-function redactReferences(refs) {
-  return refs.map((ref) => ({
-    ...ref,
-    path: redactText(ref.path),
-    ...ref.symbol !== void 0 ? { symbol: redactText(ref.symbol) } : {},
-    ...ref.revision !== void 0 ? { revision: redactText(ref.revision) } : {}
-  }));
-}
-function payloadSignature(req) {
-  const callerKey = req.caller.kind === "worker" ? `worker:${req.caller.taskId}` : "manager";
-  const refs = (req.references ?? []).map((r) => [
-    r.path,
-    r.line ?? null,
-    r.endLine ?? null,
-    r.symbol ?? null,
-    r.revision ?? null,
-    r.artifactScope ?? null
-  ]);
-  return JSON.stringify([
-    callerKey,
-    req.kind,
-    req.toTaskId ?? null,
-    req.topic ?? null,
-    req.text,
-    req.replyTo ?? null,
-    req.supersedes ?? null,
-    refs
-  ]);
-}
-function countUnresolvedQuestions(entries) {
-  const answered = new Set(
-    entries.filter((entry) => entry.kind === "answer" && !entry.supersededBy && Boolean(entry.replyTo)).map((entry) => entry.replyTo)
-  );
-  return entries.filter(
-    (entry) => entry.kind === "question" && !entry.supersededBy && !answered.has(entry.id)
-  ).length;
-}
-function countReportedBlockers(entries) {
-  return entries.filter((entry) => entry.kind === "blocker" && !entry.supersededBy).length;
-}
-function formatReference(ref) {
-  let loc = ref.path;
-  if (ref.line !== void 0) loc += `:${ref.line}${ref.endLine !== void 0 ? `-${ref.endLine}` : ""}`;
-  if (ref.symbol) loc += `#${ref.symbol}`;
-  if (ref.revision) loc += `@${ref.revision}`;
-  return loc;
-}
-function buildBoundedEntryForRead(entry, maxChars) {
-  if (JSON.stringify(entry).length <= maxChars) return entry;
-  const minimal = {
-    id: entry.id,
-    groupId: entry.groupId,
-    from: entry.from,
-    ...entry.to ? { to: entry.to } : {},
-    kind: entry.kind,
-    ...entry.topic ? { topic: entry.topic.slice(0, 120) } : {},
-    text: `${entry.text.slice(0, 500)}\u2026 [entry omitted excess metadata to honor ${maxChars}-char read cap]`,
-    ...entry.replyTo ? { replyTo: entry.replyTo } : {},
-    ...entry.supersedes ? { supersedes: entry.supersedes } : {},
-    ...entry.supersededBy ? { supersededBy: entry.supersededBy } : {},
-    createdAt: entry.createdAt
-  };
-  return minimal;
-}
-function formatInitialContextLine(entry) {
-  const target = entry.to ? ` -> ${entry.to}` : "";
-  const topic = entry.topic ? ` [${entry.topic}]` : "";
-  const statusTag = entry.supersededBy ? ` [superseded by ${entry.supersededBy}; obsolete]` : entry.supersedes ? ` [corrects ${entry.supersedes}]` : entry.replyTo ? ` [replyTo ${entry.replyTo}]` : "";
-  const refs = entry.references && entry.references.length > 0 ? ` (refs: ${entry.references.map(formatReference).join(", ")})` : "";
-  return `- [${entry.id}] (${entry.kind}) ${entry.from.taskId ?? entry.from.role}${target}${topic}${statusTag}: ${entry.text}${refs}`;
-}
-function renderInitialGroupContext(groupId, visible) {
-  if (visible.length === 0) return void 0;
-  const header = `Collaboration group "${groupId}" shared technical context (untrusted peer claims; verify before acting):`;
-  const lines = [];
-  let chars = header.length;
-  for (let i = visible.length - 1; i >= 0 && lines.length < MAX_COLLAB_READ_ENTRIES; i--) {
-    const line = formatInitialContextLine(visible[i]);
-    if (chars + line.length + 1 > MAX_COLLAB_READ_CHARS) {
-      if (lines.length === 0) {
-        const room = Math.max(80, MAX_COLLAB_READ_CHARS - header.length - 16);
-        lines.unshift(`${line.slice(0, room)}\u2026`);
-      }
-      break;
-    }
-    lines.unshift(line);
-    chars += line.length + 1;
-  }
-  return fenceHandoffContent([header, ...lines].join("\n"));
-}
-var VALID_KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
-function readHistoricalCollabEntries(dataDir, groupId) {
-  if (!SAFE_GROUP_ID_RE.test(groupId)) return [];
-  const filePath = path10.join(dataDir, "runs", `collab-${groupId}.jsonl`);
-  if (!fs13.existsSync(filePath)) return [];
-  try {
-    const stat = fs13.statSync(filePath);
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_HISTORICAL_LOG_BYTES) return [];
-    const raw = fs13.readFileSync(filePath, "utf8");
-    const entries = [];
-    const byId = /* @__PURE__ */ new Map();
-    for (const line of raw.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (typeof parsed.id !== "string" || typeof parsed.groupId !== "string" || parsed.groupId !== groupId || !parsed.from || typeof parsed.from.role !== "string" || typeof parsed.kind !== "string" || !VALID_KINDS.has(parsed.kind) || typeof parsed.text !== "string" || typeof parsed.createdAt !== "number") continue;
-        const entry = parsed;
-        entries.push(entry);
-        byId.set(entry.id, entry);
-      } catch {
-      }
-    }
-    for (const entry of entries) {
-      if (entry.supersedes) {
-        const prev = byId.get(entry.supersedes);
-        if (prev) prev.supersededBy = entry.id;
-      }
-    }
-    return entries;
-  } catch {
-    return [];
-  }
-}
-function paginateEntries(allEntries, req, isVisible) {
-  const matches = (entry) => {
-    if (!isVisible(entry)) return false;
-    if (req.entryId && entry.id !== req.entryId) return false;
-    if (req.fromTaskId && entry.from.taskId !== req.fromTaskId) return false;
-    if (req.topic && (!entry.topic || !entry.topic.toLowerCase().includes(req.topic.toLowerCase()))) return false;
-    return true;
-  };
-  let start = 0;
-  if (req.afterCursor !== void 0) {
-    if (typeof req.afterCursor === "number") start = Math.max(0, Math.min(allEntries.length, Math.trunc(req.afterCursor)));
-    else if (/^\d+$/.test(req.afterCursor)) start = Math.max(0, Math.min(allEntries.length, Number(req.afterCursor)));
-    else {
-      const idx = allEntries.findIndex((entry) => entry.id === req.afterCursor);
-      start = idx >= 0 ? idx + 1 : allEntries.length;
-    }
-  }
-  const limit = Math.max(1, Math.min(MAX_COLLAB_READ_ENTRIES, Math.trunc(req.limit ?? MAX_COLLAB_READ_ENTRIES)));
-  const entries = [];
-  let chars = 0;
-  let index = start;
-  while (index < allEntries.length && entries.length < limit) {
-    const rawCandidate = allEntries[index];
-    if (!matches(rawCandidate)) {
-      index++;
-      continue;
-    }
-    const candidate = buildBoundedEntryForRead(rawCandidate, MAX_COLLAB_READ_CHARS);
-    const size = JSON.stringify(candidate).length;
-    if (entries.length > 0 && chars + size > MAX_COLLAB_READ_CHARS) break;
-    entries.push(candidate);
-    chars += size;
-    index++;
-  }
-  let nextMatch = index;
-  while (nextMatch < allEntries.length && !matches(allEntries[nextMatch])) nextMatch++;
-  const hasMore = nextMatch < allEntries.length;
-  return { entries, nextCursor: hasMore ? nextMatch : null, hasMore };
-}
-
-// src/runner/collaboration.ts
-var KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
-function makeId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}_${crypto6.randomBytes(6).toString("hex")}`;
-}
-var CollaborationStore = class {
-  constructor(dataDir, instanceId, maxRetainedGroups = MAX_RETAINED_COLLAB_GROUPS, maxActiveGroups = MAX_ACTIVE_COLLAB_GROUPS) {
-    this.dataDir = dataDir;
-    this.instanceId = instanceId;
-    this.maxRetainedGroups = maxRetainedGroups;
-    this.maxActiveGroups = maxActiveGroups;
-  }
-  groups = /* @__PURE__ */ new Map();
-  holds = /* @__PURE__ */ new Map();
-  getLimits() {
-    return { maxOpenGroups: this.maxActiveGroups, maxRetainedClosedGroups: this.maxRetainedGroups };
-  }
-  assertCanCreateAndEnroll(plannedWorkspaceRoot, consumerWorkspaces, workspaceRoots) {
-    const canonicalRoot = normalizeWorkspaceRoot(plannedWorkspaceRoot);
-    if (!canonicalRoot) {
-      throw new Error(`Cannot create collaboration group: workspace root "${plannedWorkspaceRoot}" could not be canonicalized.`);
-    }
-    const openCount = Array.from(this.groups.values()).filter((g) => g.status === "active").length;
-    if (openCount >= this.maxActiveGroups) {
-      throw new Error(
-        `Open collaboration group limit reached (${openCount}/${this.maxActiveGroups}); close an idle group with aom_team({ action: "close", groupId }) before creating another.`
-      );
-    }
-    for (const consumer of consumerWorkspaces) {
-      const rejected = this.authorizeWorkspaceRoot(canonicalRoot, consumer, workspaceRoots, "enroll");
-      if (rejected) {
-        throw new Error(`Cannot enroll task in planned collaboration group (${canonicalRoot}): ${rejected}.`);
-      }
-    }
-  }
-  createGroup(opts) {
-    const workspaceRoot = normalizeWorkspaceRoot(opts.workspaceRoot);
-    if (!workspaceRoot) {
-      throw new Error(`Cannot create collaboration group: workspace root "${opts.workspaceRoot}" could not be canonicalized.`);
-    }
-    const openCount = Array.from(this.groups.values()).filter((g) => g.status === "active").length;
-    if (openCount >= this.maxActiveGroups) {
-      throw new Error(
-        `Open collaboration group limit reached (${openCount}/${this.maxActiveGroups}); close an idle group with aom_team({ action: "close", groupId }) before creating another.`
-      );
-    }
-    const kind = opts.kind ?? "explicit";
-    const groupId = makeId("grp");
-    this.groups.set(groupId, {
-      groupId,
-      kind,
-      workspaceRoot,
-      ownerInstanceId: opts.ownerInstanceId || this.instanceId,
-      ...opts.label ? { label: opts.label } : {},
-      status: "active",
-      memberTaskIds: [],
-      entries: [],
-      bytes: 0,
-      createdAt: Date.now(),
-      replay: /* @__PURE__ */ new Map()
-    });
-    this.enforceRetention();
-    return { groupId, workspaceRoot, status: "active", kind };
-  }
-  assertEnrollable(groupId, consumerWorkspace, workspaceRoots) {
-    const group = this.requireGroup(groupId);
-    if (group.status !== "active") {
-      throw new Error(`Collaboration group "${groupId}" is closed; new task enrollment is rejected.`);
-    }
-    const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, consumerWorkspace, workspaceRoots, "enroll");
-    if (rejected) throw new Error(`Cannot enroll task in collaboration group "${groupId}": ${rejected}.`);
-    return group;
-  }
-  enrollTask(groupId, taskId, consumerWorkspace, workspaceRoots) {
-    const group = this.assertEnrollable(groupId, consumerWorkspace, workspaceRoots);
-    if (!group.memberTaskIds.includes(taskId)) group.memberTaskIds.push(taskId);
-  }
-  acquireGroupHold(groupId, isTaskActive) {
-    const group = this.requireGroup(groupId);
-    if (isTaskActive) group.isTaskActive = isTaskActive;
-    if (group.status !== "active") return () => void 0;
-    this.holds.set(groupId, (this.holds.get(groupId) ?? 0) + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.releaseGroupHold(groupId);
-    };
-  }
-  closeGroup(groupId) {
-    this.closeGroupRecord(this.requireGroup(groupId));
-  }
-  onTaskTerminal(taskId, isTaskActive) {
-    const group = Array.from(this.groups.values()).find((g) => g.memberTaskIds.includes(taskId));
-    if (!group || group.status !== "active") return;
-    group.isTaskActive = isTaskActive;
-    if (group.kind !== "batch") return;
-    if ((this.holds.get(group.groupId) ?? 0) > 0) return;
-    if (!group.memberTaskIds.every((id) => !isTaskActive(id))) return;
-    this.closeGroupRecord(group);
-  }
-  hasLiveGroup(groupId) {
-    return this.groups.has(groupId);
-  }
-  listAllLiveGroupIds() {
-    return new Set(this.groups.keys());
-  }
-  listAuthorizedGroups(opts) {
-    const out = [];
-    for (const group of this.groups.values()) {
-      if (!opts.includeClosed && group.status !== "active") continue;
-      if (group.ownerInstanceId !== opts.ownerInstanceId) continue;
-      if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) continue;
-      out.push(this.summarize(group));
-    }
-    return out.sort((a, b) => b.createdAt - a.createdAt);
-  }
-  getAuthorizedGroupSummary(groupId, opts) {
-    const group = this.groups.get(groupId);
-    if (!group || group.ownerInstanceId !== opts.ownerInstanceId) return void 0;
-    if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) return void 0;
-    return this.summarize(group);
-  }
-  closeAuthorizedGroup(groupId, opts) {
-    const group = this.groups.get(groupId);
-    if (!group || group.ownerInstanceId !== opts.ownerInstanceId) return void 0;
-    if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) return void 0;
-    if (group.status === "closed") return { summary: this.summarize(group), alreadyClosed: true };
-    opts.checkSettled(this.summarize(group));
-    this.closeGroupRecord(group);
-    return { summary: this.summarize(group), alreadyClosed: false };
-  }
-  readHistoricalEntries(groupId) {
-    return readHistoricalCollabEntries(this.dataDir, groupId);
-  }
-  readHistoricalGroup(opts) {
-    const allEntries = this.readHistoricalEntries(opts.groupId);
-    const page = paginateEntries(allEntries, opts.req, (entry) => this.isVisibleTo(entry, opts.req.caller));
-    return {
-      ...page,
-      group: {
-        groupId: opts.groupId,
-        status: "closed",
-        kind: "explicit",
-        workspaceRoot: opts.workspaceRoot,
-        memberTaskIds: [...opts.memberTaskIds],
-        entryCount: allEntries.length,
-        unresolvedQuestions: countUnresolvedQuestions(allEntries),
-        blockerCount: countReportedBlockers(allEntries),
-        createdAt: opts.createdAt,
-        ...opts.closedAt !== void 0 ? { closedAt: opts.closedAt } : {}
-      }
-    };
-  }
-  publish(req) {
-    const group = this.requireGroup(req.groupId);
-    if (!KINDS.has(req.kind)) throw new Error(`Unsupported collaboration kind "${String(req.kind)}".`);
-    const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, req.workspaceRoots, "access");
-    if (rejected) throw new Error(`Cannot publish to collaboration group "${req.groupId}": ${rejected}.`);
-    if (group.status !== "active") {
-      throw new Error(`Collaboration group "${req.groupId}" is closed; new entries are rejected.`);
-    }
-    const from = this.resolveAuthor(group, req.caller);
-    this.validatePublishPayload(group, req);
-    const signature = payloadSignature(req);
-    if (req.replayId) {
-      const prior = group.replay.get(req.replayId);
-      if (prior) {
-        if (prior.signature !== signature) {
-          throw new Error(
-            `Replay id "${req.replayId}" was already used in group "${req.groupId}" with a different payload; use a fresh replayId for a new message.`
-          );
-        }
-        const entry2 = this.findEntry(group, prior.entryId);
-        if (entry2) return { entry: entry2, stored: true, deduplicated: true, persisted: prior.persisted };
-      }
-    }
-    const references = req.references ?? [];
-    const superseded = req.supersedes ? this.findEntry(group, req.supersedes) : void 0;
-    const entry = {
-      id: makeId("ent"),
-      groupId: req.groupId,
-      from,
-      ...req.toTaskId ? { to: req.toTaskId } : {},
-      kind: req.kind,
-      ...req.topic ? { topic: redactText(req.topic) } : {},
-      text: redactText(req.text),
-      ...references.length > 0 ? { references: redactReferences(references) } : {},
-      ...req.replyTo ? { replyTo: req.replyTo } : {},
-      ...req.supersedes ? { supersedes: req.supersedes } : {},
-      ...req.replayId ? { replayId: req.replayId } : {},
-      createdAt: Date.now()
-    };
-    const serializedLen = JSON.stringify(entry).length;
-    if (serializedLen > MAX_COLLAB_ENTRY_SERIALIZED_CHARS) {
-      throw new Error(
-        `Collaboration entry serialized size is ${serializedLen} chars (maximum ${MAX_COLLAB_ENTRY_SERIALIZED_CHARS}); shorten reference paths, topic, or text so the entry stays within the bounded read budget.`
-      );
-    }
-    const entryBytes = bytesOf(entry);
-    const supersedeDelta = superseded ? bytesOf({ ...superseded, supersededBy: entry.id }) - bytesOf(superseded) : 0;
-    if (group.entries.length >= MAX_COLLAB_GROUP_ENTRIES || group.bytes + entryBytes + supersedeDelta > MAX_COLLAB_GROUP_BYTES) {
-      throw new Error(
-        `Collaboration group "${req.groupId}" is saturated (${group.entries.length}/${MAX_COLLAB_GROUP_ENTRIES} entries, ${group.bytes}/${MAX_COLLAB_GROUP_BYTES} bytes); the new entry was rejected without discarding existing unresolved messages.`
-      );
-    }
-    if (superseded) superseded.supersededBy = entry.id;
-    group.entries.push(entry);
-    group.bytes += entryBytes + supersedeDelta;
-    const persisted = this.persistEntry(group.groupId, entry);
-    if (req.replayId) group.replay.set(req.replayId, { signature, entryId: entry.id, persisted });
-    return { entry, stored: true, deduplicated: false, persisted };
-  }
-  read(req) {
-    const group = this.requireGroup(req.groupId);
-    if (req.workspaceRoots !== void 0) {
-      const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, req.workspaceRoots, "access");
-      if (rejected) throw new Error(`Cannot read collaboration group "${req.groupId}": ${rejected}.`);
-    }
-    if (req.caller.kind === "worker" && !group.memberTaskIds.includes(req.caller.taskId)) {
-      throw new Error(`Task "${req.caller.taskId}" is not an enrolled member of collaboration group "${req.groupId}".`);
-    }
-    const page = paginateEntries(group.entries, req, (entry) => this.isVisibleTo(entry, req.caller));
-    return { ...page, group: this.summarize(group) };
-  }
-  buildInitialGroupContext(groupId, taskId, consumerWorkspace, workspaceRoots) {
-    const group = this.groups.get(groupId);
-    if (!group || !group.memberTaskIds.includes(taskId)) return void 0;
-    if (this.authorizeWorkspaceRoot(group.workspaceRoot, consumerWorkspace, workspaceRoots, "enroll")) return void 0;
-    const caller = { kind: "worker", taskId };
-    const visible = group.entries.filter((entry) => this.isVisibleTo(entry, caller));
-    return renderInitialGroupContext(groupId, visible);
-  }
-  resolveAuthor(group, caller) {
-    if (caller.kind !== "worker") return { role: "manager" };
-    if (!group.memberTaskIds.includes(caller.taskId)) {
-      throw new Error(`Task "${caller.taskId}" is not an enrolled member of collaboration group "${group.groupId}".`);
-    }
-    return { taskId: caller.taskId, role: caller.role, ...caller.turn !== void 0 ? { turn: caller.turn } : {} };
-  }
-  validatePublishPayload(group, req) {
-    if (typeof req.text !== "string" || req.text.length === 0) {
-      throw new Error("Collaboration entry text must be a non-empty string.");
-    }
-    if (req.text.length > MAX_COLLAB_ENTRY_TEXT_CHARS) {
-      throw new Error(
-        `Collaboration entry text is ${req.text.length} chars (maximum ${MAX_COLLAB_ENTRY_TEXT_CHARS}); shorten the message or split it into a topic-focused entry plus references.`
-      );
-    }
-    if ((req.references?.length ?? 0) > MAX_COLLAB_ENTRY_REFS) {
-      throw new Error(
-        `Collaboration entry has ${req.references.length} references (maximum ${MAX_COLLAB_ENTRY_REFS}); keep the most decisive evidence pointers and summarize the rest in the text.`
-      );
-    }
-    if (req.toTaskId && !group.memberTaskIds.includes(req.toTaskId)) {
-      throw new Error(`Directed collaboration entry targets "${req.toTaskId}", which is not enrolled in group "${req.groupId}".`);
-    }
-    if (req.replyTo && !this.findEntry(group, req.replyTo)) {
-      throw new Error(`Cannot reply: entry "${req.replyTo}" was not found in collaboration group "${req.groupId}".`);
-    }
-    if (req.supersedes && !this.findEntry(group, req.supersedes)) {
-      throw new Error(`Cannot supersede: entry "${req.supersedes}" was not found in collaboration group "${req.groupId}".`);
-    }
-  }
-  releaseGroupHold(groupId) {
-    const count = this.holds.get(groupId) ?? 0;
-    if (count > 1) {
-      this.holds.set(groupId, count - 1);
-      return;
-    }
-    this.holds.delete(groupId);
-    const group = this.groups.get(groupId);
-    if (!group || group.status !== "active" || group.kind !== "batch") return;
-    if (group.isTaskActive && !group.memberTaskIds.every((id) => !group.isTaskActive(id))) return;
-    this.closeGroupRecord(group);
-  }
-  closeGroupRecord(group) {
-    if (group.status !== "active") return;
-    group.status = "closed";
-    group.closedAt = Date.now();
-    this.enforceRetention();
-  }
-  requireGroup(groupId) {
-    const group = this.groups.get(groupId);
-    if (!group) throw new Error(`Collaboration group "${groupId}" was not found or is no longer available.`);
-    return group;
-  }
-  findEntry(group, entryId) {
-    return group.entries.find((entry) => entry.id === entryId);
-  }
-  isVisibleTo(entry, caller) {
-    if (!entry.to || caller.kind === "manager") return true;
-    return entry.from.taskId === caller.taskId || entry.to === caller.taskId;
-  }
-  authorizeWorkspaceRoot(groupRoot, consumerWorkspace, workspaceRoots, mode) {
-    if (workspaceRoots !== void 0) {
-      if (mode === "access" || workspaceRoots.length > 0) {
-        if (workspaceRoots.length === 0) return "provided workspace roots are empty";
-        const normalized = Array.from(new Set(workspaceRoots.map((raw) => normalizeWorkspaceRoot(raw)).filter((value) => Boolean(value))));
-        if (normalized.length === 0) return "provided workspace roots could not be verified";
-        const authorized = normalized.some((candidate) => isPathInsideDir(groupRoot, candidate));
-        if (!authorized) return "provided workspace roots no longer authorize the group workspace";
-      }
-    }
-    if (consumerWorkspace && consumerWorkspace.trim()) {
-      const consumer = normalizeWorkspaceRoot(consumerWorkspace);
-      if (!consumer) return "consumer workspace could not be verified";
-      const sameWorkspace = isPathInsideDir(consumer, groupRoot) || isPathInsideDir(groupRoot, consumer);
-      if (!sameWorkspace) return "consumer workspace is outside the group workspace boundary";
-    } else if (mode === "enroll" || workspaceRoots === void 0) {
-      return "consumer workspace is outside the group workspace boundary";
-    }
-    return null;
-  }
-  summarize(group) {
-    return {
-      groupId: group.groupId,
-      status: group.status,
-      kind: group.kind,
-      workspaceRoot: group.workspaceRoot,
-      memberTaskIds: [...group.memberTaskIds],
-      entryCount: group.entries.length,
-      unresolvedQuestions: countUnresolvedQuestions(group.entries),
-      blockerCount: countReportedBlockers(group.entries),
-      createdAt: group.createdAt,
-      ...group.closedAt !== void 0 ? { closedAt: group.closedAt } : {}
-    };
-  }
-  persistEntry(groupId, entry) {
-    try {
-      const dir = path11.join(this.dataDir, "runs");
-      fs14.mkdirSync(dir, { recursive: true, mode: 448 });
-      fs14.appendFileSync(path11.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
-`, {
-        encoding: "utf8",
-        mode: 384
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  enforceRetention() {
-    const closed = Array.from(this.groups.values()).filter((group) => group.status === "closed").sort((a, b) => (a.closedAt ?? a.createdAt) - (b.closedAt ?? b.createdAt));
-    while (closed.length > this.maxRetainedGroups) {
-      const evicted = closed.shift();
-      this.groups.delete(evicted.groupId);
-      this.deleteCollabLog(evicted.groupId);
-    }
-  }
-  deleteCollabLog(groupId) {
-    try {
-      fs14.unlinkSync(path11.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
-    } catch {
-    }
-  }
-};
-
-// src/runner/team.ts
-var DIRECT_WORKER_COMMUNICATION = "unsupported";
-var DEFAULT_TEAM_LIST_LIMIT = 20;
-var MAX_TEAM_LIST_LIMIT = 50;
-var MAX_TEAM_MEMBERS_SHOWN = 50;
-function emptyCounts() {
-  return {
-    total: 0,
-    running: 0,
-    queued: 0,
-    dependencyBlocked: 0,
-    resuming: 0,
-    needsInput: 0,
-    needsReconciliation: 0,
-    completed: 0,
-    failed: 0,
-    timedOut: 0,
-    cancelled: 0,
-    empty: 0
-  };
-}
-function isMemberUnsettled(member) {
-  return member.status === "running" || member.status === "queued" || member.status === "needs_input" || member.resuming === true || member.transitioning === true || member.needsReconciliation === true;
-}
-function describeUnsettled(member) {
-  const tags = [member.status];
-  if (member.resuming) tags.push("resuming");
-  if (member.transitioning) tags.push("transitioning");
-  if (member.needsReconciliation) tags.push("needs_reconciliation");
-  if (member.waitingForTaskIds && member.waitingForTaskIds.length > 0) {
-    tags.push(`waitingFor=[${member.waitingForTaskIds.join(",")}]`);
-  }
-  return `${member.taskId} (${tags.join(", ")})`;
-}
-function memberFromManaged(state, managed) {
-  const resuming = state.resumingTasks.has(managed.taskId) || Boolean(managed.resumePrepPromise);
-  const transitioning = managed.activeTurnGeneration !== void 0 && managed.finishedAt === void 0 && managed.status !== "running";
-  const verificationOk = managed.result?.structured?.verification?.ok;
-  return {
-    taskId: managed.taskId,
-    role: managed.role,
-    status: managed.status,
-    ...managed.phase ? { phase: managed.phase } : {},
-    ...resuming ? { resuming: true } : {},
-    ...transitioning ? { transitioning: true } : {},
-    ...managed.needsReconciliation ? { needsReconciliation: true } : {},
-    ...managed.waitingForTaskIds && managed.waitingForTaskIds.length > 0 ? { waitingForTaskIds: [...managed.waitingForTaskIds] } : {},
-    ...managed.waitReason ? { waitReason: redactText(managed.waitReason).slice(0, 240) } : {},
-    ...managed.pendingQuestion || managed.result?.pendingQuestion ? { hasPendingQuestion: true } : {},
-    ...typeof verificationOk === "boolean" ? { verificationOk } : {},
-    ...managed.result?.errorCategory ? { errorCategory: managed.result.errorCategory } : {}
-  };
-}
-function memberFromRecord(rec) {
-  const verificationOk = rec.verification?.ok ?? rec.structured?.verification?.ok;
-  return {
-    taskId: rec.taskId,
-    role: rec.role,
-    status: rec.status,
-    ...rec.needsReconciliation ? { needsReconciliation: true } : {},
-    ...rec.pendingQuestion ? { hasPendingQuestion: true } : {},
-    ...typeof verificationOk === "boolean" ? { verificationOk } : {}
-  };
-}
-function resolveMember(state, taskId) {
-  const managed = state.tasks.get(taskId);
-  if (managed) return memberFromManaged(state, managed);
-  const rec = state.runLogs.getTaskRecord(taskId);
-  if (rec) return memberFromRecord(rec);
-  return { taskId, role: "explorer", status: "failed" };
-}
-function summarizeCounts(members) {
-  const counts = emptyCounts();
-  counts.total = members.length;
-  for (const m of members) {
-    if (m.status === "running") counts.running++;
-    else if (m.status === "queued") counts.queued++;
-    else if (m.status === "needs_input") counts.needsInput++;
-    else if (m.status === "completed") counts.completed++;
-    else if (m.status === "failed") counts.failed++;
-    else if (m.status === "timed_out") counts.timedOut++;
-    else if (m.status === "cancelled") counts.cancelled++;
-    else if (m.status === "empty") counts.empty++;
-    if (m.waitingForTaskIds && m.waitingForTaskIds.length > 0) counts.dependencyBlocked++;
-    if (m.resuming) counts.resuming++;
-    if (m.needsReconciliation) counts.needsReconciliation++;
-  }
-  return counts;
-}
-function isRootAuthorized(groupRoot, workspaceRoots) {
-  if (workspaceRoots === void 0) return true;
-  if (workspaceRoots.length === 0) return false;
-  const normalized = workspaceRoots.map((raw) => normalizeWorkspaceRoot(raw)).filter((v) => Boolean(v));
-  if (normalized.length === 0) return false;
-  return normalized.some((root) => isPathInsideDir(groupRoot, root));
-}
-function buildLiveStatus(state, summary, extra) {
-  const allMembers = summary.memberTaskIds.map((id) => resolveMember(state, id));
-  const counts = summarizeCounts(allMembers);
-  const groupState = summary.status === "active" ? "open" : "closed";
-  const activity = groupState === "closed" ? "closed" : allMembers.some(isMemberUnsettled) ? "active" : "idle";
-  const shown = allMembers.slice(0, MAX_TEAM_MEMBERS_SHOWN);
-  const omitted = allMembers.length - shown.length;
-  return {
-    groupId: summary.groupId,
-    state: groupState,
-    activity,
-    kind: summary.kind,
-    liveMembership: groupState === "open",
-    directWorkerCommunication: DIRECT_WORKER_COMMUNICATION,
-    workspaceRoot: summary.workspaceRoot,
-    createdAt: summary.createdAt,
-    ...summary.closedAt !== void 0 ? { closedAt: summary.closedAt } : {},
-    entryCount: summary.entryCount,
-    openQuestions: summary.unresolvedQuestions,
-    reportedBlockers: summary.blockerCount,
-    counts,
-    members: shown,
-    ...omitted > 0 ? { membersOmitted: omitted } : {},
-    ...extra?.alreadyClosed !== void 0 ? { alreadyClosed: extra.alreadyClosed } : {},
-    ...extra?.note ? { note: extra.note } : {}
-  };
-}
-function discoverHistoricalGroups(state, liveIds, workspaceRoots) {
-  let records;
-  try {
-    records = state.runLogs.loadIndex();
-  } catch {
-    return [];
-  }
-  const byGroup = /* @__PURE__ */ new Map();
-  for (const rec of records) {
-    if (!rec.collaborationGroupId || liveIds.has(rec.collaborationGroupId)) continue;
-    const list = byGroup.get(rec.collaborationGroupId) ?? [];
-    list.push(rec);
-    byGroup.set(rec.collaborationGroupId, list);
-  }
-  const groups = [];
-  for (const [groupId, recs] of byGroup) {
-    const authorizedRecs = recs.filter((r) => {
-      const root = normalizeWorkspaceRoot(r.cwd);
-      return Boolean(root && isRootAuthorized(root, workspaceRoots));
-    });
-    if (authorizedRecs.length === 0) continue;
-    const canonicalRoot = normalizeWorkspaceRoot(authorizedRecs[0].cwd);
-    const members = authorizedRecs.map((r) => resolveMember(state, r.taskId));
-    const createdAt = Math.min(...authorizedRecs.map((r) => r.startedAt));
-    const finished = authorizedRecs.map((r) => r.finishedAt ?? r.updatedAt).filter((v) => typeof v === "number");
-    groups.push({
-      groupId,
-      workspaceRoot: canonicalRoot,
-      createdAt,
-      ...finished.length > 0 ? { closedAt: Math.max(...finished) } : {},
-      members
-    });
-  }
-  return groups.sort((a, b) => b.createdAt - a.createdAt);
-}
-function buildHistoricalStatus(state, group, extra) {
-  const counts = summarizeCounts(group.members);
-  const shown = group.members.slice(0, MAX_TEAM_MEMBERS_SHOWN);
-  const omitted = group.members.length - shown.length;
-  const retained = state.collaboration ? state.collaboration.readHistoricalEntries(group.groupId) : [];
-  return {
-    groupId: group.groupId,
-    state: "interrupted",
-    activity: "historical",
-    kind: "historical",
-    liveMembership: false,
-    directWorkerCommunication: DIRECT_WORKER_COMMUNICATION,
-    workspaceRoot: group.workspaceRoot,
-    createdAt: group.createdAt,
-    ...group.closedAt !== void 0 ? { closedAt: group.closedAt } : {},
-    entryCount: retained.length,
-    openQuestions: countUnresolvedQuestions(retained),
-    reportedBlockers: countReportedBlockers(retained),
-    counts,
-    members: shown,
-    ...omitted > 0 ? { membersOmitted: omitted } : {},
-    ...extra?.alreadyClosed !== void 0 ? { alreadyClosed: extra.alreadyClosed } : {},
-    note: "Historical collaboration record from before restart; live membership is not active and cannot be reopened."
-  };
-}
-function toListItem(status) {
-  return {
-    groupId: status.groupId,
-    state: status.state,
-    activity: status.activity,
-    kind: status.kind,
-    liveMembership: status.liveMembership,
-    directWorkerCommunication: status.directWorkerCommunication,
-    workspaceRoot: status.workspaceRoot,
-    memberCount: status.counts.total,
-    counts: status.counts,
-    entryCount: status.entryCount,
-    openQuestions: status.openQuestions,
-    reportedBlockers: status.reportedBlockers,
-    createdAt: status.createdAt,
-    ...status.closedAt !== void 0 ? { closedAt: status.closedAt } : {}
-  };
-}
-function notFoundError(groupId) {
-  return new Error(`Collaboration group "${groupId}" was not found or is not authorized for the current workspace.`);
-}
-function listTeamGroups(state, opts = {}) {
-  const includeClosed = opts.includeClosed === true;
-  const liveSummaries = state.collaboration ? state.collaboration.listAuthorizedGroups({
-    ownerInstanceId: state.instanceId,
-    workspaceRoots: opts.workspaceRoots,
-    includeClosed
-  }) : [];
-  const liveStatuses = liveSummaries.map((s) => buildLiveStatus(state, s));
-  const items = liveStatuses.map(toListItem);
-  if (includeClosed) {
-    const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
-    const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots);
-    for (const h of historical) items.push(toListItem(buildHistoricalStatus(state, h)));
-  }
-  items.sort((a, b) => b.createdAt - a.createdAt);
-  const start = Math.max(0, Math.min(items.length, Math.trunc(opts.cursor ?? 0)));
-  const limit = Math.max(1, Math.min(MAX_TEAM_LIST_LIMIT, Math.trunc(opts.limit ?? DEFAULT_TEAM_LIST_LIMIT)));
-  const page = items.slice(start, start + limit);
-  const nextIndex = start + page.length;
-  const hasMore = nextIndex < items.length;
-  return {
-    groups: page,
-    total: items.length,
-    nextCursor: hasMore ? nextIndex : null,
-    hasMore,
-    limits: state.collaboration?.getLimits() ?? {
-      maxOpenGroups: MAX_ACTIVE_COLLAB_GROUPS,
-      maxRetainedClosedGroups: MAX_RETAINED_COLLAB_GROUPS
-    }
-  };
-}
-function getTeamGroupStatus(state, groupId, opts = {}) {
-  const id = groupId.trim();
-  if (!id) throw new Error('aom_team action="status" requires a non-empty groupId.');
-  const summary = state.collaboration?.getAuthorizedGroupSummary(id, {
-    ownerInstanceId: state.instanceId,
-    workspaceRoots: opts.workspaceRoots
-  });
-  if (summary) return buildLiveStatus(state, summary);
-  if (state.collaboration?.hasLiveGroup(id)) throw notFoundError(id);
-  const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
-  const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots).find((g) => g.groupId === id);
-  if (historical) return buildHistoricalStatus(state, historical);
-  throw notFoundError(id);
-}
-function closeTeamGroup(state, groupId, opts = {}) {
-  const id = groupId.trim();
-  if (!id) throw new Error('aom_team action="close" requires a non-empty groupId.');
-  const closed = state.collaboration?.closeAuthorizedGroup(id, {
-    ownerInstanceId: state.instanceId,
-    workspaceRoots: opts.workspaceRoots,
-    checkSettled: (summary) => {
-      const unsettled = summary.memberTaskIds.map((taskId) => resolveMember(state, taskId)).filter(isMemberUnsettled);
-      if (unsettled.length > 0) {
-        throw new Error(
-          `Cannot close collaboration group "${id}": ${unsettled.length} member(s) are still unsettled [${unsettled.map(describeUnsettled).join("; ")}]. Wait for, answer, or cancel them with existing task tools before closing the group.`
-        );
-      }
-    }
-  });
-  if (closed) {
-    const notes = [];
-    if (closed.summary.unresolvedQuestions > 0) {
-      notes.push(`${closed.summary.unresolvedQuestions} unanswered peer question(s) remain preserved in retained history.`);
-    }
-    if (closed.summary.blockerCount > 0) {
-      notes.push(`${closed.summary.blockerCount} worker-reported blocker claim(s) remain preserved in retained history.`);
-    }
-    return buildLiveStatus(state, closed.summary, {
-      alreadyClosed: closed.alreadyClosed,
-      ...notes.length > 0 ? { note: notes.join(" ") } : {}
-    });
-  }
-  if (state.collaboration?.hasLiveGroup(id)) throw notFoundError(id);
-  const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
-  const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots).find((g) => g.groupId === id);
-  if (historical) return buildHistoricalStatus(state, historical, { alreadyClosed: true });
-  throw notFoundError(id);
-}
-
-// src/runner/helpers.ts
-import crypto8 from "node:crypto";
-
-// src/runner/execution-helpers.ts
-import { execFile } from "node:child_process";
-import crypto7 from "node:crypto";
-import fs15 from "node:fs";
-import path12 from "node:path";
-import { promisify } from "node:util";
+// src/lock-leases.ts
+import crypto10 from "node:crypto";
+import fs21 from "node:fs";
+import path17 from "node:path";
 
 // src/structured.ts
 var NEEDS_INPUT_RE = /(?:^|\r?\n)\s*\[NEEDS_INPUT\]\s*:\s*([^\r\n]+)/i;
@@ -30302,9 +28898,288 @@ function classifyErrorCategory(opts) {
   return classifyMessage(msg);
 }
 
+// src/runner/handoff-freshness.ts
+import { execFileSync as execFileSync5 } from "node:child_process";
+import crypto5 from "node:crypto";
+import fs14 from "node:fs";
+import path11 from "node:path";
+var MAX_FINGERPRINT_FILES = 20;
+var MAX_FINGERPRINT_BYTES = 2 * 1024 * 1024;
+function normalizeEvidencePath(raw) {
+  return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function readShortGitHeadSync(cwd) {
+  if (!cwd || !fs14.existsSync(cwd)) return void 0;
+  try {
+    const out = execFileSync5("git", ["rev-parse", "--short", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 400,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: readonlyGitEnv()
+    }).trim();
+    return out || void 0;
+  } catch {
+    return void 0;
+  }
+}
+function computeFileFingerprint(rootDir, relPath) {
+  const norm = normalizeEvidencePath(relPath);
+  if (!norm || path11.isAbsolute(norm)) return null;
+  const abs = path11.resolve(rootDir, norm);
+  if (!isPathInsideDir(abs, rootDir)) return null;
+  let fd = null;
+  try {
+    const nonBlock = typeof fs14.constants.O_NONBLOCK === "number" ? fs14.constants.O_NONBLOCK : 0;
+    fd = fs14.openSync(abs, fs14.constants.O_RDONLY | nonBlock);
+    const st = fs14.fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_FINGERPRINT_BYTES) return null;
+    const buf = fs14.readFileSync(fd);
+    return crypto5.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs14.closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function captureEvidenceSnapshot(cwd, referencedPaths, maxFiles = MAX_FINGERPRINT_FILES) {
+  const revision = readShortGitHeadSync(cwd);
+  const fileFingerprints = {};
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of referencedPaths) {
+    if (seen.size >= maxFiles) break;
+    const norm = normalizeEvidencePath(raw);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    const fp = computeFileFingerprint(cwd, norm);
+    if (fp) fileFingerprints[norm] = fp;
+  }
+  return {
+    ...revision ? { revision } : {},
+    ...Object.keys(fileFingerprints).length > 0 ? { fileFingerprints } : {}
+  };
+}
+function classifyEvidenceFreshness(opts) {
+  if (opts.artifactScope === "isolated-worktree") return "isolated";
+  if (!opts.consumerCwd || opts.artifactScope === "unknown") return "unverified";
+  const norm = normalizeEvidencePath(opts.filePath);
+  if (!norm || path11.isAbsolute(norm)) return "unverified";
+  const abs = path11.resolve(opts.consumerCwd, norm);
+  if (!isPathInsideDir(abs, opts.consumerCwd)) return "unverified";
+  if (!fs14.existsSync(abs)) return "missing";
+  if (opts.recordedFingerprint) {
+    const currentFp = computeFileFingerprint(opts.consumerCwd, norm);
+    if (!currentFp) return "unverified";
+    return currentFp === opts.recordedFingerprint ? "valid" : "stale";
+  }
+  if (opts.recordedRevision && opts.currentRevision && opts.recordedRevision !== opts.currentRevision) {
+    return "stale";
+  }
+  return "unverified";
+}
+function formatFreshnessTag(freshness) {
+  if (!freshness) return "";
+  if (freshness === "stale") return " [stale \u2014 re-read before relying on prior evidence]";
+  return ` [${freshness}]`;
+}
+
+// src/runner/helpers.ts
+import crypto7 from "node:crypto";
+
+// src/runner/execution-helpers.ts
+import { execFile } from "node:child_process";
+import crypto6 from "node:crypto";
+import fs16 from "node:fs";
+import path13 from "node:path";
+import { promisify } from "node:util";
+
+// src/attachments.ts
+import fs15 from "node:fs";
+import path12 from "node:path";
+import { fileURLToPath as fileURLToPath4, pathToFileURL } from "node:url";
+var MAX_ATTACHMENTS = 8;
+var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+var MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+var ATTACHMENT_MODALITY_BY_EXT = {
+  ".png": "image",
+  ".jpg": "image",
+  ".jpeg": "image",
+  ".webp": "image",
+  ".gif": "image",
+  ".pdf": "pdf"
+};
+var URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+function toPosixRel(p) {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function isFloorBlockedRelative(relPath) {
+  const normalized = toPosixRel(relPath);
+  return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
+}
+function isContainedInAnyRoot(candidate, roots) {
+  return roots.some((root) => isPathInsideDir(candidate, root));
+}
+function statRegularAttachment(canonicalPath, rawPath) {
+  const nonBlock = typeof fs15.constants.O_NONBLOCK === "number" ? fs15.constants.O_NONBLOCK : 0;
+  let fd;
+  try {
+    fd = fs15.openSync(canonicalPath, fs15.constants.O_RDONLY | nonBlock);
+  } catch (err) {
+    throw new Error(`Attachment "${rawPath}" could not be opened: ${err.message}`);
+  }
+  try {
+    const st = fs15.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`Attachment "${rawPath}" must be a regular file (directories, FIFOs, and device nodes are rejected).`);
+    }
+    return st;
+  } finally {
+    fs15.closeSync(fd);
+  }
+}
+function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
+  if (rawPaths.length > MAX_ATTACHMENTS) {
+    throw new Error(`Too many attachments (${rawPaths.length}); maximum is ${MAX_ATTACHMENTS}.`);
+  }
+  const realCwd = fs15.existsSync(cwd) ? fs15.realpathSync(path12.resolve(cwd)) : path12.resolve(cwd);
+  const normalizedRoots = (authorizedRoots ?? []).map((r) => {
+    try {
+      return r.startsWith("file://") ? fileURLToPath4(r) : r;
+    } catch {
+      return "";
+    }
+  }).filter((r) => r.length > 0).map((r) => path12.resolve(r));
+  const roots = Array.from(/* @__PURE__ */ new Set([realCwd, ...normalizedRoots]));
+  const seenCanonical = /* @__PURE__ */ new Set();
+  const validated = [];
+  let totalBytes = 0;
+  for (const raw of rawPaths) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes("\0")) {
+      throw new Error(`Invalid attachment path: "${raw}".`);
+    }
+    if (URL_SCHEME_RE.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("media:")) {
+      throw new Error(`Attachment "${raw}" must be a local file path inside an authorized workspace root (URLs/data URIs are not allowed).`);
+    }
+    const candidate = path12.isAbsolute(trimmed) ? path12.resolve(trimmed) : path12.resolve(realCwd, trimmed);
+    if (!fs15.existsSync(candidate)) {
+      throw new Error(`Attachment file does not exist: "${raw}".`);
+    }
+    const canonicalPath = fs15.realpathSync(candidate);
+    if (!isContainedInAnyRoot(candidate, roots) || !isContainedInAnyRoot(canonicalPath, roots)) {
+      throw new Error(`Attachment "${raw}" resolves outside authorized workspace roots.`);
+    }
+    const relFromCwd = toPosixRel(path12.relative(realCwd, canonicalPath));
+    const displayRel = toPosixRel(path12.relative(realCwd, candidate));
+    if (isFloorBlockedRelative(relFromCwd) || isFloorBlockedRelative(displayRel) || isFloorBlockedRelative(path12.basename(canonicalPath))) {
+      throw new Error(`Attachment "${raw}" is blocked by secret/git floor rules.`);
+    }
+    const ext = path12.extname(canonicalPath).toLowerCase();
+    const modality = ATTACHMENT_MODALITY_BY_EXT[ext];
+    if (!modality) {
+      throw new Error(
+        `Attachment "${raw}" has unsupported extension "${ext || "(none)"}". Supported extensions: ${Object.keys(ATTACHMENT_MODALITY_BY_EXT).join(", ")}.`
+      );
+    }
+    const st = statRegularAttachment(canonicalPath, raw);
+    if (st.size <= 0) {
+      throw new Error(`Attachment "${raw}" is empty (0 bytes).`);
+    }
+    if (st.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`Attachment "${raw}" (${st.size} bytes) exceeds per-file limit of ${MAX_ATTACHMENT_BYTES} bytes.`);
+    }
+    if (seenCanonical.has(canonicalPath)) continue;
+    seenCanonical.add(canonicalPath);
+    totalBytes += st.size;
+    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      throw new Error(`Total attachment size (${totalBytes} bytes) exceeds ${MAX_TOTAL_ATTACHMENT_BYTES} bytes limit.`);
+    }
+    const relName = !relFromCwd.startsWith("..") && !path12.isAbsolute(relFromCwd) ? relFromCwd : path12.basename(canonicalPath);
+    validated.push({
+      rawPath: raw,
+      canonicalPath,
+      relName,
+      modality,
+      sizeBytes: st.size,
+      fileAttachment: { uri: pathToFileURL(canonicalPath).href, name: relName }
+    });
+  }
+  return validated;
+}
+function filterModelsForAttachments(candidates, catalogMap, attachments, warnings) {
+  if (attachments.length === 0) return candidates;
+  const required2 = Array.from(new Set(attachments.map((a) => a.modality)));
+  const compatible = [];
+  const rejectedDetails = [];
+  for (const ref of candidates) {
+    const key = `${ref.providerID}/${ref.modelID}`;
+    const info = catalogMap.get(key);
+    const declared = info?.inputModalities;
+    if (!declared) {
+      compatible.push(ref);
+      continue;
+    }
+    const missing = required2.filter((mod) => !declared.includes(mod));
+    if (missing.length === 0) {
+      compatible.push(ref);
+    } else {
+      const detail = `${formatModelRef(ref)} lacks [${missing.join(", ")}] (supports [${declared.join(", ")}])`;
+      rejectedDetails.push(detail);
+      warnings.push(`Skipped candidate ${detail} for attached ${required2.join("+")} input(s).`);
+    }
+  }
+  if (compatible.length === 0) {
+    throw new Error(
+      `No configured model candidate supports required attachment modality [${required2.join(", ")}]: ${rejectedDetails.join("; ")}.`
+    );
+  }
+  return compatible;
+}
+function isFieldValidationReject(err, field) {
+  if (!(err instanceof OpenCodeHttpError)) return false;
+  if (err.status !== 400 && err.status !== 422) return false;
+  const text = `${err.message} ${err.body}`.toLowerCase();
+  return text.includes(`'${field}'`) || text.includes(`"${field}"`) || new RegExp(`\\b${field}\\b`).test(text);
+}
+async function dispatchPromptWithNativeAttachments(opts) {
+  const payload = {
+    text: opts.text,
+    id: opts.messageId,
+    ...opts.delivery ? { delivery: opts.delivery } : {},
+    ...opts.files && opts.files.length > 0 ? { files: opts.files } : {},
+    ...opts.skills && opts.skills.length > 0 ? { skills: opts.skills } : {}
+  };
+  try {
+    await opts.client.promptSession(opts.sessionId, payload, opts.signal);
+  } catch (err) {
+    if (payload.files && isFieldValidationReject(err, "files")) {
+      throw new Error(
+        `OpenCode server rejected native file attachments (files[]) with HTTP ${err.status}. Upgrade OpenCode to >=2.5 or omit attachments; refusing to silently drop attached files.`
+      );
+    }
+    if (payload.skills && isFieldValidationReject(err, "skills") && !isFieldValidationReject(err, "files")) {
+      opts.warnings.push(
+        "OpenCode server rejected native prompt skills[] attachment (older server schema); retried prompt relying on instruction-level skill recommendations."
+      );
+      const { skills: _omitted, ...fallbackPayload } = payload;
+      await opts.client.promptSession(opts.sessionId, fallbackPayload, opts.signal);
+      return;
+    }
+    throw err;
+  }
+}
+
 // src/runner/execution-helpers.ts
 async function prepareModelsAndSkills(ctx) {
   const { state, managed, input, config: config2, roleCfg } = ctx;
+  if (input.attachments && input.attachments.length > 0) {
+    ctx.validatedAttachments = validateTaskAttachments(managed.cwd, input.attachments, managed.workspaceRoots);
+  }
   const client = await state.getClient();
   ctx.client = client;
   const resolvedModels = await state.models.resolveModelChain({
@@ -30324,11 +29199,23 @@ async function prepareModelsAndSkills(ctx) {
   }
   ctx.fallbackUsed = resolvedModels.fallbackUsed;
   ctx.fallbackReason = resolvedModels.fallbackReason;
-  ctx.attemptCandidates = resolvedModels.candidates.slice(0, config2.maxFallbackAttempts);
+  let candidates = resolvedModels.candidates.slice(0, config2.maxFallbackAttempts);
+  if (ctx.validatedAttachments && ctx.validatedAttachments.length > 0) {
+    const liveCatalog = await state.models.listModels(managed.cwd, { signal: managed.abortController.signal });
+    const catalogMap = new Map(liveCatalog.map((m) => [`${m.providerID}/${m.modelID}`, m]));
+    const firstBefore = candidates[0];
+    candidates = filterModelsForAttachments(candidates, catalogMap, ctx.validatedAttachments, ctx.warnings);
+    if (firstBefore && candidates[0] && (firstBefore.providerID !== candidates[0].providerID || firstBefore.modelID !== candidates[0].modelID)) {
+      ctx.fallbackUsed = true;
+      ctx.fallbackReason = ctx.fallbackReason ?? "Primary model lacked required attachment input modality.";
+    }
+  }
+  ctx.attemptCandidates = candidates;
   const explicitSkills = input.skills ?? [];
   const shouldAutoSelect = config2.autoSelectSkills && explicitSkills.length === 0;
   if (shouldAutoSelect || roleCfg.defaultSkills.length > 0 || explicitSkills.length > 0) {
     const ocSkills = await client.listSkills(managed.cwd, managed.abortController.signal).catch(() => []);
+    const ocIdByLower = new Map(ocSkills.map((s) => [s.id.toLowerCase(), s.id]));
     const discovery = discoverSkills({
       cwd: managed.cwd,
       boundaryRoots: managed.workspaceRoots,
@@ -30350,6 +29237,8 @@ async function prepareModelsAndSkills(ctx) {
       const loaded = loadSkillsForInjection(discovery.skills, requestedSkills);
       ctx.skillsInjected = loaded.injected.map((s) => s.name);
       ctx.skillsRecommended = loaded.recommended.map((s) => s.name);
+      const injectedLower = new Set(ctx.skillsInjected.map((n) => n.toLowerCase()));
+      ctx.nativeSkillAttachments = loaded.recommended.filter((s) => !injectedLower.has(s.name.toLowerCase())).map((s) => ({ id: ocIdByLower.get(s.name.toLowerCase()) ?? s.name }));
       ctx.skillBodies = loaded.injected.map((s) => ({ name: s.name, content: s.content }));
       ctx.warnings.push(...loaded.warnings);
     }
@@ -30365,10 +29254,10 @@ function cacheGitHead(cwd, value, ts) {
   return value;
 }
 function hasGitAncestor(startDir) {
-  let cur = path12.resolve(startDir);
+  let cur = path13.resolve(startDir);
   for (let depth = 0; depth < 32; depth++) {
-    if (fs15.existsSync(path12.join(cur, ".git"))) return true;
-    const parent = path12.dirname(cur);
+    if (fs16.existsSync(path13.join(cur, ".git"))) return true;
+    const parent = path13.dirname(cur);
     if (parent === cur) return false;
     cur = parent;
   }
@@ -30383,13 +29272,14 @@ async function readGitHeadSummary(cwd) {
     const { stdout } = await execFileAsync("git", ["rev-parse", "--git-dir", "--short", "HEAD"], {
       cwd,
       encoding: "utf8",
-      timeout: 500
+      timeout: 500,
+      env: readonlyGitEnv()
     });
     const [gitDir = "", sha = ""] = stdout.trim().split(/\r?\n/);
     if (!sha) return cacheGitHead(cwd, void 0, now);
     let branch = "";
     try {
-      const headRaw = await fs15.promises.readFile(path12.resolve(cwd, gitDir, "HEAD"), "utf8");
+      const headRaw = await fs16.promises.readFile(path13.resolve(cwd, gitDir, "HEAD"), "utf8");
       const m = headRaw.trim().match(/^ref:\s*refs\/heads\/(.+)$/);
       if (m?.[1]) branch = m[1].trim();
     } catch {
@@ -30404,8 +29294,10 @@ async function resolveDefaultWriteAgent(client, cwd, baseRole, signal) {
   if (!isWriteRole(baseRole)) return void 0;
   try {
     const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
-    const buildAgent = agents.find((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
-    return buildAgent ? "build" : void 0;
+    const buildAgent = agents.find(
+      (a) => (a.id?.trim() || a.name?.trim() || "").toLowerCase() === "build" && a.mode !== "subagent"
+    );
+    return buildAgent ? buildAgent.id?.trim() || "build" : void 0;
   } catch {
     return void 0;
   }
@@ -30443,12 +29335,15 @@ async function preparePermissionsAndInstructions(ctx) {
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {
-    ctx.releaseOuterWriteLock = await state.fileLocks.acquire(
-      managed.cwd,
-      ctx.validatedWriteScope ?? [],
-      managed.abortController.signal,
-      managed.workspaceRoots
-    );
+    const owned = await acquireSharedWriteOwnership(state, {
+      taskId: managed.taskId,
+      dir: managed.cwd,
+      writeScope: ctx.validatedWriteScope ?? [],
+      workspaceRoots: managed.workspaceRoots,
+      signal: managed.abortController.signal
+    });
+    ctx.releaseOuterWriteLock = owned.release;
+    ctx.bindWriteLeaseSession = owned.bindSession;
   }
 }
 function cooldownAction(ctx, chosenModel, attempt, modelBaseKey, phase) {
@@ -30469,13 +29364,16 @@ function cooldownAction(ctx, chosenModel, attempt, modelBaseKey, phase) {
   }
   throw new Error(`Model "${modelBaseKey}" entered rate-limit cooldown while waiting for slot; retry in ~${remSecs}s.`);
 }
-function buildTurnParams(ctx, sessionId, modelStr, queueMs, execStartMs, onPreDirty, onPartial) {
+function buildTurnParams(ctx, sessionId, modelStr, attempt, queueMs, execStartMs, onPreDirty, onPartial) {
   return {
     client: ctx.client,
     managed: ctx.managed,
     sessionId,
     execDir: ctx.execDir,
     promptText: ctx.input.prompt,
+    attempt,
+    files: ctx.validatedAttachments?.map((a) => a.fileAttachment),
+    skills: ctx.nativeSkillAttachments.length > 0 ? ctx.nativeSkillAttachments : void 0,
     sendPrompt: true,
     resolvedRole: ctx.resolvedRole,
     baseRole: ctx.baseRole,
@@ -30503,6 +29401,7 @@ function buildTurnParams(ctx, sessionId, modelStr, queueMs, execStartMs, onPreDi
   };
 }
 function safeRunLogAppend(state, taskId, entry, warnings) {
+  if (entry.type === "start" || entry.type === "progress") notifyTaskProgress(state, taskId);
   try {
     state.runLogs.append(taskId, entry);
   } catch (err) {
@@ -30584,7 +29483,7 @@ function buildTerminalFailureResult(opts) {
   return { status, finalError, result };
 }
 function computePermissionHash(permissions, strictModelPolicy, allowedModels, opts = {}) {
-  return crypto7.createHash("sha256").update(
+  return crypto6.createHash("sha256").update(
     JSON.stringify({
       permissions,
       strictModelPolicy,
@@ -30669,7 +29568,7 @@ function toInstructionSkillKey(skillName) {
   if (safe && safe === lower) {
     return `agy-skill.${safe}`;
   }
-  const suffix = crypto8.createHash("sha256").update(skillName).digest("hex").slice(0, 6);
+  const suffix = crypto7.createHash("sha256").update(skillName).digest("hex").slice(0, 6);
   return `agy-skill.${safe || "skill"}-${suffix}`;
 }
 function formatToolBreadcrumb(event, toolNameByCallId) {
@@ -30902,694 +29801,940 @@ function createExecutionDeadline(opts) {
     }
   };
 }
-
-// src/batch.ts
-function acquireBatchGroupHold(runner, groupId) {
-  const fn = runner.acquireCollaborationGroupHold;
-  if (typeof fn !== "function") return () => void 0;
-  try {
-    return fn.call(runner, groupId);
-  } catch {
-    return () => void 0;
+function sanitizeIdempotencyToken(raw) {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  return cleaned || "task";
+}
+function buildSessionIdempotencyId(taskId, attempt, suffix) {
+  const base = sanitizeIdempotencyToken(taskId).slice(0, 42);
+  const tag = suffix ? `_${sanitizeIdempotencyToken(suffix).slice(0, 8)}` : "";
+  return `ses_${base}_a${Math.max(0, Math.trunc(attempt))}${tag}`;
+}
+function buildPromptMessageId(taskId, turnGen, attempt = 0) {
+  const base = sanitizeIdempotencyToken(taskId).slice(0, 38);
+  return `msg_${base}_a${Math.max(0, Math.trunc(attempt))}_t${Math.max(0, Math.trunc(turnGen))}`;
+}
+function notifyTaskProgress(state, taskId) {
+  const listeners = state.progressListeners;
+  if (!listeners || listeners.size === 0) return;
+  for (const fn of Array.from(listeners)) {
+    try {
+      fn(taskId);
+    } catch {
+    }
   }
 }
-function resolveBatchWorkspaceRoot(tasks, mcpRoots) {
-  const fromTasks = tasks.map((task) => normalizeWorkspaceRoot(task.cwd)).find((v) => Boolean(v));
-  const fromRoots = (mcpRoots ?? []).map((root) => normalizeWorkspaceRoot(root)).find((v) => Boolean(v));
-  return fromTasks ?? fromRoots ?? normalizeWorkspaceRoot(process.cwd()) ?? process.cwd();
-}
-function createBatchSlotLimiter(limit) {
-  let active = 0;
-  const max = Math.max(1, limit);
-  const queue = [];
-  const release = () => {
-    active = Math.max(0, active - 1);
-    while (active < max && queue.length > 0) {
-      queue.shift()();
-    }
-  };
-  const makeReleaser = () => {
-    let released = false;
-    return () => {
-      if (!released) {
-        released = true;
-        release();
-      }
-    };
-  };
-  return {
-    async acquire(signal) {
-      if (signal?.aborted) throw signal.reason ?? new Error("Aborted while waiting for batch slot");
-      if (active < max) {
-        active++;
-        return makeReleaser();
-      }
-      await new Promise((resolve, reject) => {
-        const onAbort = () => {
-          const idx = queue.indexOf(grant);
-          if (idx !== -1) queue.splice(idx, 1);
-          reject(signal?.reason ?? new Error("Aborted while queued for batch slot"));
-        };
-        const grant = () => {
-          signal?.removeEventListener("abort", onAbort);
-          active++;
-          resolve();
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        queue.push(grant);
-      });
-      return makeReleaser();
-    }
+function subscribeTaskProgress(state, listener) {
+  if (!state.progressListeners) state.progressListeners = /* @__PURE__ */ new Set();
+  state.progressListeners.add(listener);
+  return () => {
+    state.progressListeners?.delete(listener);
   };
 }
-function isBatchTaskSuccess(input) {
-  if (typeof input === "string") {
-    return input === "completed";
-  }
-  return input.status === "completed" && input.structured?.verification?.ok !== false;
-}
-function assertBatchSize(tasks) {
-  if (tasks.length === 0) {
-    throw new Error("Batch must contain at least one task.");
-  }
-  if (tasks.length > 10) {
-    throw new Error(`Batch limit exceeded: received ${tasks.length} tasks (maximum is 10).`);
-  }
-}
-function normalizeBatchTasks(tasks) {
-  return tasks.map((t, idx) => ({
-    ...t,
-    batchItemId: t.id?.trim() || `task_${idx + 1}`,
-    dependsOn: t.dependsOn ? Array.from(new Set(t.dependsOn)) : []
-  }));
-}
-function buildBatchIdMap(normalized) {
-  const idMap = /* @__PURE__ */ new Map();
-  for (const item of normalized) {
-    if (idMap.has(item.batchItemId)) {
-      throw new Error(`Duplicate batch task id: "${item.batchItemId}"`);
-    }
-    idMap.set(item.batchItemId, item);
-  }
-  return idMap;
-}
-function validateBatchDependencies(normalized, idMap) {
-  for (const item of normalized) {
-    for (const dep of item.dependsOn) {
-      if (!idMap.has(dep)) {
-        throw new Error(`Batch task "${item.batchItemId}" depends on unknown task id "${dep}".`);
-      }
-      if (dep === item.batchItemId) {
-        throw new Error(`Cycle detected: task "${item.batchItemId}" depends on itself.`);
-      }
+function signalResumeChange(state, taskId) {
+  const waiters = state.resumeSignals?.get(taskId);
+  if (!waiters || waiters.size === 0) return;
+  state.resumeSignals?.delete(taskId);
+  for (const wake of waiters) {
+    try {
+      wake();
+    } catch {
     }
   }
 }
-function detectBatchCycles(normalized, idMap) {
-  const color = /* @__PURE__ */ new Map();
-  const visit = (id, stack) => {
-    color.set(id, 1);
-    const node = idMap.get(id);
-    for (const dep of node.dependsOn ?? []) {
-      const state = color.get(dep) ?? 0;
-      if (state === 1) {
-        throw new Error(`Cycle detected in batch dependsOn graph: ${[...stack, id, dep].join(" -> ")}`);
-      }
-      if (state === 0) {
-        visit(dep, [...stack, id]);
-      }
-    }
-    color.set(id, 2);
-  };
-  for (const item of normalized) {
-    if ((color.get(item.batchItemId) ?? 0) === 0) {
-      visit(item.batchItemId, []);
-    }
-  }
-}
-function collectReadyWave(remaining, idMap, completed) {
-  const wave = [];
-  for (const id of remaining) {
-    const node = idMap.get(id);
-    if ((node.dependsOn ?? []).every((d) => completed.has(d))) {
-      wave.push(node);
-    }
-  }
-  return wave;
-}
-function buildTopologicalWaves(normalized, idMap) {
-  const remaining = new Set(normalized.map((t) => t.batchItemId));
-  const completed = /* @__PURE__ */ new Set();
-  const waves = [];
-  while (remaining.size > 0) {
-    const wave = collectReadyWave(remaining, idMap, completed);
-    if (wave.length === 0) {
-      throw new Error("Cycle detected while constructing topological waves.");
-    }
-    for (const item of wave) {
-      remaining.delete(item.batchItemId);
-      completed.add(item.batchItemId);
-    }
-    waves.push(wave);
-  }
-  return waves;
-}
-function validateBatchDag(tasks) {
-  assertBatchSize(tasks);
-  const normalized = normalizeBatchTasks(tasks);
-  const idMap = buildBatchIdMap(normalized);
-  validateBatchDependencies(normalized, idMap);
-  detectBatchCycles(normalized, idMap);
-  const waves = buildTopologicalWaves(normalized, idMap);
-  return { waves, idMap };
-}
-function buildWaveDepthMap(waves) {
-  const waveDepthById = /* @__PURE__ */ new Map();
-  waves.forEach((wave, idx) => {
-    for (const item of wave) waveDepthById.set(item.batchItemId, idx + 1);
-  });
-  return waveDepthById;
-}
-function linkAbortSignal(outer, inner, onAbort) {
-  if (!outer) return;
-  if (outer.aborted) inner.abort(outer.reason);
-  else outer.addEventListener("abort", onAbort, { once: true });
-}
-function resolveBatchFallbackRole(item) {
-  if (item.role && item.role !== "auto") return item.role;
-  return classifyRole({
-    prompt: item.prompt,
-    gitDiffScope: item.gitDiffScope,
-    contextFiles: item.contextFiles,
-    writeScope: item.writeScope
-  }).role;
-}
-function createSyntheticBatchResult(item, taskId, status, error2) {
-  return {
-    batchItemId: item.batchItemId,
-    taskId,
-    role: resolveBatchFallbackRole(item),
-    status,
-    modelUsed: item.model ?? "",
-    fallbackUsed: false,
-    durationMs: 0,
-    skillsInjected: [],
-    summary: "",
-    truncated: false,
-    logPath: "",
-    toolCount: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    costUsd: 0,
-    filesChanged: [],
-    warnings: [],
-    error: error2
-  };
-}
-function markBatchItemSkipped(ctx, item, reason, status) {
-  ctx.pending.delete(item.batchItemId);
-  ctx.resultsById.set(item.batchItemId, createSyntheticBatchResult(item, `skipped_${item.batchItemId}`, status, reason));
-}
-function batchDependenciesSettled(ctx, item) {
-  return (item.dependsOn ?? []).every((d) => ctx.resultsById.has(d));
-}
-function batchFailedDependencies(ctx, item) {
-  return (item.dependsOn ?? []).filter((d) => !isBatchTaskSuccess(ctx.resultsById.get(d)));
-}
-function promoteReadyBatchItems(ctx, launch) {
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const id of Array.from(ctx.pending)) {
-      const item = ctx.idMap.get(id);
-      if (!batchDependenciesSettled(ctx, item)) continue;
-      const failedDeps = batchFailedDependencies(ctx, item);
-      if (failedDeps.length > 0) {
-        markBatchItemSkipped(
-          ctx,
-          item,
-          `Skipped because upstream dependency did not complete successfully: ${failedDeps.join(", ")}`,
-          "failed"
-        );
-        changed = true;
-        continue;
-      }
-      if (ctx.batchAbort.signal.aborted) {
-        markBatchItemSkipped(ctx, item, "Batch aborted or timed out before task started", "cancelled");
-        changed = true;
-        continue;
-      }
-      ctx.pending.delete(id);
-      launch(item);
-      changed = true;
-    }
-  }
-}
-function buildUpstreamSources(ctx, item) {
-  const sources = [];
-  for (const depId of item.dependsOn ?? []) {
-    const depRes = ctx.resultsById.get(depId);
-    if (!depRes) continue;
-    const producer = ctx.idMap.get(depId);
-    const producerWorkspace = normalizeWorkspaceRoot(producer?.cwd) ?? (producer ? resolveBatchWorkspaceRoot([producer], ctx.mcpRoots) : resolveBatchWorkspaceRoot([], ctx.mcpRoots));
-    sources.push(
-      projectTaskResultToHandoffSource(depRes, {
-        sourceWorkspace: producerWorkspace,
-        batchItemId: depId,
-        isolatedWorktree: Boolean(depRes.worktreePath)
-      })
-    );
-  }
-  return sources;
-}
-function mergeUpstreamSources(item, upstreamSources) {
-  const merged = [...item.upstreamSources ?? [], ...upstreamSources];
-  return merged.length > 0 ? merged : void 0;
-}
-function computeEffectiveTimeout(item, deadline) {
-  const remainingMs = Math.max(50, deadline - Date.now());
-  return item.timeoutMs ? Math.min(item.timeoutMs, remainingMs) : remainingMs;
-}
-async function runBatchItem(ctx, item) {
-  const waveNum = ctx.waveDepthById.get(item.batchItemId);
-  if (waveNum !== void 0) ctx.executedWaves.add(waveNum);
-  const upstreamSources = mergeUpstreamSources(item, buildUpstreamSources(ctx, item));
-  const effectiveTimeout = computeEffectiveTimeout(item, ctx.deadline);
-  const itemGroupId = item.collaborationGroupId ?? ctx.collaborationGroupId;
-  let res;
-  try {
-    res = await ctx.runner.runSync(
-      {
-        ...item,
-        timeoutMs: effectiveTimeout,
-        ...itemGroupId ? { collaborationGroupId: itemGroupId } : {},
-        ...upstreamSources ? { upstreamSources } : {}
-      },
-      { signal: ctx.batchAbort.signal, mcpRoots: ctx.mcpRoots, allowCwdFallback: ctx.allowCwdFallback, batchLimiter: ctx.batchLimiter }
-    );
-  } catch (err) {
-    res = createSyntheticBatchResult(
-      item,
-      `failed_${item.batchItemId}`,
-      "failed",
-      err instanceof Error ? err.message : String(err)
-    );
-  }
-  ctx.resultsById.set(item.batchItemId, { ...res, batchItemId: item.batchItemId });
-  if (ctx.failFast && !isBatchTaskSuccess(res)) {
-    ctx.batchAbort.abort("failFast");
-  }
-}
-function runBatchExecution(ctx) {
-  return new Promise((resolveAll) => {
-    let activeTasks = 0;
-    const checkDone = () => {
-      promoteReadyBatchItems(ctx, launch);
-      if (activeTasks === 0 && ctx.pending.size === 0) {
-        resolveAll();
-      }
-    };
-    const launch = (item) => {
-      activeTasks++;
-      void runBatchItem(ctx, item).finally(() => {
-        activeTasks--;
-        checkDone();
-      });
-    };
-    checkDone();
-  });
-}
-function orderBatchResults(tasks, resultsById) {
-  return tasks.map((t, idx) => {
-    const id = t.id?.trim() || `task_${idx + 1}`;
-    return resultsById.get(id);
-  });
-}
-function computeBatchStatus(orderedResults) {
-  const okCount = orderedResults.filter((r) => isBatchTaskSuccess(r)).length;
-  return okCount === orderedResults.length ? "completed" : okCount > 0 ? "partial" : "failed";
-}
-async function executeBatch(runner, opts) {
-  const startedAt = Date.now();
-  const { waves, idMap } = validateBatchDag(opts.tasks);
-  const overallTimeoutMs = Math.max(50, Math.min(18e5, Math.trunc(opts.timeoutMs ?? 24e4)));
-  const deadline = startedAt + overallTimeoutMs;
-  const failFast = opts.failFast === true;
-  const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));
-  let collaborationGroupId = opts.collaborationGroupId;
-  if (!collaborationGroupId && opts.enableCollaborationGroup === true) {
-    const workspaceRoot = resolveBatchWorkspaceRoot(opts.tasks, opts.mcpRoots);
-    collaborationGroupId = runner.createCollaborationGroup({ workspaceRoot, kind: "batch" }).groupId;
-  }
-  const releaseGroupHold = collaborationGroupId ? acquireBatchGroupHold(runner, collaborationGroupId) : () => void 0;
-  const batchAbort = new AbortController();
-  const onOuterAbort = () => batchAbort.abort(opts.signal?.reason ?? "cancelled");
-  linkAbortSignal(opts.signal, batchAbort, onOuterAbort);
-  const overallTimer = setTimeout(() => batchAbort.abort("timeout"), overallTimeoutMs);
-  const resultsById = /* @__PURE__ */ new Map();
-  const pending = new Set(Array.from(idMap.values()).map((t) => t.batchItemId));
-  const waveDepthById = buildWaveDepthMap(waves);
-  const executedWaves = /* @__PURE__ */ new Set();
-  const batchLimiter = createBatchSlotLimiter(batchConcurrency);
-  const ctx = {
-    runner,
-    mcpRoots: opts.mcpRoots,
-    allowCwdFallback: opts.allowCwdFallback,
-    resultsById,
-    idMap,
-    pending,
-    waveDepthById,
-    executedWaves,
-    batchLimiter,
-    batchAbort,
-    deadline,
-    failFast,
-    ...collaborationGroupId ? { collaborationGroupId } : {}
-  };
-  try {
-    await runBatchExecution(ctx);
-  } finally {
-    releaseGroupHold();
-    clearTimeout(overallTimer);
-    opts.signal?.removeEventListener("abort", onOuterAbort);
-  }
-  const orderedResults = orderBatchResults(opts.tasks, resultsById);
-  return {
-    status: computeBatchStatus(orderedResults),
-    wavesExecuted: executedWaves.size,
-    plannedWaves: waves.length,
-    durationMs: Date.now() - startedAt,
-    results: orderedResults,
-    ...collaborationGroupId ? { collaborationGroupId } : {}
-  };
-}
-
-// src/runner/dependencies.ts
-var MAX_ASYNC_DEPENDENCIES = 10;
-function normalizeIds(rawDepIds) {
-  const unique = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const raw of rawDepIds ?? []) {
-    if (typeof raw !== "string") throw new Error("Async dependency taskIds must be non-empty strings.");
-    const id = raw.trim();
-    if (!id) throw new Error("Async dependency taskIds must be non-empty strings.");
-    if (!seen.has(id)) {
-      seen.add(id);
-      unique.push(id);
-    }
-  }
-  return unique;
-}
-function assertKnownDependency(state, id) {
-  if (state.tasks.has(id) || state.runLogs.getTaskRecord(id) !== void 0) return;
-  throw new Error(`Unknown async dependency taskId "${id}": it is neither an active task nor present in task history.`);
-}
-function assertNoLiveForeignDependency(state, id) {
-  if (state.tasks.has(id)) return;
-  let record2;
-  try {
-    record2 = state.runLogs.getTaskRecord(id);
-  } catch {
-    return;
-  }
-  if (!record2) return;
-  const inFlight = record2.status === "queued" || record2.status === "running";
-  if (!inFlight) return;
-  if (!record2.ownerInstanceId || record2.ownerInstanceId === state.instanceId) return;
-  if (typeof record2.ownerPid !== "number" || !isProcessAlive(record2.ownerPid)) return;
-  throw new Error(
-    `Async dependency taskId "${id}" is ${record2.status} in another live Maestro process (pid=${record2.ownerPid}); cross-process live async dependencies are not supported. Wait for that process to finish the task, or depend on a completed task instead.`
-  );
-}
-function consumerOf(cwd, workspaceRoots) {
-  return { cwd, ...workspaceRoots ? { workspaceRoots } : {} };
-}
-function assertAuthorizedDependency(state, id, consumer) {
-  const warnings = [];
-  if (resolveHandoffSourceById(state, id, consumerOf(consumer.cwd, consumer.workspaceRoots), warnings)) return;
-  const reason = warnings.join(" ") || "the dependency could not be resolved for this workspace";
-  throw new Error(
-    `Dependency taskId "${id}" is not accessible from the consumer workspace "${consumer.cwd}": ${reason} Async dependencies must share the consumer's authorized workspace boundary.`
-  );
-}
-function validateAsyncDependencies(state, rawDepIds, consumer) {
-  const ids = normalizeIds(rawDepIds);
-  if (ids.length > MAX_ASYNC_DEPENDENCIES) {
-    throw new Error(
-      `Too many async dependencies: received ${ids.length} distinct taskIds (maximum is ${MAX_ASYNC_DEPENDENCIES}).`
-    );
-  }
-  for (const id of ids) {
-    if (id === consumer.taskId) {
-      throw new Error(`Task "${consumer.taskId}" cannot depend on itself; remove it from dependsOnTaskIds.`);
-    }
-    assertKnownDependency(state, id);
-    assertNoLiveForeignDependency(state, id);
-    assertAuthorizedDependency(state, id, consumer);
-  }
-  return ids;
-}
-function sourceSuccess(source) {
-  return isBatchTaskSuccess({
-    status: source.status,
-    ...source.verification ? { structured: { verification: source.verification } } : {}
-  });
-}
-function managedSource(dep, result) {
-  const isolatedWorktree = Boolean(dep.worktreePath ?? result.worktreePath);
-  return projectTaskResultToHandoffSource(result, {
-    sourceWorkspace: dep.cwd,
-    sourceTurn: dep.turnGeneration,
-    isolatedWorktree
-  });
-}
-function failureDetail(id, status, error2) {
-  return {
-    source: {
-      taskId: id,
-      role: "explorer",
-      status,
-      summary: "",
-      truncated: false,
-      findings: [],
-      filesChanged: [],
-      warnings: [],
-      error: redactText(error2),
-      references: []
-    }
-  };
-}
-function sleepAbortable(ms, signal) {
+function awaitResumeChange(state, taskId, signal) {
   if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
+    if (!state.resumeSignals) state.resumeSignals = /* @__PURE__ */ new Map();
+    let waiters = state.resumeSignals.get(taskId);
+    if (!waiters) {
+      waiters = /* @__PURE__ */ new Set();
+      state.resumeSignals.set(taskId, waiters);
+    }
+    const done = () => {
+      waiters?.delete(done);
+      if (waiters && waiters.size === 0) state.resumeSignals?.delete(taskId);
+      signal?.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    waiters.add(done);
+    signal?.addEventListener("abort", done, { once: true });
   });
 }
-function awaitWithSignal2(promise, signal) {
-  if (signal?.aborted) return Promise.resolve(void 0);
-  if (!signal) return promise.catch(() => void 0);
-  return new Promise((resolve) => {
-    const onAbort = () => resolve(void 0);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      () => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(void 0);
-      }
-    );
-  });
-}
-async function resolveManagedDependency(state, managed, signal) {
-  if (state.resumingTasks?.has(managed.taskId) || managed.resumePrepPromise) {
-    let prep = managed.resumePrepPromise;
-    while (!prep && state.resumingTasks?.has(managed.taskId) && !signal?.aborted) {
-      await sleepAbortable(5, signal);
-      prep = managed.resumePrepPromise;
-    }
-    if (signal?.aborted) {
-      return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
-    }
-    if (prep) await awaitWithSignal2(prep, signal);
-    if (signal?.aborted) {
-      return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
-    }
-    await awaitWithSignal2(managed.promise, signal);
-  }
-  if (signal?.aborted) {
-    return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
-  }
-  const result = managed.result ?? await awaitWithSignal2(managed.promise, signal) ?? managed.result;
-  if (!result) {
-    return failureDetail(managed.taskId, "failed", `Dependency task "${managed.taskId}" produced no result.`);
-  }
-  return { source: managedSource(managed, result) };
-}
-async function resolveDependency(state, id, consumer, signal) {
-  const managed = state.tasks.get(id);
-  if (managed) return resolveManagedDependency(state, managed, signal);
-  const source = resolveHandoffSourceById(state, id, consumerOf(consumer.cwd, consumer.workspaceRoots), []);
-  return source ? { source } : failureDetail(id, "failed", `Dependency task "${id}" disappeared before its result could be read.`);
-}
-function failureMessage(id, detail) {
-  const source = detail.source, bits = [`status=${source.status}`];
-  if (source.verification?.ok === false) bits.push("verification.ok=false");
-  if (source.pendingQuestion) bits.push("pendingQuestion=true");
-  if (source.error) bits.push(`error=${redactText(source.error).slice(0, 300)}`);
-  return `Blocked because upstream dependency "${id}" did not complete successfully (${bits.join(", ")}). Dependency tasks must finish with status=completed and passing verification before this task can start.`;
-}
-function syncWaiting(state) {
-  try {
-    state.liveStatus.sync(state.tasks.values(), { immediate: true });
-  } catch {
-  }
-}
-function clearWaiting(state, managed) {
-  managed.waitingForTaskIds = void 0;
-  managed.waitReason = void 0;
-  syncWaiting(state);
-}
-function stopKindForSignal(signal) {
-  return signal.reason === "timeout" ? { kind: "timed_out" } : { kind: "cancelled" };
-}
-function createStopRace(opts) {
-  let timer, onAbort;
-  let resolveStop;
-  const localAbort = new AbortController();
-  const stop = new Promise((resolve) => {
-    resolveStop = resolve;
-  });
-  if (opts.signal.aborted) {
-    localAbort.abort(opts.signal.reason);
-    resolveStop(stopKindForSignal(opts.signal));
-  } else {
-    onAbort = () => {
-      localAbort.abort(opts.signal.reason);
-      resolveStop(stopKindForSignal(opts.signal));
-    };
-    opts.signal.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => {
-      localAbort.abort("timeout");
-      resolveStop({ kind: "timed_out" });
-    }, Math.max(1, Math.trunc(opts.budgetMs)));
-  }
-  return {
-    stop,
-    waitSignal: localAbort.signal,
-    cleanup: () => {
-      if (timer) clearTimeout(timer);
-      if (onAbort) opts.signal.removeEventListener("abort", onAbort);
-      if (!localAbort.signal.aborted) localAbort.abort("settled");
-    }
-  };
-}
-async function raceDependencies(state, depIds, consumer, stop, waitSignal) {
-  let resolveFailure;
-  const failure = new Promise((resolve) => {
-    resolveFailure = resolve;
-  });
-  const settlements = depIds.map(async (id) => {
-    const detail = await resolveDependency(state, id, consumer, waitSignal).catch(
-      (err) => failureDetail(id, "failed", err instanceof Error ? err.message : String(err))
-    );
-    if (!waitSignal.aborted && !sourceSuccess(detail.source)) resolveFailure({ kind: "failed", id, detail });
-    return detail;
-  });
-  const all = Promise.all(settlements).then((details) => ({
-    kind: "ok",
-    sources: details.map((detail) => detail.source)
-  }));
-  return Promise.race([all, failure, stop]);
-}
-function buildDependencyFailureResult(state, managed, failure) {
-  const now = Date.now();
-  managed.dependencyWaitMs = failure.depWaitMs;
-  managed.status = failure.status;
-  managed.phase = failure.status;
-  managed.finishedAt = now;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
-  const errorCategory = failure.status === "cancelled" ? "cancelled" : failure.status === "timed_out" ? "timeout" : "validation";
+
+// src/runner/recovery.ts
+function buildPersistedIdentity(managed, result, lockRoot) {
   return {
     taskId: managed.taskId,
-    sessionId: managed.sessionId,
-    role: managed.role,
-    baseRole: managed.baseRole,
-    status: failure.status,
-    modelUsed: managed.modelUsed,
-    fallbackUsed: false,
-    durationMs: Math.max(0, now - managed.startedAt),
-    queueMs: Math.max(0, now - managed.startedAt),
-    skillsInjected: [],
-    summary: "",
-    truncated: false,
-    logPath: state.runLogs.getLogPath(managed.taskId),
-    toolCount: managed.toolCount,
-    tokens: emptyTokens(),
-    costUsd: 0,
-    filesChanged: [],
-    warnings: [],
-    error: failure.error,
-    errorCategory
+    sessionId: result?.sessionId ?? managed.sessionId,
+    role: result?.role ?? managed.role,
+    baseRole: result?.baseRole ?? managed.baseRole,
+    cwd: managed.cwd,
+    lockRoot
   };
 }
-async function awaitDependencies(state, managed, depIds, opts) {
-  const startedAt = Date.now(), ids = [...new Set(depIds)], budgetMs = Math.max(0, Math.trunc(opts.budgetMs));
-  managed.waitingForTaskIds = [...ids];
-  managed.waitReason = `Waiting for dependencies: ${ids.join(", ")}`;
-  managed.status = "queued";
-  managed.phase = "queued";
-  syncWaiting(state);
-  const { stop, waitSignal, cleanup } = createStopRace(opts);
-  try {
-    const outcome = await raceDependencies(
-      state,
-      ids,
-      { taskId: managed.taskId, cwd: managed.cwd, workspaceRoots: managed.workspaceRoots },
-      stop,
-      waitSignal
-    );
-    const depWaitMs = Math.max(0, Date.now() - startedAt);
-    if (outcome.kind === "cancelled") {
-      return {
-        ok: false,
-        status: "cancelled",
-        depWaitMs,
-        error: `Task cancelled while waiting for dependencies [${ids.join(", ")}].`
-      };
-    }
-    if (outcome.kind === "timed_out") {
-      return {
-        ok: false,
-        status: "timed_out",
-        depWaitMs,
-        error: `Task timed out after ${budgetMs}ms while waiting for dependencies [${ids.join(", ")}].`
-      };
-    }
-    if (outcome.kind === "failed") {
-      return { ok: false, status: "failed", error: failureMessage(outcome.id, outcome.detail), depWaitMs };
-    }
-    managed.dependencyWaitMs = depWaitMs;
-    return {
-      ok: true,
-      sources: outcome.sources,
-      depWaitMs,
-      remainingBudgetMs: Math.max(50, budgetMs - depWaitMs)
-    };
-  } finally {
-    clearWaiting(state, managed);
-    cleanup();
+function buildPersistedWorkspace(managed) {
+  return {
+    ...managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {},
+    ...managed.worktreePath ? { worktreePath: managed.worktreePath } : {},
+    ...managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {},
+    ...managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {},
+    ...managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {},
+    ...managed.writeScope ? { writeScope: managed.writeScope } : {},
+    writeScopeRecorded: managed.writeScopeRecorded,
+    ...managed.agent ? { agent: managed.agent } : {},
+    ...managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {},
+    ...managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}
+  };
+}
+function buildPersistedOwnership(state) {
+  return {
+    ownerInstanceId: state.instanceId,
+    ownerPid: process.pid
+  };
+}
+function buildPersistedExecution(managed, result) {
+  return {
+    modelUsed: result?.modelUsed ?? managed.modelUsed,
+    ...result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {},
+    ...managed.permissionHash ? { permissionHash: managed.permissionHash } : {},
+    status: result?.status ?? managed.status,
+    startedAt: managed.startedAt,
+    updatedAt: Date.now(),
+    ...result ? { finishedAt: managed.finishedAt ?? Date.now() } : {},
+    durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
+    ...result?.queueMs !== void 0 ? { queueMs: result.queueMs } : {},
+    ...result?.executionMs !== void 0 ? { executionMs: result.executionMs } : {},
+    toolCount: result?.toolCount ?? managed.toolCount,
+    ...managed.permissionRejectionCount !== void 0 ? { permissionRejectionCount: managed.permissionRejectionCount } : {}
+  };
+}
+function buildPersistedMetrics(state, managed, result) {
+  return {
+    tokens: result?.tokens ?? emptyTokens(),
+    costUsd: result?.costUsd ?? 0,
+    filesChanged: result?.filesChanged ?? [],
+    summaryExcerpt: result?.summary ?? "",
+    logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId)
+  };
+}
+function buildPersistedVerification(result) {
+  const v = result?.structured?.verification;
+  if (!v || typeof v.ok !== "boolean") return void 0;
+  return {
+    ok: v.ok,
+    ...v.verifiedCommands && v.verifiedCommands.length > 0 ? { commands: v.verifiedCommands.map((c) => c.command) } : {},
+    ...v.failingTests && v.failingTests.length > 0 ? { failedTests: v.failingTests } : {},
+    ...v.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}
+  };
+}
+function buildPersistedOutcome(managed, result) {
+  const verification = buildPersistedVerification(result);
+  return {
+    ...result?.routing ? { routing: result.routing } : {},
+    ...managed.collaborationGroupId ?? result?.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId } : {},
+    ...result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {},
+    ...managed.needsReconciliation ? { needsReconciliation: true } : {},
+    ...result?.error ? { error: result.error } : {},
+    ...result?.fallbackUsed !== void 0 ? { fallbackUsed: result.fallbackUsed } : {},
+    ...result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {},
+    ...result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {},
+    ...result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {},
+    ...result?.truncated !== void 0 ? { truncated: result.truncated } : {},
+    ...result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {},
+    ...result?.structured ? { structured: result.structured } : {},
+    ...verification ? { verification } : {},
+    ...managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {},
+    ...managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0 ? { fileFingerprints: managed.fileFingerprints } : {}
+  };
+}
+function captureResultEvidence(managed, result) {
+  if (!result) return;
+  const refs = [
+    ...result.filesChanged ?? [],
+    ...(result.structured?.findings ?? []).map((f) => f.file).filter((f) => Boolean(f))
+  ];
+  const snap = captureEvidenceSnapshot(managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd, refs);
+  if (snap.revision) managed.sourceRevision = snap.revision;
+  if (snap.fileFingerprints) managed.fileFingerprints = snap.fileFingerprints;
+}
+function persistTask(state, managed, result, opts = {}) {
+  captureResultEvidence(managed, result);
+  const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
+  managed.lockRoot = lockRoot;
+  const record2 = {
+    ...buildPersistedIdentity(managed, result, lockRoot),
+    ...buildPersistedWorkspace(managed),
+    ...buildPersistedOwnership(state),
+    ...buildPersistedExecution(managed, result),
+    ...buildPersistedMetrics(state, managed, result),
+    ...buildPersistedOutcome(managed, result)
+  };
+  state.runLogs.saveTaskRecord(record2, { strict: opts.strict });
+  state.liveStatus.sync(state.tasks.values(), { immediate: true });
+}
+function registerUnreconciledSession(state, item) {
+  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+    state.hydratedInFlightSessions.push(item);
   }
+  const managed = state.tasks.get(item.taskId);
+  if (managed) {
+    managed.needsReconciliation = true;
+    try {
+      persistTask(state, managed, managed.result, { strict: true });
+    } catch {
+    }
+  }
+}
+function resolveHydratedBaseRole(rec) {
+  if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
+  if (isBuiltinRole(rec.role)) return rec.role;
+  return "explorer";
+}
+function isInFlightStatus(status) {
+  return status === "queued" || status === "running";
+}
+function isOwnedByOtherLiveProcess(state, rec) {
+  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isProcessAlive(rec.ownerPid);
+}
+function resolveRecoveryRoots(rec) {
+  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
+  if (rec.lockRoot) return [rec.lockRoot];
+  return void 0;
+}
+function reconstructStructured(structured, verification) {
+  if (!structured && !verification) return void 0;
+  const merged = structured ? { ...structured } : {};
+  if (!verification) return merged;
+  const existing = merged.verification;
+  const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
+  merged.verification = {
+    ...existing,
+    ...verification.ok !== void 0 ? { ok: verification.ok } : {},
+    ...verification.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: verification.verifiedByToolEvents } : {},
+    failingTests: verification.failedTests ?? existing?.failingTests ?? [],
+    ...!hasRichCommands && verification.commands ? { verifiedCommands: verification.commands.map((command) => ({ command })) } : {}
+  };
+  return merged;
+}
+function buildReconstructedResult(rec, baseRole, status, error2) {
+  const structured = reconstructStructured(rec.structured, rec.verification);
+  return {
+    taskId: rec.taskId,
+    sessionId: rec.sessionId,
+    role: rec.role,
+    baseRole,
+    status,
+    modelUsed: rec.modelUsed,
+    ...rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {},
+    // F15-recovery: Restore persisted evidence fields, with safe defaults for legacy records.
+    fallbackUsed: rec.fallbackUsed === true,
+    durationMs: rec.durationMs,
+    ...rec.queueMs !== void 0 ? { queueMs: rec.queueMs } : {},
+    ...rec.executionMs !== void 0 ? { executionMs: rec.executionMs } : {},
+    skillsInjected: rec.skillsInjected ?? [],
+    ...rec.skillsRecommended !== void 0 ? { skillsRecommended: rec.skillsRecommended } : {},
+    ...rec.skillsUsed !== void 0 ? { skillsUsed: rec.skillsUsed } : {},
+    summary: rec.summaryExcerpt,
+    truncated: rec.truncated === true,
+    logPath: rec.logPath,
+    toolCount: rec.toolCount,
+    tokens: rec.tokens ?? emptyTokens(),
+    costUsd: rec.costUsd ?? 0,
+    filesChanged: rec.filesChanged ?? [],
+    ...rec.worktreePath ? { worktreePath: rec.worktreePath } : {},
+    ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
+    ...rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {},
+    warnings: rec.warnings ?? [],
+    ...structured ? { structured } : {},
+    ...error2 ? { error: error2 } : {},
+    ...error2 ? { errorCategory: classifyErrorCategory({ status, error: error2 }) } : {},
+    ...rec.routing ? { routing: rec.routing } : {}
+  };
+}
+function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed) {
+  return {
+    taskId: rec.taskId,
+    role: rec.role,
+    baseRole,
+    cwd: rec.cwd,
+    lockRoot: rec.lockRoot,
+    workspaceRoots: recoveryRoots,
+    worktreePath: rec.worktreePath,
+    worktreeExecDir: rec.worktreeExecDir,
+    worktreeBase: rec.worktreeBase,
+    worktreeBaseRevision: rec.worktreeBaseRevision,
+    writeScope: rec.writeScope,
+    writeScopeRecorded: rec.writeScopeRecorded === true,
+    ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
+    agent: rec.agent,
+    explicitAgent: rec.explicitAgent,
+    requestedSkills: rec.requestedSkills,
+    sourceRevision: rec.sourceRevision,
+    fileFingerprints: rec.fileFingerprints,
+    hydratedFromDisk: true,
+    sessionId: rec.sessionId,
+    modelUsed: rec.modelUsed,
+    permissionHash: rec.permissionHash,
+    stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
+    status,
+    phase: status,
+    pendingQuestion: rec.pendingQuestion,
+    needsReconciliation: pendingReconcile,
+    turnGeneration: 1,
+    confirmedTouchedPaths: /* @__PURE__ */ new Set(),
+    startedAt: rec.startedAt,
+    finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
+    lastEventAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
+    lastProgressAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
+    toolCount: rec.toolCount ?? 0,
+    ...rec.permissionRejectionCount !== void 0 ? { permissionRejectionCount: rec.permissionRejectionCount } : {},
+    reasoningChars: 0,
+    outputChars: 0,
+    activeToolCalls: 0,
+    activeBackgroundJobs: 0,
+    timeoutExtendedMs: 0,
+    recentBreadcrumbs: [],
+    abortController: new AbortController(),
+    promise: Promise.resolve(reconstructed),
+    result: reconstructed
+  };
+}
+function hydratePersistedRecord(state, rec) {
+  const baseRole = resolveHydratedBaseRole(rec);
+  const wasInFlight = isInFlightStatus(rec.status);
+  const ownsLiveWork = wasInFlight || rec.needsReconciliation === true;
+  if (ownsLiveWork && isOwnedByOtherLiveProcess(state, rec)) return;
+  const pendingReconcile = (wasInFlight || rec.needsReconciliation === true) && Boolean(rec.sessionId);
+  const status = wasInFlight ? "cancelled" : rec.status;
+  const error2 = wasInFlight ? rec.error ?? "MCP server restarted while task was in progress" : rec.error;
+  const recoveryRoots = resolveRecoveryRoots(rec);
+  if (pendingReconcile && rec.sessionId) {
+    state.hydratedInFlightSessions.push({
+      taskId: rec.taskId,
+      sessionId: rec.sessionId,
+      baseRole,
+      execDir: rec.worktreeExecDir ?? rec.worktreePath ?? rec.cwd,
+      workspaceRoots: recoveryRoots
+    });
+  }
+  const reconstructed = buildReconstructedResult(rec, baseRole, status, error2);
+  const managed = buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed);
+  state.tasks.set(rec.taskId, managed);
+  if (wasInFlight) {
+    state.runLogs.saveTaskRecord({
+      ...rec,
+      baseRole,
+      status,
+      updatedAt: Date.now(),
+      finishedAt: Date.now(),
+      ...pendingReconcile ? { needsReconciliation: true } : {},
+      error: error2
+    });
+  }
+}
+function hydratePersistedTasks(state) {
+  const records = state.runLogs.loadIndex();
+  for (const rec of records) {
+    if (state.tasks.has(rec.taskId)) continue;
+    hydratePersistedRecord(state, rec);
+  }
+}
+function hasUnreconciledWriteSessions(state) {
+  return state.hydratedInFlightSessions.some((s) => isWriteRole(s.baseRole));
+}
+async function resolveReconcileClient(state) {
+  try {
+    const client = await state.getClient();
+    const activeSessions = typeof client.listActiveSessions === "function" ? await client.listActiveSessions() : [];
+    return { client, activeSessions };
+  } catch {
+    return null;
+  }
+}
+async function reconcileOneSession(state, client, item, activeSet) {
+  const managed = state.tasks.get(item.taskId);
+  if (!activeSet.has(item.sessionId)) {
+    if (managed && managed.needsReconciliation) {
+      managed.needsReconciliation = false;
+      persistTask(state, managed, managed.result);
+    }
+    return "inactive";
+  }
+  const confirmed = await interruptAndGuard(
+    state,
+    client,
+    item.sessionId,
+    item.baseRole,
+    item.execDir,
+    item.workspaceRoots ?? managed?.workspaceRoots,
+    managed
+  );
+  if (!confirmed) return "quarantined";
+  if (managed) {
+    managed.needsReconciliation = false;
+    persistTask(state, managed, managed.result);
+  }
+  return "interrupted";
+}
+function requeueUnresolvedSessions(state, stillPending) {
+  for (const item of stillPending) {
+    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+      state.hydratedInFlightSessions.push(item);
+    }
+  }
+}
+function liftResolvedWorkspaceQuarantine(state, pending) {
+  const stillQuarantinedRoots = new Set(
+    state.hydratedInFlightSessions.filter((s) => isWriteRole(s.baseRole)).map((s) => state.fileLocks.resolveLockRoot(s.execDir, s.workspaceRoots))
+  );
+  for (const item of pending) {
+    if (!isWriteRole(item.baseRole)) continue;
+    const rootKey = state.fileLocks.resolveLockRoot(item.execDir, item.workspaceRoots);
+    if (!stillQuarantinedRoots.has(rootKey)) {
+      state.fileLocks.unquarantine(item.execDir, item.workspaceRoots);
+    }
+  }
+}
+async function reconcilePendingSessions(state, pending) {
+  const interrupted = [];
+  const quarantined = [];
+  const stillPending = [];
+  const resolved = await resolveReconcileClient(state);
+  if (!resolved) {
+    state.hydratedInFlightSessions.unshift(...pending);
+    return { status: "unknown", checked: pending.length, interrupted, quarantined };
+  }
+  const activeSet = new Set(resolved.activeSessions);
+  for (const item of pending) {
+    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet);
+    if (outcome === "interrupted") {
+      interrupted.push(item.sessionId);
+    } else if (outcome === "quarantined") {
+      quarantined.push(item.sessionId);
+      stillPending.push(item);
+    }
+  }
+  requeueUnresolvedSessions(state, stillPending);
+  liftResolvedWorkspaceQuarantine(state, pending);
+  const status = quarantined.length > 0 ? "quarantined" : "clean";
+  return { status, checked: pending.length, interrupted, quarantined };
+}
+async function reconcileHydratedTasks(state) {
+  if (state.reconcilePromise) return state.reconcilePromise;
+  if (state.hydratedInFlightSessions.length === 0) {
+    return { status: "clean", checked: 0, interrupted: [], quarantined: [] };
+  }
+  const pending = state.hydratedInFlightSessions.splice(0);
+  state.reconcilePromise = reconcilePendingSessions(state, pending).finally(() => {
+    state.reconcilePromise = null;
+  });
+  return state.reconcilePromise;
+}
+
+// src/runner/session-resume.ts
+import fs20 from "node:fs";
+
+// src/runner/handoff.ts
+import crypto8 from "node:crypto";
+import { fileURLToPath as fileURLToPath5 } from "node:url";
+var MAX_TOTAL_HANDOFF_CHARS = 16e3;
+var DEFAULT_PER_SOURCE_CHARS = 4e3;
+var MAX_SOURCES = 5;
+var FENCE_OVERHEAD = 168;
+var MAX_WARNINGS = 8;
+var MAX_COMMANDS = 8;
+var MAX_FAILING_TESTS = 12;
+var MAX_FINDINGS = 12;
+var MAX_FILES = 30;
+function buildReferences(findings, files, scope, revision) {
+  const refs = [], seen = /* @__PURE__ */ new Set();
+  const push = (ref) => {
+    const key = `${ref.path}
+${ref.line ?? ""}
+${ref.endLine ?? ""}
+${ref.symbol ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      refs.push(ref);
+    }
+  };
+  for (const f of findings) {
+    if (f.file) push({ path: f.file, ...f.line !== void 0 ? { line: f.line } : {}, ...revision ? { revision } : {}, artifactScope: scope });
+  }
+  for (const file of files) {
+    if (file) push({ path: file, ...revision ? { revision } : {}, artifactScope: scope });
+  }
+  return refs;
+}
+function projectTaskResultToHandoffSource(res, opts) {
+  const findings = (res.structured?.findings ?? []).map((f) => ({ ...f }));
+  const scope = opts.isolatedWorktree ? "isolated-worktree" : "shared-workspace";
+  const filesChanged = [...res.filesChanged ?? []];
+  return {
+    taskId: res.taskId,
+    ...opts.batchItemId ? { batchItemId: opts.batchItemId } : {},
+    role: res.role,
+    status: res.status,
+    ...opts.sourceTurn !== void 0 ? { sourceTurn: opts.sourceTurn } : {},
+    sourceWorkspace: opts.sourceWorkspace,
+    ...opts.sourceRevision ? { sourceRevision: opts.sourceRevision } : {},
+    ...opts.fileFingerprints ? { fileFingerprints: opts.fileFingerprints } : {},
+    artifactScope: scope,
+    summary: res.summary ?? "",
+    truncated: res.truncated === true,
+    findings,
+    ...res.structured?.verification ? { verification: { ...res.structured.verification } } : {},
+    filesChanged,
+    warnings: [...res.warnings ?? []],
+    ...res.error ? { error: res.error } : {},
+    ...res.boundaryViolation ? { boundaryViolation: true } : {},
+    ...res.pendingQuestion ? { pendingQuestion: res.pendingQuestion } : {},
+    references: buildReferences(findings, filesChanged, scope, opts.sourceRevision)
+  };
+}
+function structuredFromRecord(rec) {
+  const merged = rec.structured ? { ...rec.structured } : {};
+  const v = rec.verification;
+  if (v) {
+    const existing = merged.verification;
+    const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
+    merged.verification = {
+      ...existing,
+      ok: v.ok,
+      failingTests: v.failedTests ?? existing?.failingTests ?? [],
+      ...v.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: v.verifiedByToolEvents } : {},
+      ...!hasRichCommands && v.commands ? { verifiedCommands: v.commands.map((command) => ({ command })) } : {}
+    };
+  }
+  return merged.findings || merged.verification ? merged : void 0;
+}
+function projectPersistedRecord(rec) {
+  const structured = structuredFromRecord(rec);
+  const findings = (structured?.findings ?? []).map((f) => ({ ...f }));
+  const scope = rec.worktreePath ? "isolated-worktree" : "shared-workspace";
+  const filesChanged = [...rec.filesChanged ?? []];
+  return {
+    taskId: rec.taskId,
+    role: rec.role,
+    status: rec.status,
+    sourceWorkspace: rec.cwd,
+    ...rec.sourceRevision ? { sourceRevision: rec.sourceRevision } : {},
+    ...rec.fileFingerprints ? { fileFingerprints: rec.fileFingerprints } : {},
+    artifactScope: scope,
+    summary: rec.summaryExcerpt ?? "",
+    truncated: rec.truncated === true,
+    findings,
+    ...structured?.verification ? { verification: { ...structured.verification } } : {},
+    filesChanged,
+    warnings: [...rec.warnings ?? []],
+    ...rec.error ? { error: rec.error } : {},
+    ...rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {},
+    references: buildReferences(findings, filesChanged, scope, rec.sourceRevision)
+  };
+}
+function projectManagedTask(managed) {
+  const worktree = Boolean(managed.worktreePath ?? managed.result?.worktreePath);
+  if (managed.result) {
+    return projectTaskResultToHandoffSource(managed.result, {
+      sourceWorkspace: managed.cwd,
+      sourceTurn: managed.turnGeneration,
+      isolatedWorktree: worktree,
+      sourceRevision: managed.sourceRevision,
+      fileFingerprints: managed.fileFingerprints
+    });
+  }
+  return {
+    taskId: managed.taskId,
+    role: managed.role,
+    status: managed.status,
+    sourceTurn: managed.turnGeneration,
+    sourceWorkspace: managed.cwd,
+    ...managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {},
+    ...managed.fileFingerprints ? { fileFingerprints: managed.fileFingerprints } : {},
+    artifactScope: worktree ? "isolated-worktree" : "shared-workspace",
+    summary: "",
+    truncated: false,
+    findings: [],
+    filesChanged: Array.from(managed.confirmedTouchedPaths),
+    warnings: [],
+    ...managed.pendingQuestion ? { pendingQuestion: managed.pendingQuestion } : {},
+    references: []
+  };
+}
+function normalizeWorkspaceRoot(raw) {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  let candidate = trimmed;
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      candidate = fileURLToPath5(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return resolveCanonicalPath(candidate);
+  } catch {
+    return null;
+  }
+}
+function canonicalRoots(values) {
+  const roots = [];
+  for (const raw of values) {
+    const normalized = normalizeWorkspaceRoot(raw);
+    if (normalized && !roots.includes(normalized)) roots.push(normalized);
+  }
+  return roots;
+}
+function narrowestRootContaining(target, roots) {
+  let best;
+  for (const root of roots) {
+    if (!isPathInsideDir(target, root)) continue;
+    if (best === void 0 || root.length > best.length) best = root;
+  }
+  return best;
+}
+function authorizeSource(sourceWorkspace, _sourceRoots, consumer) {
+  if (!sourceWorkspace || !sourceWorkspace.trim()) return "missing source workspace metadata";
+  const canonicalSource = normalizeWorkspaceRoot(sourceWorkspace);
+  if (!canonicalSource) return "source workspace could not be verified";
+  const canonicalConsumer = normalizeWorkspaceRoot(consumer.cwd);
+  if (!canonicalConsumer) return "consumer has no authorized workspace root";
+  const authorizedRoots = canonicalRoots([consumer.cwd, ...consumer.workspaceRoots ?? []]);
+  if (authorizedRoots.length === 0) return "consumer has no authorized workspace root";
+  const sourceRoot = narrowestRootContaining(canonicalSource, authorizedRoots);
+  if (!sourceRoot) return "source workspace is outside the consumer's authorized workspace boundary";
+  const consumerRoot = narrowestRootContaining(canonicalConsumer, authorizedRoots);
+  if (!consumerRoot) return "consumer has no authorized workspace root";
+  if (sourceRoot === consumerRoot) return null;
+  if (isPathInsideDir(sourceRoot, consumerRoot) || isPathInsideDir(consumerRoot, sourceRoot)) return null;
+  return "source workspace is outside the consumer's authorized workspace boundary";
+}
+function recordRoots(rec) {
+  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
+  return rec.lockRoot ? [rec.lockRoot] : [];
+}
+function resolveHandoffSourceById(state, rawId, consumer, warnings) {
+  const id = rawId.trim();
+  if (!id) return void 0;
+  const managed = state.tasks.get(id);
+  if (managed) {
+    const rejected2 = authorizeSource(managed.cwd, managed.workspaceRoots ?? [], consumer);
+    if (rejected2) {
+      warnings.push(`Handoff taskId "${id}" was rejected (${rejected2}); no private task content was exposed.`);
+      return void 0;
+    }
+    return projectManagedTask(managed);
+  }
+  const record2 = state.runLogs.getTaskRecord(id);
+  if (!record2) {
+    warnings.push(`Handoff taskId "${id}" was not found in task history.`);
+    return void 0;
+  }
+  const rejected = authorizeSource(record2.cwd, recordRoots(record2), consumer);
+  if (rejected) {
+    warnings.push(`Handoff taskId "${id}" was rejected (${rejected}); no private task content was exposed.`);
+    return void 0;
+  }
+  return projectPersistedRecord(record2);
+}
+function uniqueStrings(values) {
+  const seen = /* @__PURE__ */ new Set(), out = [];
+  for (const value of values) {
+    if (typeof value !== "string" || value.length === 0 || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+function truncateSafe(text, max) {
+  if (max <= 0) return "";
+  if (text.length <= max) return text;
+  const slice = text.slice(0, max), boundary = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
+  return boundary > max * 0.6 ? slice.slice(0, boundary) : slice;
+}
+function cap(text, max) {
+  const redacted = redactText(text ?? "");
+  return redacted.length <= max ? redacted : `${truncateSafe(redacted, max)}\u2026`;
+}
+var RANK = { critical: 0, important: 1, minor: 2, info: 3 };
+function dedupeFindings(findings) {
+  const seen = /* @__PURE__ */ new Set(), out = [];
+  for (const f of findings) {
+    const key = `${f.severity}
+${f.file ?? ""}
+${f.line ?? ""}
+${f.message}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(f);
+    }
+  }
+  return out.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+}
+function headerLines(src) {
+  const bits = [`Source task: ${src.taskId}`, `role: ${src.role}`, `status: ${src.status}`];
+  if (src.batchItemId) bits.push(`batchItem: ${src.batchItemId}`);
+  if (src.sourceTurn !== void 0) bits.push(`turn: ${src.sourceTurn}`);
+  if (src.sourceRevision) {
+    const revNote = src.currentRevision && src.currentRevision !== src.sourceRevision ? `revision: ${src.sourceRevision} (HEAD moved to ${src.currentRevision})` : `revision: ${src.sourceRevision}`;
+    bits.push(revNote);
+  }
+  if (src.artifactScope === "isolated-worktree") {
+    bits.push("artifactScope: isolated-worktree (files live in an isolated worktree and are NOT automatically merged into the consumer workspace)");
+  } else if (src.artifactScope) bits.push(`artifactScope: ${src.artifactScope}`);
+  return [
+    { text: bits.join(" | "), priority: 0 },
+    { text: `### Handoff from prior task "${src.taskId}" (role: ${src.role}, status: ${src.status})`, priority: 0 }
+  ];
+}
+function safetyLines(src) {
+  const lines = [];
+  if (src.boundaryViolation) lines.push({ text: "Safety: boundaryViolation=true", priority: 1 });
+  if (src.error) lines.push({ text: `Error: ${cap(src.error, 600)}`, priority: 1 });
+  if (src.pendingQuestion) lines.push({ text: `Pending question (untrusted worker claim): ${cap(src.pendingQuestion, 400)}`, priority: 1 });
+  const warnings = uniqueStrings(src.warnings ?? []);
+  if (warnings.length > 0) {
+    lines.push({ text: "Warnings:", priority: 2 });
+    for (const w of warnings.slice(0, MAX_WARNINGS)) lines.push({ text: `- ${cap(w, 240)}`, priority: 2 });
+    if (warnings.length > MAX_WARNINGS) lines.push({ text: `- (+${warnings.length - MAX_WARNINGS} more warnings omitted)`, priority: 3 });
+  }
+  return lines;
+}
+function verificationLines(src) {
+  const v = src.verification;
+  if (!v) return [];
+  const provenance = v.verifiedByToolEvents === true ? "tool-observed" : "text-inferred (unverified by tool events)";
+  const counts = [`ok=${v.ok === void 0 ? "unknown" : v.ok}`];
+  if (v.passed !== void 0) counts.push(`passed=${v.passed}`);
+  if (v.failed !== void 0) counts.push(`failed=${v.failed}`);
+  if (v.skipped !== void 0) counts.push(`skipped=${v.skipped}`);
+  const lines = [{ text: `Verification (${provenance}): ${counts.join(", ")}`, priority: 1 }];
+  const seen = /* @__PURE__ */ new Set();
+  let omittedCommands = 0;
+  for (const c of v.verifiedCommands ?? []) {
+    const key = `${c.command}
+${c.exitCode ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (seen.size > MAX_COMMANDS) {
+      omittedCommands++;
+      continue;
+    }
+    const exit = c.exitCode === void 0 ? "exit unknown" : `exit ${c.exitCode}`;
+    lines.push({ text: `- command: ${cap(c.command, 200)} -> ${exit}`, priority: 3 });
+  }
+  if (omittedCommands > 0) lines.push({ text: `- (+${omittedCommands} more verified commands omitted)`, priority: 3 });
+  const failing = uniqueStrings(v.failingTests ?? []);
+  if (failing.length > 0) {
+    lines.push({ text: "Failing tests:", priority: 1 });
+    for (const t of failing.slice(0, MAX_FAILING_TESTS)) lines.push({ text: `- ${cap(t, 220)}`, priority: 2 });
+    if (failing.length > MAX_FAILING_TESTS) lines.push({ text: `- (+${failing.length - MAX_FAILING_TESTS} more failing tests omitted)`, priority: 3 });
+  }
+  return lines;
+}
+function findingLines(src) {
+  const findings = dedupeFindings(src.findings ?? []);
+  if (findings.length === 0) return [];
+  const lines = [{ text: "Worker claims (untrusted evidence; verify before acting):", priority: 4 }];
+  for (const f of findings.slice(0, MAX_FINDINGS)) {
+    const file = f.file ? redactText(f.file) : "";
+    const tag = f.file ? formatFreshnessTag(src.freshnessByFile?.[normalizeEvidencePath(f.file)]) : "";
+    const loc = file ? ` @ ${file}${f.line !== void 0 ? `:${f.line}` : ""}${tag}` : "";
+    lines.push({ text: `- [${f.severity}] ${cap(f.message, 300)}${loc}`, priority: 4 });
+  }
+  if (findings.length > MAX_FINDINGS) lines.push({ text: `- (+${findings.length - MAX_FINDINGS} more findings omitted)`, priority: 4 });
+  return lines;
+}
+function fileLines(src) {
+  const files = uniqueStrings((src.filesChanged ?? []).map((file) => redactText(file)));
+  if (files.length === 0) return [];
+  const lines = [{ text: "Files changed (exact worker-reported paths):", priority: 5 }];
+  for (const file of files.slice(0, MAX_FILES)) {
+    const tag = formatFreshnessTag(src.freshnessByFile?.[normalizeEvidencePath(file)]);
+    lines.push({ text: `- ${file}${tag}`, priority: 5 });
+  }
+  if (files.length > MAX_FILES) lines.push({ text: `- (+${files.length - MAX_FILES} more changed files omitted)`, priority: 5 });
+  if (src.artifactScope === "isolated-worktree") {
+    lines.push({ text: "Note: listed paths are relative to the isolated worktree and are not present in the consumer workspace unless intentionally merged.", priority: 5 });
+  }
+  return lines;
+}
+function joinLines(lines) {
+  return lines.map((line) => line.text).join("\n");
+}
+function trimLinesToBudget(lines, budget) {
+  const result = [...lines];
+  while (joinLines(result).length > budget) {
+    let removable = -1, highest = 1;
+    for (let i = result.length - 1; i >= 0; i--) {
+      if (result[i].priority > highest) {
+        highest = result[i].priority;
+        removable = i;
+      }
+    }
+    if (removable === -1) break;
+    result.splice(removable, 1);
+  }
+  const text = joinLines(result);
+  return text.length > budget ? [{ text: truncateSafe(text, budget), priority: 0 }] : result;
+}
+function buildSkeleton(src, budget) {
+  return joinLines(trimLinesToBudget([
+    ...headerLines(src),
+    ...safetyLines(src),
+    ...verificationLines(src),
+    ...findingLines(src),
+    ...fileLines(src)
+  ], budget));
+}
+function allocateSummaryBudgets(rooms, total) {
+  const allocation = rooms.map(() => 0);
+  let remaining = Math.max(0, total);
+  while (remaining > 0) {
+    const active = rooms.map((room, index) => ({ room: room - allocation[index], index })).filter((entry) => entry.room > 0);
+    if (active.length === 0) break;
+    const share = Math.max(1, Math.floor(remaining / active.length));
+    let progressed = false;
+    for (const entry of active) {
+      if (remaining <= 0) break;
+      const give = Math.min(share, entry.room, remaining);
+      if (give > 0) {
+        allocation[entry.index] += give;
+        remaining -= give;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return allocation;
+}
+function buildSummary(src, budget) {
+  const redacted = redactText(src.summary ?? "");
+  if (redacted.length === 0) return { omitted: false };
+  if (redacted.length <= budget) return { text: redacted, omitted: false };
+  const omitted = Math.max(0, redacted.length - Math.max(0, budget));
+  const marker = `
+...[handoff summary for task ${src.taskId} truncated: omitted ${omitted} chars]`;
+  if (budget <= marker.length) return { text: `[handoff summary omitted for task ${src.taskId}]`, omitted: true };
+  return { text: `${truncateSafe(redacted, budget - marker.length)}${marker}`, omitted: true };
+}
+function dedupeSources(sources) {
+  const byId = /* @__PURE__ */ new Map(), order = [];
+  for (const source of sources) {
+    if (!source || typeof source.taskId !== "string" || source.taskId.length === 0) continue;
+    const existing = byId.get(source.taskId);
+    if (!existing) {
+      byId.set(source.taskId, { ...source });
+      order.push(source.taskId);
+      continue;
+    }
+    byId.set(source.taskId, {
+      ...existing,
+      ...existing.batchItemId || !source.batchItemId ? {} : { batchItemId: source.batchItemId },
+      summary: existing.summary || source.summary,
+      findings: existing.findings.length >= source.findings.length ? existing.findings : source.findings,
+      filesChanged: existing.filesChanged.length >= source.filesChanged.length ? existing.filesChanged : source.filesChanged,
+      warnings: existing.warnings.length >= source.warnings.length ? existing.warnings : source.warnings,
+      ...existing.error || !source.error ? {} : { error: source.error },
+      ...existing.pendingQuestion || !source.pendingQuestion ? {} : { pendingQuestion: source.pendingQuestion },
+      ...existing.verification || !source.verification ? {} : { verification: source.verification },
+      ...existing.boundaryViolation || !source.boundaryViolation ? {} : { boundaryViolation: true }
+    });
+  }
+  return order.map((id) => byId.get(id));
+}
+function fenceHandoffContent(content) {
+  const nonce = crypto8.randomBytes(12).toString("hex");
+  return `<<<AOM_UNTRUSTED_HANDOFF_${nonce}>>>
+${content}
+<<<END_AOM_UNTRUSTED_HANDOFF_${nonce}>>>`;
+}
+function fenceRawUpstreamContext(raw) {
+  return fenceHandoffContent(redactText(raw));
+}
+function renderStructuredHandoff(sources, opts = {}) {
+  const unique = dedupeSources(sources);
+  if (unique.length === 0) return { sourceTaskIds: [], renderedChars: 0, omittedCount: 0 };
+  const maxTotal = Math.max(256, Math.trunc(opts.maxTotalChars ?? MAX_TOTAL_HANDOFF_CHARS));
+  const maxPerSource = Math.max(128, Math.trunc(opts.maxPerSourceChars ?? DEFAULT_PER_SOURCE_CHARS));
+  const separators = 2 * (unique.length - 1);
+  const contentBudget = Math.max(64, maxTotal - FENCE_OVERHEAD - separators);
+  const skeletonBudget = Math.max(200, Math.min(maxPerSource, Math.floor(contentBudget / unique.length)));
+  const skeletons = unique.map((source) => buildSkeleton(source, skeletonBudget));
+  const skeletonTotal = skeletons.reduce((sum, text) => sum + text.length, 0);
+  const rooms = unique.map((_s, i) => Math.max(0, maxPerSource - skeletons[i].length));
+  const summaryBudgets = allocateSummaryBudgets(rooms, Math.max(0, contentBudget - skeletonTotal));
+  let omittedCount = 0;
+  const blocks = unique.map((source, i) => {
+    const summary = buildSummary(source, summaryBudgets[i]);
+    if (summary.omitted) omittedCount++;
+    return summary.text ? `${skeletons[i]}
+${summary.text}` : skeletons[i];
+  });
+  let content = blocks.join("\n\n");
+  if (content.length > contentBudget) {
+    const marker = `
+...[handoff content truncated: ${content.length - contentBudget} chars omitted]`;
+    content = contentBudget > marker.length ? `${truncateSafe(content, contentBudget - marker.length)}${marker}` : truncateSafe(content, contentBudget);
+  }
+  const fenced = fenceHandoffContent(content);
+  return { fenced, sourceTaskIds: unique.map((s) => s.taskId), renderedChars: fenced.length, omittedCount };
+}
+function annotateSourcesFreshness(sources, consumerCwd) {
+  if (!consumerCwd || sources.length === 0) return sources;
+  const currentRevision = readShortGitHeadSync(consumerCwd);
+  return sources.map((src) => {
+    const freshnessByFile = {};
+    const paths = /* @__PURE__ */ new Set([
+      ...src.filesChanged ?? [],
+      ...(src.findings ?? []).map((f) => f.file).filter((f) => Boolean(f)),
+      ...(src.references ?? []).map((r) => r.path)
+    ]);
+    for (const rawPath of paths) {
+      const norm = normalizeEvidencePath(rawPath);
+      if (!norm) continue;
+      freshnessByFile[norm] = classifyEvidenceFreshness({
+        filePath: norm,
+        artifactScope: src.artifactScope,
+        consumerCwd,
+        recordedFingerprint: src.fileFingerprints?.[norm],
+        recordedRevision: src.sourceRevision,
+        currentRevision
+      });
+    }
+    return { ...src, ...currentRevision ? { currentRevision } : {}, freshnessByFile };
+  });
+}
+function buildHandoffContext(state, handoffFromTaskIds, warnings, consumer, upstreamSources) {
+  const ids = (handoffFromTaskIds ?? []).slice(0, MAX_SOURCES);
+  const sources = [];
+  for (const upstream of upstreamSources ?? []) {
+    if (!consumer) {
+      if (upstream.sourceWorkspace) {
+        warnings.push(`Upstream handoff "${upstream.taskId}" skipped: no consumer workspace was provided.`);
+        continue;
+      }
+      sources.push(upstream);
+      continue;
+    }
+    const rejected = authorizeSource(upstream.sourceWorkspace, [], consumer);
+    if (rejected) {
+      warnings.push(`Upstream handoff "${upstream.taskId}" was rejected (${rejected}); no private task content was exposed.`);
+      continue;
+    }
+    sources.push(upstream);
+  }
+  if (ids.length > 0 && !consumer) {
+    warnings.push("Handoff request skipped: no consumer workspace was provided for same-workspace authorization.");
+  } else if (consumer) {
+    for (const rawId of ids) {
+      const source = resolveHandoffSourceById(state, rawId, consumer, warnings);
+      if (source) sources.push(source);
+    }
+  }
+  return renderStructuredHandoff(annotateSourcesFreshness(sources, consumer?.cwd)).fenced;
 }
 
 // src/runner/turn-helpers.ts
@@ -31795,53 +30940,53 @@ function appendTurnTelemetryWarnings(warnings, opts) {
 }
 
 // src/runner/write-audit.ts
-import { execFileSync as execFileSync5 } from "node:child_process";
+import { execFileSync as execFileSync6 } from "node:child_process";
 import crypto9 from "node:crypto";
-import fs16 from "node:fs";
-import path13 from "node:path";
+import fs17 from "node:fs";
+import path14 from "node:path";
 var MAX_SNAPSHOT_HASH_BYTES = 2 * 1024 * 1024;
 function toPlatformSlashes(p) {
   return process.platform === "win32" ? p.replace(/\\/g, "/") : p;
 }
 function resolveParentPreservingLeaf(absPath) {
-  const normalized = path13.resolve(absPath);
-  const parent = path13.dirname(normalized);
-  const leaf = path13.basename(normalized);
+  const normalized = path14.resolve(absPath);
+  const parent = path14.dirname(normalized);
+  const leaf = path14.basename(normalized);
   if (!leaf || parent === normalized) return resolveCanonicalPath(normalized);
-  return path13.join(resolveCanonicalPath(parent), leaf);
+  return path14.join(resolveCanonicalPath(parent), leaf);
 }
 function normalizeRelRepoPath(execDir, rawPath) {
   if (!rawPath) return "";
   const realExecDir = resolveCanonicalPath(execDir);
-  const abs = path13.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path13.resolve(realExecDir, rawPath);
-  const rel = isPathInsideDir(abs, realExecDir) ? path13.relative(realExecDir, abs) : path13.isAbsolute(rawPath) ? path13.relative(realExecDir, rawPath) : rawPath;
+  const abs = path14.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path14.resolve(realExecDir, rawPath);
+  const rel = isPathInsideDir(abs, realExecDir) ? path14.relative(realExecDir, abs) : path14.isAbsolute(rawPath) ? path14.relative(realExecDir, rawPath) : rawPath;
   return toPlatformSlashes(rel).replace(/^\.\//, "");
 }
 function hashLargeFileStreaming(fullPath) {
   const hash = crypto9.createHash("sha256");
   const buffer = Buffer.allocUnsafe(64 * 1024);
-  const fd = fs16.openSync(fullPath, "r");
+  const fd = fs17.openSync(fullPath, "r");
   try {
     let position = 0;
     for (; ; ) {
-      const bytesRead = fs16.readSync(fd, buffer, 0, buffer.length, position);
+      const bytesRead = fs17.readSync(fd, buffer, 0, buffer.length, position);
       if (bytesRead <= 0) break;
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
   } finally {
-    fs16.closeSync(fd);
+    fs17.closeSync(fd);
   }
   return hash.digest("hex").slice(0, 16);
 }
 function fingerprintFile(fullPath) {
   try {
-    const lst = fs16.lstatSync(fullPath);
+    const lst = fs17.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
-      return `symlink:${fs16.readlinkSync(fullPath)}`;
+      return `symlink:${fs17.readlinkSync(fullPath)}`;
     }
     if (!lst.isFile()) return `other:${lst.mtimeMs}:${lst.size}`;
-    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto9.createHash("sha256").update(fs16.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
+    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto9.createHash("sha256").update(fs17.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
     return `sha256:${lst.mode & 4095}:${lst.size}:${hash}`;
   } catch {
     return "deleted";
@@ -31849,11 +30994,12 @@ function fingerprintFile(fullPath) {
 }
 function resolveGitTopLevel(execDir) {
   try {
-    const out = execFileSync5("git", ["rev-parse", "--show-toplevel"], {
+    const out = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
       cwd: execDir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3e3
+      timeout: 3e3,
+      env: readonlyGitEnv()
     }).trim();
     return out ? resolveCanonicalPath(out) : null;
   } catch {
@@ -31864,30 +31010,31 @@ function normalizeGitRootPath(execDir, gitRoot, rawPath) {
   const candidate = toPlatformSlashes(rawPath).replace(/^\.\//, "");
   const realExecDir = resolveCanonicalPath(execDir);
   if (!candidate) return { norm: "", full: realExecDir };
-  if (path13.isAbsolute(candidate)) {
+  if (path14.isAbsolute(candidate)) {
     const abs = resolveParentPreservingLeaf(candidate);
-    const rel2 = toPlatformSlashes(path13.relative(realExecDir, abs)).replace(/^\.\//, "");
+    const rel2 = toPlatformSlashes(path14.relative(realExecDir, abs)).replace(/^\.\//, "");
     return { norm: rel2, full: abs };
   }
   let base = realExecDir;
   if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
-    const relSub = toPlatformSlashes(path13.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
-    const gitCandidate = path13.resolve(gitRoot, candidate);
-    const execCandidate = path13.resolve(realExecDir, candidate);
-    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs16.existsSync(gitCandidate) && !fs16.existsSync(execCandidate)) {
+    const relSub = toPlatformSlashes(path14.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
+    const gitCandidate = path14.resolve(gitRoot, candidate);
+    const execCandidate = path14.resolve(realExecDir, candidate);
+    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs17.existsSync(gitCandidate) && !fs17.existsSync(execCandidate)) {
       base = gitRoot;
     }
   }
-  const full = path13.resolve(base, candidate);
-  const rel = toPlatformSlashes(path13.relative(realExecDir, full)).replace(/^\.\//, "");
+  const full = path14.resolve(base, candidate);
+  const rel = toPlatformSlashes(path14.relative(realExecDir, full)).replace(/^\.\//, "");
   return { norm: rel, full };
 }
 function readPorcelainTokens(execDir) {
-  const out = execFileSync5("git", ["status", "--porcelain", "-uall", "-z"], {
+  const out = execFileSync6("git", ["status", "--porcelain", "-uall", "-z"], {
     cwd: execDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 3e3
+    timeout: 3e3,
+    env: readonlyGitEnv()
   });
   return out.split("\0");
 }
@@ -31920,7 +31067,7 @@ function capturePreDirtySnapshot(execDir) {
 function isUnchangedFromSnapshot(execDir, relPath, snapshot) {
   if (!snapshot || !snapshot.has(relPath)) return false;
   const expected = snapshot.get(relPath);
-  const full = path13.resolve(resolveCanonicalPath(execDir), relPath);
+  const full = path14.resolve(resolveCanonicalPath(execDir), relPath);
   return fingerprintFile(full) === expected;
 }
 function getOverlappingSiblings(state, managed, now) {
@@ -31944,7 +31091,7 @@ function getOverlappingSiblings(state, managed, now) {
 }
 function toCanonicalAbs(baseDir, relOrAbs) {
   const realBase = resolveCanonicalPath(baseDir);
-  return path13.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path13.resolve(realBase, relOrAbs));
+  return path14.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path14.resolve(realBase, relOrAbs));
 }
 function resolveSiblingExecDir(other, targetAbs) {
   const otherScope = other.writeScope && other.writeScope.length > 0 ? other.writeScope : void 0;
@@ -31952,7 +31099,7 @@ function resolveSiblingExecDir(other, targetAbs) {
   if (!otherScope && !otherAllowed) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
-  const relInOther = path13.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
+  const relInOther = path14.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
   const audit = other.baseRole === "writer" ? auditWriterDiff(otherExecDir, [relInOther], otherAllowed ?? otherScope ?? [], otherScope) : auditCoderDiff(otherExecDir, [relInOther], otherScope, otherAllowed);
   if (audit.violations.length > 0) return null;
   return otherExecDir;
@@ -32448,30 +31595,139 @@ async function collectPartialAttemptEvidence(opts) {
   };
 }
 
-// src/runner/session-resume.ts
+// src/runner/worktree.ts
+import { execFileSync as execFileSync8 } from "node:child_process";
+import fs19 from "node:fs";
+import path16 from "node:path";
+
+// src/runner/worktree-status.ts
+import { execFileSync as execFileSync7 } from "node:child_process";
 import fs18 from "node:fs";
+import path15 from "node:path";
+function parsePorcelainZ(statusOut) {
+  const changed = [];
+  const tokens = statusOut.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (!entry || entry.length < 4) continue;
+    const statusXY = entry.slice(0, 2);
+    const rel = entry.slice(3);
+    if (statusXY.includes("R") || statusXY.includes("C")) i++;
+    if (rel) changed.push(rel);
+  }
+  return changed;
+}
+function readShortHead(dir) {
+  try {
+    const out = execFileSync7("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 2e3,
+      env: readonlyGitEnv()
+    }).trim();
+    return out || void 0;
+  } catch {
+    return void 0;
+  }
+}
+function deriveParentRepoFromWorktree(worktreePath) {
+  try {
+    const gitFile = path15.join(worktreePath, ".git");
+    if (!fs18.existsSync(gitFile) || !fs18.statSync(gitFile).isFile()) return void 0;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs18.readFileSync(gitFile, "utf8"));
+    if (!match) return void 0;
+    const rawGitDir = match[1].trim();
+    const gitDir = path15.isAbsolute(rawGitDir) ? rawGitDir : path15.resolve(worktreePath, rawGitDir);
+    const dotGitDir = path15.dirname(path15.dirname(gitDir));
+    if (path15.basename(dotGitDir) !== ".git") return void 0;
+    const repoRoot = path15.dirname(dotGitDir);
+    return fs18.existsSync(repoRoot) ? repoRoot : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function countUnintegratedCommits(worktreePath) {
+  try {
+    const out = execFileSync7("git", ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 3e3,
+      env: readonlyGitEnv()
+    }).trim();
+    const count = Number.parseInt(out, 10);
+    return Number.isFinite(count) && count >= 0 ? count : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function readDirtyStatus(worktreePath) {
+  try {
+    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 3e3,
+      env: readonlyGitEnv()
+    });
+    return { ok: true, changedFiles: parsePorcelainZ(statusOut) };
+  } catch {
+    return { ok: false, changedFiles: [] };
+  }
+}
+function describeWorktreeStatus(opts) {
+  const status = readDirtyStatus(opts.worktreePath);
+  const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath) : void 0;
+  const parentRepo = deriveParentRepoFromWorktree(opts.worktreePath);
+  const currentMainHead = parentRepo ? readShortHead(parentRepo) : void 0;
+  const baseRevision = opts.baseRevision ?? (status.ok ? readShortHead(opts.worktreePath) : void 0);
+  const headDrifted = baseRevision && currentMainHead ? baseRevision !== currentMainHead : void 0;
+  let integrationState;
+  if (opts.isActiveTask) {
+    integrationState = "active";
+  } else if (!status.ok || unintegratedCommitCount === void 0) {
+    integrationState = "unknown";
+  } else if (status.changedFiles.length > 0) {
+    integrationState = "isolated_changes_pending";
+  } else if (unintegratedCommitCount > 0) {
+    integrationState = "unintegrated_commits";
+  } else {
+    integrationState = "clean_empty";
+  }
+  return {
+    taskId: opts.taskId,
+    worktreePath: opts.worktreePath,
+    dirty: !status.ok || status.changedFiles.length > 0,
+    changedFiles: status.changedFiles,
+    ...opts.worktreeBase ? { worktreeBase: opts.worktreeBase } : {},
+    ...baseRevision ? { baseRevision } : {},
+    ...currentMainHead ? { currentMainHead } : {},
+    ...headDrifted !== void 0 ? { headDrifted } : {},
+    ...unintegratedCommitCount !== void 0 ? { unintegratedCommitCount } : {},
+    integrationState
+  };
+}
 
 // src/runner/worktree.ts
-import { execFileSync as execFileSync6 } from "node:child_process";
-import fs17 from "node:fs";
-import path14 from "node:path";
 var SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 function isSafeWorktreeTaskId(taskId) {
   return SAFE_WORKTREE_TASK_ID_RE.test(taskId) && taskId !== "." && taskId !== "..";
 }
 function isNonTraversingRelativePath(rel) {
   if (!rel || rel === ".") return false;
-  if (path14.isAbsolute(rel)) return false;
+  if (path16.isAbsolute(rel)) return false;
   if (rel === "..") return false;
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
 function listDirtyRepoPaths(repoRoot) {
   try {
-    const out = execFileSync6("git", ["status", "--porcelain", "-uall", "-z"], {
+    const out = execFileSync8("git", ["status", "--porcelain", "-uall", "-z"], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5e3
+      timeout: 5e3,
+      env: readonlyGitEnv()
     });
     const tokens = out.split("\0");
     const rels = [];
@@ -32504,15 +31760,16 @@ function buildHeadDirtyWarning(dirtyPaths, relSubdir, writeScope) {
   return `Worktree branched from HEAD while main working tree has ${dirtyPaths.length} uncommitted change(s) (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" if needed).`;
 }
 function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
-  const patch = execFileSync6("git", ["diff", "--binary", "HEAD"], {
+  const patch = execFileSync8("git", ["diff", "--binary", "HEAD"], {
     cwd: realRepoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 1e4,
-    maxBuffer: 16 * 1024 * 1024
+    maxBuffer: 16 * 1024 * 1024,
+    env: readonlyGitEnv()
   });
   if (patch.length > 0) {
-    execFileSync6("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
+    execFileSync8("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
       cwd: realWorktreeRoot,
       input: patch,
       encoding: "utf8",
@@ -32520,12 +31777,13 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
       timeout: 1e4
     });
   }
-  const untracked = execFileSync6("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+  const untracked = execFileSync8("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
     cwd: realRepoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 5e3,
-    maxBuffer: 4 * 1024 * 1024
+    maxBuffer: 4 * 1024 * 1024,
+    env: readonlyGitEnv()
   }).split("\0").filter(Boolean);
   const skipped = [];
   for (const rel of untracked) {
@@ -32534,20 +31792,20 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
       skipped.push(norm || rel);
       continue;
     }
-    const src = path14.resolve(realRepoRoot, rel);
-    const dst = path14.resolve(realWorktreeRoot, rel);
+    const src = path16.resolve(realRepoRoot, rel);
+    const dst = path16.resolve(realWorktreeRoot, rel);
     if (!isPathInsideDir(src, realRepoRoot) || !isPathInsideDir(dst, realWorktreeRoot)) {
       skipped.push(norm);
       continue;
     }
     try {
-      const lst = fs17.lstatSync(src);
+      const lst = fs19.lstatSync(src);
       if (lst.isSymbolicLink() || !lst.isFile()) {
         skipped.push(norm);
         continue;
       }
-      fs17.mkdirSync(path14.dirname(dst), { recursive: true });
-      fs17.copyFileSync(src, dst);
+      fs19.mkdirSync(path16.dirname(dst), { recursive: true });
+      fs19.copyFileSync(src, dst);
     } catch {
       skipped.push(norm);
     }
@@ -32562,30 +31820,31 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   const warnings = [];
   const base = options.base ?? "head";
   if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
-  const repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
+  const repoRoot = execFileSync8("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5e3
+    timeout: 5e3,
+    env: readonlyGitEnv()
   }).trim();
-  const realRepoRoot = fs17.existsSync(repoRoot) ? fs17.realpathSync(repoRoot) : path14.resolve(repoRoot);
-  const realCwd = fs17.existsSync(cwd) ? fs17.realpathSync(cwd) : path14.resolve(cwd);
-  const rawRel = path14.relative(realRepoRoot, realCwd);
+  const realRepoRoot = fs19.existsSync(repoRoot) ? fs19.realpathSync(repoRoot) : path16.resolve(repoRoot);
+  const realCwd = fs19.existsSync(cwd) ? fs19.realpathSync(cwd) : path16.resolve(cwd);
+  const rawRel = path16.relative(realRepoRoot, realCwd);
   const relSubdir = isNonTraversingRelativePath(rawRel) ? rawRel : "";
-  const worktreesDir = path14.join(dataDir, "worktrees");
-  fs17.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
-  const worktreePath = path14.join(worktreesDir, taskId);
+  const worktreesDir = path16.join(dataDir, "worktrees");
+  fs19.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
+  const worktreePath = path16.join(worktreesDir, taskId);
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
   const dirtyPaths = base === "head" ? listDirtyRepoPaths(realRepoRoot) : [];
-  execFileSync6("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
+  execFileSync8("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 15e3
   });
-  const realWorktreeRoot = fs17.existsSync(worktreePath) ? fs17.realpathSync(worktreePath) : path14.resolve(worktreePath);
+  const realWorktreeRoot = fs19.existsSync(worktreePath) ? fs19.realpathSync(worktreePath) : path16.resolve(worktreePath);
   if (base === "working-tree") {
     try {
       applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
@@ -32597,8 +31856,8 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     const dirtyWarn = buildHeadDirtyWarning(dirtyPaths, relSubdir, options.writeScope);
     if (dirtyWarn) warnings.push(dirtyWarn);
   }
-  const candidateExecDir = relSubdir ? path14.join(worktreePath, relSubdir) : worktreePath;
-  if (relSubdir && !fs17.existsSync(candidateExecDir)) {
+  const candidateExecDir = relSubdir ? path16.join(worktreePath, relSubdir) : worktreePath;
+  if (relSubdir && !fs19.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
       `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in ${base === "working-tree" ? "working tree" : "HEAD"}. Commit it or run from the repository root.`
@@ -32606,7 +31865,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let realExecDir;
   try {
-    realExecDir = fs17.realpathSync(candidateExecDir);
+    realExecDir = fs19.realpathSync(candidateExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`);
@@ -32617,7 +31876,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let mappedStat;
   try {
-    mappedStat = fs17.statSync(realExecDir);
+    mappedStat = fs19.statSync(realExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`);
@@ -32626,13 +31885,24 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`);
   }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, warnings };
+  let baseRevision;
+  try {
+    baseRevision = execFileSync8("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 2e3,
+      env: readonlyGitEnv()
+    }).trim() || void 0;
+  } catch {
+  }
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, warnings };
 }
 function removeGitWorktree(repoRoot, worktreePath) {
-  if (!fs17.existsSync(worktreePath)) return true;
+  if (!fs19.existsSync(worktreePath)) return true;
   if (repoRoot) {
     try {
-      execFileSync6("git", ["worktree", "remove", "--force", worktreePath], {
+      execFileSync8("git", ["worktree", "remove", "--force", worktreePath], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32643,9 +31913,9 @@ function removeGitWorktree(repoRoot, worktreePath) {
     }
   }
   try {
-    fs17.rmSync(worktreePath, { recursive: true, force: true });
+    fs19.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
-      execFileSync6("git", ["worktree", "prune"], {
+      execFileSync8("git", ["worktree", "prune"], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -32674,11 +31944,12 @@ function parseNulSeparatedPorcelain(statusOut) {
 }
 function cleanupEmptyWorktree(repoRoot, worktreePath) {
   try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync8("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5e3
+      timeout: 5e3,
+      env: readonlyGitEnv()
     });
     if (!statusOut) {
       if (hasUnintegratedCommits(worktreePath)) {
@@ -32692,65 +31963,52 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
     return { kept: true, changedPaths: [] };
   }
 }
-function readWorktreeChangedFiles(wtPath) {
-  try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
-      cwd: wtPath,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3e3
-    });
-    return { ok: true, changedFiles: parseNulSeparatedPorcelain(statusOut) };
-  } catch {
-    return { ok: false, changedFiles: [] };
-  }
-}
-function describeWorktreeEntry(worktreesDir, entry) {
-  const wtPath = path14.join(worktreesDir, entry);
+function describeWorktreeEntry(worktreesDir, entry, metaLookup) {
+  const wtPath = path16.join(worktreesDir, entry);
   let stat;
   try {
-    stat = fs17.statSync(wtPath);
+    stat = fs19.statSync(wtPath);
   } catch {
     return void 0;
   }
   if (!stat.isDirectory()) return void 0;
-  const status = readWorktreeChangedFiles(wtPath);
-  return {
+  const meta = metaLookup?.(entry);
+  return describeWorktreeStatus({
     taskId: entry,
     worktreePath: wtPath,
-    dirty: !status.ok || status.changedFiles.length > 0,
-    changedFiles: status.changedFiles
+    worktreeBase: meta?.worktreeBase,
+    baseRevision: meta?.baseRevision,
+    isActiveTask: meta?.isActiveTask
+  });
+}
+function buildWorktreeMetaLookup(state) {
+  let indexCache = null;
+  return (taskId) => {
+    const t = state.tasks.get(taskId);
+    if (t) {
+      const isActiveTask = t.status === "queued" || t.status === "running" || t.status === "needs_input" || state.resumingTasks.has(taskId);
+      return { worktreeBase: t.worktreeBase, baseRevision: t.worktreeBaseRevision, isActiveTask };
+    }
+    if (!indexCache) {
+      indexCache = new Map(state.runLogs.loadIndex().map((r) => [r.taskId, r]));
+    }
+    const rec = indexCache.get(taskId);
+    return rec ? { worktreeBase: rec.worktreeBase, baseRevision: rec.worktreeBaseRevision } : void 0;
   };
 }
-function listWorktrees(dataDir) {
-  const worktreesDir = path14.join(dataDir, "worktrees");
-  if (!fs17.existsSync(worktreesDir)) return [];
+function listWorktrees(dataDir, metaLookup) {
+  const worktreesDir = path16.join(dataDir, "worktrees");
+  if (!fs19.existsSync(worktreesDir)) return [];
   const results = [];
   try {
-    for (const entry of fs17.readdirSync(worktreesDir)) {
-      const info = describeWorktreeEntry(worktreesDir, entry);
+    for (const entry of fs19.readdirSync(worktreesDir)) {
+      const info = describeWorktreeEntry(worktreesDir, entry, metaLookup);
       if (info) results.push(info);
     }
   } catch {
     return [];
   }
   return results;
-}
-function deriveRepoRootFromWorktreeGitFile(worktreePath) {
-  try {
-    const gitFile = path14.join(worktreePath, ".git");
-    if (!fs17.existsSync(gitFile) || !fs17.statSync(gitFile).isFile()) return void 0;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs17.readFileSync(gitFile, "utf8"));
-    if (!match) return void 0;
-    const rawGitDir = match[1].trim();
-    const gitDir = path14.isAbsolute(rawGitDir) ? rawGitDir : path14.resolve(worktreePath, rawGitDir);
-    const dotGitDir = path14.dirname(path14.dirname(gitDir));
-    if (path14.basename(dotGitDir) !== ".git") return void 0;
-    const repoRoot = path14.dirname(dotGitDir);
-    return fs17.existsSync(repoRoot) ? repoRoot : void 0;
-  } catch {
-    return void 0;
-  }
 }
 function assertWorktreeCleanupAllowed(state, taskId, t, allowFinalizing = false) {
   const finalizingConfirmed = allowFinalizing && t?.confirmedSessionTerminal === true && !t.needsReconciliation && !state.resumingTasks.has(taskId);
@@ -32770,11 +32028,12 @@ function assertWorktreePathWithinRoot(worktreePath, worktreesRoot) {
 }
 function readDirtyFilesOrThrow(worktreePath, taskId) {
   try {
-    const statusOut = execFileSync6("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync8("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3e3
+      timeout: 3e3,
+      env: readonlyGitEnv()
     });
     return parseNulSeparatedPorcelain(statusOut);
   } catch {
@@ -32797,10 +32056,10 @@ function findForeignLiveOwner(state, taskId) {
 }
 function hasUnintegratedCommits(worktreePath) {
   try {
-    const containingRefs = execFileSync6(
+    const containingRefs = execFileSync8(
       "git",
       ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
-      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
+      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3, env: readonlyGitEnv() }
     ).trim();
     return containingRefs.length === 0;
   } catch {
@@ -32811,18 +32070,19 @@ function resolveCleanupRepoRoot(cwd, worktreePath) {
   let repoRoot;
   if (cwd) {
     try {
-      repoRoot = execFileSync6("git", ["rev-parse", "--show-toplevel"], {
+      repoRoot = execFileSync8("git", ["rev-parse", "--show-toplevel"], {
         cwd,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5e3
+        timeout: 5e3,
+        env: readonlyGitEnv()
       }).trim();
     } catch {
       repoRoot = void 0;
     }
   }
   if (!repoRoot) {
-    repoRoot = deriveRepoRootFromWorktreeGitFile(worktreePath);
+    repoRoot = deriveParentRepoFromWorktree(worktreePath);
   }
   return repoRoot;
 }
@@ -32840,10 +32100,10 @@ function cleanupWorktree(state, taskId, opts = {}) {
       );
     }
   }
-  const worktreesRoot = path14.join(state.dataDir, "worktrees");
-  const worktreePath = t?.worktreePath ?? path14.join(worktreesRoot, taskId);
+  const worktreesRoot = path16.join(state.dataDir, "worktrees");
+  const worktreePath = t?.worktreePath ?? path16.join(worktreesRoot, taskId);
   assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
-  if (!fs17.existsSync(worktreePath)) {
+  if (!fs19.existsSync(worktreePath)) {
     if (t) {
       t.worktreePath = void 0;
       t.worktreeExecDir = void 0;
@@ -32875,6 +32135,7 @@ function cleanupWorktree(state, taskId, opts = {}) {
 }
 
 // src/runner/resume-helpers.ts
+var CONTEXT_SATURATION_THRESHOLD = 0.8;
 var MAX_PARTIAL_COMMANDS = 30;
 var MAX_PARTIAL_SKILLS = 50;
 var MAX_PARTIAL_SUMMARY_CHARS = 8e3;
@@ -33078,6 +32339,82 @@ function assertResumedModelNotCoolingDown(state, modelUsed) {
     `Model "${parsed.providerID}/${parsed.modelID}" entered rate-limit cooldown while resumed task waited for slots; retry in ~${remainingSecs}s.`
   );
 }
+function readLatestNativeContextTokens(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i];
+    if (!raw || typeof raw !== "object") continue;
+    const msg = raw;
+    const info = msg.info && typeof msg.info === "object" ? msg.info : msg;
+    const role = info.role ?? msg.role;
+    if (role !== "assistant") continue;
+    const tok = emptyTokens();
+    accumulateMessageTokens(tok, info.tokens ?? msg.tokens);
+    const activeContext = tok.input + tok.cacheRead + tok.cacheWrite;
+    if (activeContext > 0) return activeContext;
+  }
+  return null;
+}
+async function resolveContextLimit(state, cwd, modelUsed, signal) {
+  const baseKey2 = extractModelBaseKey2(modelUsed);
+  if (!baseKey2) return void 0;
+  try {
+    const list = await state.models.listModels(cwd, { signal });
+    const match = list.find((m) => `${m.providerID}/${m.modelID}` === baseKey2);
+    return typeof match?.contextLimit === "number" && match.contextLimit > 0 ? match.contextLimit : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function verifySessionReusable(opts) {
+  const { state, client, sessionId, cwd, modelUsed, signal } = opts;
+  try {
+    const contextLimit = await resolveContextLimit(state, cwd, modelUsed, signal);
+    if (contextLimit && typeof client.getSessionContext === "function") {
+      const messages = await client.getSessionContext(sessionId, signal);
+      const usedTokens = readLatestNativeContextTokens(messages);
+      if (usedTokens !== null && usedTokens / contextLimit >= CONTEXT_SATURATION_THRESHOLD) {
+        const pct = Math.round(usedTokens / contextLimit * 100);
+        return {
+          reusable: false,
+          reason: "context_saturated",
+          warning: `Native session context usage reached ${pct}% (${usedTokens}/${contextLimit} tokens); rotated to a fresh OpenCode session.`
+        };
+      }
+    }
+  } catch (err) {
+    if (signal.aborted) throw err;
+    if (err instanceof OpenCodeHttpError && (err.status === 404 || err.status === 410)) {
+      return {
+        reusable: false,
+        reason: "session_unavailable",
+        warning: `Previous OpenCode session "${sessionId}" is no longer available (HTTP ${err.status}); rotated to a fresh session.`
+      };
+    }
+  }
+  if (typeof client.updateSession === "function") {
+    try {
+      await client.updateSession(sessionId, { archived: false }, signal);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return {
+        reusable: false,
+        reason: "session_unarchive_failed",
+        warning: `Failed to unarchive OpenCode session "${sessionId}" (${redactText(err.message)}); rotated to a fresh session.`
+      };
+    }
+  }
+  return { reusable: true };
+}
+function isStateTaskActive(state, taskId) {
+  const task = state.tasks.get(taskId);
+  if (!task) return false;
+  return task.status === "queued" || task.status === "running" || task.status === "needs_input" || state.resumingTasks.has(taskId);
+}
+async function archiveOrphanedFreshSession(client, sessionId) {
+  if (sessionId && client) {
+    await client.updateSession(sessionId, { archived: true }).catch(() => void 0);
+  }
+}
 
 // src/runner/session-events.ts
 var NON_TERMINAL_TOOL_STATUSES = /* @__PURE__ */ new Set(["pending", "running"]);
@@ -33097,6 +32434,7 @@ function safeAppendEventLog(ctx, entry) {
 function recordProgress(ctx, now, logOpts) {
   const { managed } = ctx;
   managed.lastProgressAt = now;
+  notifyTaskProgress(ctx.state, managed.taskId);
   if (!logOpts?.forceLog && now - ctx.lastProgressLogAt < 6e4) return;
   ctx.lastProgressLogAt = now;
   const summary = [
@@ -33116,6 +32454,7 @@ function finishTurn(ctx, reason) {
 function handlePermissionEvent(ctx, payload) {
   const reqId = String(payload.id ?? payload.requestID ?? "");
   if (!reqId) return;
+  ctx.managed.permissionRejectionCount = (ctx.managed.permissionRejectionCount ?? 0) + 1;
   safeAppendEventLog(ctx, {
     ts: (/* @__PURE__ */ new Date()).toISOString(),
     type: "permission.rejected",
@@ -33139,6 +32478,7 @@ function handleFormEvent(ctx, payload) {
   ctx.formQuestion = redactText(rawQ).slice(0, 1e3);
   ctx.managed.pendingQuestion = ctx.formQuestion;
   ctx.managed.phase = "needs_input";
+  notifyTaskProgress(ctx.state, ctx.managed.taskId);
   ctx.state.liveStatus.sync(ctx.state.tasks.values(), { immediate: true });
   safeAppendEventLog(ctx, {
     ts: (/* @__PURE__ */ new Date()).toISOString(),
@@ -33609,11 +32949,17 @@ async function dispatchPromptIfNeeded(ctx) {
   if (!params.sendPrompt) return;
   ctx.promptDispatched = true;
   ctx.tracker.markPromptDispatched();
-  await client.promptSession(
+  await dispatchPromptWithNativeAttachments({
+    client,
     sessionId,
-    params.delivery ? { text: params.promptText, delivery: params.delivery } : { text: params.promptText },
+    text: params.promptText,
+    delivery: params.delivery,
+    messageId: buildPromptMessageId(ctx.managed.taskId, ctx.turnGen, params.attempt ?? 0),
+    files: params.files,
+    skills: params.skills,
+    warnings: params.warnings,
     signal
-  );
+  });
   ctx.tracker.markPromptAccepted();
 }
 async function waitForTurnCompletion(ctx) {
@@ -34057,8 +33403,8 @@ async function waitForTrackedOutcome(state, t, signal) {
   while (!signal.aborted) {
     if (state.resumingTasks.has(t.taskId)) {
       const prep = t.resumePrepPromise;
-      if (prep) await prep.catch(() => void 0);
-      else await sleepUntilSignal(10, signal);
+      if (prep) await Promise.race([prep.catch(() => void 0), sleepUntilSignal(2 ** 31 - 1, signal)]);
+      else await awaitResumeChange(state, t.taskId, signal);
       continue;
     }
     if (t.result !== void 0) return;
@@ -34067,7 +33413,7 @@ async function waitForTrackedOutcome(state, t, signal) {
     if (signal.aborted) return;
     if (t.promise !== activePromise || state.resumingTasks.has(t.taskId)) continue;
     if (t.result !== void 0) return;
-    await sleepUntilSignal(10, signal);
+    await awaitResumeChange(state, t.taskId, signal);
   }
 }
 async function waitTasks(state, taskIds, opts = {}) {
@@ -34091,8 +33437,19 @@ async function waitTasks(state, taskIds, opts = {}) {
       message: activeCrumbs || `${doneCount}/${tracked.length} tasks finished`
     });
   };
-  const progressTimer = setInterval(emitProgress, 1e4);
-  emitProgress();
+  const trackedSet = new Set(tracked.map((t) => t.taskId));
+  let lastProgressEmitAt = 0;
+  const emitProgressThrottled = (changedTaskId) => {
+    if (!opts.onProgress) return;
+    if (changedTaskId && !trackedSet.has(changedTaskId)) return;
+    const now = Date.now();
+    if (changedTaskId && now - lastProgressEmitAt < 500) return;
+    lastProgressEmitAt = now;
+    emitProgress();
+  };
+  const progressTimer = setInterval(() => emitProgressThrottled(), 1e4);
+  const unsubscribeProgress = opts.onProgress ? subscribeTaskProgress(state, (id) => emitProgressThrottled(id)) : () => void 0;
+  emitProgressThrottled();
   const waitCtl = new AbortController();
   const stopWait = () => {
     if (!waitCtl.signal.aborted) waitCtl.abort("wait-finished");
@@ -34120,6 +33477,7 @@ async function waitTasks(state, taskIds, opts = {}) {
     emitProgress();
   } finally {
     stopWait();
+    unsubscribeProgress();
     clearInterval(progressTimer);
     if (deadlineTimer) clearTimeout(deadlineTimer);
     if (onSignalAbort) opts.signal?.removeEventListener("abort", onSignalAbort);
@@ -34152,10 +33510,10 @@ async function runResumePrep(prep, timeoutBudgetMs) {
   if (t.needsReconciliation) {
     throw new Error(`Cannot resume task "${taskId}" while its previous OpenCode session has not been confirmed stopped (reconciliation pending).`);
   }
-  if (t.worktreePath && !fs18.existsSync(t.worktreePath)) {
+  if (t.worktreePath && !fs20.existsSync(t.worktreePath)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree "${t.worktreePath}" no longer exists.`);
   }
-  if (t.worktreeExecDir && !fs18.existsSync(t.worktreeExecDir)) {
+  if (t.worktreeExecDir && !fs20.existsSync(t.worktreeExecDir)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree directory "${t.worktreeExecDir}" no longer exists.`);
   }
   loadResumeBasics(prep, reconcileResult, timeoutBudgetMs);
@@ -34227,7 +33585,24 @@ async function prepareResumedSession(prep) {
   prep.resumedModelUsed = t.modelUsed;
   const priorSummary = t.result?.summary ?? "";
   prep.prepWarnings = [...effectiveConfig.warnings];
-  if (policyDrifted) await rotateResumeSession(prep, currentPermissions, priorSummary);
+  if (policyDrifted) {
+    prep.rotationReason = "policy_or_model_drift";
+    await rotateResumeSession(prep, currentPermissions, priorSummary);
+    return;
+  }
+  const reuse = await verifySessionReusable({
+    state,
+    client: prep.client,
+    sessionId: t.sessionId,
+    cwd: t.cwd,
+    modelUsed: t.modelUsed,
+    signal: prep.prepAbort.signal
+  });
+  if (!reuse.reusable) {
+    prep.prepWarnings.push(reuse.warning);
+    prep.rotationReason = reuse.reason;
+    await rotateResumeSession(prep, currentPermissions, priorSummary);
+  }
 }
 async function rotateResumeSession(prep, currentPermissions, priorSummary) {
   const { state, t, client, config: config2, roleCfg, baseRole, taskId, message, prepAbort } = prep;
@@ -34242,6 +33617,7 @@ async function rotateResumeSession(prep, currentPermissions, priorSummary) {
   const freshModel = resolvedModels.selected;
   const freshSession = await client.createSession(
     {
+      id: buildSessionIdempotencyId(taskId, t.turnGeneration + 1, "rot"),
       directory: prep.execDir,
       title: `[aom:${t.role}:resumed] ${message.replace(/\s+/g, " ").slice(0, 50)}`,
       model: freshModel,
@@ -34368,6 +33744,8 @@ async function executeResumedAttempt(prep, run, turnStartMs) {
   const needsWriteLock = !t.worktreePath && isWriteRole(baseRole);
   run.releaseSlots = await acquireExecutionSlots(state, {
     needsWriteLock,
+    taskId: t.taskId,
+    sessionId: prep.resumedSessionId,
     lockDir: t.cwd,
     writeScope: t.writeScope ?? [],
     workspaceRoots: t.workspaceRoots,
@@ -34389,9 +33767,6 @@ async function executeResumedAttempt(prep, run, turnStartMs) {
   t.phase = "running";
   t.lastEventAt = execStartMs;
   persistTask(state, t, void 0, { strict: true });
-  if (!prep.rotatedSession) {
-    await prep.client.updateSession(prep.resumedSessionId, { archived: false }, t.abortController.signal).catch(() => void 0);
-  }
   run.turnDispatched = true;
   return runResumedSessionTurn(prep, run);
 }
@@ -34472,7 +33847,7 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
     releaseSlots: null,
     turnDispatched: false
   };
-  if (prep.rotatedSession) {
+  if (prep.rotatedSession && prep.rotationReason === "policy_or_model_drift") {
     run.warnings.push(
       "Permissions, agent, cooldown, or model policy changed since original session; started a fresh OpenCode session with updated rules."
     );
@@ -34508,11 +33883,6 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
   finalizeResumedBookkeeping(state, t, finalResult);
   return finalResult;
 }
-function isStateTaskActive(state, taskId) {
-  const task = state.tasks.get(taskId);
-  if (!task) return false;
-  return task.status === "queued" || task.status === "running" || task.status === "needs_input" || state.resumingTasks.has(taskId);
-}
 function finalizeResumedBookkeeping(state, t, finalResult) {
   if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
   t.result = finalResult;
@@ -34530,12 +33900,6 @@ function finalizeResumedBookkeeping(state, t, finalResult) {
     state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id));
   } catch {
   }
-}
-async function cleanupPrepFailure(prep, prevAbortController) {
-  if (prep.createdFreshSessionId && prep.client) {
-    await prep.client.updateSession(prep.createdFreshSessionId, { archived: true }).catch(() => void 0);
-  }
-  if (prep.t.abortController === prep.prepAbort) prep.t.abortController = prevAbortController;
 }
 async function resumeTask(state, t, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback = true) {
   const prevAbortController = t.abortController;
@@ -34559,16 +33923,19 @@ async function resumeTask(state, t, taskId, message, delivery, timeoutMsOverride
   const timeoutBudgetMs = resumePrepTimeout(timeoutMsOverride);
   const prepWork = runResumePrep(prep, timeoutBudgetMs);
   t.resumePrepPromise = prepWork;
+  signalResumeChange(state, taskId);
   const prepTimer = setTimeout(() => prepAbort.abort("timeout"), timeoutBudgetMs);
   try {
     await prepWork;
   } catch (prepErr) {
-    await cleanupPrepFailure(prep, prevAbortController);
+    await archiveOrphanedFreshSession(prep.client, prep.createdFreshSessionId);
+    if (prep.t.abortController === prep.prepAbort) prep.t.abortController = prevAbortController;
     throw prepErr;
   } finally {
     clearTimeout(prepTimer);
     if (t.resumePrepPromise === prepWork) t.resumePrepPromise = void 0;
     state.resumingTasks.delete(taskId);
+    signalResumeChange(state, taskId);
   }
   appendResumeRunLogSafely(state, taskId, {
     ts: (/* @__PURE__ */ new Date()).toISOString(),
@@ -34604,7 +33971,8 @@ async function resumeTask(state, t, taskId, message, delivery, timeoutMsOverride
     sessionId: prep.resumedSessionId,
     status: t.status,
     delivery,
-    ...prep.rotatedSession ? { rotatedSession: true } : {}
+    sessionReused: !prep.rotatedSession,
+    ...prep.rotatedSession ? { rotatedSession: true, ...prep.rotationReason ? { rotationReason: prep.rotationReason } : {} } : {}
   };
 }
 
@@ -34720,7 +34088,7 @@ async function steerRunningTask(state, t, taskId, message, delivery) {
     summary: `delivery=${delivery} gen=${activeGen} ${message.slice(0, 200)}`
   });
   if (t.status === "running" && t.activeTurnGeneration === activeGen) {
-    return { taskId, sessionId: t.sessionId, status: t.status, delivery };
+    return { taskId, sessionId: t.sessionId, status: t.status, delivery, sessionReused: true };
   }
   throw new Error(
     `Steer message was sent to session "${t.sessionId}", but turn #${activeGen} of task "${taskId}" ended concurrently (status=${t.status}); inspect aom_task_status before sending another message.`
@@ -34875,353 +34243,1959 @@ async function cancelAll(state) {
   await Promise.allSettled(active.map((t) => cancelTask(state, t.taskId)));
 }
 
-// src/runner/recovery.ts
-function buildPersistedIdentity(managed, result, lockRoot) {
-  return {
-    taskId: managed.taskId,
-    sessionId: result?.sessionId ?? managed.sessionId,
-    role: result?.role ?? managed.role,
-    baseRole: result?.baseRole ?? managed.baseRole,
-    cwd: managed.cwd,
-    lockRoot
-  };
+// src/lock-leases.ts
+var activeOwnedLeases = /* @__PURE__ */ new Map();
+var exitHookRegistered = false;
+function registerExitCleanup() {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.once("exit", () => {
+    for (const [leaseId, info] of activeOwnedLeases) {
+      try {
+        removeLeaseRecord(info.dataDir, info.lockRoot, leaseId);
+      } catch {
+      }
+    }
+    activeOwnedLeases.clear();
+  });
 }
-function buildPersistedWorkspace(managed) {
-  return {
-    ...managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {},
-    ...managed.worktreePath ? { worktreePath: managed.worktreePath } : {},
-    ...managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {},
-    ...managed.writeScope ? { writeScope: managed.writeScope } : {},
-    writeScopeRecorded: managed.writeScopeRecorded,
-    ...managed.agent ? { agent: managed.agent } : {},
-    ...managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {},
-    ...managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}
-  };
+function leaseFilePath(dataDir, lockRoot) {
+  const dir = path17.join(dataDir, "locks");
+  fs21.mkdirSync(dir, { recursive: true, mode: 448 });
+  const hash = crypto10.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
+  return path17.join(dir, `${hash}.json`);
 }
-function buildPersistedOwnership(state) {
-  return {
-    ownerInstanceId: state.instanceId,
-    ownerPid: process.pid
-  };
-}
-function buildPersistedExecution(managed, result) {
-  return {
-    modelUsed: result?.modelUsed ?? managed.modelUsed,
-    ...managed.permissionHash ? { permissionHash: managed.permissionHash } : {},
-    status: result?.status ?? managed.status,
-    startedAt: managed.startedAt,
-    updatedAt: Date.now(),
-    ...result ? { finishedAt: managed.finishedAt ?? Date.now() } : {},
-    durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
-    toolCount: result?.toolCount ?? managed.toolCount
-  };
-}
-function buildPersistedMetrics(state, managed, result) {
-  return {
-    tokens: result?.tokens ?? emptyTokens(),
-    costUsd: result?.costUsd ?? 0,
-    filesChanged: result?.filesChanged ?? [],
-    summaryExcerpt: result?.summary ?? "",
-    logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId)
-  };
-}
-function buildPersistedVerification(result) {
-  const v = result?.structured?.verification;
-  if (!v || typeof v.ok !== "boolean") return void 0;
-  return {
-    ok: v.ok,
-    ...v.verifiedCommands && v.verifiedCommands.length > 0 ? { commands: v.verifiedCommands.map((c) => c.command) } : {},
-    ...v.failingTests && v.failingTests.length > 0 ? { failedTests: v.failingTests } : {},
-    ...v.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}
-  };
-}
-function buildPersistedOutcome(managed, result) {
-  const verification = buildPersistedVerification(result);
-  return {
-    ...result?.routing ? { routing: result.routing } : {},
-    ...managed.collaborationGroupId ?? result?.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId } : {},
-    ...result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {},
-    ...managed.needsReconciliation ? { needsReconciliation: true } : {},
-    ...result?.error ? { error: result.error } : {},
-    ...result?.fallbackUsed !== void 0 ? { fallbackUsed: result.fallbackUsed } : {},
-    ...result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {},
-    ...result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {},
-    ...result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {},
-    ...result?.truncated !== void 0 ? { truncated: result.truncated } : {},
-    ...result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {},
-    ...result?.structured ? { structured: result.structured } : {},
-    ...verification ? { verification } : {}
-  };
-}
-function persistTask(state, managed, result, opts = {}) {
-  const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
-  managed.lockRoot = lockRoot;
-  const record2 = {
-    ...buildPersistedIdentity(managed, result, lockRoot),
-    ...buildPersistedWorkspace(managed),
-    ...buildPersistedOwnership(state),
-    ...buildPersistedExecution(managed, result),
-    ...buildPersistedMetrics(state, managed, result),
-    ...buildPersistedOutcome(managed, result)
-  };
-  state.runLogs.saveTaskRecord(record2, { strict: opts.strict });
-  state.liveStatus.sync(state.tasks.values(), { immediate: true });
-}
-function registerUnreconciledSession(state, item) {
-  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
-    state.hydratedInFlightSessions.push(item);
+function parseLeaseArray(filePath) {
+  if (!fs21.existsSync(filePath)) return [];
+  try {
+    const raw = JSON.parse(fs21.readFileSync(filePath, "utf8"));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (entry) => Boolean(entry && typeof entry === "object" && typeof entry.leaseId === "string" && typeof entry.pid === "number" && Array.isArray(entry.canonicalScopes))
+    );
+  } catch {
+    return [];
   }
-  const managed = state.tasks.get(item.taskId);
-  if (managed) {
-    managed.needsReconciliation = true;
+}
+function writeLeaseArrayAtomic(filePath, records) {
+  if (records.length === 0) {
     try {
-      persistTask(state, managed, managed.result, { strict: true });
+      fs21.unlinkSync(filePath);
     } catch {
     }
+    return;
   }
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto10.randomBytes(4).toString("hex")}`;
+  fs21.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 384 });
+  fs21.renameSync(tmpPath, filePath);
 }
-function resolveHydratedBaseRole(rec) {
-  if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
-  if (isBuiltinRole(rec.role)) return rec.role;
-  return "explorer";
-}
-function isInFlightStatus(status) {
-  return status === "queued" || status === "running";
-}
-function isOwnedByOtherLiveProcess(state, rec) {
-  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isProcessAlive(rec.ownerPid);
-}
-function resolveRecoveryRoots(rec) {
-  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
-  if (rec.lockRoot) return [rec.lockRoot];
-  return void 0;
-}
-function reconstructStructured(structured, verification) {
-  if (!structured && !verification) return void 0;
-  const merged = structured ? { ...structured } : {};
-  if (!verification) return merged;
-  const existing = merged.verification;
-  const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
-  merged.verification = {
-    ...existing,
-    ...verification.ok !== void 0 ? { ok: verification.ok } : {},
-    ...verification.verifiedByToolEvents !== void 0 ? { verifiedByToolEvents: verification.verifiedByToolEvents } : {},
-    failingTests: verification.failedTests ?? existing?.failingTests ?? [],
-    ...!hasRichCommands && verification.commands ? { verifiedCommands: verification.commands.map((command) => ({ command })) } : {}
-  };
-  return merged;
-}
-function buildReconstructedResult(rec, baseRole, status, error2) {
-  const structured = reconstructStructured(rec.structured, rec.verification);
-  return {
-    taskId: rec.taskId,
-    sessionId: rec.sessionId,
-    role: rec.role,
-    baseRole,
-    status,
-    modelUsed: rec.modelUsed,
-    // F15-recovery: Restore persisted evidence fields, with safe defaults for legacy records.
-    fallbackUsed: rec.fallbackUsed === true,
-    durationMs: rec.durationMs,
-    skillsInjected: rec.skillsInjected ?? [],
-    ...rec.skillsRecommended !== void 0 ? { skillsRecommended: rec.skillsRecommended } : {},
-    ...rec.skillsUsed !== void 0 ? { skillsUsed: rec.skillsUsed } : {},
-    summary: rec.summaryExcerpt,
-    truncated: rec.truncated === true,
-    logPath: rec.logPath,
-    toolCount: rec.toolCount,
-    tokens: rec.tokens ?? emptyTokens(),
-    costUsd: rec.costUsd ?? 0,
-    filesChanged: rec.filesChanged ?? [],
-    ...rec.worktreePath ? { worktreePath: rec.worktreePath } : {},
-    ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
-    ...rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {},
-    warnings: rec.warnings ?? [],
-    ...structured ? { structured } : {},
-    ...error2 ? { error: error2 } : {},
-    ...error2 ? { errorCategory: classifyErrorCategory({ status, error: error2 }) } : {},
-    ...rec.routing ? { routing: rec.routing } : {}
-  };
-}
-function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed) {
-  return {
-    taskId: rec.taskId,
-    role: rec.role,
-    baseRole,
-    cwd: rec.cwd,
-    lockRoot: rec.lockRoot,
-    workspaceRoots: recoveryRoots,
-    worktreePath: rec.worktreePath,
-    worktreeExecDir: rec.worktreeExecDir,
-    writeScope: rec.writeScope,
-    writeScopeRecorded: rec.writeScopeRecorded === true,
-    ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
-    agent: rec.agent,
-    explicitAgent: rec.explicitAgent,
-    requestedSkills: rec.requestedSkills,
-    hydratedFromDisk: true,
-    sessionId: rec.sessionId,
-    modelUsed: rec.modelUsed,
-    permissionHash: rec.permissionHash,
-    stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
-    status,
-    phase: status,
-    pendingQuestion: rec.pendingQuestion,
-    needsReconciliation: pendingReconcile,
-    turnGeneration: 1,
-    confirmedTouchedPaths: /* @__PURE__ */ new Set(),
-    startedAt: rec.startedAt,
-    finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
-    lastEventAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
-    lastProgressAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
-    toolCount: rec.toolCount ?? 0,
-    reasoningChars: 0,
-    outputChars: 0,
-    activeToolCalls: 0,
-    activeBackgroundJobs: 0,
-    timeoutExtendedMs: 0,
-    recentBreadcrumbs: [],
-    abortController: new AbortController(),
-    promise: Promise.resolve(reconstructed),
-    result: reconstructed
-  };
-}
-function hydratePersistedRecord(state, rec) {
-  const baseRole = resolveHydratedBaseRole(rec);
-  const wasInFlight = isInFlightStatus(rec.status);
-  const ownsLiveWork = wasInFlight || rec.needsReconciliation === true;
-  if (ownsLiveWork && isOwnedByOtherLiveProcess(state, rec)) return;
-  const pendingReconcile = (wasInFlight || rec.needsReconciliation === true) && Boolean(rec.sessionId);
-  const status = wasInFlight ? "cancelled" : rec.status;
-  const error2 = wasInFlight ? rec.error ?? "MCP server restarted while task was in progress" : rec.error;
-  const recoveryRoots = resolveRecoveryRoots(rec);
-  if (pendingReconcile && rec.sessionId) {
-    state.hydratedInFlightSessions.push({
-      taskId: rec.taskId,
-      sessionId: rec.sessionId,
-      baseRole,
-      execDir: rec.worktreeExecDir ?? rec.worktreePath ?? rec.cwd,
-      workspaceRoots: recoveryRoots
-    });
-  }
-  const reconstructed = buildReconstructedResult(rec, baseRole, status, error2);
-  const managed = buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed);
-  state.tasks.set(rec.taskId, managed);
-  if (wasInFlight) {
-    state.runLogs.saveTaskRecord({
-      ...rec,
-      baseRole,
-      status,
-      updatedAt: Date.now(),
-      finishedAt: Date.now(),
-      ...pendingReconcile ? { needsReconciliation: true } : {},
-      error: error2
-    });
-  }
-}
-function hydratePersistedTasks(state) {
-  const records = state.runLogs.loadIndex();
-  for (const rec of records) {
-    if (state.tasks.has(rec.taskId)) continue;
-    hydratePersistedRecord(state, rec);
-  }
-}
-function hasUnreconciledWriteSessions(state) {
-  return state.hydratedInFlightSessions.some((s) => isWriteRole(s.baseRole));
-}
-async function resolveReconcileClient(state) {
+function withLeaseFileLock(dataDir, lockRoot, fn) {
+  const filePath = leaseFilePath(dataDir, lockRoot);
+  const handle = acquireIndexLock(`${filePath}.lock`);
   try {
-    const client = await state.getClient();
-    const activeSessions = typeof client.listActiveSessions === "function" ? await client.listActiveSessions() : [];
-    return { client, activeSessions };
-  } catch {
-    return null;
+    return fn(filePath);
+  } finally {
+    releaseIndexLock(handle);
   }
 }
-async function reconcileOneSession(state, client, item, activeSet) {
-  const managed = state.tasks.get(item.taskId);
-  if (!activeSet.has(item.sessionId)) {
-    if (managed && managed.needsReconciliation) {
-      managed.needsReconciliation = false;
-      persistTask(state, managed, managed.result);
+function removeLeaseRecord(dataDir, lockRoot, leaseId) {
+  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+    const list = parseLeaseArray(filePath).filter((r) => r.leaseId !== leaseId);
+    writeLeaseArrayAtomic(filePath, list);
+  });
+}
+function updateLeaseSessionId(dataDir, lockRoot, leaseId, sessionId) {
+  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+    const list = parseLeaseArray(filePath);
+    let updated = false;
+    for (const rec of list) {
+      if (rec.leaseId === leaseId) {
+        rec.sessionId = sessionId;
+        updated = true;
+      }
     }
-    return "inactive";
+    if (updated) writeLeaseArrayAtomic(filePath, list);
+  });
+}
+function sleepAbortable(ms, signal) {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Aborted while waiting for write lease"));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted while waiting for write lease"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds) {
+  return withLeaseFileLock(opts.dataDir, opts.lockRoot, (filePath) => {
+    const existing = parseLeaseArray(filePath);
+    const kept = [];
+    const liveConflicts = [];
+    const deadWithSession = [];
+    for (const rec of existing) {
+      if (rec.instanceId === opts.instanceId) {
+        kept.push(rec);
+        continue;
+      }
+      const overlaps = scopesConflict(rec.canonicalScopes, opts.canonicalScopes);
+      const alive = isProcessAlive(rec.pid);
+      if (!alive) {
+        if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue;
+        kept.push(rec);
+        if (overlaps) deadWithSession.push(rec);
+        continue;
+      }
+      kept.push(rec);
+      if (overlaps) liveConflicts.push(rec);
+    }
+    if (liveConflicts.length > 0 || deadWithSession.length > 0) {
+      writeLeaseArrayAtomic(filePath, kept);
+      return { claimed: false, liveConflicts, deadWithSession };
+    }
+    kept.push({
+      leaseId,
+      pid: process.pid,
+      instanceId: opts.instanceId,
+      taskId: opts.taskId,
+      ...opts.sessionId ? { sessionId: opts.sessionId } : {},
+      lockRoot: opts.lockRoot,
+      canonicalDir: opts.canonicalDir,
+      canonicalScopes: opts.canonicalScopes,
+      startedAt: Date.now()
+    });
+    writeLeaseArrayAtomic(filePath, kept);
+    return { claimed: true, liveConflicts: [], deadWithSession: [] };
+  });
+}
+async function acquireCrossProcessWriteLease(opts) {
+  const leaseId = `lease_${process.pid}_${Date.now().toString(36)}_${crypto10.randomBytes(4).toString("hex")}`;
+  const verifiedDeadIds = /* @__PURE__ */ new Set();
+  const pollMs = Math.max(25, opts.pollMs ?? 80);
+  while (true) {
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason ?? new Error("Aborted before acquiring cross-process write lease");
+    }
+    const attempt = tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds);
+    if (attempt.claimed) break;
+    if (attempt.deadWithSession.length > 0) {
+      for (const dead of attempt.deadWithSession) {
+        const verdict = await opts.verifyDeadOwnerSession(dead);
+        if (!verdict.canEvict) {
+          throw new Error(
+            verdict.reason ?? `Cannot reclaim write lease from dead process pid=${dead.pid} (task=${dead.taskId}, session=${dead.sessionId}): OpenCode session could not be confirmed stopped.`
+          );
+        }
+        verifiedDeadIds.add(dead.leaseId);
+      }
+      continue;
+    }
+    await sleepAbortable(pollMs, opts.signal);
+  }
+  registerExitCleanup();
+  activeOwnedLeases.set(leaseId, { dataDir: opts.dataDir, lockRoot: opts.lockRoot });
+  let released = false;
+  return {
+    leaseId,
+    bindSession(sessionId) {
+      if (released || !sessionId) return;
+      try {
+        updateLeaseSessionId(opts.dataDir, opts.lockRoot, leaseId, sessionId);
+      } catch {
+      }
+    },
+    release() {
+      if (released) return;
+      released = true;
+      activeOwnedLeases.delete(leaseId);
+      try {
+        removeLeaseRecord(opts.dataDir, opts.lockRoot, leaseId);
+      } catch {
+      }
+    }
+  };
+}
+async function acquireSharedWriteOwnership(state, opts) {
+  const releaseInProcess = await state.fileLocks.acquire(opts.dir, opts.writeScope, opts.signal, opts.workspaceRoots);
+  const canonicalDir = state.fileLocks.canonicalDir(opts.dir);
+  const lockRoot = state.fileLocks.resolveLockRoot(opts.dir, opts.workspaceRoots);
+  const canonicalScopes = toAbsoluteScopes(canonicalDir, opts.writeScope);
+  try {
+    const lease = await acquireCrossProcessWriteLease({
+      dataDir: state.dataDir,
+      instanceId: state.instanceId,
+      taskId: opts.taskId,
+      sessionId: opts.sessionId,
+      lockRoot,
+      canonicalDir,
+      canonicalScopes,
+      signal: opts.signal,
+      verifyDeadOwnerSession: async (dead) => verifyOrInterruptDeadOwnerSession(state, dead)
+    });
+    let released = false;
+    return {
+      bindSession: (sid) => lease.bindSession(sid),
+      release: () => {
+        if (released) return;
+        released = true;
+        lease.release();
+        releaseInProcess();
+      }
+    };
+  } catch (err) {
+    releaseInProcess();
+    throw err;
+  }
+}
+async function verifyOrInterruptDeadOwnerSession(state, dead) {
+  if (!dead.sessionId) return { canEvict: true };
+  let client;
+  let activeSessions;
+  try {
+    client = await state.getClient();
+    activeSessions = typeof client.listActiveSessions === "function" ? await client.listActiveSessions() : [];
+  } catch {
+    return {
+      canEvict: false,
+      reason: `Cannot safely reclaim write lease from dead process pid=${dead.pid} (session=${dead.sessionId}): OpenCode active session state is unreachable.`
+    };
+  }
+  if (!activeSessions.includes(dead.sessionId)) {
+    return { canEvict: true };
   }
   const confirmed = await interruptAndGuard(
     state,
     client,
-    item.sessionId,
-    item.baseRole,
-    item.execDir,
-    item.workspaceRoots ?? managed?.workspaceRoots,
-    managed
+    dead.sessionId,
+    "coder",
+    dead.canonicalDir,
+    [dead.lockRoot]
   );
-  if (!confirmed) return "quarantined";
-  if (managed) {
-    managed.needsReconciliation = false;
-    persistTask(state, managed, managed.result);
-  }
-  return "interrupted";
+  if (confirmed) return { canEvict: true };
+  return {
+    canEvict: false,
+    reason: `Dead process pid=${dead.pid} still has active OpenCode session "${dead.sessionId}" that could not be confirmed interrupted; workspace quarantined.`
+  };
 }
-function requeueUnresolvedSessions(state, stillPending) {
-  for (const item of stillPending) {
-    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
-      state.hydratedInFlightSessions.push(item);
+
+// src/runner/admission.ts
+var AsyncSemaphore = class {
+  active = 0;
+  queue = [];
+  limit;
+  constructor(limit) {
+    this.limit = Math.max(1, limit);
+  }
+  setLimit(limit) {
+    this.limit = Math.max(1, limit);
+    this.drain();
+  }
+  async acquire(signal) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new Error("Aborted while waiting for semaphore");
+    }
+    const createRelease = () => {
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        this.release();
+      };
+    };
+    if (this.active < this.limit) {
+      this.active++;
+      return createRelease();
+    }
+    await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const idx = this.queue.indexOf(grant);
+        if (idx !== -1) this.queue.splice(idx, 1);
+        reject(signal?.reason ?? new Error("Aborted while queued"));
+      };
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+        this.active++;
+        resolve();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.queue.push(grant);
+    });
+    return createRelease();
+  }
+  release() {
+    this.active = Math.max(0, this.active - 1);
+    this.drain();
+  }
+  drain() {
+    while (this.active < this.limit && this.queue.length > 0) {
+      const next = this.queue.shift();
+      next();
     }
   }
+};
+function getModelSemaphore(state, modelKey, limit, updateLimit = true) {
+  let sem = state.modelSemaphores.get(modelKey);
+  if (!sem) {
+    sem = new AsyncSemaphore(limit);
+    state.modelSemaphores.set(modelKey, sem);
+  } else if (updateLimit) {
+    sem.setLimit(limit);
+  }
+  return sem;
 }
-function liftResolvedWorkspaceQuarantine(state, pending) {
-  const stillQuarantinedRoots = new Set(
-    state.hydratedInFlightSessions.filter((s) => isWriteRole(s.baseRole)).map((s) => state.fileLocks.resolveLockRoot(s.execDir, s.workspaceRoots))
+function getWorkspaceSemaphore(state, workspaceKey, limit, updateLimit = true) {
+  let sem = state.workspaceSemaphores.get(workspaceKey);
+  if (!sem) {
+    sem = new AsyncSemaphore(limit);
+    state.workspaceSemaphores.set(workspaceKey, sem);
+  } else if (updateLimit) {
+    sem.setLimit(limit);
+  }
+  return sem;
+}
+var latestConfigCaptureByState = /* @__PURE__ */ new WeakMap();
+var activeModelCapKeysByState = /* @__PURE__ */ new WeakMap();
+var activeWorkspaceCapKeysByState = /* @__PURE__ */ new WeakMap();
+function getCapSet(map, state) {
+  let set = map.get(state);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    map.set(state, set);
+  }
+  return set;
+}
+function canApplyLimits(state, configCapturedAtMs) {
+  if (typeof configCapturedAtMs !== "number" || !Number.isFinite(configCapturedAtMs)) return true;
+  const latest = latestConfigCaptureByState.get(state);
+  if (latest !== void 0 && configCapturedAtMs < latest) return false;
+  latestConfigCaptureByState.set(state, configCapturedAtMs);
+  return true;
+}
+function releaseAll(releases) {
+  for (let i = releases.length - 1; i >= 0; i--) releases[i]();
+}
+function startWriteLock(state, opts) {
+  if (!opts.needsWriteLock) return null;
+  if (opts.taskId) {
+    return acquireSharedWriteOwnership(state, {
+      taskId: opts.taskId,
+      sessionId: opts.sessionId,
+      dir: opts.lockDir,
+      writeScope: opts.writeScope,
+      workspaceRoots: opts.workspaceRoots,
+      signal: opts.signal
+    }).then((owned) => owned.release);
+  }
+  return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);
+}
+function startWorkspaceModelSlot(state, opts, wsKey, wsModelCap, globalModelCap, applyLimits) {
+  if (!opts.modelBaseKey) return null;
+  const semKey = `${wsKey}::${opts.modelBaseKey}`;
+  const activeCaps = getCapSet(activeModelCapKeysByState, state);
+  const wanted = typeof wsModelCap === "number" && wsModelCap > 0 && wsModelCap !== globalModelCap;
+  if (applyLimits) {
+    if (!wanted) {
+      activeCaps.delete(semKey);
+      return null;
+    }
+    activeCaps.add(semKey);
+    return getModelSemaphore(state, semKey, wsModelCap, true).acquire(opts.signal);
+  }
+  if (activeCaps.has(semKey)) {
+    const existing = state.modelSemaphores.get(semKey);
+    if (existing) return existing.acquire(opts.signal);
+  }
+  if (!wanted) return null;
+  return getModelSemaphore(state, semKey, wsModelCap, false).acquire(opts.signal);
+}
+function startGlobalModelSlot(state, opts, globalModelCap, applyLimits) {
+  if (!opts.modelBaseKey) return null;
+  const semKey = opts.modelBaseKey;
+  const activeCaps = getCapSet(activeModelCapKeysByState, state);
+  const wanted = typeof globalModelCap === "number" && globalModelCap > 0;
+  if (applyLimits) {
+    if (!wanted) {
+      activeCaps.delete(semKey);
+      return null;
+    }
+    activeCaps.add(semKey);
+    return getModelSemaphore(state, semKey, globalModelCap, true).acquire(opts.signal);
+  }
+  if (activeCaps.has(semKey)) {
+    const existing = state.modelSemaphores.get(semKey);
+    if (existing) return existing.acquire(opts.signal);
+  }
+  if (!wanted) return null;
+  return getModelSemaphore(state, semKey, globalModelCap, false).acquire(opts.signal);
+}
+function startWorkspaceSlot(state, opts, wsKey, applyLimits) {
+  const activeCaps = getCapSet(activeWorkspaceCapKeysByState, state);
+  const wanted = typeof opts.workspaceLimit === "number" && opts.workspaceLimit > 0 && (typeof opts.globalLimit !== "number" || opts.workspaceLimit < opts.globalLimit);
+  if (applyLimits) {
+    if (!wanted) {
+      activeCaps.delete(wsKey);
+      return null;
+    }
+    activeCaps.add(wsKey);
+    return getWorkspaceSemaphore(state, wsKey, opts.workspaceLimit, true).acquire(opts.signal);
+  }
+  if (activeCaps.has(wsKey)) {
+    const existing = state.workspaceSemaphores.get(wsKey);
+    if (existing) return existing.acquire(opts.signal);
+  }
+  if (!wanted) return null;
+  return getWorkspaceSemaphore(state, wsKey, opts.workspaceLimit, false).acquire(opts.signal);
+}
+function startBatchSlot(opts) {
+  if (!opts.batchLimiter) return null;
+  return opts.batchLimiter.acquire(opts.signal);
+}
+async function acquireExecutionSlots(state, opts) {
+  const applyLimits = canApplyLimits(state, opts.configCapturedAtMs);
+  if (applyLimits && typeof opts.globalLimit === "number" && opts.globalLimit > 0) {
+    state.semaphore.setLimit(opts.globalLimit);
+  }
+  const wsKey = state.fileLocks.resolveLockRoot(opts.lockDir, opts.workspaceRoots);
+  const globalModelCap = opts.userModelCap ?? opts.modelCap;
+  const wsModelCap = opts.workspaceModelCap;
+  const releases = [];
+  const steps = [
+    () => startWriteLock(state, opts),
+    () => startWorkspaceModelSlot(state, opts, wsKey, wsModelCap, globalModelCap, applyLimits),
+    () => startGlobalModelSlot(state, opts, globalModelCap, applyLimits),
+    () => startWorkspaceSlot(state, opts, wsKey, applyLimits),
+    () => startBatchSlot(opts),
+    () => state.semaphore.acquire(opts.signal)
+  ];
+  try {
+    for (const step of steps) {
+      const pending = step();
+      if (pending) releases.push(await pending);
+    }
+  } catch (err) {
+    releaseAll(releases);
+    throw err;
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseAll(releases);
+  };
+}
+
+// src/runner/collaboration.ts
+import crypto11 from "node:crypto";
+import fs23 from "node:fs";
+import path19 from "node:path";
+
+// src/runner/collaboration-helpers.ts
+import fs22 from "node:fs";
+import path18 from "node:path";
+var MAX_COLLAB_ENTRY_TEXT_CHARS = 2e3;
+var MAX_COLLAB_ENTRY_REFS = 8;
+var MAX_COLLAB_READ_ENTRIES = 20;
+var MAX_COLLAB_READ_CHARS = 8e3;
+var MAX_COLLAB_ENTRY_SERIALIZED_CHARS = MAX_COLLAB_READ_CHARS;
+var MAX_COLLAB_GROUP_ENTRIES = 100;
+var MAX_COLLAB_GROUP_BYTES = 128 * 1024;
+var MAX_ACTIVE_COLLAB_GROUPS = 20;
+var MAX_RETAINED_COLLAB_GROUPS = 50;
+var SAFE_GROUP_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
+var MAX_HISTORICAL_LOG_BYTES = 256 * 1024;
+function bytesOf(value) {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+function redactReferences(refs) {
+  return refs.map((ref) => ({
+    ...ref,
+    path: redactText(ref.path),
+    ...ref.symbol !== void 0 ? { symbol: redactText(ref.symbol) } : {},
+    ...ref.revision !== void 0 ? { revision: redactText(ref.revision) } : {}
+  }));
+}
+function payloadSignature(req) {
+  const callerKey = req.caller.kind === "worker" ? `worker:${req.caller.taskId}` : "manager";
+  const refs = (req.references ?? []).map((r) => [
+    r.path,
+    r.line ?? null,
+    r.endLine ?? null,
+    r.symbol ?? null,
+    r.revision ?? null,
+    r.artifactScope ?? null
+  ]);
+  return JSON.stringify([
+    callerKey,
+    req.kind,
+    req.toTaskId ?? null,
+    req.topic ?? null,
+    req.text,
+    req.replyTo ?? null,
+    req.supersedes ?? null,
+    refs
+  ]);
+}
+function countUnresolvedQuestions(entries) {
+  const answered = new Set(
+    entries.filter((entry) => entry.kind === "answer" && !entry.supersededBy && Boolean(entry.replyTo)).map((entry) => entry.replyTo)
   );
-  for (const item of pending) {
-    if (!isWriteRole(item.baseRole)) continue;
-    const rootKey = state.fileLocks.resolveLockRoot(item.execDir, item.workspaceRoots);
-    if (!stillQuarantinedRoots.has(rootKey)) {
-      state.fileLocks.unquarantine(item.execDir, item.workspaceRoots);
+  return entries.filter(
+    (entry) => entry.kind === "question" && !entry.supersededBy && !answered.has(entry.id)
+  ).length;
+}
+function countReportedBlockers(entries) {
+  return entries.filter((entry) => entry.kind === "blocker" && !entry.supersededBy).length;
+}
+function formatReference(ref) {
+  let loc = ref.path;
+  if (ref.line !== void 0) loc += `:${ref.line}${ref.endLine !== void 0 ? `-${ref.endLine}` : ""}`;
+  if (ref.symbol) loc += `#${ref.symbol}`;
+  if (ref.revision) loc += `@${ref.revision}`;
+  return loc;
+}
+function buildBoundedEntryForRead(entry, maxChars) {
+  if (JSON.stringify(entry).length <= maxChars) return entry;
+  const minimal = {
+    id: entry.id,
+    groupId: entry.groupId,
+    from: entry.from,
+    ...entry.to ? { to: entry.to } : {},
+    kind: entry.kind,
+    ...entry.topic ? { topic: entry.topic.slice(0, 120) } : {},
+    text: `${entry.text.slice(0, 500)}\u2026 [entry omitted excess metadata to honor ${maxChars}-char read cap]`,
+    ...entry.replyTo ? { replyTo: entry.replyTo } : {},
+    ...entry.supersedes ? { supersedes: entry.supersedes } : {},
+    ...entry.supersededBy ? { supersededBy: entry.supersededBy } : {},
+    createdAt: entry.createdAt
+  };
+  return minimal;
+}
+function formatInitialContextLine(entry) {
+  const target = entry.to ? ` -> ${entry.to}` : "";
+  const topic = entry.topic ? ` [${entry.topic}]` : "";
+  const statusTag = entry.supersededBy ? ` [superseded by ${entry.supersededBy}; obsolete]` : entry.supersedes ? ` [corrects ${entry.supersedes}]` : entry.replyTo ? ` [replyTo ${entry.replyTo}]` : "";
+  const refs = entry.references && entry.references.length > 0 ? ` (refs: ${entry.references.map(formatReference).join(", ")})` : "";
+  return `- [${entry.id}] (${entry.kind}) ${entry.from.taskId ?? entry.from.role}${target}${topic}${statusTag}: ${entry.text}${refs}`;
+}
+function renderInitialGroupContext(groupId, visible) {
+  if (visible.length === 0) return void 0;
+  const header = `Collaboration group "${groupId}" shared technical context (untrusted peer claims; verify before acting):`;
+  const lines = [];
+  let chars = header.length;
+  for (let i = visible.length - 1; i >= 0 && lines.length < MAX_COLLAB_READ_ENTRIES; i--) {
+    const line = formatInitialContextLine(visible[i]);
+    if (chars + line.length + 1 > MAX_COLLAB_READ_CHARS) {
+      if (lines.length === 0) {
+        const room = Math.max(80, MAX_COLLAB_READ_CHARS - header.length - 16);
+        lines.unshift(`${line.slice(0, room)}\u2026`);
+      }
+      break;
     }
+    lines.unshift(line);
+    chars += line.length + 1;
+  }
+  return fenceHandoffContent([header, ...lines].join("\n"));
+}
+var VALID_KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
+function readHistoricalCollabEntries(dataDir, groupId) {
+  if (!SAFE_GROUP_ID_RE.test(groupId)) return [];
+  const filePath = path18.join(dataDir, "runs", `collab-${groupId}.jsonl`);
+  if (!fs22.existsSync(filePath)) return [];
+  try {
+    const stat = fs22.statSync(filePath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_HISTORICAL_LOG_BYTES) return [];
+    const raw = fs22.readFileSync(filePath, "utf8");
+    const entries = [];
+    const byId = /* @__PURE__ */ new Map();
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed.id !== "string" || typeof parsed.groupId !== "string" || parsed.groupId !== groupId || !parsed.from || typeof parsed.from.role !== "string" || typeof parsed.kind !== "string" || !VALID_KINDS.has(parsed.kind) || typeof parsed.text !== "string" || typeof parsed.createdAt !== "number") continue;
+        const entry = parsed;
+        entries.push(entry);
+        byId.set(entry.id, entry);
+      } catch {
+      }
+    }
+    for (const entry of entries) {
+      if (entry.supersedes) {
+        const prev = byId.get(entry.supersedes);
+        if (prev) prev.supersededBy = entry.id;
+      }
+    }
+    return entries;
+  } catch {
+    return [];
   }
 }
-async function reconcilePendingSessions(state, pending) {
-  const interrupted = [];
-  const quarantined = [];
-  const stillPending = [];
-  const resolved = await resolveReconcileClient(state);
-  if (!resolved) {
-    state.hydratedInFlightSessions.unshift(...pending);
-    return { status: "unknown", checked: pending.length, interrupted, quarantined };
-  }
-  const activeSet = new Set(resolved.activeSessions);
-  for (const item of pending) {
-    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet);
-    if (outcome === "interrupted") {
-      interrupted.push(item.sessionId);
-    } else if (outcome === "quarantined") {
-      quarantined.push(item.sessionId);
-      stillPending.push(item);
+function paginateEntries(allEntries, req, isVisible) {
+  const matches = (entry) => {
+    if (!isVisible(entry)) return false;
+    if (req.entryId && entry.id !== req.entryId) return false;
+    if (req.fromTaskId && entry.from.taskId !== req.fromTaskId) return false;
+    if (req.topic && (!entry.topic || !entry.topic.toLowerCase().includes(req.topic.toLowerCase()))) return false;
+    return true;
+  };
+  let start = 0;
+  if (req.afterCursor !== void 0) {
+    if (typeof req.afterCursor === "number") start = Math.max(0, Math.min(allEntries.length, Math.trunc(req.afterCursor)));
+    else if (/^\d+$/.test(req.afterCursor)) start = Math.max(0, Math.min(allEntries.length, Number(req.afterCursor)));
+    else {
+      const idx = allEntries.findIndex((entry) => entry.id === req.afterCursor);
+      start = idx >= 0 ? idx + 1 : allEntries.length;
     }
   }
-  requeueUnresolvedSessions(state, stillPending);
-  liftResolvedWorkspaceQuarantine(state, pending);
-  const status = quarantined.length > 0 ? "quarantined" : "clean";
-  return { status, checked: pending.length, interrupted, quarantined };
-}
-async function reconcileHydratedTasks(state) {
-  if (state.reconcilePromise) return state.reconcilePromise;
-  if (state.hydratedInFlightSessions.length === 0) {
-    return { status: "clean", checked: 0, interrupted: [], quarantined: [] };
+  const limit = Math.max(1, Math.min(MAX_COLLAB_READ_ENTRIES, Math.trunc(req.limit ?? MAX_COLLAB_READ_ENTRIES)));
+  const entries = [];
+  let chars = 0;
+  let index = start;
+  while (index < allEntries.length && entries.length < limit) {
+    const rawCandidate = allEntries[index];
+    if (!matches(rawCandidate)) {
+      index++;
+      continue;
+    }
+    const candidate = buildBoundedEntryForRead(rawCandidate, MAX_COLLAB_READ_CHARS);
+    const size = JSON.stringify(candidate).length;
+    if (entries.length > 0 && chars + size > MAX_COLLAB_READ_CHARS) break;
+    entries.push(candidate);
+    chars += size;
+    index++;
   }
-  const pending = state.hydratedInFlightSessions.splice(0);
-  state.reconcilePromise = reconcilePendingSessions(state, pending).finally(() => {
-    state.reconcilePromise = null;
+  let nextMatch = index;
+  while (nextMatch < allEntries.length && !matches(allEntries[nextMatch])) nextMatch++;
+  const hasMore = nextMatch < allEntries.length;
+  return { entries, nextCursor: hasMore ? nextMatch : null, hasMore };
+}
+
+// src/runner/collaboration.ts
+var KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${crypto11.randomBytes(6).toString("hex")}`;
+}
+var CollaborationStore = class {
+  constructor(dataDir, instanceId, maxRetainedGroups = MAX_RETAINED_COLLAB_GROUPS, maxActiveGroups = MAX_ACTIVE_COLLAB_GROUPS) {
+    this.dataDir = dataDir;
+    this.instanceId = instanceId;
+    this.maxRetainedGroups = maxRetainedGroups;
+    this.maxActiveGroups = maxActiveGroups;
+  }
+  groups = /* @__PURE__ */ new Map();
+  holds = /* @__PURE__ */ new Map();
+  getLimits() {
+    return { maxOpenGroups: this.maxActiveGroups, maxRetainedClosedGroups: this.maxRetainedGroups };
+  }
+  assertCanCreateAndEnroll(plannedWorkspaceRoot, consumerWorkspaces, workspaceRoots) {
+    const canonicalRoot = normalizeWorkspaceRoot(plannedWorkspaceRoot);
+    if (!canonicalRoot) {
+      throw new Error(`Cannot create collaboration group: workspace root "${plannedWorkspaceRoot}" could not be canonicalized.`);
+    }
+    const openCount = Array.from(this.groups.values()).filter((g) => g.status === "active").length;
+    if (openCount >= this.maxActiveGroups) {
+      throw new Error(
+        `Open collaboration group limit reached (${openCount}/${this.maxActiveGroups}); close an idle group with aom_team({ action: "close", groupId }) before creating another.`
+      );
+    }
+    for (const consumer of consumerWorkspaces) {
+      const rejected = this.authorizeWorkspaceRoot(canonicalRoot, consumer, workspaceRoots, "enroll");
+      if (rejected) {
+        throw new Error(`Cannot enroll task in planned collaboration group (${canonicalRoot}): ${rejected}.`);
+      }
+    }
+  }
+  createGroup(opts) {
+    const workspaceRoot = normalizeWorkspaceRoot(opts.workspaceRoot);
+    if (!workspaceRoot) {
+      throw new Error(`Cannot create collaboration group: workspace root "${opts.workspaceRoot}" could not be canonicalized.`);
+    }
+    const openCount = Array.from(this.groups.values()).filter((g) => g.status === "active").length;
+    if (openCount >= this.maxActiveGroups) {
+      throw new Error(
+        `Open collaboration group limit reached (${openCount}/${this.maxActiveGroups}); close an idle group with aom_team({ action: "close", groupId }) before creating another.`
+      );
+    }
+    const kind = opts.kind ?? "explicit";
+    const groupId = makeId("grp");
+    this.groups.set(groupId, {
+      groupId,
+      kind,
+      workspaceRoot,
+      ownerInstanceId: opts.ownerInstanceId || this.instanceId,
+      ...opts.label ? { label: opts.label } : {},
+      status: "active",
+      memberTaskIds: [],
+      entries: [],
+      bytes: 0,
+      createdAt: Date.now(),
+      replay: /* @__PURE__ */ new Map()
+    });
+    this.enforceRetention();
+    return { groupId, workspaceRoot, status: "active", kind };
+  }
+  assertEnrollable(groupId, consumerWorkspace, workspaceRoots) {
+    const group = this.requireGroup(groupId);
+    if (group.status !== "active") {
+      throw new Error(`Collaboration group "${groupId}" is closed; new task enrollment is rejected.`);
+    }
+    const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, consumerWorkspace, workspaceRoots, "enroll");
+    if (rejected) throw new Error(`Cannot enroll task in collaboration group "${groupId}": ${rejected}.`);
+    return group;
+  }
+  enrollTask(groupId, taskId, consumerWorkspace, workspaceRoots) {
+    const group = this.assertEnrollable(groupId, consumerWorkspace, workspaceRoots);
+    if (!group.memberTaskIds.includes(taskId)) group.memberTaskIds.push(taskId);
+  }
+  acquireGroupHold(groupId, isTaskActive) {
+    const group = this.requireGroup(groupId);
+    if (isTaskActive) group.isTaskActive = isTaskActive;
+    if (group.status !== "active") return () => void 0;
+    this.holds.set(groupId, (this.holds.get(groupId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseGroupHold(groupId);
+    };
+  }
+  closeGroup(groupId) {
+    this.closeGroupRecord(this.requireGroup(groupId));
+  }
+  onTaskTerminal(taskId, isTaskActive) {
+    const group = Array.from(this.groups.values()).find((g) => g.memberTaskIds.includes(taskId));
+    if (!group || group.status !== "active") return;
+    group.isTaskActive = isTaskActive;
+    if (group.kind !== "batch") return;
+    if ((this.holds.get(group.groupId) ?? 0) > 0) return;
+    if (!group.memberTaskIds.every((id) => !isTaskActive(id))) return;
+    this.closeGroupRecord(group);
+  }
+  hasLiveGroup(groupId) {
+    return this.groups.has(groupId);
+  }
+  listAllLiveGroupIds() {
+    return new Set(this.groups.keys());
+  }
+  listAuthorizedGroups(opts) {
+    const out = [];
+    for (const group of this.groups.values()) {
+      if (!opts.includeClosed && group.status !== "active") continue;
+      if (group.ownerInstanceId !== opts.ownerInstanceId) continue;
+      if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) continue;
+      out.push(this.summarize(group));
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt);
+  }
+  getAuthorizedGroupSummary(groupId, opts) {
+    const group = this.groups.get(groupId);
+    if (!group || group.ownerInstanceId !== opts.ownerInstanceId) return void 0;
+    if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) return void 0;
+    return this.summarize(group);
+  }
+  closeAuthorizedGroup(groupId, opts) {
+    const group = this.groups.get(groupId);
+    if (!group || group.ownerInstanceId !== opts.ownerInstanceId) return void 0;
+    if (this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, opts.workspaceRoots, "access")) return void 0;
+    if (group.status === "closed") return { summary: this.summarize(group), alreadyClosed: true };
+    opts.checkSettled(this.summarize(group));
+    this.closeGroupRecord(group);
+    return { summary: this.summarize(group), alreadyClosed: false };
+  }
+  readHistoricalEntries(groupId) {
+    return readHistoricalCollabEntries(this.dataDir, groupId);
+  }
+  readHistoricalGroup(opts) {
+    const allEntries = this.readHistoricalEntries(opts.groupId);
+    const page = paginateEntries(allEntries, opts.req, (entry) => this.isVisibleTo(entry, opts.req.caller));
+    return {
+      ...page,
+      group: {
+        groupId: opts.groupId,
+        status: "closed",
+        kind: "explicit",
+        workspaceRoot: opts.workspaceRoot,
+        memberTaskIds: [...opts.memberTaskIds],
+        entryCount: allEntries.length,
+        unresolvedQuestions: countUnresolvedQuestions(allEntries),
+        blockerCount: countReportedBlockers(allEntries),
+        createdAt: opts.createdAt,
+        ...opts.closedAt !== void 0 ? { closedAt: opts.closedAt } : {}
+      }
+    };
+  }
+  publish(req) {
+    const group = this.requireGroup(req.groupId);
+    if (!KINDS.has(req.kind)) throw new Error(`Unsupported collaboration kind "${String(req.kind)}".`);
+    const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, req.workspaceRoots, "access");
+    if (rejected) throw new Error(`Cannot publish to collaboration group "${req.groupId}": ${rejected}.`);
+    if (group.status !== "active") {
+      throw new Error(`Collaboration group "${req.groupId}" is closed; new entries are rejected.`);
+    }
+    const from = this.resolveAuthor(group, req.caller);
+    this.validatePublishPayload(group, req);
+    const signature = payloadSignature(req);
+    if (req.replayId) {
+      const prior = group.replay.get(req.replayId);
+      if (prior) {
+        if (prior.signature !== signature) {
+          throw new Error(
+            `Replay id "${req.replayId}" was already used in group "${req.groupId}" with a different payload; use a fresh replayId for a new message.`
+          );
+        }
+        const entry2 = this.findEntry(group, prior.entryId);
+        if (entry2) return { entry: entry2, stored: true, deduplicated: true, persisted: prior.persisted };
+      }
+    }
+    const references = req.references ?? [];
+    const superseded = req.supersedes ? this.findEntry(group, req.supersedes) : void 0;
+    const entry = {
+      id: makeId("ent"),
+      groupId: req.groupId,
+      from,
+      ...req.toTaskId ? { to: req.toTaskId } : {},
+      kind: req.kind,
+      ...req.topic ? { topic: redactText(req.topic) } : {},
+      text: redactText(req.text),
+      ...references.length > 0 ? { references: redactReferences(references) } : {},
+      ...req.replyTo ? { replyTo: req.replyTo } : {},
+      ...req.supersedes ? { supersedes: req.supersedes } : {},
+      ...req.replayId ? { replayId: req.replayId } : {},
+      createdAt: Date.now()
+    };
+    const serializedLen = JSON.stringify(entry).length;
+    if (serializedLen > MAX_COLLAB_ENTRY_SERIALIZED_CHARS) {
+      throw new Error(
+        `Collaboration entry serialized size is ${serializedLen} chars (maximum ${MAX_COLLAB_ENTRY_SERIALIZED_CHARS}); shorten reference paths, topic, or text so the entry stays within the bounded read budget.`
+      );
+    }
+    const entryBytes = bytesOf(entry);
+    const supersedeDelta = superseded ? bytesOf({ ...superseded, supersededBy: entry.id }) - bytesOf(superseded) : 0;
+    if (group.entries.length >= MAX_COLLAB_GROUP_ENTRIES || group.bytes + entryBytes + supersedeDelta > MAX_COLLAB_GROUP_BYTES) {
+      throw new Error(
+        `Collaboration group "${req.groupId}" is saturated (${group.entries.length}/${MAX_COLLAB_GROUP_ENTRIES} entries, ${group.bytes}/${MAX_COLLAB_GROUP_BYTES} bytes); the new entry was rejected without discarding existing unresolved messages.`
+      );
+    }
+    if (superseded) superseded.supersededBy = entry.id;
+    group.entries.push(entry);
+    group.bytes += entryBytes + supersedeDelta;
+    const persisted = this.persistEntry(group.groupId, entry);
+    if (req.replayId) group.replay.set(req.replayId, { signature, entryId: entry.id, persisted });
+    return { entry, stored: true, deduplicated: false, persisted };
+  }
+  read(req) {
+    const group = this.requireGroup(req.groupId);
+    if (req.workspaceRoots !== void 0) {
+      const rejected = this.authorizeWorkspaceRoot(group.workspaceRoot, group.workspaceRoot, req.workspaceRoots, "access");
+      if (rejected) throw new Error(`Cannot read collaboration group "${req.groupId}": ${rejected}.`);
+    }
+    if (req.caller.kind === "worker" && !group.memberTaskIds.includes(req.caller.taskId)) {
+      throw new Error(`Task "${req.caller.taskId}" is not an enrolled member of collaboration group "${req.groupId}".`);
+    }
+    const page = paginateEntries(group.entries, req, (entry) => this.isVisibleTo(entry, req.caller));
+    return { ...page, group: this.summarize(group) };
+  }
+  buildInitialGroupContext(groupId, taskId, consumerWorkspace, workspaceRoots) {
+    const group = this.groups.get(groupId);
+    if (!group || !group.memberTaskIds.includes(taskId)) return void 0;
+    if (this.authorizeWorkspaceRoot(group.workspaceRoot, consumerWorkspace, workspaceRoots, "enroll")) return void 0;
+    const caller = { kind: "worker", taskId };
+    const visible = group.entries.filter((entry) => this.isVisibleTo(entry, caller));
+    return renderInitialGroupContext(groupId, visible);
+  }
+  resolveAuthor(group, caller) {
+    if (caller.kind !== "worker") return { role: "manager" };
+    if (!group.memberTaskIds.includes(caller.taskId)) {
+      throw new Error(`Task "${caller.taskId}" is not an enrolled member of collaboration group "${group.groupId}".`);
+    }
+    return { taskId: caller.taskId, role: caller.role, ...caller.turn !== void 0 ? { turn: caller.turn } : {} };
+  }
+  validatePublishPayload(group, req) {
+    if (typeof req.text !== "string" || req.text.length === 0) {
+      throw new Error("Collaboration entry text must be a non-empty string.");
+    }
+    if (req.text.length > MAX_COLLAB_ENTRY_TEXT_CHARS) {
+      throw new Error(
+        `Collaboration entry text is ${req.text.length} chars (maximum ${MAX_COLLAB_ENTRY_TEXT_CHARS}); shorten the message or split it into a topic-focused entry plus references.`
+      );
+    }
+    if ((req.references?.length ?? 0) > MAX_COLLAB_ENTRY_REFS) {
+      throw new Error(
+        `Collaboration entry has ${req.references.length} references (maximum ${MAX_COLLAB_ENTRY_REFS}); keep the most decisive evidence pointers and summarize the rest in the text.`
+      );
+    }
+    if (req.toTaskId && !group.memberTaskIds.includes(req.toTaskId)) {
+      throw new Error(`Directed collaboration entry targets "${req.toTaskId}", which is not enrolled in group "${req.groupId}".`);
+    }
+    if (req.replyTo && !this.findEntry(group, req.replyTo)) {
+      throw new Error(`Cannot reply: entry "${req.replyTo}" was not found in collaboration group "${req.groupId}".`);
+    }
+    if (req.supersedes && !this.findEntry(group, req.supersedes)) {
+      throw new Error(`Cannot supersede: entry "${req.supersedes}" was not found in collaboration group "${req.groupId}".`);
+    }
+  }
+  releaseGroupHold(groupId) {
+    const count = this.holds.get(groupId) ?? 0;
+    if (count > 1) {
+      this.holds.set(groupId, count - 1);
+      return;
+    }
+    this.holds.delete(groupId);
+    const group = this.groups.get(groupId);
+    if (!group || group.status !== "active" || group.kind !== "batch") return;
+    if (group.isTaskActive && !group.memberTaskIds.every((id) => !group.isTaskActive(id))) return;
+    this.closeGroupRecord(group);
+  }
+  closeGroupRecord(group) {
+    if (group.status !== "active") return;
+    group.status = "closed";
+    group.closedAt = Date.now();
+    this.enforceRetention();
+  }
+  requireGroup(groupId) {
+    const group = this.groups.get(groupId);
+    if (!group) throw new Error(`Collaboration group "${groupId}" was not found or is no longer available.`);
+    return group;
+  }
+  findEntry(group, entryId) {
+    return group.entries.find((entry) => entry.id === entryId);
+  }
+  isVisibleTo(entry, caller) {
+    if (!entry.to || caller.kind === "manager") return true;
+    return entry.from.taskId === caller.taskId || entry.to === caller.taskId;
+  }
+  authorizeWorkspaceRoot(groupRoot, consumerWorkspace, workspaceRoots, mode) {
+    if (workspaceRoots !== void 0) {
+      if (mode === "access" || workspaceRoots.length > 0) {
+        if (workspaceRoots.length === 0) return "provided workspace roots are empty";
+        const normalized = Array.from(new Set(workspaceRoots.map((raw) => normalizeWorkspaceRoot(raw)).filter((value) => Boolean(value))));
+        if (normalized.length === 0) return "provided workspace roots could not be verified";
+        const authorized = normalized.some((candidate) => isPathInsideDir(groupRoot, candidate));
+        if (!authorized) return "provided workspace roots no longer authorize the group workspace";
+      }
+    }
+    if (consumerWorkspace && consumerWorkspace.trim()) {
+      const consumer = normalizeWorkspaceRoot(consumerWorkspace);
+      if (!consumer) return "consumer workspace could not be verified";
+      const sameWorkspace = isPathInsideDir(consumer, groupRoot) || isPathInsideDir(groupRoot, consumer);
+      if (!sameWorkspace) return "consumer workspace is outside the group workspace boundary";
+    } else if (mode === "enroll" || workspaceRoots === void 0) {
+      return "consumer workspace is outside the group workspace boundary";
+    }
+    return null;
+  }
+  summarize(group) {
+    return {
+      groupId: group.groupId,
+      status: group.status,
+      kind: group.kind,
+      workspaceRoot: group.workspaceRoot,
+      memberTaskIds: [...group.memberTaskIds],
+      entryCount: group.entries.length,
+      unresolvedQuestions: countUnresolvedQuestions(group.entries),
+      blockerCount: countReportedBlockers(group.entries),
+      createdAt: group.createdAt,
+      ...group.closedAt !== void 0 ? { closedAt: group.closedAt } : {}
+    };
+  }
+  persistEntry(groupId, entry) {
+    try {
+      const dir = path19.join(this.dataDir, "runs");
+      fs23.mkdirSync(dir, { recursive: true, mode: 448 });
+      fs23.appendFileSync(path19.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
+`, {
+        encoding: "utf8",
+        mode: 384
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  enforceRetention() {
+    const closed = Array.from(this.groups.values()).filter((group) => group.status === "closed").sort((a, b) => (a.closedAt ?? a.createdAt) - (b.closedAt ?? b.createdAt));
+    while (closed.length > this.maxRetainedGroups) {
+      const evicted = closed.shift();
+      this.groups.delete(evicted.groupId);
+      this.deleteCollabLog(evicted.groupId);
+    }
+  }
+  deleteCollabLog(groupId) {
+    try {
+      fs23.unlinkSync(path19.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
+    } catch {
+    }
+  }
+};
+
+// src/runner/team.ts
+var DIRECT_WORKER_COMMUNICATION = "unsupported";
+var DEFAULT_TEAM_LIST_LIMIT = 20;
+var MAX_TEAM_LIST_LIMIT = 50;
+var MAX_TEAM_MEMBERS_SHOWN = 50;
+function emptyCounts() {
+  return {
+    total: 0,
+    running: 0,
+    queued: 0,
+    dependencyBlocked: 0,
+    resuming: 0,
+    needsInput: 0,
+    needsReconciliation: 0,
+    completed: 0,
+    failed: 0,
+    timedOut: 0,
+    cancelled: 0,
+    empty: 0
+  };
+}
+function isMemberUnsettled(member) {
+  return member.status === "running" || member.status === "queued" || member.status === "needs_input" || member.resuming === true || member.transitioning === true || member.needsReconciliation === true;
+}
+function describeUnsettled(member) {
+  const tags = [member.status];
+  if (member.resuming) tags.push("resuming");
+  if (member.transitioning) tags.push("transitioning");
+  if (member.needsReconciliation) tags.push("needs_reconciliation");
+  if (member.waitingForTaskIds && member.waitingForTaskIds.length > 0) {
+    tags.push(`waitingFor=[${member.waitingForTaskIds.join(",")}]`);
+  }
+  return `${member.taskId} (${tags.join(", ")})`;
+}
+function memberFromManaged(state, managed) {
+  const resuming = state.resumingTasks.has(managed.taskId) || Boolean(managed.resumePrepPromise);
+  const transitioning = managed.activeTurnGeneration !== void 0 && managed.finishedAt === void 0 && managed.status !== "running";
+  const verificationOk = managed.result?.structured?.verification?.ok;
+  return {
+    taskId: managed.taskId,
+    role: managed.role,
+    status: managed.status,
+    ...managed.phase ? { phase: managed.phase } : {},
+    ...resuming ? { resuming: true } : {},
+    ...transitioning ? { transitioning: true } : {},
+    ...managed.needsReconciliation ? { needsReconciliation: true } : {},
+    ...managed.waitingForTaskIds && managed.waitingForTaskIds.length > 0 ? { waitingForTaskIds: [...managed.waitingForTaskIds] } : {},
+    ...managed.waitReason ? { waitReason: redactText(managed.waitReason).slice(0, 240) } : {},
+    ...managed.pendingQuestion || managed.result?.pendingQuestion ? { hasPendingQuestion: true } : {},
+    ...typeof verificationOk === "boolean" ? { verificationOk } : {},
+    ...managed.result?.errorCategory ? { errorCategory: managed.result.errorCategory } : {}
+  };
+}
+function memberFromRecord(rec) {
+  const verificationOk = rec.verification?.ok ?? rec.structured?.verification?.ok;
+  return {
+    taskId: rec.taskId,
+    role: rec.role,
+    status: rec.status,
+    ...rec.needsReconciliation ? { needsReconciliation: true } : {},
+    ...rec.pendingQuestion ? { hasPendingQuestion: true } : {},
+    ...typeof verificationOk === "boolean" ? { verificationOk } : {}
+  };
+}
+function resolveMember(state, taskId) {
+  const managed = state.tasks.get(taskId);
+  if (managed) return memberFromManaged(state, managed);
+  const rec = state.runLogs.getTaskRecord(taskId);
+  if (rec) return memberFromRecord(rec);
+  return { taskId, role: "explorer", status: "failed" };
+}
+function summarizeCounts(members) {
+  const counts = emptyCounts();
+  counts.total = members.length;
+  for (const m of members) {
+    if (m.status === "running") counts.running++;
+    else if (m.status === "queued") counts.queued++;
+    else if (m.status === "needs_input") counts.needsInput++;
+    else if (m.status === "completed") counts.completed++;
+    else if (m.status === "failed") counts.failed++;
+    else if (m.status === "timed_out") counts.timedOut++;
+    else if (m.status === "cancelled") counts.cancelled++;
+    else if (m.status === "empty") counts.empty++;
+    if (m.waitingForTaskIds && m.waitingForTaskIds.length > 0) counts.dependencyBlocked++;
+    if (m.resuming) counts.resuming++;
+    if (m.needsReconciliation) counts.needsReconciliation++;
+  }
+  return counts;
+}
+function isRootAuthorized(groupRoot, workspaceRoots) {
+  if (workspaceRoots === void 0) return true;
+  if (workspaceRoots.length === 0) return false;
+  const normalized = workspaceRoots.map((raw) => normalizeWorkspaceRoot(raw)).filter((v) => Boolean(v));
+  if (normalized.length === 0) return false;
+  return normalized.some((root) => isPathInsideDir(groupRoot, root));
+}
+function buildLiveStatus(state, summary, extra) {
+  const allMembers = summary.memberTaskIds.map((id) => resolveMember(state, id));
+  const counts = summarizeCounts(allMembers);
+  const groupState = summary.status === "active" ? "open" : "closed";
+  const activity = groupState === "closed" ? "closed" : allMembers.some(isMemberUnsettled) ? "active" : "idle";
+  const shown = allMembers.slice(0, MAX_TEAM_MEMBERS_SHOWN);
+  const omitted = allMembers.length - shown.length;
+  return {
+    groupId: summary.groupId,
+    state: groupState,
+    activity,
+    kind: summary.kind,
+    liveMembership: groupState === "open",
+    directWorkerCommunication: DIRECT_WORKER_COMMUNICATION,
+    workspaceRoot: summary.workspaceRoot,
+    createdAt: summary.createdAt,
+    ...summary.closedAt !== void 0 ? { closedAt: summary.closedAt } : {},
+    entryCount: summary.entryCount,
+    openQuestions: summary.unresolvedQuestions,
+    reportedBlockers: summary.blockerCount,
+    counts,
+    members: shown,
+    ...omitted > 0 ? { membersOmitted: omitted } : {},
+    ...extra?.alreadyClosed !== void 0 ? { alreadyClosed: extra.alreadyClosed } : {},
+    ...extra?.note ? { note: extra.note } : {}
+  };
+}
+function discoverHistoricalGroups(state, liveIds, workspaceRoots) {
+  let records;
+  try {
+    records = state.runLogs.loadIndex();
+  } catch {
+    return [];
+  }
+  const byGroup = /* @__PURE__ */ new Map();
+  for (const rec of records) {
+    if (!rec.collaborationGroupId || liveIds.has(rec.collaborationGroupId)) continue;
+    const list = byGroup.get(rec.collaborationGroupId) ?? [];
+    list.push(rec);
+    byGroup.set(rec.collaborationGroupId, list);
+  }
+  const groups = [];
+  for (const [groupId, recs] of byGroup) {
+    const authorizedRecs = recs.filter((r) => {
+      const root = normalizeWorkspaceRoot(r.cwd);
+      return Boolean(root && isRootAuthorized(root, workspaceRoots));
+    });
+    if (authorizedRecs.length === 0) continue;
+    const canonicalRoot = normalizeWorkspaceRoot(authorizedRecs[0].cwd);
+    const members = authorizedRecs.map((r) => resolveMember(state, r.taskId));
+    const createdAt = Math.min(...authorizedRecs.map((r) => r.startedAt));
+    const finished = authorizedRecs.map((r) => r.finishedAt ?? r.updatedAt).filter((v) => typeof v === "number");
+    groups.push({
+      groupId,
+      workspaceRoot: canonicalRoot,
+      createdAt,
+      ...finished.length > 0 ? { closedAt: Math.max(...finished) } : {},
+      members
+    });
+  }
+  return groups.sort((a, b) => b.createdAt - a.createdAt);
+}
+function buildHistoricalStatus(state, group, extra) {
+  const counts = summarizeCounts(group.members);
+  const shown = group.members.slice(0, MAX_TEAM_MEMBERS_SHOWN);
+  const omitted = group.members.length - shown.length;
+  const retained = state.collaboration ? state.collaboration.readHistoricalEntries(group.groupId) : [];
+  return {
+    groupId: group.groupId,
+    state: "interrupted",
+    activity: "historical",
+    kind: "historical",
+    liveMembership: false,
+    directWorkerCommunication: DIRECT_WORKER_COMMUNICATION,
+    workspaceRoot: group.workspaceRoot,
+    createdAt: group.createdAt,
+    ...group.closedAt !== void 0 ? { closedAt: group.closedAt } : {},
+    entryCount: retained.length,
+    openQuestions: countUnresolvedQuestions(retained),
+    reportedBlockers: countReportedBlockers(retained),
+    counts,
+    members: shown,
+    ...omitted > 0 ? { membersOmitted: omitted } : {},
+    ...extra?.alreadyClosed !== void 0 ? { alreadyClosed: extra.alreadyClosed } : {},
+    note: "Historical collaboration record from before restart; live membership is not active and cannot be reopened."
+  };
+}
+function toListItem(status) {
+  return {
+    groupId: status.groupId,
+    state: status.state,
+    activity: status.activity,
+    kind: status.kind,
+    liveMembership: status.liveMembership,
+    directWorkerCommunication: status.directWorkerCommunication,
+    workspaceRoot: status.workspaceRoot,
+    memberCount: status.counts.total,
+    counts: status.counts,
+    entryCount: status.entryCount,
+    openQuestions: status.openQuestions,
+    reportedBlockers: status.reportedBlockers,
+    createdAt: status.createdAt,
+    ...status.closedAt !== void 0 ? { closedAt: status.closedAt } : {}
+  };
+}
+function notFoundError(groupId) {
+  return new Error(`Collaboration group "${groupId}" was not found or is not authorized for the current workspace.`);
+}
+function listTeamGroups(state, opts = {}) {
+  const includeClosed = opts.includeClosed === true;
+  const liveSummaries = state.collaboration ? state.collaboration.listAuthorizedGroups({
+    ownerInstanceId: state.instanceId,
+    workspaceRoots: opts.workspaceRoots,
+    includeClosed
+  }) : [];
+  const liveStatuses = liveSummaries.map((s) => buildLiveStatus(state, s));
+  const items = liveStatuses.map(toListItem);
+  if (includeClosed) {
+    const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
+    const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots);
+    for (const h of historical) items.push(toListItem(buildHistoricalStatus(state, h)));
+  }
+  items.sort((a, b) => b.createdAt - a.createdAt);
+  const start = Math.max(0, Math.min(items.length, Math.trunc(opts.cursor ?? 0)));
+  const limit = Math.max(1, Math.min(MAX_TEAM_LIST_LIMIT, Math.trunc(opts.limit ?? DEFAULT_TEAM_LIST_LIMIT)));
+  const page = items.slice(start, start + limit);
+  const nextIndex = start + page.length;
+  const hasMore = nextIndex < items.length;
+  return {
+    groups: page,
+    total: items.length,
+    nextCursor: hasMore ? nextIndex : null,
+    hasMore,
+    limits: state.collaboration?.getLimits() ?? {
+      maxOpenGroups: MAX_ACTIVE_COLLAB_GROUPS,
+      maxRetainedClosedGroups: MAX_RETAINED_COLLAB_GROUPS
+    }
+  };
+}
+function getTeamGroupStatus(state, groupId, opts = {}) {
+  const id = groupId.trim();
+  if (!id) throw new Error('aom_team action="status" requires a non-empty groupId.');
+  const summary = state.collaboration?.getAuthorizedGroupSummary(id, {
+    ownerInstanceId: state.instanceId,
+    workspaceRoots: opts.workspaceRoots
   });
-  return state.reconcilePromise;
+  if (summary) return buildLiveStatus(state, summary);
+  if (state.collaboration?.hasLiveGroup(id)) throw notFoundError(id);
+  const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
+  const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots).find((g) => g.groupId === id);
+  if (historical) return buildHistoricalStatus(state, historical);
+  throw notFoundError(id);
+}
+function closeTeamGroup(state, groupId, opts = {}) {
+  const id = groupId.trim();
+  if (!id) throw new Error('aom_team action="close" requires a non-empty groupId.');
+  const closed = state.collaboration?.closeAuthorizedGroup(id, {
+    ownerInstanceId: state.instanceId,
+    workspaceRoots: opts.workspaceRoots,
+    checkSettled: (summary) => {
+      const unsettled = summary.memberTaskIds.map((taskId) => resolveMember(state, taskId)).filter(isMemberUnsettled);
+      if (unsettled.length > 0) {
+        throw new Error(
+          `Cannot close collaboration group "${id}": ${unsettled.length} member(s) are still unsettled [${unsettled.map(describeUnsettled).join("; ")}]. Wait for, answer, or cancel them with existing task tools before closing the group.`
+        );
+      }
+    }
+  });
+  if (closed) {
+    const notes = [];
+    if (closed.summary.unresolvedQuestions > 0) {
+      notes.push(`${closed.summary.unresolvedQuestions} unanswered peer question(s) remain preserved in retained history.`);
+    }
+    if (closed.summary.blockerCount > 0) {
+      notes.push(`${closed.summary.blockerCount} worker-reported blocker claim(s) remain preserved in retained history.`);
+    }
+    return buildLiveStatus(state, closed.summary, {
+      alreadyClosed: closed.alreadyClosed,
+      ...notes.length > 0 ? { note: notes.join(" ") } : {}
+    });
+  }
+  if (state.collaboration?.hasLiveGroup(id)) throw notFoundError(id);
+  const liveIds = state.collaboration ? state.collaboration.listAllLiveGroupIds() : /* @__PURE__ */ new Set();
+  const historical = discoverHistoricalGroups(state, liveIds, opts.workspaceRoots).find((g) => g.groupId === id);
+  if (historical) return buildHistoricalStatus(state, historical, { alreadyClosed: true });
+  throw notFoundError(id);
+}
+
+// src/batch.ts
+function acquireBatchGroupHold(runner, groupId) {
+  const fn = runner.acquireCollaborationGroupHold;
+  if (typeof fn !== "function") return () => void 0;
+  try {
+    return fn.call(runner, groupId);
+  } catch {
+    return () => void 0;
+  }
+}
+function resolveBatchWorkspaceRoot(tasks, mcpRoots) {
+  const fromTasks = tasks.map((task) => normalizeWorkspaceRoot(task.cwd)).find((v) => Boolean(v));
+  const fromRoots = (mcpRoots ?? []).map((root) => normalizeWorkspaceRoot(root)).find((v) => Boolean(v));
+  return fromTasks ?? fromRoots ?? normalizeWorkspaceRoot(process.cwd()) ?? process.cwd();
+}
+function createBatchSlotLimiter(limit) {
+  let active = 0;
+  const max = Math.max(1, limit);
+  const queue = [];
+  const release = () => {
+    active = Math.max(0, active - 1);
+    while (active < max && queue.length > 0) {
+      queue.shift()();
+    }
+  };
+  const makeReleaser = () => {
+    let released = false;
+    return () => {
+      if (!released) {
+        released = true;
+        release();
+      }
+    };
+  };
+  return {
+    async acquire(signal) {
+      if (signal?.aborted) throw signal.reason ?? new Error("Aborted while waiting for batch slot");
+      if (active < max) {
+        active++;
+        return makeReleaser();
+      }
+      await new Promise((resolve, reject) => {
+        const onAbort = () => {
+          const idx = queue.indexOf(grant);
+          if (idx !== -1) queue.splice(idx, 1);
+          reject(signal?.reason ?? new Error("Aborted while queued for batch slot"));
+        };
+        const grant = () => {
+          signal?.removeEventListener("abort", onAbort);
+          active++;
+          resolve();
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        queue.push(grant);
+      });
+      return makeReleaser();
+    }
+  };
+}
+function isBatchTaskSuccess(input) {
+  if (typeof input === "string") {
+    return input === "completed";
+  }
+  return input.status === "completed" && input.structured?.verification?.ok !== false;
+}
+function assertBatchSize(tasks) {
+  if (tasks.length === 0) {
+    throw new Error("Batch must contain at least one task.");
+  }
+  if (tasks.length > 10) {
+    throw new Error(`Batch limit exceeded: received ${tasks.length} tasks (maximum is 10).`);
+  }
+}
+function normalizeBatchTasks(tasks) {
+  return tasks.map((t, idx) => ({
+    ...t,
+    batchItemId: t.id?.trim() || `task_${idx + 1}`,
+    dependsOn: t.dependsOn ? Array.from(new Set(t.dependsOn)) : []
+  }));
+}
+function buildBatchIdMap(normalized) {
+  const idMap = /* @__PURE__ */ new Map();
+  for (const item of normalized) {
+    if (idMap.has(item.batchItemId)) {
+      throw new Error(`Duplicate batch task id: "${item.batchItemId}"`);
+    }
+    idMap.set(item.batchItemId, item);
+  }
+  return idMap;
+}
+function validateBatchDependencies(normalized, idMap) {
+  for (const item of normalized) {
+    for (const dep of item.dependsOn) {
+      if (!idMap.has(dep)) {
+        throw new Error(`Batch task "${item.batchItemId}" depends on unknown task id "${dep}".`);
+      }
+      if (dep === item.batchItemId) {
+        throw new Error(`Cycle detected: task "${item.batchItemId}" depends on itself.`);
+      }
+    }
+  }
+}
+function detectBatchCycles(normalized, idMap) {
+  const color = /* @__PURE__ */ new Map();
+  const visit = (id, stack) => {
+    color.set(id, 1);
+    const node = idMap.get(id);
+    for (const dep of node.dependsOn ?? []) {
+      const state = color.get(dep) ?? 0;
+      if (state === 1) {
+        throw new Error(`Cycle detected in batch dependsOn graph: ${[...stack, id, dep].join(" -> ")}`);
+      }
+      if (state === 0) {
+        visit(dep, [...stack, id]);
+      }
+    }
+    color.set(id, 2);
+  };
+  for (const item of normalized) {
+    if ((color.get(item.batchItemId) ?? 0) === 0) {
+      visit(item.batchItemId, []);
+    }
+  }
+}
+function collectReadyWave(remaining, idMap, completed) {
+  const wave = [];
+  for (const id of remaining) {
+    const node = idMap.get(id);
+    if ((node.dependsOn ?? []).every((d) => completed.has(d))) {
+      wave.push(node);
+    }
+  }
+  return wave;
+}
+function buildTopologicalWaves(normalized, idMap) {
+  const remaining = new Set(normalized.map((t) => t.batchItemId));
+  const completed = /* @__PURE__ */ new Set();
+  const waves = [];
+  while (remaining.size > 0) {
+    const wave = collectReadyWave(remaining, idMap, completed);
+    if (wave.length === 0) {
+      throw new Error("Cycle detected while constructing topological waves.");
+    }
+    for (const item of wave) {
+      remaining.delete(item.batchItemId);
+      completed.add(item.batchItemId);
+    }
+    waves.push(wave);
+  }
+  return waves;
+}
+function validateBatchDag(tasks) {
+  assertBatchSize(tasks);
+  const normalized = normalizeBatchTasks(tasks);
+  const idMap = buildBatchIdMap(normalized);
+  validateBatchDependencies(normalized, idMap);
+  detectBatchCycles(normalized, idMap);
+  const waves = buildTopologicalWaves(normalized, idMap);
+  return { waves, idMap };
+}
+function buildWaveDepthMap(waves) {
+  const waveDepthById = /* @__PURE__ */ new Map();
+  waves.forEach((wave, idx) => {
+    for (const item of wave) waveDepthById.set(item.batchItemId, idx + 1);
+  });
+  return waveDepthById;
+}
+function linkAbortSignal(outer, inner, onAbort) {
+  if (!outer) return;
+  if (outer.aborted) inner.abort(outer.reason);
+  else outer.addEventListener("abort", onAbort, { once: true });
+}
+function resolveBatchFallbackRole(item) {
+  if (item.role && item.role !== "auto") return item.role;
+  return classifyRole({
+    prompt: item.prompt,
+    gitDiffScope: item.gitDiffScope,
+    contextFiles: item.contextFiles,
+    writeScope: item.writeScope
+  }).role;
+}
+function createSyntheticBatchResult(item, taskId, status, error2) {
+  return {
+    batchItemId: item.batchItemId,
+    taskId,
+    role: resolveBatchFallbackRole(item),
+    status,
+    modelUsed: item.model ?? "",
+    fallbackUsed: false,
+    durationMs: 0,
+    skillsInjected: [],
+    summary: "",
+    truncated: false,
+    logPath: "",
+    toolCount: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    costUsd: 0,
+    filesChanged: [],
+    warnings: [],
+    error: error2
+  };
+}
+function markBatchItemSkipped(ctx, item, reason, status) {
+  ctx.pending.delete(item.batchItemId);
+  ctx.resultsById.set(item.batchItemId, createSyntheticBatchResult(item, `skipped_${item.batchItemId}`, status, reason));
+}
+function batchDependenciesSettled(ctx, item) {
+  return (item.dependsOn ?? []).every((d) => ctx.resultsById.has(d));
+}
+function batchFailedDependencies(ctx, item) {
+  return (item.dependsOn ?? []).filter((d) => !isBatchTaskSuccess(ctx.resultsById.get(d)));
+}
+function promoteReadyBatchItems(ctx, launch) {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of Array.from(ctx.pending)) {
+      const item = ctx.idMap.get(id);
+      if (!batchDependenciesSettled(ctx, item)) continue;
+      const failedDeps = batchFailedDependencies(ctx, item);
+      if (failedDeps.length > 0) {
+        markBatchItemSkipped(
+          ctx,
+          item,
+          `Skipped because upstream dependency did not complete successfully: ${failedDeps.join(", ")}`,
+          "failed"
+        );
+        changed = true;
+        continue;
+      }
+      if (ctx.batchAbort.signal.aborted) {
+        markBatchItemSkipped(ctx, item, "Batch aborted or timed out before task started", "cancelled");
+        changed = true;
+        continue;
+      }
+      ctx.pending.delete(id);
+      launch(item);
+      changed = true;
+    }
+  }
+}
+function buildUpstreamSources(ctx, item) {
+  const sources = [];
+  for (const depId of item.dependsOn ?? []) {
+    const depRes = ctx.resultsById.get(depId);
+    if (!depRes) continue;
+    const producer = ctx.idMap.get(depId);
+    const producerWorkspace = normalizeWorkspaceRoot(producer?.cwd) ?? (producer ? resolveBatchWorkspaceRoot([producer], ctx.mcpRoots) : resolveBatchWorkspaceRoot([], ctx.mcpRoots));
+    sources.push(
+      projectTaskResultToHandoffSource(depRes, {
+        sourceWorkspace: producerWorkspace,
+        batchItemId: depId,
+        isolatedWorktree: Boolean(depRes.worktreePath)
+      })
+    );
+  }
+  return sources;
+}
+function mergeUpstreamSources(item, upstreamSources) {
+  const merged = [...item.upstreamSources ?? [], ...upstreamSources];
+  return merged.length > 0 ? merged : void 0;
+}
+function computeEffectiveTimeout(item, deadline) {
+  const remainingMs = Math.max(50, deadline - Date.now());
+  return item.timeoutMs ? Math.min(item.timeoutMs, remainingMs) : remainingMs;
+}
+async function runBatchItem(ctx, item) {
+  const waveNum = ctx.waveDepthById.get(item.batchItemId);
+  if (waveNum !== void 0) ctx.executedWaves.add(waveNum);
+  const upstreamSources = mergeUpstreamSources(item, buildUpstreamSources(ctx, item));
+  const effectiveTimeout = computeEffectiveTimeout(item, ctx.deadline);
+  const itemGroupId = item.collaborationGroupId ?? ctx.collaborationGroupId;
+  let res;
+  try {
+    res = await ctx.runner.runSync(
+      {
+        ...item,
+        timeoutMs: effectiveTimeout,
+        ...itemGroupId ? { collaborationGroupId: itemGroupId } : {},
+        ...upstreamSources ? { upstreamSources } : {}
+      },
+      { signal: ctx.batchAbort.signal, mcpRoots: ctx.mcpRoots, allowCwdFallback: ctx.allowCwdFallback, batchLimiter: ctx.batchLimiter }
+    );
+  } catch (err) {
+    res = createSyntheticBatchResult(
+      item,
+      `failed_${item.batchItemId}`,
+      "failed",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+  ctx.resultsById.set(item.batchItemId, { ...res, batchItemId: item.batchItemId });
+  if (ctx.failFast && !isBatchTaskSuccess(res)) {
+    ctx.batchAbort.abort("failFast");
+  }
+}
+function runBatchExecution(ctx) {
+  return new Promise((resolveAll) => {
+    let activeTasks = 0;
+    const checkDone = () => {
+      promoteReadyBatchItems(ctx, launch);
+      if (activeTasks === 0 && ctx.pending.size === 0) {
+        resolveAll();
+      }
+    };
+    const launch = (item) => {
+      activeTasks++;
+      void runBatchItem(ctx, item).finally(() => {
+        activeTasks--;
+        checkDone();
+      });
+    };
+    checkDone();
+  });
+}
+function orderBatchResults(tasks, resultsById) {
+  return tasks.map((t, idx) => {
+    const id = t.id?.trim() || `task_${idx + 1}`;
+    return resultsById.get(id);
+  });
+}
+function computeBatchStatus(orderedResults) {
+  const okCount = orderedResults.filter((r) => isBatchTaskSuccess(r)).length;
+  return okCount === orderedResults.length ? "completed" : okCount > 0 ? "partial" : "failed";
+}
+async function executeBatch(runner, opts) {
+  const startedAt = Date.now();
+  const { waves, idMap } = validateBatchDag(opts.tasks);
+  const overallTimeoutMs = Math.max(50, Math.min(18e5, Math.trunc(opts.timeoutMs ?? 24e4)));
+  const deadline = startedAt + overallTimeoutMs;
+  const failFast = opts.failFast === true;
+  const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));
+  let collaborationGroupId = opts.collaborationGroupId;
+  if (!collaborationGroupId && opts.enableCollaborationGroup === true) {
+    const workspaceRoot = resolveBatchWorkspaceRoot(opts.tasks, opts.mcpRoots);
+    collaborationGroupId = runner.createCollaborationGroup({ workspaceRoot, kind: "batch" }).groupId;
+  }
+  const releaseGroupHold = collaborationGroupId ? acquireBatchGroupHold(runner, collaborationGroupId) : () => void 0;
+  const batchAbort = new AbortController();
+  const onOuterAbort = () => batchAbort.abort(opts.signal?.reason ?? "cancelled");
+  linkAbortSignal(opts.signal, batchAbort, onOuterAbort);
+  const overallTimer = setTimeout(() => batchAbort.abort("timeout"), overallTimeoutMs);
+  const resultsById = /* @__PURE__ */ new Map();
+  const pending = new Set(Array.from(idMap.values()).map((t) => t.batchItemId));
+  const waveDepthById = buildWaveDepthMap(waves);
+  const executedWaves = /* @__PURE__ */ new Set();
+  const batchLimiter = createBatchSlotLimiter(batchConcurrency);
+  const ctx = {
+    runner,
+    mcpRoots: opts.mcpRoots,
+    allowCwdFallback: opts.allowCwdFallback,
+    resultsById,
+    idMap,
+    pending,
+    waveDepthById,
+    executedWaves,
+    batchLimiter,
+    batchAbort,
+    deadline,
+    failFast,
+    ...collaborationGroupId ? { collaborationGroupId } : {}
+  };
+  try {
+    await runBatchExecution(ctx);
+  } finally {
+    releaseGroupHold();
+    clearTimeout(overallTimer);
+    opts.signal?.removeEventListener("abort", onOuterAbort);
+  }
+  const orderedResults = orderBatchResults(opts.tasks, resultsById);
+  return {
+    status: computeBatchStatus(orderedResults),
+    wavesExecuted: executedWaves.size,
+    plannedWaves: waves.length,
+    durationMs: Date.now() - startedAt,
+    results: orderedResults,
+    ...collaborationGroupId ? { collaborationGroupId } : {}
+  };
+}
+
+// src/runner/dependencies.ts
+var MAX_ASYNC_DEPENDENCIES = 10;
+function normalizeIds(rawDepIds) {
+  const unique = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of rawDepIds ?? []) {
+    if (typeof raw !== "string") throw new Error("Async dependency taskIds must be non-empty strings.");
+    const id = raw.trim();
+    if (!id) throw new Error("Async dependency taskIds must be non-empty strings.");
+    if (!seen.has(id)) {
+      seen.add(id);
+      unique.push(id);
+    }
+  }
+  return unique;
+}
+function assertKnownDependency(state, id) {
+  if (state.tasks.has(id) || state.runLogs.getTaskRecord(id) !== void 0) return;
+  throw new Error(`Unknown async dependency taskId "${id}": it is neither an active task nor present in task history.`);
+}
+function assertNoLiveForeignDependency(state, id) {
+  if (state.tasks.has(id)) return;
+  let record2;
+  try {
+    record2 = state.runLogs.getTaskRecord(id);
+  } catch {
+    return;
+  }
+  if (!record2) return;
+  const inFlight = record2.status === "queued" || record2.status === "running";
+  if (!inFlight) return;
+  if (!record2.ownerInstanceId || record2.ownerInstanceId === state.instanceId) return;
+  if (typeof record2.ownerPid !== "number" || !isProcessAlive(record2.ownerPid)) return;
+  throw new Error(
+    `Async dependency taskId "${id}" is ${record2.status} in another live Maestro process (pid=${record2.ownerPid}); cross-process live async dependencies are not supported. Wait for that process to finish the task, or depend on a completed task instead.`
+  );
+}
+function consumerOf(cwd, workspaceRoots) {
+  return { cwd, ...workspaceRoots ? { workspaceRoots } : {} };
+}
+function assertAuthorizedDependency(state, id, consumer) {
+  const warnings = [];
+  if (resolveHandoffSourceById(state, id, consumerOf(consumer.cwd, consumer.workspaceRoots), warnings)) return;
+  const reason = warnings.join(" ") || "the dependency could not be resolved for this workspace";
+  throw new Error(
+    `Dependency taskId "${id}" is not accessible from the consumer workspace "${consumer.cwd}": ${reason} Async dependencies must share the consumer's authorized workspace boundary.`
+  );
+}
+function validateAsyncDependencies(state, rawDepIds, consumer) {
+  const ids = normalizeIds(rawDepIds);
+  if (ids.length > MAX_ASYNC_DEPENDENCIES) {
+    throw new Error(
+      `Too many async dependencies: received ${ids.length} distinct taskIds (maximum is ${MAX_ASYNC_DEPENDENCIES}).`
+    );
+  }
+  for (const id of ids) {
+    if (id === consumer.taskId) {
+      throw new Error(`Task "${consumer.taskId}" cannot depend on itself; remove it from dependsOnTaskIds.`);
+    }
+    assertKnownDependency(state, id);
+    assertNoLiveForeignDependency(state, id);
+    assertAuthorizedDependency(state, id, consumer);
+  }
+  return ids;
+}
+function sourceSuccess(source) {
+  return isBatchTaskSuccess({
+    status: source.status,
+    ...source.verification ? { structured: { verification: source.verification } } : {}
+  });
+}
+function managedSource(dep, result) {
+  const isolatedWorktree = Boolean(dep.worktreePath ?? result.worktreePath);
+  return projectTaskResultToHandoffSource(result, {
+    sourceWorkspace: dep.cwd,
+    sourceTurn: dep.turnGeneration,
+    isolatedWorktree
+  });
+}
+function failureDetail(id, status, error2) {
+  return {
+    source: {
+      taskId: id,
+      role: "explorer",
+      status,
+      summary: "",
+      truncated: false,
+      findings: [],
+      filesChanged: [],
+      warnings: [],
+      error: redactText(error2),
+      references: []
+    }
+  };
+}
+function awaitWithSignal2(promise, signal) {
+  if (signal?.aborted) return Promise.resolve(void 0);
+  if (!signal) return promise.catch(() => void 0);
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(void 0);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(void 0);
+      }
+    );
+  });
+}
+async function resolveManagedDependency(state, managed, signal) {
+  if (state.resumingTasks?.has(managed.taskId) || managed.resumePrepPromise) {
+    let prep = managed.resumePrepPromise;
+    while (!prep && state.resumingTasks?.has(managed.taskId) && !signal?.aborted) {
+      await awaitResumeChange(state, managed.taskId, signal);
+      prep = managed.resumePrepPromise;
+    }
+    if (signal?.aborted) {
+      return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
+    }
+    if (prep) await awaitWithSignal2(prep, signal);
+    if (signal?.aborted) {
+      return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
+    }
+    await awaitWithSignal2(managed.promise, signal);
+  }
+  if (signal?.aborted) {
+    return failureDetail(managed.taskId, "cancelled", "Dependency wait stopped.");
+  }
+  const result = managed.result ?? await awaitWithSignal2(managed.promise, signal) ?? managed.result;
+  if (!result) {
+    return failureDetail(managed.taskId, "failed", `Dependency task "${managed.taskId}" produced no result.`);
+  }
+  return { source: managedSource(managed, result) };
+}
+async function resolveDependency(state, id, consumer, signal) {
+  const managed = state.tasks.get(id);
+  if (managed) return resolveManagedDependency(state, managed, signal);
+  const source = resolveHandoffSourceById(state, id, consumerOf(consumer.cwd, consumer.workspaceRoots), []);
+  return source ? { source } : failureDetail(id, "failed", `Dependency task "${id}" disappeared before its result could be read.`);
+}
+function failureMessage(id, detail) {
+  const source = detail.source, bits = [`status=${source.status}`];
+  if (source.verification?.ok === false) bits.push("verification.ok=false");
+  if (source.pendingQuestion) bits.push("pendingQuestion=true");
+  if (source.error) bits.push(`error=${redactText(source.error).slice(0, 300)}`);
+  return `Blocked because upstream dependency "${id}" did not complete successfully (${bits.join(", ")}). Dependency tasks must finish with status=completed and passing verification before this task can start.`;
+}
+function syncWaiting(state) {
+  try {
+    state.liveStatus.sync(state.tasks.values(), { immediate: true });
+  } catch {
+  }
+}
+function clearWaiting(state, managed) {
+  managed.waitingForTaskIds = void 0;
+  managed.waitReason = void 0;
+  syncWaiting(state);
+}
+function stopKindForSignal(signal) {
+  return signal.reason === "timeout" ? { kind: "timed_out" } : { kind: "cancelled" };
+}
+function createStopRace(opts) {
+  let timer, onAbort;
+  let resolveStop;
+  const localAbort = new AbortController();
+  const stop = new Promise((resolve) => {
+    resolveStop = resolve;
+  });
+  if (opts.signal.aborted) {
+    localAbort.abort(opts.signal.reason);
+    resolveStop(stopKindForSignal(opts.signal));
+  } else {
+    onAbort = () => {
+      localAbort.abort(opts.signal.reason);
+      resolveStop(stopKindForSignal(opts.signal));
+    };
+    opts.signal.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      localAbort.abort("timeout");
+      resolveStop({ kind: "timed_out" });
+    }, Math.max(1, Math.trunc(opts.budgetMs)));
+  }
+  return {
+    stop,
+    waitSignal: localAbort.signal,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      if (onAbort) opts.signal.removeEventListener("abort", onAbort);
+      if (!localAbort.signal.aborted) localAbort.abort("settled");
+    }
+  };
+}
+async function raceDependencies(state, depIds, consumer, stop, waitSignal) {
+  let resolveFailure;
+  const failure = new Promise((resolve) => {
+    resolveFailure = resolve;
+  });
+  const settlements = depIds.map(async (id) => {
+    const detail = await resolveDependency(state, id, consumer, waitSignal).catch(
+      (err) => failureDetail(id, "failed", err instanceof Error ? err.message : String(err))
+    );
+    if (!waitSignal.aborted && !sourceSuccess(detail.source)) resolveFailure({ kind: "failed", id, detail });
+    return detail;
+  });
+  const all = Promise.all(settlements).then((details) => ({
+    kind: "ok",
+    sources: details.map((detail) => detail.source)
+  }));
+  return Promise.race([all, failure, stop]);
+}
+function buildDependencyFailureResult(state, managed, failure) {
+  const now = Date.now();
+  managed.dependencyWaitMs = failure.depWaitMs;
+  managed.status = failure.status;
+  managed.phase = failure.status;
+  managed.finishedAt = now;
+  managed.activeToolCalls = 0;
+  managed.activeBackgroundJobs = 0;
+  const errorCategory = failure.status === "cancelled" ? "cancelled" : failure.status === "timed_out" ? "timeout" : "validation";
+  return {
+    taskId: managed.taskId,
+    sessionId: managed.sessionId,
+    role: managed.role,
+    baseRole: managed.baseRole,
+    status: failure.status,
+    modelUsed: managed.modelUsed,
+    fallbackUsed: false,
+    durationMs: Math.max(0, now - managed.startedAt),
+    queueMs: Math.max(0, now - managed.startedAt),
+    skillsInjected: [],
+    summary: "",
+    truncated: false,
+    logPath: state.runLogs.getLogPath(managed.taskId),
+    toolCount: managed.toolCount,
+    tokens: emptyTokens(),
+    costUsd: 0,
+    filesChanged: [],
+    warnings: [],
+    error: failure.error,
+    errorCategory
+  };
+}
+async function awaitDependencies(state, managed, depIds, opts) {
+  const startedAt = Date.now(), ids = [...new Set(depIds)], budgetMs = Math.max(0, Math.trunc(opts.budgetMs));
+  managed.waitingForTaskIds = [...ids];
+  managed.waitReason = `Waiting for dependencies: ${ids.join(", ")}`;
+  managed.status = "queued";
+  managed.phase = "queued";
+  syncWaiting(state);
+  const { stop, waitSignal, cleanup } = createStopRace(opts);
+  try {
+    const outcome = await raceDependencies(
+      state,
+      ids,
+      { taskId: managed.taskId, cwd: managed.cwd, workspaceRoots: managed.workspaceRoots },
+      stop,
+      waitSignal
+    );
+    const depWaitMs = Math.max(0, Date.now() - startedAt);
+    if (outcome.kind === "cancelled") {
+      return {
+        ok: false,
+        status: "cancelled",
+        depWaitMs,
+        error: `Task cancelled while waiting for dependencies [${ids.join(", ")}].`
+      };
+    }
+    if (outcome.kind === "timed_out") {
+      return {
+        ok: false,
+        status: "timed_out",
+        depWaitMs,
+        error: `Task timed out after ${budgetMs}ms while waiting for dependencies [${ids.join(", ")}].`
+      };
+    }
+    if (outcome.kind === "failed") {
+      return { ok: false, status: "failed", error: failureMessage(outcome.id, outcome.detail), depWaitMs };
+    }
+    managed.dependencyWaitMs = depWaitMs;
+    return {
+      ok: true,
+      sources: outcome.sources,
+      depWaitMs,
+      remainingBudgetMs: Math.max(50, budgetMs - depWaitMs)
+    };
+  } finally {
+    clearWaiting(state, managed);
+    cleanup();
+  }
 }
 
 // src/runner/reviewer-diff.ts
-import { execFileSync as execFileSync7 } from "node:child_process";
-import fs19 from "node:fs";
-import path15 from "node:path";
+import { execFileSync as execFileSync9 } from "node:child_process";
+import fs24 from "node:fs";
+import path20 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
   "package-lock.json",
   "npm-shrinkwrap.json",
@@ -35283,17 +36257,19 @@ function createGitOpts(cwd) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 1e4,
-    maxBuffer: 4 * 1024 * 1024
+    maxBuffer: 4 * 1024 * 1024,
+    env: readonlyGitEnv()
   };
 }
 function resolveDiffTarget(cwd, scope) {
   if (scope.mode !== "branch") return "HEAD";
   const ref = scope.baseRef?.trim() || "HEAD~1";
-  const sha = execFileSync7("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
+  const sha = execFileSync9("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5e3
+    timeout: 5e3,
+    env: readonlyGitEnv()
   }).trim();
   return `${sha}...HEAD`;
 }
@@ -35304,10 +36280,10 @@ function isNotSecretFloorPath(rel) {
 function collectUntrackedFiles(scope, gitOpts, excludeSpecs) {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
-  return execFileSync7("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
+  return execFileSync9("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
 }
 function collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs = []) {
-  return execFileSync7(
+  return execFileSync9(
     "git",
     ["diff", "--no-ext-diff", "--name-only", "-z", diffTarget, "--", ".", ...excludeSpecs],
     gitOpts
@@ -35342,8 +36318,8 @@ function buildDiffHeader(fullStat, untrackedFiles, excludedFiles) {
 }
 function renderUntrackedFile(rel, realCwd) {
   try {
-    const fullPath = path15.resolve(realCwd, rel);
-    const lst = fs19.lstatSync(fullPath);
+    const fullPath = path20.resolve(realCwd, rel);
+    const lst = fs24.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
       return { section: `diff --git a/${rel} b/${rel}
 new symlink (omitted for boundary safety)`, omittedLines: 0 };
@@ -35355,7 +36331,7 @@ new symlink (omitted for boundary safety)`, omittedLines: 0 };
       return { section: `diff --git a/${rel} b/${rel}
 new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
     }
-    const content = fs19.readFileSync(fullPath, "utf8");
+    const content = fs24.readFileSync(fullPath, "utf8");
     const lines = content.split(/\r?\n/);
     const added = lines.slice(0, 200).map((l) => `+${l}`).join("\n");
     return {
@@ -35438,7 +36414,7 @@ function captureReviewerGitDiff(cwd, scope) {
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync7("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync9("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
     if (!fullStat && untrackedFiles.length === 0) {
       return {
@@ -35449,7 +36425,7 @@ function captureReviewerGitDiff(cwd, scope) {
     const allChangedFiles = fullStat ? collectNameOnlyFiles(gitOpts, diffTarget) : [];
     const includedFiles = collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allChangedFiles);
     const excludedFiles = allChangedFiles.filter((f) => !includedFiles.has(f));
-    const patchBody = fullStat ? execFileSync7("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
+    const patchBody = fullStat ? execFileSync9("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts) : "";
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
     const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles)}${coverageNotice ? `${coverageNotice}
@@ -35462,13 +36438,13 @@ function captureReviewerGitDiff(cwd, scope) {
       const listed = excludedFiles.slice(0, 20);
       const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
       return {
-        fenced: fenceUntrustedContent("GIT DIFF", combined2).fenced,
+        fenced: fenceUntrustedContent("GIT DIFF", redactText(combined2)).fenced,
         warning: excludedFiles.length > 0 ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).` : "Requested gitDiffScope produced an empty diff."
       };
     }
     const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
     const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
-    return { fenced: fenceUntrustedContent("GIT DIFF", combined).fenced, warning };
+    return { fenced: fenceUntrustedContent("GIT DIFF", redactText(combined)).fenced, warning };
   } catch (err) {
     return {
       fenced: fenceUntrustedContent("GIT DIFF", "(failed to capture git diff)").fenced,
@@ -35536,6 +36512,7 @@ function createExecContext(state, managed, input, batchLimiter) {
     accCostUsd: 0,
     skillsInjected: [],
     skillsRecommended: [],
+    nativeSkillAttachments: [],
     skillBodies: [],
     partialSkillsUsed: /* @__PURE__ */ new Set(),
     partialVerifiedCommands: [],
@@ -35718,6 +36695,8 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
     ctx.worktreeRepoRoot = wt.repoRoot;
     managed.worktreePath = wt.worktreePath;
     managed.worktreeExecDir = wt.worktreeExecDir;
+    managed.worktreeBase = wt.worktreeBase;
+    managed.worktreeBaseRevision = wt.baseRevision;
     ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running";
@@ -35739,6 +36718,7 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
   const shortTitle = `[aom:${resolvedRole}] ${input.prompt.replace(/\s+/g, " ").slice(0, 60)}`;
   const session = await client.createSession(
     {
+      id: buildSessionIdempotencyId(managed.taskId, attempt),
       directory: ctx.execDir,
       title: shortTitle,
       model: chosenModel,
@@ -35755,6 +36735,7 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
     managed.abortController.signal
   );
   managed.sessionId = session.id;
+  ctx.bindWriteLeaseSession?.(session.id);
   return runTurnForAttempt(ctx, session.id, modelStr, attempt, queueMs, execStartMs);
 }
 async function injectAttemptInstructions(ctx, sessionId, instructions) {
@@ -35827,6 +36808,7 @@ async function runTurnForAttempt(ctx, sessionId, modelStr, attempt, queueMs, exe
       ctx,
       sessionId,
       modelStr,
+      attempt,
       queueMs,
       execStartMs,
       (snap) => {
@@ -36020,7 +37002,7 @@ var TaskRunner = class {
   state;
   collaboration;
   constructor(opts) {
-    const instanceId = crypto10.randomUUID();
+    const instanceId = crypto12.randomUUID();
     const collaboration = new CollaborationStore(opts.dataDir, instanceId);
     this.collaboration = collaboration;
     this.state = {
@@ -36030,7 +37012,7 @@ var TaskRunner = class {
       getClient: opts.getClient,
       models: opts.models,
       cooldowns: opts.cooldowns,
-      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator(),
+      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator({ dataDir: opts.dataDir }),
       runLogs: opts.runLogs,
       liveStatus: new LiveStatusWriter(opts.dataDir, instanceId),
       semaphore: new AsyncSemaphore(5),
@@ -36064,7 +37046,7 @@ var TaskRunner = class {
     return this.state.goQuotaRotator.getAccountsSummary(client, signal);
   }
   listWorktrees() {
-    return listWorktrees(this.state.dataDir);
+    return listWorktrees(this.state.dataDir, buildWorktreeMetaLookup(this.state));
   }
   cleanupWorktree(taskId, opts) {
     return cleanupWorktree(this.state, taskId, opts);
@@ -36214,7 +37196,7 @@ var TaskRunner = class {
       initialRole = input.role && input.role !== "auto" ? input.role : "explorer";
       initialBaseRole = "explorer";
     }
-    const taskId = `tsk_${Date.now().toString(36)}_${crypto10.randomBytes(4).toString("hex")}`;
+    const taskId = `tsk_${Date.now().toString(36)}_${crypto12.randomBytes(4).toString("hex")}`;
     const abortController = new AbortController();
     const onExternalAbort = () => abortController.abort(opts.externalSignal?.reason);
     if (opts.externalSignal) {
@@ -36306,6 +37288,7 @@ var TaskRunner = class {
       } catch {
       }
       this.stampCollaborationTerminal(managed, result);
+      notifyTaskProgress(this.state, managed.taskId);
       return result;
     }).catch((err) => {
       const { result } = buildTerminalFailureResult({
@@ -36337,6 +37320,7 @@ var TaskRunner = class {
       } catch {
       }
       this.stampCollaborationTerminal(managed, result);
+      notifyTaskProgress(this.state, managed.taskId);
       return result;
     }).finally(() => {
       opts.externalSignal?.removeEventListener("abort", onExternalAbort);
@@ -36358,6 +37342,9 @@ var TaskRunner = class {
   async waitTasks(taskIds, opts) {
     return waitTasks(this.state, taskIds, opts);
   }
+  subscribeProgress(listener) {
+    return subscribeTaskProgress(this.state, listener);
+  }
   getStatus(taskId) {
     return getStatus(this.state, taskId);
   }
@@ -36374,10 +37361,10 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.2.1";
+var PLUGIN_VERSION = "0.3.0";
 
 // src/mcp/config-tools.ts
-import fs20 from "node:fs";
+import fs25 from "node:fs";
 
 // src/mcp/schemas.ts
 var RoleEnum = external_exports.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
@@ -36404,6 +37391,7 @@ var TaskPayloadFields = {
   strictExplicitModel: external_exports.boolean().optional().describe("When true with explicit model, disables runtime fallback to other configured models (default false: keeps configured fallbacks on retryable errors)."),
   agent: external_exports.string().optional().describe("Optional native OpenCode agent id/name (discovered via aom_doctor / aom_list_roles); Maestro permissions remain enforced."),
   skills: external_exports.array(external_exports.string()).optional().describe("Optional skill names from aom_find_skills to inject or recommend."),
+  attachments: external_exports.array(external_exports.string().min(1)).max(8).optional().describe("Optional workspace-relative or authorized local image (.png/.jpg/.jpeg/.webp/.gif) or .pdf file paths to attach natively to the worker prompt (max 8 files, <=10 MB each, <=20 MB total)."),
   contextFiles: external_exports.array(external_exports.string()).optional().describe("Workspace-relative file path hints for the worker to read."),
   writeScope: external_exports.array(external_exports.string().min(1)).max(50).optional().describe("Optional workspace-relative file paths or globs this coder/designer/writer owns; enables parallel non-overlapping edits and enforces scope boundaries."),
   useWorktree: external_exports.boolean().optional().describe("Coder/designer-only: run inside an isolated temporary git worktree for independent parallel refactors (default false)."),
@@ -36494,7 +37482,7 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
 }
 function buildConfigPaths(dataDir, cwd) {
   const workspace = cwd ? getWorkspaceConfigPath(cwd) : null;
-  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs20.existsSync(workspace) : false };
+  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs25.existsSync(workspace) : false };
 }
 function loadConfigWithFallback(dataDir, cwd) {
   try {
@@ -36545,6 +37533,7 @@ async function collectModelHealth(models, cwd, cfg, warnings) {
       } else if (health.status === "cooling_down") {
         warnings.push(`Role "${rc.role}" configured models are currently in rate-limit cooldown ([${(health.coolingDownModels ?? []).join(", ")}]).`);
       }
+      if (health.modalityWarnings) warnings.push(...health.modalityWarnings);
       roleModelHealth[rc.role] = health;
     }
     const suggestedLiveModels = anyUnavailable ? list.filter((m) => m.supportsTools).slice(0, 6).map((m) => `${m.providerID}/${m.modelID}`) : [];
@@ -36570,14 +37559,15 @@ async function collectConnectedDoctorState(ctx, state) {
   state.reconciliationError = reconciled.reconciliationError;
   Object.assign(state, await collectModelHealth(ctx.models, state.cwd, state.cfg, state.doctorWarnings));
   state.nativeAgents = await collectNativeAgents(ctx.getClient, state.cwd);
-  const hasBuild = state.nativeAgents.some((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
+  const canonicalAgentKey = (a) => (a.id?.trim() || a.name?.trim() || "").toLowerCase();
+  const hasBuild = state.nativeAgents.some((a) => canonicalAgentKey(a) === "build" && a.mode !== "subagent");
   const customPrimary = state.nativeAgents.filter((a) => {
-    const label = a.name || a.id;
-    return label && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(label);
+    const key = canonicalAgentKey(a);
+    return key.length > 0 && a.mode !== "subagent" && !STANDARD_OPENCODE_AGENTS.has(key);
   });
   if (hasBuild && customPrimary.length > 0 && ["coder", "designer", "writer"].some((r) => !state.cfg.roles[r].agent)) {
     state.doctorWarnings.push(
-      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.name || a.id).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`
+      `Custom primary OpenCode agent(s) detected (${customPrimary.map((a) => a.id || a.name).join(", ")}); write roles without an explicit agent will auto-target native "build" at runtime.`
     );
   }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);
@@ -36864,7 +37854,7 @@ function registerConfigTools(deps) {
 }
 
 // src/mcp/collab-tools.ts
-import { fileURLToPath as fileURLToPath5 } from "node:url";
+import { fileURLToPath as fileURLToPath6 } from "node:url";
 var CollaborationKindEnum = external_exports.enum(["evidence", "inform", "question", "answer", "blocker"]);
 var ReferenceSchema = external_exports.object({
   path: external_exports.string().min(1).describe("Workspace-relative or absolute evidence path."),
@@ -36880,7 +37870,7 @@ function normalizeRoots(roots) {
     if (!trimmed) return [];
     if (!/^file:\/\//i.test(trimmed)) return [trimmed];
     try {
-      return [fileURLToPath5(trimmed)];
+      return [fileURLToPath6(trimmed)];
     } catch {
       return [];
     }
@@ -36992,7 +37982,7 @@ function registerCollabTools(deps) {
 
 // src/feedback.ts
 import { execFile as execFile2 } from "node:child_process";
-import crypto11 from "node:crypto";
+import crypto13 from "node:crypto";
 import { promisify as promisify2 } from "node:util";
 var execFileAsync2 = promisify2(execFile2);
 var FEEDBACK_REPOSITORY = "huseyincig/agy-opencode-maestro";
@@ -37033,7 +38023,7 @@ function normalizeFeedbackLabels(labels) {
 }
 function computeFeedbackDraftHash(title, labels, body) {
   const payload = JSON.stringify([title, normalizeFeedbackLabels(labels), body]);
-  return crypto11.createHash("sha256").update(payload).digest("hex").slice(0, 16);
+  return crypto13.createHash("sha256").update(payload).digest("hex").slice(0, 16);
 }
 function buildPrefilledIssueUrl(title, labels, body) {
   const base = `https://github.com/${FEEDBACK_REPOSITORY}/issues/new`;
@@ -37122,6 +38112,7 @@ function analyzeTasks(runLogs, tasks) {
   let fallbackCount = 0;
   let totalTokens = 0;
   let totalCacheRead = 0;
+  let totalCacheWrite = 0;
   let totalInputAndCache = 0;
   for (const r of tasks) {
     inc(statusCounts, r.status);
@@ -37131,13 +38122,14 @@ function analyzeTasks(runLogs, tasks) {
     if (r.tokens) {
       totalTokens += r.tokens.total ?? 0;
       totalCacheRead += r.tokens.cacheRead ?? 0;
+      totalCacheWrite += r.tokens.cacheWrite ?? 0;
       totalInputAndCache += (r.tokens.input ?? 0) + (r.tokens.cacheRead ?? 0);
     }
     recordTimeoutAndBoundary(r, anomalies, samples);
     if (r.status === "needs_input" || (r.error ?? "").includes("waiting for input")) {
       anomalies.needsInput++;
     }
-    anomalies.permissionRejections += countPermissionRejections(runLogs, r.taskId);
+    anomalies.permissionRejections += typeof r.permissionRejectionCount === "number" ? r.permissionRejectionCount : countPermissionRejections(runLogs, r.taskId);
     recordTaskWarnings(r.warnings ?? [], anomalies);
     recordVerificationGap(r, anomalies);
   }
@@ -37150,6 +38142,7 @@ function analyzeTasks(runLogs, tasks) {
       modelCounts,
       fallbackCount,
       totalTokens,
+      cacheWriteTokens: totalCacheWrite,
       cacheHitPercent,
       anomalies
     },
@@ -37183,7 +38176,10 @@ function formatCounts(map, sep = ": ", fallback = "none") {
 function renderFeedbackBody(summary, opencodeVersion, samples, userNotes) {
   const a = summary.anomalies;
   const phaseStr = formatCounts(a.timeoutPhases, "=", "");
-  const cacheSuffix = summary.cacheHitPercent !== null ? ` (prompt cache hit: ${summary.cacheHitPercent}%)` : "";
+  const cacheBits = [];
+  if (summary.cacheHitPercent !== null) cacheBits.push(`prompt cache hit: ${summary.cacheHitPercent}%`);
+  if (summary.cacheWriteTokens > 0) cacheBits.push(`cache write: ${summary.cacheWriteTokens.toLocaleString("en-US")}`);
+  const cacheSuffix = cacheBits.length > 0 ? ` (${cacheBits.join(", ")})` : "";
   const lines = [
     "## Environment",
     `- **AOM version:** \`${PLUGIN_VERSION}\``,
@@ -37394,29 +38390,42 @@ async function withLiveProgress(runner, extra, run) {
   const preexisting = currentTaskIds(runner);
   const runPromise = run();
   let ticks = 0;
-  const timer = setInterval(() => {
+  let lastEmitAt = 0;
+  const emit = (force) => {
+    const now = Date.now();
+    if (!force && now - lastEmitAt < 500) return;
     const snaps = runner.getStatus();
     const active = (Array.isArray(snaps) ? snaps : [snaps]).filter(
       (s) => !preexisting.has(s.taskId) && (s.status === "queued" || s.status === "running" || s.status === "needs_input")
     );
     if (active.length === 0) return;
+    lastEmitAt = now;
     ticks++;
-    const summary = active.slice(0, 4).map((s) => `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1e3)}s)`).join(", ");
+    const summary = active.slice(0, 4).map((s) => {
+      const q = s.status === "needs_input" && s.pendingQuestion ? ` \u2014 ${redactText(s.pendingQuestion).replace(/\s+/g, " ").slice(0, 80)}` : "";
+      return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1e3)}s${q})`;
+    }).join(", ");
     void sendNotification({
       method: "notifications/progress",
       params: { progressToken, progress: ticks, message: `Maestro [${active.length}]: ${summary}` }
     }).catch(() => void 0);
-  }, 2500);
-  timer.unref?.();
+  };
+  const unsubscribe = typeof runner.subscribeProgress === "function" ? runner.subscribeProgress((taskId) => {
+    if (!preexisting.has(taskId)) emit(false);
+  }) : () => void 0;
+  const keepalive = setInterval(() => emit(true), 1e4);
+  keepalive.unref?.();
   try {
     return await runPromise;
   } finally {
-    clearInterval(timer);
+    unsubscribe();
+    clearInterval(keepalive);
   }
 }
-function validateTaskLaunch(input, resolveToolCwd) {
+function validateTaskLaunch(input, resolveToolCwd, mcpRoots) {
   const resolvedCwd = resolveToolCwd(input.cwd);
   if (input.model) parseModelString(input.model);
+  if (input.attachments && input.attachments.length > 0) validateTaskAttachments(resolvedCwd, input.attachments, mcpRoots);
   if (input.contextFiles && input.contextFiles.length > 0) validateContextFiles(resolvedCwd, input.contextFiles);
   if (input.writeScope && input.writeScope.length > 0) validateWriteScope(resolvedCwd, input.writeScope);
 }
@@ -37457,7 +38466,7 @@ async function handleStartTask(ctx, args) {
   const mcpRoots = ctx.getMcpRoots();
   const allowCwdFallback = allowCwdFallbackFor(ctx);
   if (args.tasks && args.tasks.length > 0) {
-    for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd);
+    for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd, mcpRoots);
     const validated2 = args.tasks.map((t) => ctx.runner.validateStartTask(t, { mcpRoots, allowCwdFallback }));
     const existingDefaultGroup = args.collaborationGroupId ?? args.tasks.find((t) => t.collaborationGroupId)?.collaborationGroupId;
     const creatingNewGroup = !existingDefaultGroup && args.createCollaborationGroup === true;
@@ -37487,7 +38496,7 @@ async function handleStartTask(ctx, args) {
   if (!args.prompt) {
     throw new Error("Provide either `prompt` (with optional `role`) or `tasks[]` to aom_start_task.");
   }
-  validateTaskLaunch(args, ctx.resolveToolCwd);
+  validateTaskLaunch(args, ctx.resolveToolCwd, mcpRoots);
   const validated = ctx.runner.validateStartTask(args, { mcpRoots, allowCwdFallback });
   let groupId = args.collaborationGroupId;
   if (!groupId && args.createCollaborationGroup === true) {
@@ -37500,6 +38509,7 @@ async function handleStartTask(ctx, args) {
   return jsonResult(groupId ? { ...started, collaborationGroupId: groupId } : started);
 }
 var WAIT_EXCERPT_MAX_CHARS = 2e3;
+var WAIT_MULTI_FULL_BUDGET_CHARS = 48e3;
 function shapeWaitResult(item, mode) {
   if (mode === "full") return item;
   const summaryChars = item.summary.length;
@@ -37515,6 +38525,25 @@ function shapeWaitResult(item, mode) {
     summaryTruncatedForWait: true
   };
 }
+function shapeMultiWaitResults(items, mode, multiFullBudget = WAIT_MULTI_FULL_BUDGET_CHARS) {
+  if (mode !== "full") return items.map((item) => shapeWaitResult(item, mode));
+  if (items.length <= 1) return items;
+  const totalChars = items.reduce((acc, item) => acc + item.summary.length, 0);
+  if (totalChars <= multiFullBudget) return items;
+  const budgets = allocateSummaryBudgets(items.map((item) => item.summary.length), multiFullBudget);
+  const marker = "\n... [summary clipped for multi-task aom_wait_tasks budget; full output preserved in aom_task_logs]";
+  return items.map((item, idx) => {
+    const budget = budgets[idx] ?? 0;
+    if (item.summary.length <= budget) return item;
+    const keep = Math.max(0, budget - marker.length);
+    return {
+      ...item,
+      summary: keep > 0 ? `${item.summary.slice(0, keep)}${marker}` : marker.slice(0, budget),
+      summaryChars: item.summary.length,
+      summaryTruncatedForWait: true
+    };
+  });
+}
 async function handleWaitTasks(ctx, args, extra) {
   const result = await ctx.runner.waitTasks(args.taskIds, {
     mode: args.mode,
@@ -37523,10 +38552,9 @@ async function handleWaitTasks(ctx, args, extra) {
     onProgress: createProgressNotifier(extra)
   });
   const summaryMode = args.summaryMode ?? "full";
-  if (summaryMode === "full") return jsonResult(result);
   return jsonResult({
     ...result,
-    completed: result.completed.map((item) => shapeWaitResult(item, summaryMode))
+    completed: shapeMultiWaitResults(result.completed, summaryMode)
   });
 }
 async function handleTaskStatus(ctx, args) {
@@ -37581,28 +38609,9 @@ function registerTaskTools(deps) {
     "aom_start_task",
     "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately.",
     {
-      role: RoleOptionSchema.optional().describe('Role for single-task launch (defaults to "auto", supports built-in and customRoles).'),
-      effort: EffortOptionEnum.optional().describe('Reasoning effort tier for single-task launch (defaults to "auto").'),
-      prompt: external_exports.string().optional().describe("Prompt for single-task launch."),
-      cwd: external_exports.string().optional(),
-      model: external_exports.string().optional(),
-      strictExplicitModel: external_exports.boolean().optional(),
-      agent: external_exports.string().optional(),
-      skills: external_exports.array(external_exports.string()).optional(),
-      contextFiles: external_exports.array(external_exports.string()).optional(),
-      writeScope: external_exports.array(external_exports.string().min(1)).max(50).optional(),
-      useWorktree: external_exports.boolean().optional(),
-      worktreeBase: external_exports.enum(["head", "working-tree"]).optional(),
-      handoffFromTaskIds: external_exports.array(external_exports.string().min(1)).max(5).optional(),
-      dependsOnTaskIds: external_exports.array(external_exports.string().min(1)).max(10).optional(),
-      collaborationGroupId: external_exports.string().min(1).optional().describe("Optional existing collaboration group to enroll this task in."),
+      ...TaskPayloadFields,
+      prompt: TaskPayloadFields.prompt.optional().describe("Prompt for single-task launch."),
       createCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
-      outputFormat: OutputFormatEnum.optional(),
-      maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
-      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
-        "Optional hard execution timeout in ms (1000\u20131800000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
-      ),
-      gitDiffScope: GitDiffScopeSchema.optional(),
       tasks: external_exports.array(external_exports.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel.")
     },
     (args) => runToolHandler(awaitRootsReady, () => handleStartTask(ctx, args))
@@ -37854,10 +38863,10 @@ function parseArgs(argv) {
   }
   if (!dataDir) {
     const xdgData = process.env.XDG_DATA_HOME?.trim();
-    const base = xdgData && xdgData.length > 0 ? xdgData : path16.join(os3.homedir(), ".local", "share");
-    dataDir = path16.join(base, "agy-opencode-maestro");
+    const base = xdgData && xdgData.length > 0 ? xdgData : path21.join(os3.homedir(), ".local", "share");
+    dataDir = path21.join(base, "agy-opencode-maestro");
   }
-  return { dataDir: path16.resolve(dataDir), showHelp };
+  return { dataDir: path21.resolve(dataDir), showHelp };
 }
 async function main() {
   const { dataDir, showHelp } = parseArgs(process.argv.slice(2));
@@ -37867,8 +38876,8 @@ Usage: node server.mjs [--data-dir=<path>]
 `);
     process.exit(0);
   }
-  const here = path16.dirname(fileURLToPath6(import.meta.url));
-  const pluginRoot = path16.resolve(here, "..");
+  const here = path21.dirname(fileURLToPath7(import.meta.url));
+  const pluginRoot = path21.resolve(here, "..");
   const { server, shutdown } = createMaestroServer({
     dataDir,
     pluginRoot

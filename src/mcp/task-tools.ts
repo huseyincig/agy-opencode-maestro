@@ -1,18 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { validateTaskAttachments } from "../attachments.js";
 import { executeBatch, type BatchTaskInput } from "../batch.js";
 import { validateWriteScope } from "../locks.js";
 import type { RunLogStore } from "../run-log.js";
 import type { TaskInput, TaskRunner } from "../runner.js";
-import { parseModelString, validateContextFiles } from "../security.js";
+import { allocateSummaryBudgets } from "../runner/handoff.js";
+import { parseModelString, redactText, validateContextFiles } from "../security.js";
 import { runToolHandler, type ToolResult } from "./config-tools.js";
 import {
   BatchItemSchema,
-  EffortOptionEnum,
-  GitDiffScopeSchema,
   jsonResult,
-  OutputFormatEnum,
-  RoleOptionSchema,
   TaskPayloadFields,
 } from "./schemas.js";
 
@@ -80,7 +78,10 @@ async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: ()
   const preexisting = currentTaskIds(runner);
   const runPromise = run();
   let ticks = 0;
-  const timer = setInterval(() => {
+  let lastEmitAt = 0;
+  const emit = (force: boolean) => {
+    const now = Date.now();
+    if (!force && now - lastEmitAt < 500) return;
     const snaps = runner.getStatus();
     const active = (Array.isArray(snaps) ? snaps : [snaps]).filter(
       (s) =>
@@ -88,27 +89,44 @@ async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: ()
         (s.status === "queued" || s.status === "running" || s.status === "needs_input"),
     );
     if (active.length === 0) return;
+    lastEmitAt = now;
     ticks++;
     const summary = active
       .slice(0, 4)
-      .map((s) => `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1000)}s)`)
+      .map((s) => {
+        const q = s.status === "needs_input" && s.pendingQuestion
+          ? ` — ${redactText(s.pendingQuestion).replace(/\s+/g, " ").slice(0, 80)}`
+          : "";
+        return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1000)}s${q})`;
+      })
       .join(", ");
     void sendNotification({
       method: "notifications/progress",
       params: { progressToken, progress: ticks, message: `Maestro [${active.length}]: ${summary}` },
     }).catch(() => undefined);
-  }, 2500);
-  timer.unref?.();
+  };
+  const unsubscribe =
+    typeof runner.subscribeProgress === "function"
+      ? runner.subscribeProgress((taskId) => { if (!preexisting.has(taskId)) emit(false); })
+      : () => undefined;
+  const keepalive = setInterval(() => emit(true), 10_000);
+  keepalive.unref?.();
   try {
     return await runPromise;
   } finally {
-    clearInterval(timer);
+    unsubscribe();
+    clearInterval(keepalive);
   }
 }
 
-function validateTaskLaunch(input: TaskInput, resolveToolCwd: (explicitCwd?: string) => string): void {
+function validateTaskLaunch(
+  input: TaskInput,
+  resolveToolCwd: (explicitCwd?: string) => string,
+  mcpRoots?: string[],
+): void {
   const resolvedCwd = resolveToolCwd(input.cwd);
   if (input.model) parseModelString(input.model);
+  if (input.attachments && input.attachments.length > 0) validateTaskAttachments(resolvedCwd, input.attachments, mcpRoots);
   if (input.contextFiles && input.contextFiles.length > 0) validateContextFiles(resolvedCwd, input.contextFiles);
   if (input.writeScope && input.writeScope.length > 0) validateWriteScope(resolvedCwd, input.writeScope);
 }
@@ -162,7 +180,7 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
   const allowCwdFallback = allowCwdFallbackFor(ctx);
   if (args.tasks && args.tasks.length > 0) {
     // N02: Pre-validate EVERY item (including derived/inherited group membership) before creating a group or launching any task.
-    for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd);
+    for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd, mcpRoots);
     const validated = args.tasks.map((t) => ctx.runner.validateStartTask(t, { mcpRoots, allowCwdFallback }));
     const existingDefaultGroup = args.collaborationGroupId ?? args.tasks.find((t) => t.collaborationGroupId)?.collaborationGroupId;
     const creatingNewGroup = !existingDefaultGroup && args.createCollaborationGroup === true;
@@ -201,7 +219,7 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
   if (!args.prompt) {
     throw new Error("Provide either `prompt` (with optional `role`) or `tasks[]` to aom_start_task.");
   }
-  validateTaskLaunch(args as TaskInput, ctx.resolveToolCwd);
+  validateTaskLaunch(args as TaskInput, ctx.resolveToolCwd, mcpRoots);
   const validated = ctx.runner.validateStartTask(args as TaskInput, { mcpRoots, allowCwdFallback });
   let groupId = args.collaborationGroupId;
   if (!groupId && args.createCollaborationGroup === true) {
@@ -217,6 +235,7 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
 
 type WaitSummaryMode = "full" | "excerpt" | "metadata";
 const WAIT_EXCERPT_MAX_CHARS = 2_000;
+const WAIT_MULTI_FULL_BUDGET_CHARS = 48_000;
 
 function shapeWaitResult<T extends { summary: string }>(item: T, mode: WaitSummaryMode): T & { summaryChars?: number; summaryTruncatedForWait?: boolean } {
   if (mode === "full") return item;
@@ -233,6 +252,30 @@ function shapeWaitResult<T extends { summary: string }>(item: T, mode: WaitSumma
   };
 }
 
+export function shapeMultiWaitResults<T extends { summary: string }>(
+  items: T[],
+  mode: WaitSummaryMode,
+  multiFullBudget = WAIT_MULTI_FULL_BUDGET_CHARS,
+): Array<T & { summaryChars?: number; summaryTruncatedForWait?: boolean }> {
+  if (mode !== "full") return items.map((item) => shapeWaitResult(item, mode));
+  if (items.length <= 1) return items;
+  const totalChars = items.reduce((acc, item) => acc + item.summary.length, 0);
+  if (totalChars <= multiFullBudget) return items;
+  const budgets = allocateSummaryBudgets(items.map((item) => item.summary.length), multiFullBudget);
+  const marker = "\n... [summary clipped for multi-task aom_wait_tasks budget; full output preserved in aom_task_logs]";
+  return items.map((item, idx) => {
+    const budget = budgets[idx] ?? 0;
+    if (item.summary.length <= budget) return item;
+    const keep = Math.max(0, budget - marker.length);
+    return {
+      ...item,
+      summary: keep > 0 ? `${item.summary.slice(0, keep)}${marker}` : marker.slice(0, budget),
+      summaryChars: item.summary.length,
+      summaryTruncatedForWait: true,
+    };
+  });
+}
+
 async function handleWaitTasks(
   ctx: TaskHandlerContext,
   args: { taskIds: string[]; mode?: "all" | "any"; timeoutMs?: number; summaryMode?: WaitSummaryMode },
@@ -245,10 +288,9 @@ async function handleWaitTasks(
     onProgress: createProgressNotifier(extra),
   });
   const summaryMode: WaitSummaryMode = args.summaryMode ?? "full";
-  if (summaryMode === "full") return jsonResult(result);
   return jsonResult({
     ...result,
-    completed: result.completed.map((item) => shapeWaitResult(item, summaryMode)),
+    completed: shapeMultiWaitResults(result.completed, summaryMode),
   });
 }
 
@@ -331,37 +373,12 @@ export function registerTaskTools(deps: TaskToolDeps): void {
     "aom_start_task",
     "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately.",
     {
-      role: RoleOptionSchema.optional().describe('Role for single-task launch (defaults to "auto", supports built-in and customRoles).'),
-      effort: EffortOptionEnum.optional().describe('Reasoning effort tier for single-task launch (defaults to "auto").'),
-      prompt: z.string().optional().describe("Prompt for single-task launch."),
-      cwd: z.string().optional(),
-      model: z.string().optional(),
-      strictExplicitModel: z.boolean().optional(),
-      agent: z.string().optional(),
-      skills: z.array(z.string()).optional(),
-      contextFiles: z.array(z.string()).optional(),
-      writeScope: z.array(z.string().min(1)).max(50).optional(),
-      useWorktree: z.boolean().optional(),
-      worktreeBase: z.enum(["head", "working-tree"]).optional(),
-      handoffFromTaskIds: z.array(z.string().min(1)).max(5).optional(),
-      dependsOnTaskIds: z.array(z.string().min(1)).max(10).optional(),
-      collaborationGroupId: z.string().min(1).optional().describe("Optional existing collaboration group to enroll this task in."),
+      ...TaskPayloadFields,
+      prompt: TaskPayloadFields.prompt.optional().describe("Prompt for single-task launch."),
       createCollaborationGroup: z
         .boolean()
         .optional()
         .describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
-      outputFormat: OutputFormatEnum.optional(),
-      maxOutputChars: z.number().int().min(500).max(200_000).optional(),
-      timeoutMs: z
-        .number()
-        .int()
-        .min(1000)
-        .max(1_800_000)
-        .optional()
-        .describe(
-          "Optional hard execution timeout in ms (1000–1800000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
-        ),
-      gitDiffScope: GitDiffScopeSchema.optional(),
       tasks: z.array(z.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel."),
     },
     (args) => runToolHandler(awaitRootsReady, () => handleStartTask(ctx, args as StartTaskArgs)),

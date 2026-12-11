@@ -1,10 +1,11 @@
-import type { OpenCodeClient } from "../opencode/client.js";
+import { dispatchPromptWithNativeAttachments } from "../attachments.js";
+import type { OpenCodeClient, PromptFileAttachment, PromptSkillAttachment } from "../opencode/client.js";
 import { isWriteRole } from "../roles.js";
 import { truncateSummary } from "../run-log.js";
 import { redactText } from "../security.js";
 import { extractNeedsInputQuestion, extractStructuredOutput } from "../structured.js";
 import type { RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
-import { addTokens, emptyTokens } from "./helpers.js";
+import { addTokens, buildPromptMessageId, emptyTokens } from "./helpers.js";
 import { extractAssistantOutput, extractMessageId } from "./output.js";
 import { interruptAndGuard } from "./session-control.js";
 import { subscribeTurnEvents, type TurnEventTracker } from "./session-events.js";
@@ -21,6 +22,9 @@ interface TurnParams {
   sessionId: string;
   execDir: string;
   promptText: string;
+  attempt?: number;
+  files?: PromptFileAttachment[];
+  skills?: PromptSkillAttachment[];
   delivery?: "steer" | "queue";
   sendPrompt: boolean;
   isReusedSession?: boolean;
@@ -176,11 +180,11 @@ async function dispatchPromptIfNeeded(ctx: TurnCtx): Promise<void> {
   // B01: Mark dispatched BEFORE awaiting HTTP response — a dropped connection may still have queued the turn server-side.
   ctx.promptDispatched = true;
   ctx.tracker.markPromptDispatched();
-  await client.promptSession(
-    sessionId,
-    params.delivery ? { text: params.promptText, delivery: params.delivery } : { text: params.promptText },
-    signal,
-  );
+  await dispatchPromptWithNativeAttachments({
+    client, sessionId, text: params.promptText, delivery: params.delivery,
+    messageId: buildPromptMessageId(ctx.managed.taskId, ctx.turnGen, params.attempt ?? 0),
+    files: params.files, skills: params.skills, warnings: params.warnings, signal,
+  });
   ctx.tracker.markPromptAccepted();
 }
 

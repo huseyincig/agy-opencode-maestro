@@ -1,14 +1,33 @@
 import type { EffectiveConfig, EffectiveRoleConfig } from "../config/schema.js";
-import type { OpenCodeClient } from "../opencode/client.js";
+import { OpenCodeHttpError, type OpenCodeClient } from "../opencode/client.js";
 import type { RunLogEntry } from "../run-log.js";
 import { parseModelString, redactText } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
 import type { VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
 import { extractAssistantOutput } from "./output.js";
+import { accumulateMessageTokens } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { auditSessionFiles } from "./write-audit.js";
 import { cleanupWorktree } from "./worktree.js";
+
+export type RotationReason =
+  | "policy_or_model_drift"
+  | "context_saturated"
+  | "session_unarchive_failed"
+  | "session_unavailable";
+
+export interface SteerTaskResult {
+  taskId: string;
+  sessionId: string;
+  status: string;
+  delivery: "steer" | "queue";
+  sessionReused: boolean;
+  rotatedSession?: boolean;
+  rotationReason?: RotationReason;
+}
+
+const CONTEXT_SATURATION_THRESHOLD = 0.8;
 
 const MAX_PARTIAL_COMMANDS = 30;
 const MAX_PARTIAL_SKILLS = 50;
@@ -293,4 +312,96 @@ export function assertResumedModelNotCoolingDown(state: RunnerState, modelUsed: 
   throw new Error(
     `Model "${parsed.providerID}/${parsed.modelID}" entered rate-limit cooldown while resumed task waited for slots; retry in ~${remainingSecs}s.`,
   );
+}
+
+function readLatestNativeContextTokens(messages: unknown[]): number | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i];
+    if (!raw || typeof raw !== "object") continue;
+    const msg = raw as Record<string, unknown>;
+    const info = (msg.info && typeof msg.info === "object" ? msg.info : msg) as Record<string, unknown>;
+    const role = info.role ?? msg.role;
+    if (role !== "assistant") continue;
+    const tok = emptyTokens();
+    accumulateMessageTokens(tok, info.tokens ?? msg.tokens);
+    const activeContext = tok.input + tok.cacheRead + tok.cacheWrite;
+    if (activeContext > 0) return activeContext;
+  }
+  return null;
+}
+
+async function resolveContextLimit(state: RunnerState, cwd: string, modelUsed: string, signal: AbortSignal): Promise<number | undefined> {
+  const baseKey = extractModelBaseKey(modelUsed);
+  if (!baseKey) return undefined;
+  try {
+    const list = await state.models.listModels(cwd, { signal });
+    const match = list.find((m) => `${m.providerID}/${m.modelID}` === baseKey);
+    return typeof match?.contextLimit === "number" && match.contextLimit > 0 ? match.contextLimit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function verifySessionReusable(opts: {
+  state: RunnerState;
+  client: OpenCodeClient;
+  sessionId: string;
+  cwd: string;
+  modelUsed: string;
+  signal: AbortSignal;
+}): Promise<{ reusable: true } | { reusable: false; reason: RotationReason; warning: string }> {
+  const { state, client, sessionId, cwd, modelUsed, signal } = opts;
+  try {
+    const contextLimit = await resolveContextLimit(state, cwd, modelUsed, signal);
+    if (contextLimit && typeof client.getSessionContext === "function") {
+      const messages = await client.getSessionContext(sessionId, signal);
+      const usedTokens = readLatestNativeContextTokens(messages);
+      if (usedTokens !== null && usedTokens / contextLimit >= CONTEXT_SATURATION_THRESHOLD) {
+        const pct = Math.round((usedTokens / contextLimit) * 100);
+        return {
+          reusable: false,
+          reason: "context_saturated",
+          warning: `Native session context usage reached ${pct}% (${usedTokens}/${contextLimit} tokens); rotated to a fresh OpenCode session.`,
+        };
+      }
+    }
+  } catch (err) {
+    if (signal.aborted) throw err;
+    if (err instanceof OpenCodeHttpError && (err.status === 404 || err.status === 410)) {
+      return {
+        reusable: false,
+        reason: "session_unavailable",
+        warning: `Previous OpenCode session "${sessionId}" is no longer available (HTTP ${err.status}); rotated to a fresh session.`,
+      };
+    }
+  }
+  if (typeof client.updateSession === "function") {
+    try {
+      await client.updateSession(sessionId, { archived: false }, signal);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return {
+        reusable: false,
+        reason: "session_unarchive_failed",
+        warning: `Failed to unarchive OpenCode session "${sessionId}" (${redactText((err as Error).message)}); rotated to a fresh session.`,
+      };
+    }
+  }
+  return { reusable: true };
+}
+
+export function isStateTaskActive(state: RunnerState, taskId: string): boolean {
+  const task = state.tasks.get(taskId);
+  if (!task) return false;
+  return task.status === "queued" || task.status === "running" ||
+    task.status === "needs_input" || state.resumingTasks.has(taskId);
+}
+
+export async function archiveOrphanedFreshSession(
+  client: OpenCodeClient | undefined,
+  sessionId: string | undefined,
+): Promise<void> {
+  if (sessionId && client) {
+    await client.updateSession(sessionId, { archived: true }).catch(() => undefined);
+  }
 }

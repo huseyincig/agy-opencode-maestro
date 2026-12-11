@@ -268,12 +268,28 @@ export function readDefaultModelRef(data: Record<string, unknown>): ModelRef | n
   return variant ? { providerID, modelID, variant } : { providerID, modelID };
 }
 
+function normalizeInputModalities(raw: Record<string, unknown>): string[] | undefined {
+  const cap = raw.capabilities as Record<string, unknown> | undefined;
+  const rawInput = cap?.input;
+  if (!Array.isArray(rawInput)) return undefined;
+  const mods = Array.from(
+    new Set(
+      rawInput
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.trim().toLowerCase())
+        .filter((v) => v.length > 0),
+    ),
+  );
+  return mods;
+}
+
 export function normalizeModel(raw: Record<string, unknown>): ModelInfo | null {
   const ids = extractModelIds(raw);
   if (!ids) return null;
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : ids.fullId;
   const limit = raw.limit as Record<string, unknown> | undefined;
   const contextLimit = typeof limit?.context === "number" ? limit.context : undefined;
+  const inputModalities = normalizeInputModalities(raw);
   return {
     id: ids.fullId,
     providerID: ids.providerID,
@@ -282,6 +298,7 @@ export function normalizeModel(raw: Record<string, unknown>): ModelInfo | null {
     isFree: isModelMarkedFree(raw, ids.modelID, name),
     contextLimit,
     supportsTools: supportsModelTools(raw),
+    ...(inputModalities ? { inputModalities } : {}),
     variants: normalizeVariants(raw),
   };
 }

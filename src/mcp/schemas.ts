@@ -43,6 +43,11 @@ export const TaskPayloadFields = {
     .describe("When true with explicit model, disables runtime fallback to other configured models (default false: keeps configured fallbacks on retryable errors)."),
   agent: z.string().optional().describe("Optional native OpenCode agent id/name (discovered via aom_doctor / aom_list_roles); Maestro permissions remain enforced."),
   skills: z.array(z.string()).optional().describe("Optional skill names from aom_find_skills to inject or recommend."),
+  attachments: z
+    .array(z.string().min(1))
+    .max(8)
+    .optional()
+    .describe("Optional workspace-relative or authorized local image (.png/.jpg/.jpeg/.webp/.gif) or .pdf file paths to attach natively to the worker prompt (max 8 files, <=10 MB each, <=20 MB total)."),
   contextFiles: z.array(z.string()).optional().describe("Workspace-relative file path hints for the worker to read."),
   writeScope: z
     .array(z.string().min(1))

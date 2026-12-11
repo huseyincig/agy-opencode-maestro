@@ -3,6 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  filterModelsForAttachments,
+  validateTaskAttachments,
+  type ValidatedAttachment,
+} from "../attachments.js";
 import type { BatchSlotLimiter } from "../batch.js";
 import {
   DEFAULT_MAX_OUTPUT_CHARS,
@@ -11,6 +16,8 @@ import {
   type EffectiveConfig,
   type EffectiveRoleConfig,
 } from "../config.js";
+import { readonlyGitEnv } from "../git-env.js";
+import { acquireSharedWriteOwnership } from "../lock-leases.js";
 import { buildRoleInstructions, compileRolePermissions, isCodeWriteRole, isWriteRole } from "../roles.js";
 import { autoSelectRelevantSkills } from "../router.js";
 import { redactText } from "../security.js";
@@ -29,8 +36,8 @@ import type {
   TokenUsage,
   VerifiedCommandRecord,
 } from "../types.js";
-import type { OpenCodeClient } from "../opencode/client.js";
-import type { ExecutionDeadlineController } from "./helpers.js";
+import type { OpenCodeClient, PromptSkillAttachment } from "../opencode/client.js";
+import { notifyTaskProgress, type ExecutionDeadlineController } from "./helpers.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 
 export interface ExecCtx {
@@ -41,12 +48,16 @@ export interface ExecCtx {
   routing?: RoutingDecision; resolvedRole: RoleId; baseRole: RoleName; fallbackRoleModel: string;
   fallbackUsed: boolean; fallbackReason?: string; execDir: string; worktreeRepoRoot?: string;
   accTokens: TokenUsage; accCostUsd: number; skillsInjected: string[]; skillsRecommended: string[];
+  nativeSkillAttachments: PromptSkillAttachment[];
   skillBodies: Array<{ name: string; content: string }>; partialSkillsUsed: Set<string>;
   partialVerifiedCommands: VerifiedCommandRecord[]; partialSummaryText: string; firstExecStartMs?: number;
   lastQueueMs?: number; partialModifiedFiles: Set<string>; priorBoundaryViolation: boolean;
-  releaseOuterWriteLock: (() => void) | null; roleCfg: EffectiveRoleConfig;
+  releaseOuterWriteLock: (() => void) | null;
+  bindWriteLeaseSession?: (sessionId: string) => void;
+  roleCfg: EffectiveRoleConfig;
   resolvedAgent?: string; permissions: PermissionRule[]; roleInstructions: string;
   attemptCandidates: ModelRef[]; lastError?: unknown; goAccountRotations: number;
+  validatedAttachments?: ValidatedAttachment[];
   validatedContextFiles?: string[]; validatedWriteScope?: string[]; useCodeWorktree: boolean;
   isWriteTask: boolean; needsWriteLock: boolean; client: OpenCodeClient;
   combinedUpstreamContext?: string; fencedDiff?: string;
@@ -54,6 +65,9 @@ export interface ExecCtx {
 
 export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
   const { state, managed, input, config, roleCfg } = ctx;
+  if (input.attachments && input.attachments.length > 0) {
+    ctx.validatedAttachments = validateTaskAttachments(managed.cwd, input.attachments, managed.workspaceRoots);
+  }
   const client = await state.getClient();
   ctx.client = client;
   const resolvedModels = await state.models.resolveModelChain({
@@ -72,11 +86,23 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
   }
   ctx.fallbackUsed = resolvedModels.fallbackUsed;
   ctx.fallbackReason = resolvedModels.fallbackReason;
-  ctx.attemptCandidates = resolvedModels.candidates.slice(0, config.maxFallbackAttempts);
+  let candidates = resolvedModels.candidates.slice(0, config.maxFallbackAttempts);
+  if (ctx.validatedAttachments && ctx.validatedAttachments.length > 0) {
+    const liveCatalog = await state.models.listModels(managed.cwd, { signal: managed.abortController.signal });
+    const catalogMap = new Map(liveCatalog.map((m) => [`${m.providerID}/${m.modelID}`, m]));
+    const firstBefore = candidates[0];
+    candidates = filterModelsForAttachments(candidates, catalogMap, ctx.validatedAttachments, ctx.warnings);
+    if (firstBefore && candidates[0] && (firstBefore.providerID !== candidates[0].providerID || firstBefore.modelID !== candidates[0].modelID)) {
+      ctx.fallbackUsed = true;
+      ctx.fallbackReason = ctx.fallbackReason ?? "Primary model lacked required attachment input modality.";
+    }
+  }
+  ctx.attemptCandidates = candidates;
   const explicitSkills = input.skills ?? [];
   const shouldAutoSelect = config.autoSelectSkills && explicitSkills.length === 0;
   if (shouldAutoSelect || roleCfg.defaultSkills.length > 0 || explicitSkills.length > 0) {
     const ocSkills = await client.listSkills(managed.cwd, managed.abortController.signal).catch(() => []);
+    const ocIdByLower = new Map(ocSkills.map((s) => [s.id.toLowerCase(), s.id]));
     const discovery = discoverSkills({
       cwd: managed.cwd, boundaryRoots: managed.workspaceRoots, pluginRoot: state.pluginRoot, opencodeSkills: ocSkills,
     });
@@ -96,6 +122,10 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
       const loaded = loadSkillsForInjection(discovery.skills, requestedSkills);
       ctx.skillsInjected = loaded.injected.map((s) => s.name);
       ctx.skillsRecommended = loaded.recommended.map((s) => s.name);
+      const injectedLower = new Set(ctx.skillsInjected.map((n) => n.toLowerCase()));
+      ctx.nativeSkillAttachments = loaded.recommended
+        .filter((s) => !injectedLower.has(s.name.toLowerCase()))
+        .map((s) => ({ id: ocIdByLower.get(s.name.toLowerCase()) ?? s.name }));
       ctx.skillBodies = loaded.injected.map((s) => ({ name: s.name, content: s.content }));
       ctx.warnings.push(...loaded.warnings);
     }
@@ -131,7 +161,7 @@ export async function readGitHeadSummary(cwd: string): Promise<string | undefine
   if (!hasGitAncestor(cwd)) return cacheGitHead(cwd, undefined, now);
   try {
     const { stdout } = await execFileAsync("git", ["rev-parse", "--git-dir", "--short", "HEAD"], {
-      cwd, encoding: "utf8", timeout: 500,
+      cwd, encoding: "utf8", timeout: 500, env: readonlyGitEnv(),
     });
     const [gitDir = "", sha = ""] = stdout.trim().split(/\r?\n/);
     if (!sha) return cacheGitHead(cwd, undefined, now);
@@ -154,8 +184,10 @@ async function resolveDefaultWriteAgent(
   if (!isWriteRole(baseRole)) return undefined;
   try {
     const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
-    const buildAgent = agents.find((a) => (a.id === "build" || a.name === "build") && a.mode !== "subagent");
-    return buildAgent ? "build" : undefined;
+    const buildAgent = agents.find(
+      (a) => (a.id?.trim() || a.name?.trim() || "").toLowerCase() === "build" && a.mode !== "subagent",
+    );
+    return buildAgent ? (buildAgent.id?.trim() || "build") : undefined;
   } catch {
     return undefined;
   }
@@ -188,9 +220,15 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
   });
   ctx.needsWriteLock = !ctx.useCodeWorktree && isWriteRole(baseRole);
   if (ctx.needsWriteLock) {
-    ctx.releaseOuterWriteLock = await state.fileLocks.acquire(
-      managed.cwd, ctx.validatedWriteScope ?? [], managed.abortController.signal, managed.workspaceRoots,
-    );
+    const owned = await acquireSharedWriteOwnership(state, {
+      taskId: managed.taskId,
+      dir: managed.cwd,
+      writeScope: ctx.validatedWriteScope ?? [],
+      workspaceRoots: managed.workspaceRoots,
+      signal: managed.abortController.signal,
+    });
+    ctx.releaseOuterWriteLock = owned.release;
+    ctx.bindWriteLeaseSession = owned.bindSession;
   }
 }
 
@@ -219,12 +257,15 @@ export function cooldownAction(
 }
 
 export function buildTurnParams(
-  ctx: ExecCtx, sessionId: string, modelStr: string, queueMs: number, execStartMs: number,
+  ctx: ExecCtx, sessionId: string, modelStr: string, attempt: number, queueMs: number, execStartMs: number,
   onPreDirty: (snap: Map<string, string>) => void,
   onPartial: (ev: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] }) => void,
 ) {
   return {
     client: ctx.client, managed: ctx.managed, sessionId, execDir: ctx.execDir, promptText: ctx.input.prompt,
+    attempt,
+    files: ctx.validatedAttachments?.map((a) => a.fileAttachment),
+    skills: ctx.nativeSkillAttachments.length > 0 ? ctx.nativeSkillAttachments : undefined,
     sendPrompt: true, resolvedRole: ctx.resolvedRole, baseRole: ctx.baseRole, modelStr,
     fallbackUsed: ctx.fallbackUsed, fallbackReason: ctx.fallbackReason, routing: ctx.routing,
     skillsInjected: ctx.skillsInjected, skillsRecommended: ctx.skillsRecommended,
@@ -240,6 +281,7 @@ export function buildTurnParams(
 export function safeRunLogAppend(
   state: RunnerState, taskId: string, entry: RunLogEntry, warnings?: string[],
 ): void {
+  if (entry.type === "start" || entry.type === "progress") notifyTaskProgress(state, taskId);
   try {
     state.runLogs.append(taskId, entry);
   } catch (err) {

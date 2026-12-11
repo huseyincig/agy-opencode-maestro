@@ -10,6 +10,7 @@ import {
   isAccountHealthy,
   isExplicitGoQuotaError,
   selectBestHealthyAccount,
+  verifyAndActivateGoCredential,
 } from "./go-quota-helpers.js";
 
 export {
@@ -81,6 +82,7 @@ type QuotaErrorInfo = ReturnType<typeof isExplicitGoQuotaError>;
 export type GoUsageFetcher = (apiKey: string, signal?: AbortSignal) => Promise<GoAccountUsage>;
 
 export class OpenCodeGoQuotaRotator {
+  private readonly dataDir?: string;
   private readonly fetchUsage: GoUsageFetcher;
   private readonly now: () => number;
   private readonly healthyTtlMs: number;
@@ -98,15 +100,11 @@ export class OpenCodeGoQuotaRotator {
     return next;
   }
 
-  constructor(
-    opts: {
-      fetchUsage?: GoUsageFetcher;
-      now?: () => number;
-      healthyTtlMs?: number;
-      probeCooldownMs?: number;
-      rotationTimeoutMs?: number;
-    } = {},
-  ) {
+  constructor(opts: {
+    dataDir?: string; fetchUsage?: GoUsageFetcher; now?: () => number;
+    healthyTtlMs?: number; probeCooldownMs?: number; rotationTimeoutMs?: number;
+  } = {}) {
+    this.dataDir = opts.dataDir;
     this.fetchUsage = opts.fetchUsage ?? defaultFetchGoUsage;
     this.now = opts.now ?? (() => Date.now());
     this.healthyTtlMs = opts.healthyTtlMs ?? 5 * 60_000;
@@ -397,43 +395,41 @@ export class OpenCodeGoQuotaRotator {
 
   private async activateBestCandidate(
     client: Pick<OpenCodeClient, "listCredentials" | "activateCredential">,
-    active: OpenCodeCredentialEntry,
-    candidates: RotationCandidate[],
-    resetTimestamps: number[],
-    credentialCount: number,
-    unverifiedCount: number,
-    signal?: AbortSignal,
+    active: OpenCodeCredentialEntry, candidates: RotationCandidate[], resetTimestamps: number[],
+    credentialCount: number, unverifiedCount: number, signal?: AbortSignal,
   ): Promise<GoRotationDecision> {
     const best = selectBestHealthyAccount(candidates);
     if (!best) {
       if (unverifiedCount > 0) {
         return {
-          action: "model_fallback",
-          rotated: false,
-          unverifiedCandidates: true,
-          fromLabel: active.label,
+          action: "model_fallback", rotated: false, unverifiedCandidates: true, fromLabel: active.label,
           reason: `Active OpenCode Go account "${active.label}" is quota-depleted, but usage for ${unverifiedCount} other account(s) could not be verified; not claiming all accounts are exhausted.`,
         };
       }
       const earliest = resetTimestamps.length > 0 ? new Date(Math.min(...resetTimestamps)).toISOString() : undefined;
       return {
-        action: "all_exhausted",
-        rotated: false,
-        fromLabel: active.label,
-        earliestResetAt: earliest,
+        action: "all_exhausted", rotated: false, fromLabel: active.label, earliestResetAt: earliest,
         reason: earliest
           ? `All ${credentialCount} OpenCode Go accounts are quota-exhausted (earliest reset: ${earliest}).`
           : `All ${credentialCount} OpenCode Go accounts are quota-exhausted.`,
       };
     }
-
     try {
-      await client.activateCredential(best.id, signal);
+      const outcome = await verifyAndActivateGoCredential({
+        dataDir: this.dataDir,
+        listGoCredentials: () => this.listGoCredentials(client, signal),
+        activateCredential: (id) => client.activateCredential(id, signal),
+        expectedActiveId: active.id, bestId: best.id,
+      });
+      if (outcome.status === "already_changed") {
+        return {
+          action: "retry_same_model", rotated: false, alreadyRotated: true, toLabel: outcome.current.label,
+          reason: `Active OpenCode Go account already changed to "${outcome.current.label}" during rotation check.`,
+        };
+      }
     } catch (actErr) {
       return {
-        action: "model_fallback",
-        rotated: false,
-        fromLabel: active.label,
+        action: "model_fallback", rotated: false, fromLabel: active.label,
         reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText((actErr as Error).message)}); falling back to next model.`,
       };
     }
@@ -441,11 +437,7 @@ export class OpenCodeGoQuotaRotator {
     const resetNote = best.usage.monthly.resetsAt ? `, monthly resets ${best.usage.monthly.resetsAt}` : "";
     this.lastRotation = { at: this.now(), toId: best.id, toLabel: best.label, bottleneckPercent: bottleneck };
     return {
-      action: "retry_same_model",
-      rotated: true,
-      fromLabel: active.label,
-      toLabel: best.label,
-      bottleneckPercent: bottleneck,
+      action: "retry_same_model", rotated: true, fromLabel: active.label, toLabel: best.label, bottleneckPercent: bottleneck,
       reason: `Rotated OpenCode Go account "${active.label}" -> "${best.label}" (bottleneck ${bottleneck}%${resetNote}).`,
     };
   }

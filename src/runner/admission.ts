@@ -1,4 +1,5 @@
 import type { BatchSlotLimiter } from "../batch.js";
+import { acquireSharedWriteOwnership } from "../lock-leases.js";
 import type { RunnerState } from "./types.js";
 
 export class AsyncSemaphore {
@@ -114,6 +115,8 @@ function canApplyLimits(state: RunnerState, configCapturedAtMs: number | undefin
 
 interface ExecutionSlotOptions {
   needsWriteLock: boolean;
+  taskId?: string;
+  sessionId?: string;
   lockDir: string;
   writeScope: string[];
   workspaceRoots?: string[];
@@ -136,6 +139,16 @@ function releaseAll(releases: Array<() => void>): void {
 
 function startWriteLock(state: RunnerState, opts: ExecutionSlotOptions): SlotPromise {
   if (!opts.needsWriteLock) return null;
+  if (opts.taskId) {
+    return acquireSharedWriteOwnership(state, {
+      taskId: opts.taskId,
+      sessionId: opts.sessionId,
+      dir: opts.lockDir,
+      writeScope: opts.writeScope,
+      workspaceRoots: opts.workspaceRoots,
+      signal: opts.signal,
+    }).then((owned) => owned.release);
+  }
   return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);
 }
 

@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { readonlyGitEnv } from "../git-env.js";
 import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
 import { matchesGlobPattern } from "../roles/permissions.js";
 import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
 import { persistTask } from "./recovery.js";
 import type { ManagedTask, RunnerState, WorktreeInfo } from "./types.js";
+import { deriveParentRepoFromWorktree, describeWorktreeStatus } from "./worktree-status.js";
 
 const SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -31,7 +33,7 @@ export interface CreateCoderWorktreeOptions {
 function listDirtyRepoPaths(repoRoot: string): string[] {
   try {
     const out = execFileSync("git", ["status", "--porcelain", "-uall", "-z"], {
-      cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
+      cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, env: readonlyGitEnv(),
     });
     const tokens = out.split("\0");
     const rels: string[] = [];
@@ -71,7 +73,7 @@ function applyWorkingTreeToWorktree(
   realRepoRoot: string, realWorktreeRoot: string, warnings: string[],
 ): void {
   const patch = execFileSync("git", ["diff", "--binary", "HEAD"], {
-    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 16 * 1024 * 1024,
+    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 16 * 1024 * 1024, env: readonlyGitEnv(),
   });
   if (patch.length > 0) {
     execFileSync("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
@@ -79,7 +81,7 @@ function applyWorkingTreeToWorktree(
     });
   }
   const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
-    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, maxBuffer: 4 * 1024 * 1024,
+    cwd: realRepoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, maxBuffer: 4 * 1024 * 1024, env: readonlyGitEnv(),
   }).split("\0").filter(Boolean);
   const skipped: string[] = [];
   for (const rel of untracked) {
@@ -115,12 +117,20 @@ export function createCoderWorktree(
   dataDir: string,
   taskId: string,
   options: CreateCoderWorktreeOptions = {},
-): { worktreePath: string; worktreeExecDir: string; repoRoot: string; relSubdir: string; warnings: string[] } {
+): {
+  worktreePath: string;
+  worktreeExecDir: string;
+  repoRoot: string;
+  relSubdir: string;
+  worktreeBase: "head" | "working-tree";
+  baseRevision?: string;
+  warnings: string[];
+} {
   const warnings: string[] = [];
   const base = options.base ?? "head";
   if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, env: readonlyGitEnv(),
   }).trim();
   const realRepoRoot = fs.existsSync(repoRoot) ? fs.realpathSync(repoRoot) : path.resolve(repoRoot);
   const realCwd = fs.existsSync(cwd) ? fs.realpathSync(cwd) : path.resolve(cwd);
@@ -179,7 +189,13 @@ export function createCoderWorktree(
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path is not a directory.`);
   }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, warnings };
+  let baseRevision: string | undefined;
+  try {
+    baseRevision = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 2000, env: readonlyGitEnv(),
+    }).trim() || undefined;
+  } catch { /* ignore */ }
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, warnings };
 }
 
 export function removeGitWorktree(repoRoot: string | undefined, worktreePath: string): boolean {
@@ -240,6 +256,7 @@ export function cleanupEmptyWorktree(repoRoot: string, worktreePath: string): { 
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 5000,
+      env: readonlyGitEnv(),
     });
     if (!statusOut) {
       // N31: Preserve clean worktrees holding detached/unintegrated commits not reachable from any ref.
@@ -256,23 +273,17 @@ export function cleanupEmptyWorktree(repoRoot: string, worktreePath: string): { 
   }
 }
 
-function readWorktreeChangedFiles(wtPath: string): { ok: boolean; changedFiles: string[] } {
-  try {
-    // F62: --untracked-files=all + -z ignores status.showUntrackedFiles=no and preserves paths.
-    const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
-      cwd: wtPath,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3000,
-    });
-    return { ok: true, changedFiles: parseNulSeparatedPorcelain(statusOut) };
-  } catch {
-    // N35: Never treat a failed git status check as a clean worktree.
-    return { ok: false, changedFiles: [] };
-  }
+export interface WorktreeMetaHint {
+  worktreeBase?: "head" | "working-tree";
+  baseRevision?: string;
+  isActiveTask?: boolean;
 }
 
-function describeWorktreeEntry(worktreesDir: string, entry: string): WorktreeInfo | undefined {
+function describeWorktreeEntry(
+  worktreesDir: string,
+  entry: string,
+  metaLookup?: (taskId: string) => WorktreeMetaHint | undefined,
+): WorktreeInfo | undefined {
   const wtPath = path.join(worktreesDir, entry);
   let stat: fs.Stats;
   try {
@@ -281,50 +292,49 @@ function describeWorktreeEntry(worktreesDir: string, entry: string): WorktreeInf
     return undefined;
   }
   if (!stat.isDirectory()) return undefined;
-  const status = readWorktreeChangedFiles(wtPath);
-  return {
+  const meta = metaLookup?.(entry);
+  return describeWorktreeStatus({
     taskId: entry,
     worktreePath: wtPath,
-    dirty: !status.ok || status.changedFiles.length > 0,
-    changedFiles: status.changedFiles,
+    worktreeBase: meta?.worktreeBase,
+    baseRevision: meta?.baseRevision,
+    isActiveTask: meta?.isActiveTask,
+  });
+}
+
+export function buildWorktreeMetaLookup(state: RunnerState): (taskId: string) => WorktreeMetaHint | undefined {
+  let indexCache: Map<string, PersistedTaskRecord> | null = null;
+  return (taskId: string) => {
+    const t = state.tasks.get(taskId);
+    if (t) {
+      const isActiveTask =
+        t.status === "queued" || t.status === "running" || t.status === "needs_input" || state.resumingTasks.has(taskId);
+      return { worktreeBase: t.worktreeBase, baseRevision: t.worktreeBaseRevision, isActiveTask };
+    }
+    if (!indexCache) {
+      indexCache = new Map(state.runLogs.loadIndex().map((r) => [r.taskId, r]));
+    }
+    const rec = indexCache.get(taskId);
+    return rec ? { worktreeBase: rec.worktreeBase, baseRevision: rec.worktreeBaseRevision } : undefined;
   };
 }
 
-export function listWorktrees(dataDir: string): WorktreeInfo[] {
+export function listWorktrees(
+  dataDir: string,
+  metaLookup?: (taskId: string) => WorktreeMetaHint | undefined,
+): WorktreeInfo[] {
   const worktreesDir = path.join(dataDir, "worktrees");
   if (!fs.existsSync(worktreesDir)) return [];
   const results: WorktreeInfo[] = [];
   try {
     for (const entry of fs.readdirSync(worktreesDir)) {
-      const info = describeWorktreeEntry(worktreesDir, entry);
+      const info = describeWorktreeEntry(worktreesDir, entry, metaLookup);
       if (info) results.push(info);
     }
   } catch {
     return [];
   }
   return results;
-}
-
-/**
- * Post-restart cleanup has no in-memory ManagedTask (no `cwd`); derive the parent git repo root
- * from `<worktreePath>/.git` so `git worktree remove/prune` can delete stale admin metadata.
- */
-function deriveRepoRootFromWorktreeGitFile(worktreePath: string): string | undefined {
-  try {
-    const gitFile = path.join(worktreePath, ".git");
-    if (!fs.existsSync(gitFile) || !fs.statSync(gitFile).isFile()) return undefined;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitFile, "utf8"));
-    if (!match) return undefined;
-    const rawGitDir = match[1].trim();
-    const gitDir = path.isAbsolute(rawGitDir) ? rawGitDir : path.resolve(worktreePath, rawGitDir);
-    // Worktree admin dir layout: <repoRoot>/.git/worktrees/<id>
-    const dotGitDir = path.dirname(path.dirname(gitDir));
-    if (path.basename(dotGitDir) !== ".git") return undefined;
-    const repoRoot = path.dirname(dotGitDir);
-    return fs.existsSync(repoRoot) ? repoRoot : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function assertWorktreeCleanupAllowed(
@@ -365,6 +375,7 @@ function readDirtyFilesOrThrow(worktreePath: string, taskId: string): string[] {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 3000,
+      env: readonlyGitEnv(),
     });
     return parseNulSeparatedPorcelain(statusOut);
   } catch {
@@ -403,7 +414,7 @@ function hasUnintegratedCommits(worktreePath: string): boolean {
     const containingRefs = execFileSync(
       "git",
       ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
-      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000 },
+      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000, env: readonlyGitEnv() },
     ).trim();
     return containingRefs.length === 0;
   } catch {
@@ -421,13 +432,14 @@ function resolveCleanupRepoRoot(cwd: string | undefined, worktreePath: string): 
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 5000,
+        env: readonlyGitEnv(),
       }).trim();
     } catch {
       repoRoot = undefined;
     }
   }
   if (!repoRoot) {
-    repoRoot = deriveRepoRootFromWorktreeGitFile(worktreePath);
+    repoRoot = deriveParentRepoFromWorktree(worktreePath);
   }
   return repoRoot;
 }

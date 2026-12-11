@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { readonlyGitEnv } from "../git-env.js";
 import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
 import { matchesGlobPattern } from "../roles/permissions.js";
 import { fenceUntrustedContent, isPathInsideDir, redactText, resolveCanonicalPath } from "../security.js";
@@ -32,6 +33,7 @@ type GitOpts = {
   stdio: ["ignore", "pipe", "pipe"];
   timeout: number;
   maxBuffer: number;
+  env?: NodeJS.ProcessEnv;
 };
 
 function sanitizeDiffExcludePattern(raw: string): string | null {
@@ -80,6 +82,7 @@ function createGitOpts(cwd: string): GitOpts {
     stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
     timeout: 10_000,
     maxBuffer: 4 * 1024 * 1024,
+    env: readonlyGitEnv(),
   };
 }
 
@@ -91,6 +94,7 @@ function resolveDiffTarget(cwd: string, scope: GitDiffScope): string {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 5000,
+    env: readonlyGitEnv(),
   }).trim();
   return `${sha}...HEAD`;
 }
@@ -304,7 +308,7 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
       const listed = excludedFiles.slice(0, 20);
       const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
       return {
-        fenced: fenceUntrustedContent("GIT DIFF", combined).fenced,
+        fenced: fenceUntrustedContent("GIT DIFF", redactText(combined)).fenced,
         warning:
           excludedFiles.length > 0
             ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).`
@@ -314,7 +318,7 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
 
     const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
     const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
-    return { fenced: fenceUntrustedContent("GIT DIFF", combined).fenced, warning };
+    return { fenced: fenceUntrustedContent("GIT DIFF", redactText(combined)).fenced, warning };
   } catch (err) {
     return {
       fenced: fenceUntrustedContent("GIT DIFF", "(failed to capture git diff)").fenced,

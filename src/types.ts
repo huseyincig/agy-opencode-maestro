@@ -86,6 +86,7 @@ export interface ModelInfo {
   isFree: boolean;
   contextLimit?: number;
   supportsTools: boolean;
+  inputModalities?: string[];
   variants: string[];
 }
 

@@ -350,11 +350,6 @@ export function classifyEffort(opts: { prompt: string; resolvedRole: RoleName; c
     return { effort: "deep", reason: `Broad file scope (${opts.contextFiles!.length} contextFiles).` };
   }
 
-  const listItems = (opts.prompt.match(/(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/g) ?? []).length;
-  if (opts.prompt.length >= 600 || listItems >= 4) {
-    return { effort: "deep", reason: "Multi-part or long task specification." };
-  }
-
   if (FAST_EFFORT_RE.test(folded) && opts.prompt.length < 260 && (opts.contextFiles?.length ?? 0) <= 2) {
     return { effort: "fast", reason: "Short, targeted check/summary request." };
   }

@@ -31,11 +31,13 @@ import {
 import { executeManaged } from "./execution.js";
 import { validateAsyncDependencies } from "./dependencies.js";
 import { buildTerminalFailureResult, emptyTokens } from "./helpers.js";
+import { notifyTaskProgress, subscribeTaskProgress } from "./helpers.js";
 import { hydratePersistedTasks, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import { cancelAll, cancelTask, steerTask } from "./session-control.js";
+import type { SteerTaskResult } from "./resume-helpers.js";
 import { getStatus, pruneTaskMap, waitTasks } from "./task-store.js";
 import type { ManagedTask, ReconcileResult, RunnerState, RunSyncOptions, TaskInput, TaskSnapshot, WorktreeInfo } from "./types.js";
-import { cleanupWorktree, listWorktrees } from "./worktree.js";
+import { buildWorktreeMetaLookup, cleanupWorktree, listWorktrees } from "./worktree.js";
 
 export { toInstructionSkillKey } from "./helpers.js";
 export { captureReviewerGitDiff, DEFAULT_DIFF_EXCLUDE_PATTERNS } from "./reviewer-diff.js";
@@ -64,7 +66,7 @@ export class TaskRunner {
       getClient: opts.getClient,
       models: opts.models,
       cooldowns: opts.cooldowns,
-      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator(),
+      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator({ dataDir: opts.dataDir }),
       runLogs: opts.runLogs,
       liveStatus: new LiveStatusWriter(opts.dataDir, instanceId),
       semaphore: new AsyncSemaphore(5),
@@ -108,7 +110,7 @@ export class TaskRunner {
   }
 
   listWorktrees(): WorktreeInfo[] {
-    return listWorktrees(this.state.dataDir);
+    return listWorktrees(this.state.dataDir, buildWorktreeMetaLookup(this.state));
   }
 
   cleanupWorktree(taskId: string, opts?: { force?: boolean }): { taskId: string; removed: boolean; worktreePath?: string } {
@@ -405,6 +407,7 @@ export class TaskRunner {
           // In-memory terminal state remains authoritative for status/waiters.
         }
         this.stampCollaborationTerminal(managed, result);
+        notifyTaskProgress(this.state, managed.taskId);
         return result;
       })
       .catch((err) => {
@@ -428,6 +431,7 @@ export class TaskRunner {
           // Keep the resolved in-memory terminal state.
         }
         this.stampCollaborationTerminal(managed, result);
+        notifyTaskProgress(this.state, managed.taskId);
         return result;
       })
       .finally(() => {
@@ -465,24 +469,23 @@ export class TaskRunner {
     return waitTasks(this.state, taskIds, opts);
   }
 
+  subscribeProgress(listener: (taskId: string) => void): () => void {
+    return subscribeTaskProgress(this.state, listener);
+  }
+
   getStatus(taskId?: string): TaskSnapshot | TaskSnapshot[] {
     return getStatus(this.state, taskId);
   }
 
   async steerTask(
-    taskId: string,
-    message: string,
-    delivery: "steer" | "queue" = "steer",
-    timeoutMsOverride?: number,
-    liveMcpRoots?: string[],
-    allowCwdFallback = true,
-  ): Promise<{ taskId: string; sessionId: string; status: string; delivery: "steer" | "queue"; rotatedSession?: boolean }> {
+    taskId: string, message: string, delivery: "steer" | "queue" = "steer",
+    timeoutMsOverride?: number, liveMcpRoots?: string[], allowCwdFallback = true,
+  ): Promise<SteerTaskResult> {
     return steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
   }
 
   async cancelTask(
-    taskId: string,
-    opts?: { cleanupWorktree?: boolean; forceCleanupWorktree?: boolean },
+    taskId: string, opts?: { cleanupWorktree?: boolean; forceCleanupWorktree?: boolean },
   ): Promise<{ taskId: string; cancelled: boolean; status: TaskStatus; worktreeRemoved?: boolean }> {
     return cancelTask(this.state, taskId, opts);
   }

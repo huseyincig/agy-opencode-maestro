@@ -19,6 +19,8 @@ export interface PersistedTaskRecord {
   workspaceRoots?: string[];
   worktreePath?: string;
   worktreeExecDir?: string;
+  worktreeBase?: "head" | "working-tree";
+  worktreeBaseRevision?: string;
   writeScope?: string[];
   writeScopeRecorded?: boolean;
   collaborationGroupId?: string;
@@ -28,13 +30,17 @@ export interface PersistedTaskRecord {
   ownerInstanceId?: string;
   ownerPid?: number;
   modelUsed: string;
+  actualModelUsed?: string;
   permissionHash?: string;
   status: TaskStatus;
   startedAt: number;
   updatedAt?: number;
   finishedAt?: number;
   durationMs: number;
+  queueMs?: number;
+  executionMs?: number;
   toolCount: number;
+  permissionRejectionCount?: number;
   tokens: TokenUsage;
   costUsd: number;
   filesChanged: string[];
@@ -53,6 +59,8 @@ export interface PersistedTaskRecord {
   warnings?: string[];
   structured?: StructuredTaskOutput;
   verification?: PersistedVerificationSummary;
+  sourceRevision?: string;
+  fileFingerprints?: Record<string, string>;
 }
 
 export interface IndexLockHandle {
@@ -305,10 +313,11 @@ function isStructuredTaskOutput(value: unknown): boolean {
 }
 
 const OPTIONAL_STRING_RECORD_KEYS = [
-  "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "collaborationGroupId",
-  "agent", "explicitAgent", "ownerInstanceId", "permissionHash", "pendingQuestion", "error",
+  "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision",
+  "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "actualModelUsed", "permissionHash",
+  "pendingQuestion", "error", "sourceRevision",
 ] as const;
-const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid"] as const;
+const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "queueMs", "executionMs", "permissionRejectionCount"] as const;
 const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"] as const;
 const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots", "writeScope", "requestedSkills", "skillsInjected", "skillsRecommended", "skillsUsed", "warnings",
@@ -347,6 +356,14 @@ function hasValidOptionalTaskFields(record: Record<string, unknown>): boolean {
   }
   if (record.structured !== undefined && !isStructuredTaskOutput(record.structured)) return false;
   if (record.verification !== undefined && !isVerificationSummary(record.verification)) return false;
+  if (record.fileFingerprints !== undefined) {
+    if (!record.fileFingerprints || typeof record.fileFingerprints !== "object" || Array.isArray(record.fileFingerprints)) {
+      return false;
+    }
+    for (const v of Object.values(record.fileFingerprints as Record<string, unknown>)) {
+      if (typeof v !== "string") return false;
+    }
+  }
   return true;
 }
 

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readonlyGitEnv } from "./git-env.js";
 import { matchesGlobPattern } from "./roles.js";
 import { isPathInsideDir, resolveCanonicalPath } from "./security.js";
 
@@ -172,6 +173,7 @@ function resolveGitRoot(canonicalDir: string): LockNamespace | null {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 3000,
+      env: readonlyGitEnv(),
     }).trim();
     if (!top || !fs.existsSync(top)) return null;
     const realTop = fs.realpathSync(top);
@@ -263,7 +265,7 @@ function toAbsoluteScope(canonicalDir: string, scope: string): string {
   return `${canonicalPrefix}/${scope.slice(prefix.length)}`;
 }
 
-function toAbsoluteScopes(canonicalDir: string, scopes: string[]): string[] {
+export function toAbsoluteScopes(canonicalDir: string, scopes: string[]): string[] {
   // F42: Compare lock overlap in canonical physical absolute path space so a
   // changed MCP/workspace root set cannot split one physical file across namespaces.
   const clean = scopes.map(normalizeScopePattern).filter(Boolean);

@@ -3,7 +3,7 @@ import { redactText } from "../security.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
 import {
   extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload,
-  isShellToolName, isWriteToolName,
+  isShellToolName, isWriteToolName, notifyTaskProgress,
 } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
 import {
@@ -65,6 +65,7 @@ function safeAppendEventLog(ctx: EventCtx, entry: { ts: string; type: string; su
 function recordProgress(ctx: EventCtx, now: number, logOpts?: { forceLog?: boolean; note?: string }): void {
   const { managed } = ctx;
   managed.lastProgressAt = now;
+  notifyTaskProgress(ctx.state, managed.taskId);
   if (!logOpts?.forceLog && now - ctx.lastProgressLogAt < 60_000) return;
   ctx.lastProgressLogAt = now;
   const summary = [
@@ -83,6 +84,7 @@ function finishTurn(ctx: EventCtx, reason: string): void {
 function handlePermissionEvent(ctx: EventCtx, payload: Record<string, unknown>): void {
   const reqId = String(payload.id ?? payload.requestID ?? "");
   if (!reqId) return;
+  ctx.managed.permissionRejectionCount = (ctx.managed.permissionRejectionCount ?? 0) + 1;
   safeAppendEventLog(ctx, {
     ts: new Date().toISOString(), type: "permission.rejected",
     summary: `Auto-rejected interactive permission request ${reqId}`,
@@ -108,6 +110,7 @@ function handleFormEvent(ctx: EventCtx, payload: Record<string, unknown>): void 
   ctx.formQuestion = redactText(rawQ).slice(0, 1000);
   ctx.managed.pendingQuestion = ctx.formQuestion;
   ctx.managed.phase = "needs_input";
+  notifyTaskProgress(ctx.state, ctx.managed.taskId);
   ctx.state.liveStatus.sync(ctx.state.tasks.values(), { immediate: true });
   safeAppendEventLog(ctx, {
     ts: new Date().toISOString(), type: "needs_input", summary: `${formWarning} Question: ${ctx.formQuestion}`,

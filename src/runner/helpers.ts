@@ -4,7 +4,7 @@ import { OpenCodeHttpError, type OpenCodeClient, type OpenCodeEvent } from "../o
 import type { OpenCodeGoQuotaRotator } from "../opencode/go-quota.js";
 import { formatModelRef, parseModelString, redactText } from "../security.js";
 import type { ModelRef, TaskPhase, TaskProgressInfo, TokenUsage } from "../types.js";
-import type { ManagedTask } from "./types.js";
+import type { ManagedTask, RunnerState } from "./types.js";
 
 export function emptyTokens(): TokenUsage {
   return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
@@ -418,6 +418,67 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
     },
     getEffectiveBudgetMs() { return effectiveBudgetMs; },
   };
+}
+
+function sanitizeIdempotencyToken(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  return cleaned || "task";
+}
+
+/** Deterministic OpenCode Session.ID (^ses) scoped per task and attempt. */
+export function buildSessionIdempotencyId(taskId: string, attempt: number, suffix?: string): string {
+  const base = sanitizeIdempotencyToken(taskId).slice(0, 42);
+  const tag = suffix ? `_${sanitizeIdempotencyToken(suffix).slice(0, 8)}` : "";
+  return `ses_${base}_a${Math.max(0, Math.trunc(attempt))}${tag}`;
+}
+
+/** Unique OpenCode Session.Message.ID (^msg_) scoped per task, attempt, and turn generation. */
+export function buildPromptMessageId(taskId: string, turnGen: number, attempt = 0): string {
+  const base = sanitizeIdempotencyToken(taskId).slice(0, 38);
+  return `msg_${base}_a${Math.max(0, Math.trunc(attempt))}_t${Math.max(0, Math.trunc(turnGen))}`;
+}
+
+export function notifyTaskProgress(state: RunnerState, taskId: string): void {
+  const listeners = state.progressListeners;
+  if (!listeners || listeners.size === 0) return;
+  for (const fn of Array.from(listeners)) {
+    try { fn(taskId); } catch { /* listener errors must not affect task execution */ }
+  }
+}
+
+export function subscribeTaskProgress(state: RunnerState, listener: (taskId: string) => void): () => void {
+  if (!state.progressListeners) state.progressListeners = new Set();
+  state.progressListeners.add(listener);
+  return () => { state.progressListeners?.delete(listener); };
+}
+
+export function signalResumeChange(state: RunnerState, taskId: string): void {
+  const waiters = state.resumeSignals?.get(taskId);
+  if (!waiters || waiters.size === 0) return;
+  state.resumeSignals?.delete(taskId);
+  for (const wake of waiters) {
+    try { wake(); } catch { /* ignore */ }
+  }
+}
+
+export function awaitResumeChange(state: RunnerState, taskId: string, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    if (!state.resumeSignals) state.resumeSignals = new Map();
+    let waiters = state.resumeSignals.get(taskId);
+    if (!waiters) {
+      waiters = new Set();
+      state.resumeSignals.set(taskId, waiters);
+    }
+    const done = () => {
+      waiters?.delete(done);
+      if (waiters && waiters.size === 0) state.resumeSignals?.delete(taskId);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    waiters.add(done);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
 export { buildTerminalFailureResult, computePermissionHash } from "./execution-helpers.js";

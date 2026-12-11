@@ -8,6 +8,7 @@ export interface RoleModelHealthSummary {
   availableFallbacks: string[];
   coolingDownModels?: string[];
   toolIncapableModels?: string[];
+  modalityWarnings?: string[];
 }
 
 export class ProviderCooldownTracker {
@@ -96,8 +97,9 @@ export function evaluateRoleModelHealth(
 ): RoleModelHealthSummary {
   const coolingDownModels: string[] = [];
   const toolIncapableModels: string[] = [];
+  const modalityWarnings: string[] = [];
 
-  const checkModel = (raw: string): "ready" | "cooling" | "no_tools" | "missing" => {
+  const checkModel = (raw: string, isPrimary: boolean): "ready" | "cooling" | "no_tools" | "missing" => {
     try {
       const ref = parseModelString(raw);
       const key = `${ref.providerID}/${ref.modelID}`;
@@ -106,6 +108,11 @@ export function evaluateRoleModelHealth(
       if (!info.supportsTools) {
         if (!toolIncapableModels.includes(key)) toolIncapableModels.push(key);
         return "no_tools";
+      }
+      if (isPrimary && rc.baseRole === "vision" && info.inputModalities && !info.inputModalities.includes("image")) {
+        modalityWarnings.push(
+          `Vision primary model "${key}" declares inputModalities=[${info.inputModalities.join(", ")}] without "image" support; multimodal image attachments will be rejected.`,
+        );
       }
       if (cooldowns.isModelCoolingDown(ref.providerID, ref.modelID)) {
         if (!coolingDownModels.includes(key)) coolingDownModels.push(key);
@@ -117,10 +124,10 @@ export function evaluateRoleModelHealth(
     }
   };
 
-  const primaryState = checkModel(rc.model);
+  const primaryState = checkModel(rc.model, true);
   const availableFallbacks: string[] = [];
   for (const fb of rc.fallbacks) {
-    if (checkModel(fb) === "ready") availableFallbacks.push(fb);
+    if (checkModel(fb, false) === "ready") availableFallbacks.push(fb);
   }
   const primaryAvailable = primaryState === "ready";
   const status: RoleModelHealthSummary["status"] = primaryAvailable
@@ -136,5 +143,6 @@ export function evaluateRoleModelHealth(
     availableFallbacks,
     ...(coolingDownModels.length > 0 ? { coolingDownModels } : {}),
     ...(toolIncapableModels.length > 0 ? { toolIncapableModels } : {}),
+    ...(modalityWarnings.length > 0 ? { modalityWarnings } : {}),
   };
 }
