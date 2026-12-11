@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { getEffectiveRoleConfig, getUserConfigPath, isBuiltinRole, loadEffectiveConfig } from "../config.js";
-import type { OpenCodeClient } from "../opencode/client.js";
+import type { OpenCodeClient, PromptSkillAttachment } from "../opencode/client.js";
 import { buildRoleInstructions, compileRolePermissions, isWriteRole } from "../roles.js";
 import { formatModelRef, redactText, resolveSafeCwd } from "../security.js";
 import { extractStructuredOutput } from "../structured.js";
@@ -21,6 +21,7 @@ import {
 import { runSessionTurn } from "./session-turn.js";
 import { pruneTaskMap } from "./task-store.js";
 import type { ManagedTask, RunnerState } from "./types.js";
+import { attachTaskWorktreeStatus } from "./worktree-status.js";
 
 type Reconcile = Awaited<ReturnType<typeof reconcileHydratedTasks>>;
 
@@ -32,7 +33,7 @@ interface PrepState {
   baseRole?: RoleName; timeoutMs?: number; execDir?: string; currentHash?: string;
   resumedSessionId?: string; resumedModelUsed?: string; rotatedSession: boolean; rotationReason?: RotationReason;
   createdFreshSessionId?: string; prepWarnings: string[]; effectiveAgent?: string;
-  configCapturedAtMs?: number; skillsInjected: string[]; skillsRecommended: string[];
+  configCapturedAtMs?: number; skillsInjected: string[]; skillsRecommended: string[]; nativeSkillAttachments: PromptSkillAttachment[];
 }
 
 interface TurnRunState {
@@ -201,11 +202,9 @@ async function rotateResumeSession(
   });
   prep.prepWarnings.push(...skillPlan.warnings);
   await injectResumedSkillInstructions(client!, freshSession.id, skillPlan, prepAbort.signal);
-  prep.skillsInjected = skillPlan.skillsInjected;
-  prep.skillsRecommended = skillPlan.skillsRecommended;
-  prep.resumedSessionId = freshSession.id;
-  prep.resumedModelUsed = formatModelRef(freshModel);
-  prep.rotatedSession = true;
+  prep.skillsInjected = skillPlan.skillsInjected; prep.skillsRecommended = skillPlan.skillsRecommended;
+  prep.nativeSkillAttachments = skillPlan.nativeSkillAttachments;
+  prep.resumedSessionId = freshSession.id; prep.resumedModelUsed = formatModelRef(freshModel); prep.rotatedSession = true;
 }
 
 function commitResumeState(prep: PrepState): void {
@@ -261,6 +260,7 @@ async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promis
     delivery, sendPrompt: true, isReusedSession: !prep.rotatedSession, resolvedRole: t.role, baseRole: baseRole!,
     modelStr: resumedModelUsed!, fallbackUsed: false,
     skillsInjected: prep.skillsInjected, skillsRecommended: prep.skillsRecommended,
+    skills: prep.nativeSkillAttachments.length > 0 ? prep.nativeSkillAttachments : undefined,
     allowedWriteGlobs: roleCfg!.allowedWriteGlobs, writeScope: t.writeScope, maxOutputChars: config!.maxOutputChars,
     logPath: run.logPath, warnings: run.warnings, queueMs: run.resumeQueueMs!, execStartMs: run.resumeExecStartMs!,
     onPreDirtySnapshot: (snap) => { run.capturedPreDirty = snap; },
@@ -275,6 +275,7 @@ async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnSta
   const needsWriteLock = !t.worktreePath && isWriteRole(baseRole!);
   run.releaseSlots = await acquireExecutionSlots(state, {
     needsWriteLock, taskId: t.taskId, sessionId: prep.resumedSessionId,
+    isSessionUnconfirmed: () => Boolean(t.needsReconciliation || t.confirmedSessionTerminal === false),
     lockDir: t.cwd, writeScope: t.writeScope ?? [], workspaceRoots: t.workspaceRoots, modelBaseKey,
     userModelCap: modelBaseKey ? userPolicy!.modelConcurrency[modelBaseKey] : undefined,
     workspaceModelCap: modelBaseKey ? config!.modelConcurrency[modelBaseKey] : undefined,
@@ -409,6 +410,7 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
   }
   // Archive BEFORE publishing terminal status so a follow-up resume's archived:false cannot race this turn's archived:true.
   cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
+  if (finalResult.worktreePath) attachTaskWorktreeStatus(t, finalResult);
   if (!t.needsReconciliation && t.confirmedSessionTerminal !== false) {
     await prep.client!.updateSession(prep.resumedSessionId!, { archived: true }).catch(() => undefined);
   }
@@ -447,7 +449,7 @@ export async function resumeTask(
   t.abortController = prepAbort;
   const prep: PrepState = {
     state, t, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback, prepAbort,
-    rotatedSession: false, prepWarnings: [], skillsInjected: [], skillsRecommended: [],
+    rotatedSession: false, prepWarnings: [], skillsInjected: [], skillsRecommended: [], nativeSkillAttachments: [],
   };
   const timeoutBudgetMs = resumePrepTimeout(timeoutMsOverride);
   const prepWork = runResumePrep(prep, timeoutBudgetMs);

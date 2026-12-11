@@ -12,6 +12,7 @@ export interface WriteLeaseRecord {
   instanceId: string;
   taskId: string;
   sessionId?: string;
+  needsReconciliation?: boolean;
   lockRoot: string;
   canonicalDir: string;
   canonicalScopes: string[];
@@ -21,6 +22,7 @@ export interface WriteLeaseRecord {
 export interface CrossProcessLeaseHandle {
   leaseId: string;
   bindSession: (sessionId: string) => void;
+  retainForReconciliation: () => void;
   release: () => void;
 }
 
@@ -37,7 +39,7 @@ export interface AcquireCrossProcessLeaseOptions {
   verifyDeadOwnerSession: (lease: WriteLeaseRecord) => Promise<{ canEvict: boolean; reason?: string }>;
 }
 
-const activeOwnedLeases = new Map<string, { dataDir: string; lockRoot: string }>();
+const activeOwnedLeases = new Map<string, { dataDir: string; lockRoot: string; hasSession: boolean }>();
 let exitHookRegistered = false;
 
 function registerExitCleanup(): void {
@@ -45,10 +47,13 @@ function registerExitCleanup(): void {
   exitHookRegistered = true;
   process.once("exit", () => {
     for (const [leaseId, info] of activeOwnedLeases) {
+      // Never delete a lease with a bound OpenCode session on abrupt exit; leave it
+      // on disk so the next process verifies/interrupts the session before reclaiming.
+      if (info.hasSession) continue;
       try {
         removeLeaseRecord(info.dataDir, info.lockRoot, leaseId);
       } catch {
-        // best-effort exit cleanup
+        // best-effort exit cleanup for pre-session leases only
       }
     }
     activeOwnedLeases.clear();
@@ -118,18 +123,51 @@ function removeLeaseRecord(dataDir: string, lockRoot: string, leaseId: string): 
   });
 }
 
-function updateLeaseSessionId(dataDir: string, lockRoot: string, leaseId: string, sessionId: string): void {
-  withLeaseFileLock(dataDir, lockRoot, (filePath) => {
+function updateLeaseRecord(
+  dataDir: string,
+  lockRoot: string,
+  leaseId: string,
+  patch: Partial<Pick<WriteLeaseRecord, "sessionId" | "needsReconciliation">>,
+): boolean {
+  return withLeaseFileLock(dataDir, lockRoot, (filePath) => {
     const list = parseLeaseArray(filePath);
     let updated = false;
     for (const rec of list) {
       if (rec.leaseId === leaseId) {
-        rec.sessionId = sessionId;
+        Object.assign(rec, patch);
         updated = true;
       }
     }
     if (updated) writeLeaseArrayAtomic(filePath, list);
+    return updated;
   });
+}
+
+export function clearReconciledSessionLeases(dataDir: string, sessionId: string): void {
+  if (!sessionId) return;
+  const dir = path.join(dataDir, "locks");
+  if (!fs.existsSync(dir)) return;
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    const filePath = path.join(dir, file);
+    try {
+      const handle = acquireIndexLock(`${filePath}.lock`);
+      try {
+        const list = parseLeaseArray(filePath);
+        const filtered = list.filter((r) => r.sessionId !== sessionId);
+        if (filtered.length !== list.length) writeLeaseArrayAtomic(filePath, filtered);
+      } finally {
+        releaseIndexLock(handle);
+      }
+    } catch {
+      // best-effort post-reconciliation lease cleanup
+    }
+  }
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -165,8 +203,8 @@ function tryClaimOrFindBlockers(opts: AcquireCrossProcessLeaseOptions, leaseId: 
       }
       const overlaps = scopesConflict(rec.canonicalScopes, opts.canonicalScopes);
       const alive = isProcessAlive(rec.pid);
-      if (!alive) {
-        if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue; // safe to drop dead lease
+      if (!alive || rec.needsReconciliation === true) {
+        if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue; // safe to drop verified/sessionless lease
         kept.push(rec);
         if (overlaps) deadWithSession.push(rec);
         continue;
@@ -226,13 +264,28 @@ export async function acquireCrossProcessWriteLease(
   }
 
   registerExitCleanup();
-  activeOwnedLeases.set(leaseId, { dataDir: opts.dataDir, lockRoot: opts.lockRoot });
+  const leaseState = { dataDir: opts.dataDir, lockRoot: opts.lockRoot, hasSession: Boolean(opts.sessionId) };
+  activeOwnedLeases.set(leaseId, leaseState);
   let released = false;
   return {
     leaseId,
     bindSession(sessionId: string) {
       if (released || !sessionId) return;
-      try { updateLeaseSessionId(opts.dataDir, opts.lockRoot, leaseId, sessionId); } catch { /* best-effort */ }
+      const updated = updateLeaseRecord(opts.dataDir, opts.lockRoot, leaseId, { sessionId });
+      if (!updated) {
+        throw new Error(`Failed to persist OpenCode session "${sessionId}" onto write lease "${leaseId}".`);
+      }
+      leaseState.hasSession = true;
+    },
+    retainForReconciliation() {
+      if (released) return;
+      released = true;
+      activeOwnedLeases.delete(leaseId);
+      try {
+        updateLeaseRecord(opts.dataDir, opts.lockRoot, leaseId, { needsReconciliation: true });
+      } catch {
+        // Leave existing on-disk lease record intact for reconciliation.
+      }
     },
     release() {
       if (released) return;
@@ -252,6 +305,7 @@ export async function acquireSharedWriteOwnership(
     writeScope: string[];
     workspaceRoots?: string[];
     signal?: AbortSignal;
+    isSessionUnconfirmed?: () => boolean;
   },
 ): Promise<{ release: () => void; bindSession: (sessionId: string) => void }> {
   const releaseInProcess = await state.fileLocks.acquire(opts.dir, opts.writeScope, opts.signal, opts.workspaceRoots);
@@ -276,7 +330,11 @@ export async function acquireSharedWriteOwnership(
       release: () => {
         if (released) return;
         released = true;
-        lease.release();
+        if (opts.isSessionUnconfirmed?.()) {
+          lease.retainForReconciliation();
+        } else {
+          lease.release();
+        }
         releaseInProcess();
       },
     };

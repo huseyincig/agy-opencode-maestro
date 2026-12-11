@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-11
+
+Release hardening for cross-process write leases, idempotency on OpenCode Go retries, fail-closed Go rotation locking, DAG handoff freshness propagation, target-HEAD worktree integration status, attachment re-validation, rotated-session native skills, and per-request progress isolation.
+
+### Fixed
+
+- **Cross-process write-lease lifecycle & session binding:** Persisting the OpenCode `sessionId` onto a cross-process write lease now fails closed before prompt dispatch if the write fails; leases whose session termination is unconfirmed (`needsReconciliation` or `confirmedSessionTerminal === false`) are retained on disk for cross-process reconciliation rather than released early, and process exit cleanup no longer deletes leases that already have a bound OpenCode session.
+- **Distinct idempotency IDs on Go account rotation, fallback prompts, and live steering:** Session and prompt idempotency IDs now advance on a monotonic dispatch sequence separate from the model-candidate index so same-model OpenCode Go account retries never collide with prior session IDs; schema-fallback prompt retries without `skills[]` use a distinct message ID, and live `aom_steer_task` messages include unique deterministic message IDs.
+- **Fail-closed cross-process Go credential rotation lock:** OpenCode Go credential activation now defers to model fallback whenever the cross-process rotation lock cannot be acquired or live credentials cannot be re-verified under the lock instead of proceeding unlocked.
+- **DAG handoff freshness propagation & temporal fingerprint safety:** Static batch (`dependsOn`) and in-memory async (`dependsOnTaskIds`) dependency handoffs now forward `sourceRevision` and `fileFingerprints` alongside persisted/managed handoffs; prior-turn fingerprints are cleared on new turns, and read-only tasks omit fingerprints for files modified during their execution window so concurrent edits stay `unverified`.
+- **Target-HEAD worktree integration status & `TaskResult` visibility:** Unintegrated worktree commits are now measured against the parent repository's actual target `HEAD` (failing closed to `unknown` when the parent `HEAD` cannot be verified, rather than treating reachability from any branch as integrated), and `TaskResult` now exposes compact `worktreeStatus` metadata whenever a worktree is retained.
+- **Dispatch-time attachment re-validation, rotated-session native skills, and exact progress ownership:** Attached files are re-validated right before prompt dispatch after queue waits and undeclared model modalities emit an explicit warning; rotated sessions forward native OpenCode `skills[]` consistently with initial runs; MCP progress notifications are scoped strictly to the exact task IDs launched by each request; and the verification overview graphic matches the current OpenCode v2.5.1 baseline.
+
 ## [0.3.0] - 2026-12-11
 
 Native OpenCode v2.5 multimodal and skill attachments, deterministic idempotency IDs, revision-aware handoff freshness, cross-process shared-tree write leases, worktree integration visibility, verified session reuse, and unified event-driven progress.
@@ -140,7 +153,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.5...v0.2.0

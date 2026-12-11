@@ -68,15 +68,25 @@ function currentTaskIds(runner: TaskRunner): Set<string> {
   return new Set((Array.isArray(snaps) ? snaps : [snaps]).map((s) => s.taskId));
 }
 
-async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: () => Promise<T>): Promise<T> {
+export async function withLiveProgress<T>(
+  runner: TaskRunner,
+  extra: ToolExtra,
+  run: (onTaskLaunched: (taskId: string) => void) => Promise<T>,
+): Promise<T> {
   const progressToken = extra._meta?.progressToken;
   if (progressToken === undefined || typeof extra.sendNotification !== "function") {
-    return run();
+    return run(() => undefined);
   }
   const sendNotification = extra.sendNotification;
-  // F32: Snapshot tasks that already existed so progress only reports tasks launched by this invocation.
+  // AOM-R09 + F32: Track exact taskIds launched by THIS MCP invocation so concurrent calls never bleed progress.
+  const ownedTaskIds = new Set<string>();
   const preexisting = currentTaskIds(runner);
-  const runPromise = run();
+  let sawLaunchHook = false;
+  const isOwned = (taskId: string) => (sawLaunchHook ? ownedTaskIds.has(taskId) : !preexisting.has(taskId));
+  const onTaskLaunched = (taskId: string) => {
+    sawLaunchHook = true;
+    ownedTaskIds.add(taskId);
+  };
   let ticks = 0;
   let lastEmitAt = 0;
   const emit = (force: boolean) => {
@@ -85,7 +95,7 @@ async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: ()
     const snaps = runner.getStatus();
     const active = (Array.isArray(snaps) ? snaps : [snaps]).filter(
       (s) =>
-        !preexisting.has(s.taskId) &&
+        isOwned(s.taskId) &&
         (s.status === "queued" || s.status === "running" || s.status === "needs_input"),
     );
     if (active.length === 0) return;
@@ -107,12 +117,12 @@ async function withLiveProgress<T>(runner: TaskRunner, extra: ToolExtra, run: ()
   };
   const unsubscribe =
     typeof runner.subscribeProgress === "function"
-      ? runner.subscribeProgress((taskId) => { if (!preexisting.has(taskId)) emit(false); })
+      ? runner.subscribeProgress((taskId) => { if (isOwned(taskId)) emit(false); })
       : () => undefined;
   const keepalive = setInterval(() => emit(true), 10_000);
   keepalive.unref?.();
   try {
-    return await runPromise;
+    return await run(onTaskLaunched);
   } finally {
     unsubscribe();
     clearInterval(keepalive);
@@ -136,11 +146,12 @@ function allowCwdFallbackFor(ctx: TaskHandlerContext): boolean {
 }
 
 async function handleDelegateTask(ctx: TaskHandlerContext, args: TaskInput, extra: ToolExtra): Promise<ToolResult> {
-  const result = await withLiveProgress(ctx.runner, extra, () =>
+  const result = await withLiveProgress(ctx.runner, extra, (onTaskLaunched) =>
     ctx.runner.runSync(args, {
       signal: extra.signal,
       mcpRoots: ctx.getMcpRoots(),
       allowCwdFallback: allowCwdFallbackFor(ctx),
+      onTaskLaunched,
     }),
   );
   return jsonResult(result, result.status === "failed");
@@ -158,7 +169,7 @@ async function handleDelegateBatch(
   },
   extra: ToolExtra,
 ): Promise<ToolResult> {
-  const result = await withLiveProgress(ctx.runner, extra, () =>
+  const result = await withLiveProgress(ctx.runner, extra, (onTaskLaunched) =>
     executeBatch(ctx.runner, {
       tasks: args.tasks as unknown as BatchTaskInput[],
       maxConcurrency: args.maxConcurrency,
@@ -169,6 +180,7 @@ async function handleDelegateBatch(
       allowCwdFallback: allowCwdFallbackFor(ctx),
       enableCollaborationGroup: args.enableCollaborationGroup,
       collaborationGroupId: args.collaborationGroupId,
+      onTaskLaunched,
     }),
   );
   return jsonResult(result, result.status === "failed");

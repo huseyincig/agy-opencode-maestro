@@ -117,6 +117,7 @@ interface ExecutionSlotOptions {
   needsWriteLock: boolean;
   taskId?: string;
   sessionId?: string;
+  isSessionUnconfirmed?: () => boolean;
   lockDir: string;
   writeScope: string[];
   workspaceRoots?: string[];
@@ -147,6 +148,7 @@ function startWriteLock(state: RunnerState, opts: ExecutionSlotOptions): SlotPro
       writeScope: opts.writeScope,
       workspaceRoots: opts.workspaceRoots,
       signal: opts.signal,
+      isSessionUnconfirmed: opts.isSessionUnconfirmed,
     }).then((owned) => owned.release);
   }
   return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);

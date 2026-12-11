@@ -3,6 +3,7 @@ import type { OpenCodeClient } from "../opencode/client.js";
 import { isWriteRole } from "../roles.js";
 import { resolveSafeCwd } from "../security.js";
 import type { RoleName, TaskStatus } from "../types.js";
+import { buildPromptMessageId } from "./helpers.js";
 import { persistTask, registerUnreconciledSession } from "./recovery.js";
 import type { SteerTaskResult } from "./resume-helpers.js";
 import { resumeTask } from "./session-resume.js";
@@ -152,7 +153,12 @@ async function steerRunningTask(
       `Task "${taskId}" finished its active turn before steer could be sent (status=${t.status}); inspect aom_task_status before steering again.`,
     );
   }
-  await client.promptSession(t.sessionId!, { text: message, delivery }, t.abortController.signal);
+  const steerSeq = (t.steerSeq = (t.steerSeq ?? 0) + 1);
+  await client.promptSession(
+    t.sessionId!,
+    { text: message, delivery, id: buildPromptMessageId(taskId, activeGen, 1000 + steerSeq) },
+    t.abortController.signal,
+  );
   t.lastEventAt = Date.now();
   state.runLogs.append(taskId, {
     ts: new Date().toISOString(),

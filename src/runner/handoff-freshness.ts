@@ -35,7 +35,7 @@ export function readShortGitHeadSync(cwd: string): string | undefined {
   }
 }
 
-export function computeFileFingerprint(rootDir: string, relPath: string): string | null {
+export function computeFileFingerprint(rootDir: string, relPath: string, maxMtimeMs?: number): string | null {
   const norm = normalizeEvidencePath(relPath);
   if (!norm || path.isAbsolute(norm)) return null;
   const abs = path.resolve(rootDir, norm);
@@ -46,6 +46,7 @@ export function computeFileFingerprint(rootDir: string, relPath: string): string
     fd = fs.openSync(abs, fs.constants.O_RDONLY | nonBlock);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > MAX_FINGERPRINT_BYTES) return null;
+    if (maxMtimeMs !== undefined && st.mtimeMs >= maxMtimeMs) return null;
     const buf = fs.readFileSync(fd);
     return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
   } catch {
@@ -61,6 +62,7 @@ export function captureEvidenceSnapshot(
   cwd: string,
   referencedPaths: string[],
   maxFiles = MAX_FINGERPRINT_FILES,
+  opts: { maxMtimeMs?: number } = {},
 ): FileEvidenceSnapshot {
   const revision = readShortGitHeadSync(cwd);
   const fileFingerprints: Record<string, string> = {};
@@ -70,7 +72,7 @@ export function captureEvidenceSnapshot(
     const norm = normalizeEvidencePath(raw);
     if (!norm || seen.has(norm)) continue;
     seen.add(norm);
-    const fp = computeFileFingerprint(cwd, norm);
+    const fp = computeFileFingerprint(cwd, norm, opts.maxMtimeMs);
     if (fp) fileFingerprints[norm] = fp;
   }
   return {

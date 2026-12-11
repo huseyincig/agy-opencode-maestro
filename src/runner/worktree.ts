@@ -8,7 +8,7 @@ import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
 import { persistTask } from "./recovery.js";
 import type { ManagedTask, RunnerState, WorktreeInfo } from "./types.js";
-import { deriveParentRepoFromWorktree, describeWorktreeStatus } from "./worktree-status.js";
+import { deriveParentRepoFromWorktree, describeWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
 
 const SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -405,22 +405,10 @@ function findForeignLiveOwner(state: RunnerState, taskId: string): PersistedTask
   }
 }
 
-// F66: A clean working tree can still hold detached commits that no branch/ref contains.
-// Removing such a worktree would silently discard unintegrated work.
+// F66 + AOM-R05: A clean working tree can still hold commits not integrated into parent HEAD
+// (even if reachable from another branch/ref). Preserve any worktree with unintegrated commits.
 function hasUnintegratedCommits(worktreePath: string): boolean {
-  try {
-    // for-each-ref lists only real refs (unlike `git branch`, which prints "(no branch)" for a
-    // detached HEAD). Any containing branch/remote/tag means the commit is reachable.
-    const containingRefs = execFileSync(
-      "git",
-      ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"],
-      { cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000, env: readonlyGitEnv() },
-    ).trim();
-    return containingRefs.length === 0;
-  } catch {
-    // Fail closed when reachability cannot be verified.
-    return true;
-  }
+  return hasUnintegratedWorktreeCommits(worktreePath);
 }
 
 function resolveCleanupRepoRoot(cwd: string | undefined, worktreePath: string): string | undefined {

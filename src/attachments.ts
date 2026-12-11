@@ -159,6 +159,9 @@ export function filterModelsForAttachments(
     const info = catalogMap.get(key);
     const declared = info?.inputModalities;
     if (!declared) {
+      warnings.push(
+        `Model "${formatModelRef(ref)}" did not declare inputModalities; relying on host validation for attached ${required.join("+")} input(s).`,
+      );
       compatible.push(ref);
       continue;
     }
@@ -193,15 +196,17 @@ export async function dispatchPromptWithNativeAttachments(opts: {
   delivery?: "steer" | "queue";
   messageId: string;
   files?: PromptFileAttachment[];
+  revalidateFiles?: () => PromptFileAttachment[];
   skills?: PromptSkillAttachment[];
   warnings: string[];
   signal: AbortSignal;
 }): Promise<void> {
+  const effectiveFiles = opts.revalidateFiles ? opts.revalidateFiles() : opts.files;
   const payload = {
     text: opts.text,
     id: opts.messageId,
     ...(opts.delivery ? { delivery: opts.delivery } : {}),
-    ...(opts.files && opts.files.length > 0 ? { files: opts.files } : {}),
+    ...(effectiveFiles && effectiveFiles.length > 0 ? { files: effectiveFiles } : {}),
     ...(opts.skills && opts.skills.length > 0 ? { skills: opts.skills } : {}),
   };
   try {
@@ -216,8 +221,8 @@ export async function dispatchPromptWithNativeAttachments(opts: {
       opts.warnings.push(
         "OpenCode server rejected native prompt skills[] attachment (older server schema); retried prompt relying on instruction-level skill recommendations.",
       );
-      const { skills: _omitted, ...fallbackPayload } = payload;
-      await opts.client.promptSession(opts.sessionId, fallbackPayload, opts.signal);
+      const { skills: _omitted, ...rest } = payload;
+      await opts.client.promptSession(opts.sessionId, { ...rest, id: `${opts.messageId}_ns` }, opts.signal);
       return;
     }
     throw err;

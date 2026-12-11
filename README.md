@@ -1,7 +1,7 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.3.0](https://img.shields.io/badge/Version-v0.3.0-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.3.1](https://img.shields.io/badge/Version-v0.3.1-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -18,11 +18,11 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 ## 📊 Verification & Live Acceptance
 
-![Recorded verification and live OpenCode v2.4.6 acceptance results](assets/verification-overview.svg)
+![Recorded verification and live OpenCode v2.5.1 acceptance results](assets/verification-overview.svg)
 
 The project's recorded acceptance baseline on **11 December 2026** used **OpenCode v2.5.1** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 380/380 tests across 62 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
+- **Automated unit and regression suite:** 387/387 tests across 63 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
 - **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
 - **Live MCP/OpenCode acceptance:** recorded checks of discovery tools (`aom_doctor` on OpenCode v2.5.1), end-to-end multimodal image inspection (`vision` role with native PNG `attachments[]`), unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
@@ -129,7 +129,7 @@ Every built-in role has a distinct system prompt and a configured default worker
 
 For writing roles, task `writeScope` narrows direct writes to authorized role paths. It does not narrow normal read/LSP permissions. With no nonempty `writeScope`, the effective role write allowance applies; shared-tree writers can serialize. Coder/designer can use `useWorktree: true` (default `worktreeBase: "head"` with dirty-tree warnings, or `worktreeBase: "working-tree"` to snapshot safe uncommitted changes into the isolated worktree). Neither a worktree nor a shell allowlist provides OS sandboxing.
 
-Tasks across all roles accept optional native local `attachments` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`; up to 8 files, `<=10 MB` each, `<=20 MB` total) validated against workspace containment, secret-floor rules, and the target model's declared input modalities (`image` and `pdf` checked separately, failing closed on unsupported models or older hosts). Browser automation or live rendering still depends on host tooling.
+Tasks across all roles accept optional native local `attachments` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`; up to 8 files, `<=10 MB` each, `<=20 MB` total) validated against workspace containment, secret-floor rules, and the target model's declared input modalities (`image` and `pdf` checked separately; known-incompatible models are rejected, undeclared capabilities emit a warning and rely on host validation, and older hosts rejecting `files[]` fail closed without dropping attachments). Files are also re-validated right before prompt dispatch after queue waits. Browser automation or live rendering still depends on host tooling.
 
 Skill resolution is project → global → bundled → OpenCode catalog. Same-name higher-priority definitions can shadow bundled skills. User `defaultSkills` can replace or clear role defaults; workspace defaults are additive. Explicit task skills supplement effective defaults; a nonempty explicit list suppresses automatic relevance selection. Local skill bodies may be injected within runtime limits; native-only skills are recommended for the worker to load. `skillsInjected`, `skillsRecommended` and `skillsUsed` represent different evidence.
 

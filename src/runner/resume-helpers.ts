@@ -1,5 +1,5 @@
 import type { EffectiveConfig, EffectiveRoleConfig } from "../config/schema.js";
-import { OpenCodeHttpError, type OpenCodeClient } from "../opencode/client.js";
+import { OpenCodeHttpError, type OpenCodeClient, type PromptSkillAttachment } from "../opencode/client.js";
 import type { RunLogEntry } from "../run-log.js";
 import { parseModelString, redactText } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
@@ -189,6 +189,7 @@ export async function collectResumeFileAudit(
 export interface ResumeSkillPlan {
   skillsInjected: string[];
   skillsRecommended: string[];
+  nativeSkillAttachments: PromptSkillAttachment[];
   skillBodies: Array<{ name: string; content: string }>;
   warnings: string[];
 }
@@ -216,9 +217,10 @@ export async function planResumedSkills(opts: {
     );
   }
   if (requested.size === 0) {
-    return { skillsInjected: [], skillsRecommended: [], skillBodies: [], warnings };
+    return { skillsInjected: [], skillsRecommended: [], nativeSkillAttachments: [], skillBodies: [], warnings };
   }
   const opencodeSkills = await opts.client.listSkills(managed.cwd, opts.signal).catch(() => []);
+  const ocIdByLower = new Map(opencodeSkills.map((s) => [s.id.toLowerCase(), s.id]));
   const discovery = discoverSkills({
     cwd: managed.cwd,
     boundaryRoots: managed.workspaceRoots,
@@ -227,9 +229,15 @@ export async function planResumedSkills(opts: {
   });
   const loaded = loadSkillsForInjection(discovery.skills, Array.from(requested));
   warnings.push(...loaded.warnings);
+  const skillsInjected = loaded.injected.map((skill) => skill.name);
+  const injectedLower = new Set(skillsInjected.map((n) => n.toLowerCase()));
+  const nativeSkillAttachments = loaded.recommended
+    .filter((s) => !injectedLower.has(s.name.toLowerCase()))
+    .map((s) => ({ id: ocIdByLower.get(s.name.toLowerCase()) ?? s.name }));
   return {
-    skillsInjected: loaded.injected.map((skill) => skill.name),
+    skillsInjected,
     skillsRecommended: loaded.recommended.map((skill) => skill.name),
+    nativeSkillAttachments,
     skillBodies: loaded.injected.map((skill) => ({ name: skill.name, content: skill.content })),
     warnings,
   };

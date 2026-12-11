@@ -29,6 +29,7 @@ export interface BatchOptions {
   collaborationGroupId?: string;
   /** Create one group for the whole batch and pass it to every item (P02). */
   enableCollaborationGroup?: boolean;
+  onTaskLaunched?: (taskId: string) => void;
 }
 
 export interface BatchSlotLimiter {
@@ -269,6 +270,7 @@ interface BatchRunContext {
   deadline: number;
   failFast: boolean;
   collaborationGroupId?: string;
+  onTaskLaunched?: (taskId: string) => void;
 }
 
 function markBatchItemSkipped(
@@ -329,11 +331,11 @@ function buildUpstreamSources(ctx: BatchRunContext, item: BatchTaskNode): Handof
     const producerWorkspace =
       normalizeWorkspaceRoot(producer?.cwd) ??
       (producer ? resolveBatchWorkspaceRoot([producer], ctx.mcpRoots) : resolveBatchWorkspaceRoot([], ctx.mcpRoots));
+    const evidence = typeof ctx.runner.getTaskEvidence === "function" ? ctx.runner.getTaskEvidence(depRes.taskId) : undefined;
     sources.push(
       projectTaskResultToHandoffSource(depRes, {
-        sourceWorkspace: producerWorkspace,
-        batchItemId: depId,
-        isolatedWorktree: Boolean(depRes.worktreePath),
+        sourceWorkspace: producerWorkspace, batchItemId: depId, isolatedWorktree: Boolean(depRes.worktreePath),
+        sourceRevision: evidence?.sourceRevision, fileFingerprints: evidence?.fileFingerprints,
       }),
     );
   }
@@ -366,7 +368,10 @@ async function runBatchItem(ctx: BatchRunContext, item: BatchTaskNode): Promise<
         ...(itemGroupId ? { collaborationGroupId: itemGroupId } : {}),
         ...(upstreamSources ? { upstreamSources } : {}),
       },
-      { signal: ctx.batchAbort.signal, mcpRoots: ctx.mcpRoots, allowCwdFallback: ctx.allowCwdFallback, batchLimiter: ctx.batchLimiter },
+      {
+        signal: ctx.batchAbort.signal, mcpRoots: ctx.mcpRoots, allowCwdFallback: ctx.allowCwdFallback,
+        batchLimiter: ctx.batchLimiter, onTaskLaunched: ctx.onTaskLaunched,
+      },
     );
   } catch (err) {
     res = createSyntheticBatchResult(
@@ -469,6 +474,7 @@ export async function executeBatch(
     deadline,
     failFast,
     ...(collaborationGroupId ? { collaborationGroupId } : {}),
+    ...(opts.onTaskLaunched ? { onTaskLaunched: opts.onTaskLaunched } : {}),
   };
 
   try {

@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildSync } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acquireCrossProcessWriteLease,
@@ -47,36 +48,44 @@ describe("P04 F-04: cross-process write-scope leases & dead-PID session reconcil
     const locks = new FileOwnershipLockManager();
     const lockRoot = locks.resolveLockRoot(repo, [repo]);
 
-    // Spawn a real child Node process that holds a cross-process lease on src/a.ts until told to release.
-    const holderScript = `
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const crypto = require("node:crypto");
-      const lockRoot = process.argv[1];
-      const dataDir = process.argv[2];
-      const leaseDir = path.join(dataDir, "locks");
-      fs.mkdirSync(leaseDir, { recursive: true });
-      const hash = crypto.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
-      const leaseFile = path.join(leaseDir, hash + ".json");
-      const record = [{
-        leaseId: "child_lease_1",
-        pid: process.pid,
-        instanceId: "inst_child",
-        taskId: "tsk_child",
-        lockRoot,
-        canonicalDir: lockRoot,
-        canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
-        startedAt: Date.now()
-      }];
-      fs.writeFileSync(leaseFile, JSON.stringify(record), "utf8");
-      process.stdout.write("HELD\\n");
-      process.stdin.once("data", () => {
-        fs.writeFileSync(leaseFile, "[]", "utf8");
-        process.stdout.write("RELEASED\\n");
-        process.exit(0);
-      });
-    `;
-    const child = spawn(process.execPath, ["-e", holderScript, lockRoot, dataDir], {
+    // Bundle real src/lock-leases.ts into a temp ESM module so the child OS process executes
+    // the actual acquireCrossProcessWriteLease / bindSession / release implementation!
+    const workerLib = path.join(dataDir, "lock-leases.mjs");
+    buildSync({
+      entryPoints: [path.resolve("src/lock-leases.ts")],
+      outfile: workerLib,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node22",
+    });
+    const workerEntry = path.join(dataDir, "holder.mjs");
+    fs.writeFileSync(
+      workerEntry,
+      `
+import path from "node:path";
+import { acquireCrossProcessWriteLease } from "./lock-leases.mjs";
+const [lockRoot, dataDir] = process.argv.slice(2);
+const handle = await acquireCrossProcessWriteLease({
+  dataDir,
+  instanceId: "inst_child",
+  taskId: "tsk_child",
+  lockRoot,
+  canonicalDir: lockRoot,
+  canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+  verifyDeadOwnerSession: async () => ({ canEvict: true }),
+});
+handle.bindSession("ses_child_real");
+process.stdout.write("HELD\\n");
+process.stdin.once("data", () => {
+  handle.release();
+  process.stdout.write("RELEASED\\n");
+  process.exit(0);
+});
+`,
+      "utf8",
+    );
+    const child = spawn(process.execPath, [workerEntry, lockRoot, dataDir], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const childDone = new Promise<void>((resolve) => child.once("close", () => resolve()));

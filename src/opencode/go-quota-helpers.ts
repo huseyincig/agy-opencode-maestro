@@ -175,21 +175,24 @@ export function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSign
 export async function withGoRotationLock<T>(
   dataDir: string | undefined,
   fn: () => Promise<T>,
-): Promise<T> {
-  if (!dataDir) return fn();
+): Promise<{ locked: true; value: T } | { locked: false; reason: string }> {
+  if (!dataDir) return { locked: true, value: await fn() };
   const dir = path.join(dataDir, "locks");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lockPath = path.join(dir, "go-rotation.lock");
-  let handle: ReturnType<typeof acquireIndexLock> | null = null;
+  let handle: ReturnType<typeof acquireIndexLock>;
   try {
     handle = acquireIndexLock(lockPath);
-  } catch {
-    // If lock acquisition times out under extreme contention, still run fn() so the re-check decides safely.
+  } catch (err) {
+    return {
+      locked: false,
+      reason: `Could not acquire cross-process OpenCode Go rotation lock (${(err as Error).message}); deferring credential activation.`,
+    };
   }
   try {
-    return await fn();
+    return { locked: true, value: await fn() };
   } finally {
-    if (handle) releaseIndexLock(handle);
+    releaseIndexLock(handle);
   }
 }
 
@@ -199,18 +202,34 @@ export async function verifyAndActivateGoCredential(opts: {
   activateCredential: (id: string) => Promise<void>;
   expectedActiveId: string;
   bestId: string;
-}): Promise<{ status: "activated" } | { status: "already_changed"; current: OpenCodeCredentialEntry }> {
-  return withGoRotationLock(opts.dataDir, async () => {
+}): Promise<
+  | { status: "activated" }
+  | { status: "already_changed"; current: OpenCodeCredentialEntry }
+  | { status: "deferred"; reason: string }
+> {
+  const locked = await withGoRotationLock(opts.dataDir, async () => {
+    let liveCreds: OpenCodeCredentialEntry[];
     try {
-      const liveCreds = await opts.listGoCredentials();
-      const liveActive = liveCreds.filter((c) => c.active);
-      if (liveActive.length === 1 && liveActive[0].id !== opts.expectedActiveId) {
-        return { status: "already_changed", current: liveActive[0] };
-      }
-    } catch {
-      // If re-listing fails transiently, proceed with activation attempt.
+      liveCreds = await opts.listGoCredentials();
+    } catch (err) {
+      return {
+        status: "deferred" as const,
+        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${(err as Error).message}); preserving active credential.`,
+      };
+    }
+    const liveActive = liveCreds.filter((c) => c.active);
+    if (liveActive.length !== 1) {
+      return {
+        status: "deferred" as const,
+        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`,
+      };
+    }
+    if (liveActive[0].id !== opts.expectedActiveId) {
+      return { status: "already_changed" as const, current: liveActive[0] };
     }
     await opts.activateCredential(opts.bestId);
-    return { status: "activated" };
+    return { status: "activated" as const };
   });
+  if (!locked.locked) return { status: "deferred", reason: locked.reason };
+  return locked.value;
 }

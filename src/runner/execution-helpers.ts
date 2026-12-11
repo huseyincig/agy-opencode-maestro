@@ -56,7 +56,7 @@ export interface ExecCtx {
   bindWriteLeaseSession?: (sessionId: string) => void;
   roleCfg: EffectiveRoleConfig;
   resolvedAgent?: string; permissions: PermissionRule[]; roleInstructions: string;
-  attemptCandidates: ModelRef[]; lastError?: unknown; goAccountRotations: number;
+  attemptCandidates: ModelRef[]; lastError?: unknown; goAccountRotations: number; dispatchSeq: number;
   validatedAttachments?: ValidatedAttachment[];
   validatedContextFiles?: string[]; validatedWriteScope?: string[]; useCodeWorktree: boolean;
   isWriteTask: boolean; needsWriteLock: boolean; client: OpenCodeClient;
@@ -226,6 +226,8 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
       writeScope: ctx.validatedWriteScope ?? [],
       workspaceRoots: managed.workspaceRoots,
       signal: managed.abortController.signal,
+      isSessionUnconfirmed: () =>
+        Boolean(managed.needsReconciliation || (managed.sessionId && managed.confirmedSessionTerminal === false)),
     });
     ctx.releaseOuterWriteLock = owned.release;
     ctx.bindWriteLeaseSession = owned.bindSession;
@@ -265,6 +267,10 @@ export function buildTurnParams(
     client: ctx.client, managed: ctx.managed, sessionId, execDir: ctx.execDir, promptText: ctx.input.prompt,
     attempt,
     files: ctx.validatedAttachments?.map((a) => a.fileAttachment),
+    revalidateFiles:
+      ctx.input.attachments && ctx.input.attachments.length > 0
+        ? () => validateTaskAttachments(ctx.managed.cwd, ctx.input.attachments!, ctx.managed.workspaceRoots).map((a) => a.fileAttachment)
+        : undefined,
     skills: ctx.nativeSkillAttachments.length > 0 ? ctx.nativeSkillAttachments : undefined,
     sendPrompt: true, resolvedRole: ctx.resolvedRole, baseRole: ctx.baseRole, modelStr,
     fallbackUsed: ctx.fallbackUsed, fallbackReason: ctx.fallbackReason, routing: ctx.routing,

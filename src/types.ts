@@ -147,6 +147,23 @@ export interface StructuredTaskOutput {
   verification?: StructuredVerification;
 }
 
+export type WorktreeIntegrationState =
+  | "active"
+  | "clean_empty"
+  | "isolated_changes_pending"
+  | "unintegrated_commits"
+  | "unknown";
+
+export interface TaskWorktreeStatus {
+  dirty: boolean;
+  worktreeBase?: "head" | "working-tree";
+  baseRevision?: string;
+  currentMainHead?: string;
+  headDrifted?: boolean;
+  unintegratedCommitCount?: number;
+  integrationState: WorktreeIntegrationState;
+}
+
 export interface TaskResult {
   taskId: string;
   sessionId?: string;
@@ -172,6 +189,7 @@ export interface TaskResult {
   costProvenance?: "measured" | "unknown";
   filesChanged: string[];
   worktreePath?: string;
+  worktreeStatus?: TaskWorktreeStatus;
   pendingQuestion?: string;
   structured?: StructuredTaskOutput;
   warnings: string[];

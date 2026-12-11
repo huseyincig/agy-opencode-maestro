@@ -227,12 +227,18 @@ export class TaskRunner {
 
   async runSync(input: TaskInput, opts: RunSyncOptions = {}): Promise<TaskResult> {
     const task = this.launchInternal(input, {
-      mcpRoots: opts.mcpRoots,
-      allowCwdFallback: opts.allowCwdFallback,
-      externalSignal: opts.signal,
-      batchLimiter: opts.batchLimiter,
+      mcpRoots: opts.mcpRoots, allowCwdFallback: opts.allowCwdFallback,
+      externalSignal: opts.signal, batchLimiter: opts.batchLimiter,
     });
+    opts.onTaskLaunched?.(task.taskId);
     return task.promise;
+  }
+
+  getTaskEvidence(taskId: string): { sourceRevision?: string; fileFingerprints?: Record<string, string> } | undefined {
+    const t = this.state.tasks.get(taskId);
+    if (t) return { sourceRevision: t.sourceRevision, fileFingerprints: t.fileFingerprints };
+    const rec = this.state.runLogs.getTaskRecord(taskId);
+    return rec ? { sourceRevision: rec.sourceRevision, fileFingerprints: rec.fileFingerprints } : undefined;
   }
 
   async startAsync(
@@ -443,26 +449,19 @@ export class TaskRunner {
 
   private stampCollaborationTerminal(managed: ManagedTask, result: TaskResult): void {
     if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
-    try {
-      this.collaboration.onTaskTerminal(managed.taskId, (id) => this.isTaskActive(id));
-    } catch {
-      // Collaboration lifecycle bookkeeping must never strand a terminal task.
-    }
+    try { this.collaboration.onTaskTerminal(managed.taskId, (id) => this.isTaskActive(id)); } catch { /* non-fatal */ }
   }
 
   private isTaskActive(taskId: string): boolean {
     const task = this.state.tasks.get(taskId);
-    if (!task) return false;
-    return task.status === "queued" || task.status === "running" ||
-      task.status === "needs_input" || this.state.resumingTasks.has(taskId);
+    return Boolean(task && (task.status === "queued" || task.status === "running" ||
+      task.status === "needs_input" || this.state.resumingTasks.has(taskId)));
   }
 
   async waitTasks(
     taskIds: string[],
     opts?: {
-      mode?: "all" | "any";
-      timeoutMs?: number;
-      signal?: AbortSignal;
+      mode?: "all" | "any"; timeoutMs?: number; signal?: AbortSignal;
       onProgress?: (progress: { completed: number; total: number; message: string }) => void;
     },
   ): Promise<{ completed: TaskResult[]; running: TaskSnapshot[]; missing: string[] }> {

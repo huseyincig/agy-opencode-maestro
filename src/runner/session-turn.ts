@@ -24,6 +24,7 @@ interface TurnParams {
   promptText: string;
   attempt?: number;
   files?: PromptFileAttachment[];
+  revalidateFiles?: () => PromptFileAttachment[];
   skills?: PromptSkillAttachment[];
   delivery?: "steer" | "queue";
   sendPrompt: boolean;
@@ -183,7 +184,7 @@ async function dispatchPromptIfNeeded(ctx: TurnCtx): Promise<void> {
   await dispatchPromptWithNativeAttachments({
     client, sessionId, text: params.promptText, delivery: params.delivery,
     messageId: buildPromptMessageId(ctx.managed.taskId, ctx.turnGen, params.attempt ?? 0),
-    files: params.files, skills: params.skills, warnings: params.warnings, signal,
+    files: params.files, revalidateFiles: params.revalidateFiles, skills: params.skills, warnings: params.warnings, signal,
   });
   ctx.tracker.markPromptAccepted();
 }

@@ -124,6 +124,8 @@ function managedSource(dep: ManagedTask, result: TaskResult): HandoffSource {
     sourceWorkspace: dep.cwd,
     sourceTurn: dep.turnGeneration,
     isolatedWorktree,
+    sourceRevision: dep.sourceRevision,
+    fileFingerprints: dep.fileFingerprints,
   });
 }
 

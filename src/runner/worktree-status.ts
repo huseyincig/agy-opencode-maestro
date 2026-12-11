@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { readonlyGitEnv } from "../git-env.js";
-import type { WorktreeInfo, WorktreeIntegrationState } from "./types.js";
+import type { TaskResult, TaskWorktreeStatus, WorktreeIntegrationState } from "../types.js";
+import type { ManagedTask, WorktreeInfo } from "./types.js";
 
 function parsePorcelainZ(statusOut: string): string[] {
   const changed: string[] = [];
@@ -50,9 +51,25 @@ export function deriveParentRepoFromWorktree(worktreePath: string): string | und
   }
 }
 
-function countUnintegratedCommits(worktreePath: string): number | undefined {
+function readFullHead(dir: string): string | undefined {
   try {
-    const out = execFileSync("git", ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"], {
+    const out = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 2000,
+      env: readonlyGitEnv(),
+    }).trim();
+    return out || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function countUnintegratedCommits(worktreePath: string, targetHeadFull?: string): number | undefined {
+  if (!targetHeadFull) return undefined;
+  try {
+    const out = execFileSync("git", ["rev-list", "--count", "HEAD", "--not", targetHeadFull], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -64,6 +81,14 @@ function countUnintegratedCommits(worktreePath: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+export function hasUnintegratedWorktreeCommits(worktreePath: string): boolean {
+  const parentRepo = deriveParentRepoFromWorktree(worktreePath);
+  const parentHeadFull = parentRepo ? readFullHead(parentRepo) : undefined;
+  const count = countUnintegratedCommits(worktreePath, parentHeadFull);
+  if (count === undefined) return true; // fail closed when target HEAD cannot be verified
+  return count > 0;
 }
 
 function readDirtyStatus(worktreePath: string): { ok: boolean; changedFiles: string[] } {
@@ -91,9 +116,10 @@ export interface DescribeWorktreeOptions {
 
 export function describeWorktreeStatus(opts: DescribeWorktreeOptions): WorktreeInfo {
   const status = readDirtyStatus(opts.worktreePath);
-  const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath) : undefined;
   const parentRepo = deriveParentRepoFromWorktree(opts.worktreePath);
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : undefined;
+  const parentHeadFull = parentRepo ? readFullHead(parentRepo) : undefined;
+  const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : undefined;
   const baseRevision = opts.baseRevision ?? (status.ok ? readShortHead(opts.worktreePath) : undefined);
   const headDrifted =
     baseRevision && currentMainHead ? baseRevision !== currentMainHead : undefined;
@@ -123,4 +149,25 @@ export function describeWorktreeStatus(opts: DescribeWorktreeOptions): WorktreeI
     ...(unintegratedCommitCount !== undefined ? { unintegratedCommitCount } : {}),
     integrationState,
   };
+}
+
+export function attachTaskWorktreeStatus(managed: ManagedTask, result: TaskResult): void {
+  if (!result.worktreePath) return;
+  const info = describeWorktreeStatus({
+    taskId: managed.taskId,
+    worktreePath: result.worktreePath,
+    worktreeBase: managed.worktreeBase,
+    baseRevision: managed.worktreeBaseRevision,
+    isActiveTask: result.status === "needs_input",
+  });
+  const summary: TaskWorktreeStatus = {
+    dirty: info.dirty,
+    integrationState: info.integrationState,
+    ...(info.worktreeBase ? { worktreeBase: info.worktreeBase } : {}),
+    ...(info.baseRevision ? { baseRevision: info.baseRevision } : {}),
+    ...(info.currentMainHead ? { currentMainHead: info.currentMainHead } : {}),
+    ...(info.headDrifted !== undefined ? { headDrifted: info.headDrifted } : {}),
+    ...(info.unintegratedCommitCount !== undefined ? { unintegratedCommitCount: info.unintegratedCommitCount } : {}),
+  };
+  result.worktreeStatus = summary;
 }

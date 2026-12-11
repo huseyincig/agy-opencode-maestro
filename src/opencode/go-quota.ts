@@ -427,6 +427,12 @@ export class OpenCodeGoQuotaRotator {
           reason: `Active OpenCode Go account already changed to "${outcome.current.label}" during rotation check.`,
         };
       }
+      if (outcome.status === "deferred") {
+        return {
+          action: "model_fallback", rotated: false, fromLabel: active.label,
+          reason: outcome.reason,
+        };
+      }
     } catch (actErr) {
       return {
         action: "model_fallback", rotated: false, fromLabel: active.label,

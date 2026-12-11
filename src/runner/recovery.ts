@@ -1,4 +1,5 @@
 import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
+import { clearReconciledSessionLeases } from "../lock-leases.js";
 import { isWriteRole } from "../roles.js";
 import type { OpenCodeClient } from "../opencode/client.js";
 import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
@@ -111,9 +112,17 @@ function captureResultEvidence(managed: ManagedTask, result: TaskResult | undefi
     ...(result.filesChanged ?? []),
     ...(result.structured?.findings ?? []).map((f) => f.file).filter((f): f is string => Boolean(f)),
   ];
-  const snap = captureEvidenceSnapshot(managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd, refs);
-  if (snap.revision) managed.sourceRevision = snap.revision;
-  if (snap.fileFingerprints) managed.fileFingerprints = snap.fileFingerprints;
+  // For read-only workers, skip fingerprinting files modified during the run window so concurrent writes
+  // cannot certify pre-edit findings as valid. Always overwrite prior-turn fingerprints cleanly.
+  const maxMtimeMs = !isWriteRole(managed.baseRole) ? managed.execStartedAt : undefined;
+  const snap = captureEvidenceSnapshot(
+    managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd,
+    refs,
+    20,
+    { maxMtimeMs },
+  );
+  managed.sourceRevision = snap.revision;
+  managed.fileFingerprints = snap.fileFingerprints;
 }
 
 export function persistTask(
@@ -384,6 +393,7 @@ async function reconcileOneSession(
 ): Promise<"inactive" | "interrupted" | "quarantined"> {
   const managed = state.tasks.get(item.taskId);
   if (!activeSet.has(item.sessionId)) {
+    clearReconciledSessionLeases(state.dataDir, item.sessionId);
     if (managed && managed.needsReconciliation) {
       managed.needsReconciliation = false;
       persistTask(state, managed, managed.result);
@@ -400,6 +410,7 @@ async function reconcileOneSession(
     managed,
   );
   if (!confirmed) return "quarantined";
+  clearReconciledSessionLeases(state.dataDir, item.sessionId);
   if (managed) {
     managed.needsReconciliation = false;
     persistTask(state, managed, managed.result);

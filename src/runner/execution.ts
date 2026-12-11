@@ -24,6 +24,7 @@ import { captureReviewerGitDiff } from "./reviewer-diff.js";
 import { runSessionTurn } from "./session-turn.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
+import { attachTaskWorktreeStatus } from "./worktree-status.js";
 
 function createExecContext(
   state: RunnerState, managed: ManagedTask, input: TaskInput, batchLimiter?: BatchSlotLimiter,
@@ -68,7 +69,7 @@ function createExecContext(
     lastQueueMs: undefined, partialModifiedFiles: new Set(), priorBoundaryViolation: false,
     releaseOuterWriteLock: null, roleCfg: undefined as unknown as ExecCtx["roleCfg"],
     resolvedAgent: undefined, permissions: [], roleInstructions: "", attemptCandidates: [],
-    lastError: undefined, goAccountRotations: 0, validatedContextFiles: undefined, validatedWriteScope: undefined,
+    lastError: undefined, goAccountRotations: 0, dispatchSeq: 0, validatedContextFiles: undefined, validatedWriteScope: undefined,
     useCodeWorktree: false, isWriteTask: false, needsWriteLock: false,
     client: undefined as unknown as OpenCodeClient, combinedUpstreamContext: undefined, fencedDiff: undefined,
   };
@@ -214,6 +215,7 @@ async function dispatchAttempt(
   ctx: ExecCtx, attempt: number, chosenModel: ModelRef, modelStr: string, slotWaitStart: number,
 ): Promise<TaskResult> {
   const { state, managed, input, client, baseRole, resolvedRole } = ctx;
+  const dispatchSeq = ctx.dispatchSeq++;
   const execStartMs = Date.now();
   const queueMs = Math.max(0, execStartMs - managed.startedAt);
   if (ctx.firstExecStartMs === undefined) ctx.firstExecStartMs = execStartMs;
@@ -224,29 +226,24 @@ async function dispatchAttempt(
       base: input.worktreeBase,
       writeScope: ctx.validatedWriteScope,
     });
-    ctx.execDir = wt.worktreeExecDir;
-    ctx.worktreeRepoRoot = wt.repoRoot;
-    managed.worktreePath = wt.worktreePath;
-    managed.worktreeExecDir = wt.worktreeExecDir;
-    managed.worktreeBase = wt.worktreeBase;
-    managed.worktreeBaseRevision = wt.baseRevision;
+    ctx.execDir = wt.worktreeExecDir; ctx.worktreeRepoRoot = wt.repoRoot;
+    managed.worktreePath = wt.worktreePath; managed.worktreeExecDir = wt.worktreeExecDir;
+    managed.worktreeBase = wt.worktreeBase; managed.worktreeBaseRevision = wt.baseRevision;
     ctx.warnings.push(...wt.warnings);
   }
-  managed.status = "running";
-  managed.phase = "running";
-  managed.lastEventAt = execStartMs;
+  managed.status = "running"; managed.phase = "running"; managed.lastEventAt = execStartMs;
   safeRunLogAppend(state, managed.taskId, {
     ts: new Date().toISOString(), type: "start",
     summary: `role=${resolvedRole} baseRole=${baseRole} effort=${ctx.routing!.resolvedEffort} model=${modelStr} cwd=${ctx.execDir}`,
     data: {
-      attempt, queueMs: execStartMs - slotWaitStart, skills: ctx.skillsInjected,
+      attempt, dispatchSeq, queueMs: execStartMs - slotWaitStart, skills: ctx.skillsInjected,
       skillsRecommended: ctx.skillsRecommended, agent: ctx.resolvedAgent, routing: ctx.routing,
     },
   }, ctx.warnings);
   const shortTitle = `[aom:${resolvedRole}] ${input.prompt.replace(/\s+/g, " ").slice(0, 60)}`;
   const session = await client.createSession(
     {
-      id: buildSessionIdempotencyId(managed.taskId, attempt),
+      id: buildSessionIdempotencyId(managed.taskId, dispatchSeq),
       directory: ctx.execDir, title: shortTitle, model: chosenModel, agent: ctx.resolvedAgent,
       permissions: ctx.permissions,
       metadata: {
@@ -258,7 +255,7 @@ async function dispatchAttempt(
   );
   managed.sessionId = session.id;
   ctx.bindWriteLeaseSession?.(session.id);
-  return runTurnForAttempt(ctx, session.id, modelStr, attempt, queueMs, execStartMs);
+  return runTurnForAttempt(ctx, session.id, modelStr, dispatchSeq, queueMs, execStartMs);
 }
 
 async function injectAttemptInstructions(ctx: ExecCtx, sessionId: string, instructions: string): Promise<void> {
@@ -273,37 +270,28 @@ async function injectAttemptInstructions(ctx: ExecCtx, sessionId: string, instru
   }
 }
 
-function isResumableOutcome(status: TaskResult["status"]): boolean {
-  return status === "needs_input";
-}
-
 function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): void {
   const { managed, input } = ctx;
   if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
   // F02/F66: A resumable task still needs its worktree; never clean it up on an intermediate/retry path.
-  if (isResumableOutcome(runOutcome.status)) return;
+  if (runOutcome.status === "needs_input") { attachTaskWorktreeStatus(managed, runOutcome); return; }
   if (input.worktreeBase === "working-tree") {
     if (runOutcome.filesChanged.length === 0) {
       removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-      managed.worktreePath = undefined;
-      managed.worktreeExecDir = undefined;
-      delete runOutcome.worktreePath;
+      managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
     } else {
-      runOutcome.worktreePath = managed.worktreePath;
+      runOutcome.worktreePath = managed.worktreePath; attachTaskWorktreeStatus(managed, runOutcome);
     }
     return;
   }
   const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
   if (!wtCleanup.kept) {
-    managed.worktreePath = undefined;
-    managed.worktreeExecDir = undefined;
-    delete runOutcome.worktreePath;
+    managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
     return;
   }
   runOutcome.worktreePath = managed.worktreePath;
-  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) {
-    runOutcome.filesChanged = wtCleanup.changedPaths;
-  }
+  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
+  attachTaskWorktreeStatus(managed, runOutcome);
 }
 
 function shouldRetryAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): boolean {
@@ -430,6 +418,7 @@ async function finalizeTaskError(ctx: ExecCtx, err: unknown): Promise<TaskResult
     boundaryViolation: ctx.priorBoundaryViolation, worktreePath: managed.worktreePath,
     warnings: ctx.warnings, routing: ctx.routing,
   });
+  if (result.worktreePath) attachTaskWorktreeStatus(managed, result);
   if (ctx.partialSummaryText.trim()) {
     safeRunLogAppend(state, managed.taskId, {
       ts: new Date().toISOString(), type: "result", summary: redactText(ctx.partialSummaryText),

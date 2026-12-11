@@ -16,6 +16,7 @@ import type {
   TaskPhase,
   TaskResult,
   TaskStatus,
+  WorktreeIntegrationState,
 } from "../types.js";
 import type { AsyncSemaphore } from "./admission.js";
 import type { CollaborationStore } from "./collaboration.js";
@@ -78,12 +79,7 @@ export interface TaskSnapshot {
   dependencyWaitMs?: number;
 }
 
-export type WorktreeIntegrationState =
-  | "active"
-  | "clean_empty"
-  | "isolated_changes_pending"
-  | "unintegrated_commits"
-  | "unknown";
+export type { WorktreeIntegrationState };
 
 export interface WorktreeInfo {
   taskId: string;
@@ -131,6 +127,7 @@ export interface ManagedTask {
   confirmedSessionTerminal?: boolean;
   turnGeneration: number;
   activeTurnGeneration?: number;
+  steerSeq?: number;
   confirmedTouchedPaths: Set<string>;
   confirmedTouchedPathsAt?: Map<string, number>;
   startedAt: number;
@@ -204,4 +201,5 @@ export interface RunSyncOptions {
   mcpRoots?: string[];
   allowCwdFallback?: boolean;
   batchLimiter?: BatchSlotLimiter;
+  onTaskLaunched?: (taskId: string) => void;
 }
