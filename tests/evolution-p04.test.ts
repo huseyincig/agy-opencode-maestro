@@ -47,7 +47,7 @@ describe("P04 F-04: cross-process write-scope leases & dead-PID session reconcil
     const locks = new FileOwnershipLockManager();
     const lockRoot = locks.resolveLockRoot(repo, [repo]);
 
-    // Spawn a real child Node process that holds a cross-process lease on src/a.ts for ~300ms.
+    // Spawn a real child Node process that holds a cross-process lease on src/a.ts until told to release.
     const holderScript = `
       const fs = require("node:fs");
       const path = require("node:path");
@@ -70,14 +70,14 @@ describe("P04 F-04: cross-process write-scope leases & dead-PID session reconcil
       }];
       fs.writeFileSync(leaseFile, JSON.stringify(record), "utf8");
       process.stdout.write("HELD\\n");
-      setTimeout(() => {
+      process.stdin.once("data", () => {
         fs.writeFileSync(leaseFile, "[]", "utf8");
         process.stdout.write("RELEASED\\n");
         process.exit(0);
-      }, 300);
+      });
     `;
     const child = spawn(process.execPath, ["-e", holderScript, lockRoot, dataDir], {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
     const childDone = new Promise<void>((resolve) => child.once("close", () => resolve()));
 
@@ -88,8 +88,7 @@ describe("P04 F-04: cross-process write-scope leases & dead-PID session reconcil
       child.on("error", reject);
     });
 
-    // Disjoint scope (src/b.ts) must acquire immediately without waiting for child!
-    const tDisjoint0 = Date.now();
+    // Disjoint scope (src/b.ts) must acquire immediately even while child holds src/a.ts indefinitely!
     const disjointLease = await acquireCrossProcessWriteLease({
       dataDir,
       instanceId: "inst_parent",
@@ -99,22 +98,31 @@ describe("P04 F-04: cross-process write-scope leases & dead-PID session reconcil
       canonicalScopes: [path.join(lockRoot, "src", "b.ts")],
       verifyDeadOwnerSession: async () => ({ canEvict: true }),
     });
-    expect(Date.now() - tDisjoint0).toBeLessThan(180);
     disjointLease.release();
 
-    // Overlapping scope (src/a.ts) must WAIT until child releases (~300ms).
-    const tOverlap0 = Date.now();
-    const overlapLease = await acquireCrossProcessWriteLease({
+    // Overlapping scope (src/a.ts) must stay blocked until child releases!
+    let overlapAcquired = false;
+    const overlapPromise = acquireCrossProcessWriteLease({
       dataDir,
       instanceId: "inst_parent",
       taskId: "tsk_overlap",
       lockRoot,
       canonicalDir: lockRoot,
       canonicalScopes: [path.join(lockRoot, "src", "a.ts")],
+      pollMs: 30,
       verifyDeadOwnerSession: async () => ({ canEvict: true }),
+    }).then((lease) => {
+      overlapAcquired = true;
+      return lease;
     });
-    const waitedMs = Date.now() - tOverlap0;
-    expect(waitedMs).toBeGreaterThanOrEqual(200);
+
+    await new Promise((r) => setTimeout(r, 120));
+    expect(overlapAcquired).toBe(false);
+
+    // Signal child to release; parent must then acquire cleanly.
+    child.stdin.write("RELEASE\n");
+    const overlapLease = await overlapPromise;
+    expect(overlapAcquired).toBe(true);
     overlapLease.release();
     expect(readActiveWriteLeases(dataDir, lockRoot)).toHaveLength(0);
 
