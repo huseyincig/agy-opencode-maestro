@@ -118,6 +118,8 @@ interface ExecutionSlotOptions {
   taskId?: string;
   sessionId?: string;
   isSessionUnconfirmed?: () => boolean;
+  onWriteLeaseAcquired?: (leaseId: string) => void;
+  onWriteLeaseReleased?: () => void;
   lockDir: string;
   writeScope: string[];
   workspaceRoots?: string[];
@@ -149,7 +151,11 @@ function startWriteLock(state: RunnerState, opts: ExecutionSlotOptions): SlotPro
       workspaceRoots: opts.workspaceRoots,
       signal: opts.signal,
       isSessionUnconfirmed: opts.isSessionUnconfirmed,
-    }).then((owned) => owned.release);
+      onLeaseReleased: opts.onWriteLeaseReleased,
+    }).then((owned) => {
+      opts.onWriteLeaseAcquired?.(owned.leaseId);
+      return owned.release;
+    });
   }
   return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);
 }

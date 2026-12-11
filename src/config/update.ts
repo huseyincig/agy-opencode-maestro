@@ -167,8 +167,11 @@ function applyRoleModelField(cur: RoleConfigOverride, patch: RoleConfigOverride,
   }
   const parsed = parseModelString(patch.model);
   cur.model = `${parsed.providerID}/${parsed.modelID}`;
-  if (patch.variant === undefined && parsed.variant !== undefined) cur.variant = parsed.variant;
-  else if (patch.variant === undefined && parsed.variant === undefined) delete cur.variant;
+  if (patch.variant === undefined && parsed.variant !== undefined) {
+    cur.variant = assertValidVariantValue(parsed.variant) ?? null;
+  } else if (patch.variant === undefined && parsed.variant === undefined) {
+    delete cur.variant;
+  }
 }
 
 function applyRoleScalarFields(cur: RoleConfigOverride, patch: RoleConfigOverride): void {

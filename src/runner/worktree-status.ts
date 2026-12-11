@@ -151,16 +151,9 @@ export function describeWorktreeStatus(opts: DescribeWorktreeOptions): WorktreeI
   };
 }
 
-export function attachTaskWorktreeStatus(managed: ManagedTask, result: TaskResult): void {
-  if (!result.worktreePath) return;
-  const info = describeWorktreeStatus({
-    taskId: managed.taskId,
-    worktreePath: result.worktreePath,
-    worktreeBase: managed.worktreeBase,
-    baseRevision: managed.worktreeBaseRevision,
-    isActiveTask: result.status === "needs_input",
-  });
-  const summary: TaskWorktreeStatus = {
+export function buildTaskWorktreeStatus(opts: DescribeWorktreeOptions): TaskWorktreeStatus {
+  const info = describeWorktreeStatus(opts);
+  return {
     dirty: info.dirty,
     integrationState: info.integrationState,
     ...(info.worktreeBase ? { worktreeBase: info.worktreeBase } : {}),
@@ -169,5 +162,15 @@ export function attachTaskWorktreeStatus(managed: ManagedTask, result: TaskResul
     ...(info.headDrifted !== undefined ? { headDrifted: info.headDrifted } : {}),
     ...(info.unintegratedCommitCount !== undefined ? { unintegratedCommitCount: info.unintegratedCommitCount } : {}),
   };
-  result.worktreeStatus = summary;
+}
+
+export function attachTaskWorktreeStatus(managed: ManagedTask, result: TaskResult): void {
+  if (!result.worktreePath) return;
+  result.worktreeStatus = buildTaskWorktreeStatus({
+    taskId: managed.taskId,
+    worktreePath: result.worktreePath,
+    worktreeBase: managed.worktreeBase,
+    baseRevision: managed.worktreeBaseRevision,
+    isActiveTask: result.status === "needs_input",
+  });
 }

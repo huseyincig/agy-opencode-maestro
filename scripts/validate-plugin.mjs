@@ -30,7 +30,13 @@ function walkFiles(dir, out = []) {
     if (entry.isDirectory() && entry.name.startsWith(".") && entry.name !== ".github") continue;
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) {
-      const target = fs.realpathSync(full);
+      let target;
+      try {
+        target = fs.realpathSync(full);
+      } catch {
+        fail(`Broken symlink in plugin tree: ${path.relative(root, full)}`);
+        continue;
+      }
       const rel = path.relative(root, target);
       if (rel.startsWith("..") || path.isAbsolute(rel)) {
         fail(`Symlink escapes plugin root: ${path.relative(root, full)}`);

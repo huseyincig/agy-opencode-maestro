@@ -228,7 +228,11 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
       signal: managed.abortController.signal,
       isSessionUnconfirmed: () =>
         Boolean(managed.needsReconciliation || (managed.sessionId && managed.confirmedSessionTerminal === false)),
+      onLeaseReleased: () => {
+        if (managed.writeLeaseId === owned.leaseId) managed.writeLeaseId = undefined;
+      },
     });
+    managed.writeLeaseId = owned.leaseId;
     ctx.releaseOuterWriteLock = owned.release;
     ctx.bindWriteLeaseSession = owned.bindSession;
   }

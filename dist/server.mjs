@@ -21848,10 +21848,11 @@ function validateContextFiles(cwd, files) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     const candidate = path.isAbsolute(trimmed) ? trimmed : path.resolve(realCwd, trimmed);
-    if (!isPathInsideDir(candidate, realCwd)) {
+    const canonical = resolveCanonicalPath(candidate);
+    if (!isPathInsideDir(canonical, realCwd)) {
       throw new Error(`contextFile escapes workspace cwd: "${raw}"`);
     }
-    const rel = path.relative(realCwd, fs.existsSync(candidate) ? fs.realpathSync(candidate) : candidate);
+    const rel = path.relative(realCwd, canonical);
     validated.push(rel.split(path.sep).join("/"));
   }
   return validated;
@@ -23630,8 +23631,11 @@ function applyRoleModelField(cur, patch, mode) {
   }
   const parsed = parseModelString(patch.model);
   cur.model = `${parsed.providerID}/${parsed.modelID}`;
-  if (patch.variant === void 0 && parsed.variant !== void 0) cur.variant = parsed.variant;
-  else if (patch.variant === void 0 && parsed.variant === void 0) delete cur.variant;
+  if (patch.variant === void 0 && parsed.variant !== void 0) {
+    cur.variant = assertValidVariantValue(parsed.variant) ?? null;
+  } else if (patch.variant === void 0 && parsed.variant === void 0) {
+    delete cur.variant;
+  }
 }
 function applyRoleScalarFields(cur, patch) {
   if (patch.variant !== void 0) cur.variant = assertValidVariantValue(patch.variant) ?? null;
@@ -25339,7 +25343,13 @@ async function isEndpointHealthy(url, headers, timeoutMs = 2500) {
       await res.body?.cancel().catch(() => void 0);
       return { ok: false };
     }
-    const body = await res.json();
+    let body;
+    try {
+      body = await res.json();
+    } catch {
+      await res.body?.cancel().catch(() => void 0);
+      return { ok: false };
+    }
     return { ok: true, version: typeof body.version === "string" ? body.version : void 0 };
   } catch (err) {
     return { ok: false, timedOut: isTimeoutError(err) };
@@ -25624,9 +25634,10 @@ var OpenCodeDaemonManager = class {
         if (this.managedChild === child) this.managedChild = null;
         throw new Error(`Failed to spawn OpenCode server (${binary}): ${redactText(spawnState.error.message)}`);
       }
-      if (child.exitCode !== null) {
+      if (child.exitCode !== null || child.signalCode !== null) {
         if (this.managedChild === child) this.managedChild = null;
-        throw new Error(`Private OpenCode server exited early (code ${child.exitCode}): ${redactText(getStderrTail().trim())}`);
+        const exitDesc = child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`;
+        throw new Error(`Private OpenCode server exited early (${exitDesc}): ${redactText(getStderrTail().trim())}`);
       }
       if (await this.tryFinishManagedStartup(child, url, headers)) return this.activeEndpoint;
       await sleep(250);
@@ -25771,6 +25782,7 @@ var SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 function sleepSyncMs(ms) {
   Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
 }
+var PROCESS_BOOT_MS = Date.now() - Math.floor(process.uptime() * 1e3);
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -25779,6 +25791,30 @@ function isProcessAlive(pid) {
   } catch (err) {
     return err?.code === "EPERM";
   }
+}
+function readProcessStartTime(pid) {
+  if (process.platform !== "linux" || !Number.isInteger(pid) || pid <= 0) return void 0;
+  try {
+    const stat = fs7.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) return void 0;
+    const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
+    return fields[19] || void 0;
+  } catch {
+    return void 0;
+  }
+}
+var CURRENT_PROCESS_START_TIME = readProcessStartTime(process.pid);
+function isOwnerProcessAlive(pid, opts = {}) {
+  if (!isProcessAlive(pid)) return false;
+  if (opts.expectedStartTime) {
+    const liveStart = readProcessStartTime(pid);
+    if (liveStart && liveStart !== opts.expectedStartTime) return false;
+  }
+  if (opts.sameProcessForeignInstance && pid === process.pid && typeof opts.recordStartedAt === "number" && opts.recordStartedAt > 1e12 && opts.recordStartedAt < PROCESS_BOOT_MS - 1e3) {
+    return false;
+  }
+  return true;
 }
 function makeNonce() {
   return crypto3.randomBytes(8).toString("hex");
@@ -25966,13 +26002,15 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "agent",
   "explicitAgent",
   "ownerInstanceId",
+  "ownerPidStartTime",
+  "writeLeaseId",
   "actualModelUsed",
   "permissionHash",
   "pendingQuestion",
   "error",
   "sourceRevision"
 ];
-var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "queueMs", "executionMs", "permissionRejectionCount"];
+var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"];
 var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"];
 var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots",
@@ -27873,7 +27911,23 @@ function isBlockScalar(val) {
 function readBlockScalar(lines, start) {
   const block = [];
   let i = start;
-  while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) block.push(lines[++i].trim());
+  while (i + 1 < lines.length) {
+    const next = lines[i + 1];
+    if (/^\s+/.test(next)) {
+      block.push(next.trim());
+      i++;
+      continue;
+    }
+    if (next.trim() === "") {
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() === "") j++;
+      if (j < lines.length && /^\s+/.test(lines[j])) {
+        i = j - 1;
+        continue;
+      }
+    }
+    break;
+  }
   return { value: block.join(" "), next: i };
 }
 function parseFrontmatterFields(lines) {
@@ -28654,9 +28708,10 @@ function isContainedInAnyRoot(candidate, roots) {
 }
 function statRegularAttachment(canonicalPath, rawPath) {
   const nonBlock = typeof fs14.constants.O_NONBLOCK === "number" ? fs14.constants.O_NONBLOCK : 0;
+  const noFollow = typeof fs14.constants.O_NOFOLLOW === "number" ? fs14.constants.O_NOFOLLOW : 0;
   let fd;
   try {
-    fd = fs14.openSync(canonicalPath, fs14.constants.O_RDONLY | nonBlock);
+    fd = fs14.openSync(canonicalPath, fs14.constants.O_RDONLY | nonBlock | noFollow);
   } catch (err) {
     throw new Error(`Attachment "${rawPath}" could not be opened: ${err.message}`);
   }
@@ -29280,8 +29335,12 @@ async function preparePermissionsAndInstructions(ctx) {
       writeScope: ctx.validatedWriteScope ?? [],
       workspaceRoots: managed.workspaceRoots,
       signal: managed.abortController.signal,
-      isSessionUnconfirmed: () => Boolean(managed.needsReconciliation || managed.sessionId && managed.confirmedSessionTerminal === false)
+      isSessionUnconfirmed: () => Boolean(managed.needsReconciliation || managed.sessionId && managed.confirmedSessionTerminal === false),
+      onLeaseReleased: () => {
+        if (managed.writeLeaseId === owned.leaseId) managed.writeLeaseId = void 0;
+      }
     });
+    managed.writeLeaseId = owned.leaseId;
     ctx.releaseOuterWriteLock = owned.release;
     ctx.bindWriteLeaseSession = owned.bindSession;
   }
@@ -29919,14 +29978,17 @@ function buildPersistedWorkspace(managed) {
     ...managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}
   };
 }
-function buildPersistedOwnership(state) {
+function buildPersistedOwnership(state, managed) {
   return {
     ownerInstanceId: state.instanceId,
-    ownerPid: process.pid
+    ownerPid: process.pid,
+    ...CURRENT_PROCESS_START_TIME ? { ownerPidStartTime: CURRENT_PROCESS_START_TIME } : {},
+    ...managed.writeLeaseId ? { writeLeaseId: managed.writeLeaseId } : {}
   };
 }
 function buildPersistedExecution(managed, result) {
   return {
+    turnGeneration: managed.turnGeneration,
     modelUsed: result?.modelUsed ?? managed.modelUsed,
     ...result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {},
     ...managed.permissionHash ? { permissionHash: managed.permissionHash } : {},
@@ -29997,13 +30059,12 @@ function captureResultEvidence(managed, result) {
   managed.fileFingerprints = snap.fileFingerprints;
 }
 function persistTask(state, managed, result, opts = {}) {
-  captureResultEvidence(managed, result);
   const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
   managed.lockRoot = lockRoot;
   const record2 = {
     ...buildPersistedIdentity(managed, result, lockRoot),
     ...buildPersistedWorkspace(managed),
-    ...buildPersistedOwnership(state),
+    ...buildPersistedOwnership(state, managed),
     ...buildPersistedExecution(managed, result),
     ...buildPersistedMetrics(state, managed, result),
     ...buildPersistedOutcome(managed, result)
@@ -30012,7 +30073,7 @@ function persistTask(state, managed, result, opts = {}) {
   state.liveStatus.sync(state.tasks.values(), { immediate: true });
 }
 function registerUnreconciledSession(state, item) {
-  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
     state.hydratedInFlightSessions.push(item);
   }
   const managed = state.tasks.get(item.taskId);
@@ -30027,13 +30088,17 @@ function registerUnreconciledSession(state, item) {
 function resolveHydratedBaseRole(rec) {
   if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
   if (isBuiltinRole(rec.role)) return rec.role;
-  return "explorer";
+  return "coder";
 }
 function isInFlightStatus(status) {
   return status === "queued" || status === "running";
 }
 function isOwnedByOtherLiveProcess(state, rec) {
-  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isProcessAlive(rec.ownerPid);
+  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isOwnerProcessAlive(rec.ownerPid, {
+    expectedStartTime: rec.ownerPidStartTime,
+    recordStartedAt: rec.updatedAt ?? rec.startedAt,
+    sameProcessForeignInstance: true
+  });
 }
 function resolveRecoveryRoots(rec) {
   if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
@@ -30119,7 +30184,9 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     phase: status,
     pendingQuestion: rec.pendingQuestion,
     needsReconciliation: pendingReconcile,
-    turnGeneration: 1,
+    ...rec.writeLeaseId ? { writeLeaseId: rec.writeLeaseId } : {},
+    // Pre-v0.3.2 legacy records lack turnGeneration; jump past prior turns so post-restart message/session IDs never collide.
+    turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1 ? Math.trunc(rec.turnGeneration) : rec.sessionId ? 1e3 : 0,
     confirmedTouchedPaths: /* @__PURE__ */ new Set(),
     startedAt: rec.startedAt,
     finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
@@ -30153,7 +30220,10 @@ function hydratePersistedRecord(state, rec) {
       sessionId: rec.sessionId,
       baseRole,
       execDir: rec.worktreeExecDir ?? rec.worktreePath ?? rec.cwd,
-      workspaceRoots: recoveryRoots
+      workspaceRoots: recoveryRoots,
+      ...rec.writeLeaseId ? { leaseId: rec.writeLeaseId } : {},
+      ...rec.ownerInstanceId ? { ownerInstanceId: rec.ownerInstanceId } : {},
+      ...rec.ownerPid !== void 0 ? { ownerPid: rec.ownerPid } : {}
     });
   }
   const reconstructed = buildReconstructedResult(rec, baseRole, status, error2);
@@ -30190,14 +30260,26 @@ async function resolveReconcileClient(state) {
     return null;
   }
 }
-async function reconcileOneSession(state, client, item, activeSet) {
+function clearScopedReconciledLease(state, item, managed, maxStartedAt) {
+  clearReconciledSessionLeases(state.dataDir, {
+    sessionId: item.sessionId,
+    taskId: item.taskId,
+    currentInstanceId: state.instanceId,
+    maxStartedAt,
+    ...item.leaseId ? { leaseId: item.leaseId } : {},
+    ...item.ownerInstanceId ? { ownerInstanceId: item.ownerInstanceId } : {},
+    ...item.ownerPid !== void 0 ? { ownerPid: item.ownerPid } : {}
+  });
+  if (managed && managed.needsReconciliation) {
+    managed.needsReconciliation = false;
+    if (item.leaseId && managed.writeLeaseId === item.leaseId) managed.writeLeaseId = void 0;
+    persistTask(state, managed, managed.result);
+  }
+}
+async function reconcileOneSession(state, client, item, activeSet, reconcileStartedAt) {
   const managed = state.tasks.get(item.taskId);
   if (!activeSet.has(item.sessionId)) {
-    clearReconciledSessionLeases(state.dataDir, item.sessionId);
-    if (managed && managed.needsReconciliation) {
-      managed.needsReconciliation = false;
-      persistTask(state, managed, managed.result);
-    }
+    clearScopedReconciledLease(state, item, managed, reconcileStartedAt);
     return "inactive";
   }
   const confirmed = await interruptAndGuard(
@@ -30207,19 +30289,16 @@ async function reconcileOneSession(state, client, item, activeSet) {
     item.baseRole,
     item.execDir,
     item.workspaceRoots ?? managed?.workspaceRoots,
-    managed
+    managed,
+    { taskId: item.taskId, leaseId: item.leaseId, ownerInstanceId: item.ownerInstanceId, ownerPid: item.ownerPid }
   );
   if (!confirmed) return "quarantined";
-  clearReconciledSessionLeases(state.dataDir, item.sessionId);
-  if (managed) {
-    managed.needsReconciliation = false;
-    persistTask(state, managed, managed.result);
-  }
+  clearScopedReconciledLease(state, item, managed, reconcileStartedAt);
   return "interrupted";
 }
 function requeueUnresolvedSessions(state, stillPending) {
   for (const item of stillPending) {
-    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
       state.hydratedInFlightSessions.push(item);
     }
   }
@@ -30240,6 +30319,7 @@ async function reconcilePendingSessions(state, pending) {
   const interrupted = [];
   const quarantined = [];
   const stillPending = [];
+  const reconcileStartedAt = Date.now();
   const resolved = await resolveReconcileClient(state);
   if (!resolved) {
     state.hydratedInFlightSessions.unshift(...pending);
@@ -30247,7 +30327,7 @@ async function reconcilePendingSessions(state, pending) {
   }
   const activeSet = new Set(resolved.activeSessions);
   for (const item of pending) {
-    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet);
+    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet, reconcileStartedAt);
     if (outcome === "interrupted") {
       interrupted.push(item.sessionId);
     } else if (outcome === "quarantined") {
@@ -31771,16 +31851,9 @@ function describeWorktreeStatus(opts) {
     integrationState
   };
 }
-function attachTaskWorktreeStatus(managed, result) {
-  if (!result.worktreePath) return;
-  const info = describeWorktreeStatus({
-    taskId: managed.taskId,
-    worktreePath: result.worktreePath,
-    worktreeBase: managed.worktreeBase,
-    baseRevision: managed.worktreeBaseRevision,
-    isActiveTask: result.status === "needs_input"
-  });
-  const summary = {
+function buildTaskWorktreeStatus(opts) {
+  const info = describeWorktreeStatus(opts);
+  return {
     dirty: info.dirty,
     integrationState: info.integrationState,
     ...info.worktreeBase ? { worktreeBase: info.worktreeBase } : {},
@@ -31789,7 +31862,16 @@ function attachTaskWorktreeStatus(managed, result) {
     ...info.headDrifted !== void 0 ? { headDrifted: info.headDrifted } : {},
     ...info.unintegratedCommitCount !== void 0 ? { unintegratedCommitCount: info.unintegratedCommitCount } : {}
   };
-  result.worktreeStatus = summary;
+}
+function attachTaskWorktreeStatus(managed, result) {
+  if (!result.worktreePath) return;
+  result.worktreeStatus = buildTaskWorktreeStatus({
+    taskId: managed.taskId,
+    worktreePath: result.worktreePath,
+    worktreeBase: managed.worktreeBase,
+    baseRevision: managed.worktreeBaseRevision,
+    isActiveTask: result.status === "needs_input"
+  });
 }
 
 // src/runner/worktree.ts
@@ -32130,7 +32212,12 @@ function findForeignLiveOwner(state, taskId) {
     const rec = state.runLogs.loadIndex().find((r) => r.taskId === taskId);
     if (!rec) return void 0;
     if (rec.ownerInstanceId === state.instanceId) return void 0;
-    if (typeof rec.ownerPid !== "number" || !isProcessAlive(rec.ownerPid)) return void 0;
+    const ownerLive = typeof rec.ownerPid === "number" && isOwnerProcessAlive(rec.ownerPid, {
+      expectedStartTime: rec.ownerPidStartTime,
+      recordStartedAt: rec.updatedAt ?? rec.startedAt,
+      sameProcessForeignInstance: true
+    });
+    if (!ownerLive) return void 0;
     const active = rec.status === "queued" || rec.status === "running" || rec.status === "needs_input" || rec.needsReconciliation === true;
     return active ? rec : void 0;
   } catch {
@@ -32181,6 +32268,11 @@ function cleanupWorktree(state, taskId, opts = {}) {
     if (t) {
       t.worktreePath = void 0;
       t.worktreeExecDir = void 0;
+      if (t.result) {
+        delete t.result.worktreePath;
+        delete t.result.worktreeStatus;
+      }
+      persistTask(state, t, t.result);
     }
     return { taskId, removed: false };
   }
@@ -32193,7 +32285,7 @@ function cleanupWorktree(state, taskId, opts = {}) {
     }
     if (hasUnintegratedCommits(worktreePath)) {
       throw new Error(
-        `Worktree for task "${taskId}" has commits not reachable from any branch/ref (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`
+        `Worktree for task "${taskId}" has commits not yet integrated into parent repository HEAD (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`
       );
     }
   }
@@ -32202,7 +32294,10 @@ function cleanupWorktree(state, taskId, opts = {}) {
   if (removed && t) {
     t.worktreePath = void 0;
     t.worktreeExecDir = void 0;
-    if (t.result) delete t.result.worktreePath;
+    if (t.result) {
+      delete t.result.worktreePath;
+      delete t.result.worktreeStatus;
+    }
     persistTask(state, t, t.result);
   }
   return { taskId, removed, worktreePath };
@@ -32492,6 +32587,16 @@ function isStateTaskActive(state, taskId) {
 async function archiveOrphanedFreshSession(client, sessionId) {
   if (sessionId && client) {
     await client.updateSession(sessionId, { archived: true }).catch(() => void 0);
+  }
+}
+function reserveRotatedTurnGeneration(state, t) {
+  const nextGen = ++t.turnGeneration;
+  try {
+    persistTask(state, t, t.result, { strict: true });
+    return nextGen;
+  } catch (err) {
+    t.turnGeneration--;
+    throw err;
   }
 }
 
@@ -33026,6 +33131,7 @@ async function auditAndMergeFiles(ctx, extraTouched, auditSignal) {
 async function dispatchPromptIfNeeded(ctx) {
   const { params, client, sessionId, signal } = ctx;
   if (!params.sendPrompt) return;
+  persistTask(ctx.state, ctx.managed, void 0, { strict: true });
   ctx.promptDispatched = true;
   ctx.tracker.markPromptDispatched();
   await dispatchPromptWithNativeAttachments({
@@ -33414,6 +33520,7 @@ function toSnapshot(t, opts = {}) {
       pendingQuestion: redactOptional2(t.pendingQuestion)
     }),
     toolCount: t.toolCount,
+    ...t.permissionRejectionCount !== void 0 ? { permissionRejectionCount: t.permissionRejectionCount } : {},
     ...compactFields({
       reasoningChars: t.reasoningChars,
       outputChars: t.outputChars,
@@ -33440,10 +33547,17 @@ function pruneTaskMap(state) {
     state.tasks.delete(oldest.taskId);
   }
 }
+function ensureHydratedWorktreeStatus(t) {
+  const res = t.result;
+  if (t.hydratedFromDisk && res?.worktreePath && !res.worktreeStatus) {
+    attachTaskWorktreeStatus(t, res);
+  }
+}
 function getStatus(state, taskId) {
   if (taskId) {
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
+    ensureHydratedWorktreeStatus(t);
     return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
   }
   return Array.from(state.tasks.values()).sort((a, b) => b.startedAt - a.startedAt).map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
@@ -33565,8 +33679,12 @@ async function waitTasks(state, taskIds, opts = {}) {
   const completed = [];
   const running = [];
   for (const t of tracked) {
-    if (isDone(t)) completed.push(t.result);
-    else running.push(toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+    if (isDone(t)) {
+      ensureHydratedWorktreeStatus(t);
+      completed.push(t.result);
+    } else {
+      running.push(toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+    }
   }
   return { completed, running, missing };
 }
@@ -33695,9 +33813,10 @@ async function rotateResumeSession(prep, currentPermissions, priorSummary) {
   });
   if (resolvedModels.warnings.length > 0) prep.prepWarnings.push(...resolvedModels.warnings);
   const freshModel = resolvedModels.selected;
+  const rotGen = reserveRotatedTurnGeneration(state, t);
   const freshSession = await client.createSession(
     {
-      id: buildSessionIdempotencyId(taskId, t.turnGeneration + 1, "rot"),
+      id: buildSessionIdempotencyId(taskId, rotGen, "rot"),
       directory: prep.execDir,
       title: `[aom:${t.role}:resumed] ${message.replace(/\s+/g, " ").slice(0, 50)}`,
       model: freshModel,
@@ -33747,6 +33866,8 @@ function commitResumeState(prep) {
     finishedAt: t.finishedAt,
     pendingQuestion: t.pendingQuestion,
     result: t.result,
+    sourceRevision: t.sourceRevision,
+    fileFingerprints: t.fileFingerprints,
     execStartedAt: t.execStartedAt,
     turnStartedAt: t.turnStartedAt,
     hydratedFromDisk: t.hydratedFromDisk
@@ -33763,6 +33884,8 @@ function commitResumeState(prep) {
   t.finishedAt = void 0;
   t.pendingQuestion = void 0;
   t.result = void 0;
+  t.sourceRevision = void 0;
+  t.fileFingerprints = void 0;
   t.execStartedAt = void 0;
   t.turnStartedAt = Date.now();
   t.lastEventAt = t.turnStartedAt;
@@ -33824,11 +33947,19 @@ async function executeResumedAttempt(prep, run, turnStartMs) {
   const { state, t, userPolicy, config: config2, baseRole, resumedModelUsed } = prep;
   const modelBaseKey = extractModelBaseKey(resumedModelUsed);
   const needsWriteLock = !t.worktreePath && isWriteRole(baseRole);
+  let acquiredLeaseId;
   run.releaseSlots = await acquireExecutionSlots(state, {
     needsWriteLock,
     taskId: t.taskId,
     sessionId: prep.resumedSessionId,
     isSessionUnconfirmed: () => Boolean(t.needsReconciliation || t.confirmedSessionTerminal === false),
+    onWriteLeaseAcquired: (id) => {
+      acquiredLeaseId = id;
+      t.writeLeaseId = id;
+    },
+    onWriteLeaseReleased: () => {
+      if (acquiredLeaseId && t.writeLeaseId === acquiredLeaseId) t.writeLeaseId = void 0;
+    },
     lockDir: t.cwd,
     writeScope: t.writeScope ?? [],
     workspaceRoots: t.workspaceRoots,
@@ -33960,7 +34091,10 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
     if (run.releaseSlots) run.releaseSlots();
   }
   cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
-  if (finalResult.worktreePath) attachTaskWorktreeStatus(t, finalResult);
+  if (!t.worktreePath) {
+    delete finalResult.worktreePath;
+    delete finalResult.worktreeStatus;
+  } else if (finalResult.worktreePath) attachTaskWorktreeStatus(t, finalResult);
   if (!t.needsReconciliation && t.confirmedSessionTerminal !== false) {
     await prep.client.updateSession(prep.resumedSessionId, { archived: true }).catch(() => void 0);
   }
@@ -33976,6 +34110,7 @@ function finalizeResumedBookkeeping(state, t, finalResult) {
   t.activeBackgroundJobs = 0;
   t.finishedAt = Date.now();
   try {
+    captureResultEvidence(t, finalResult);
     persistTask(state, t, finalResult);
     pruneTaskMap(state);
   } catch {
@@ -34085,19 +34220,23 @@ async function verifySessionStopped(client, sessionId) {
   }
   return false;
 }
-function recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed) {
+function recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed, leaseOwner) {
   if (isWriteRole(role)) {
     state.fileLocks.quarantine(canonicalDir, workspaceRoots);
   }
+  const leaseId = leaseOwner?.leaseId ?? managed?.writeLeaseId;
   registerUnreconciledSession(state, {
-    taskId: managed?.taskId ?? sessionId,
+    taskId: leaseOwner?.taskId ?? managed?.taskId ?? sessionId,
     sessionId,
     baseRole: role,
     execDir: canonicalDir,
-    workspaceRoots: workspaceRoots ?? managed?.workspaceRoots
+    workspaceRoots: workspaceRoots ?? managed?.workspaceRoots,
+    ...leaseId ? { leaseId } : {},
+    ownerInstanceId: leaseOwner?.ownerInstanceId ?? state.instanceId,
+    ownerPid: leaseOwner?.ownerPid ?? process.pid
   });
 }
-async function interruptAndGuard(state, client, sessionId, role, canonicalDir, workspaceRoots, managed) {
+async function interruptAndGuard(state, client, sessionId, role, canonicalDir, workspaceRoots, managed, leaseOwner) {
   const existing = state.inflightInterrupts.get(sessionId);
   if (existing) return existing;
   const run = (async () => {
@@ -34112,7 +34251,7 @@ async function interruptAndGuard(state, client, sessionId, role, canonicalDir, w
       confirmed = false;
     } finally {
       if (!confirmed) {
-        recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed);
+        recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed, leaseOwner);
       }
       if (confirmed) {
         await client.updateSession(sessionId, { archived: true }).catch(() => void 0);
@@ -34245,7 +34384,9 @@ async function cancelActiveTask(state, t) {
   if (t.resumePrepPromise) {
     await t.resumePrepPromise.catch(() => void 0);
   }
-  await t.promise.catch(() => void 0);
+  const activePromise = t.promise;
+  await activePromise.catch(() => void 0);
+  if (t.promise !== activePromise) await t.promise.catch(() => void 0);
 }
 async function cancelNeedsInputTask(state, t) {
   t.status = "cancelled";
@@ -34356,17 +34497,41 @@ function leaseFilePath(dataDir, lockRoot) {
   const hash = crypto10.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
   return path17.join(dir, `${hash}.json`);
 }
-function parseLeaseArray(filePath) {
-  if (!fs21.existsSync(filePath)) return [];
+function isValidLeaseRecord(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const r = entry;
+  return typeof r.leaseId === "string" && r.leaseId.length > 0 && typeof r.pid === "number" && Number.isFinite(r.pid) && typeof r.instanceId === "string" && typeof r.taskId === "string" && typeof r.lockRoot === "string" && typeof r.canonicalDir === "string" && Array.isArray(r.canonicalScopes) && r.canonicalScopes.every((s) => typeof s === "string") && typeof r.startedAt === "number" && Number.isFinite(r.startedAt);
+}
+function parseLeaseArray(filePath, opts = {}) {
+  let rawText;
   try {
-    const raw = JSON.parse(fs21.readFileSync(filePath, "utf8"));
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (entry) => Boolean(entry && typeof entry === "object" && typeof entry.leaseId === "string" && typeof entry.pid === "number" && Array.isArray(entry.canonicalScopes))
-    );
-  } catch {
+    rawText = fs21.readFileSync(filePath, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return [];
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" is unreadable: ${err.message}`);
     return [];
   }
+  let raw;
+  try {
+    raw = JSON.parse(rawText);
+  } catch (err) {
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" contains invalid JSON: ${err.message}`);
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" root must be a JSON array.`);
+    return [];
+  }
+  const valid = [];
+  let malformed = 0;
+  for (const entry of raw) {
+    if (isValidLeaseRecord(entry)) valid.push(entry);
+    else malformed++;
+  }
+  if (opts.strict && malformed > 0) {
+    throw new Error(`Write lease file "${filePath}" contains ${malformed} malformed lease record(s); refusing write admission.`);
+  }
+  return valid;
 }
 function writeLeaseArrayAtomic(filePath, records) {
   if (records.length === 0) {
@@ -34391,13 +34556,13 @@ function withLeaseFileLock(dataDir, lockRoot, fn) {
 }
 function removeLeaseRecord(dataDir, lockRoot, leaseId) {
   withLeaseFileLock(dataDir, lockRoot, (filePath) => {
-    const list = parseLeaseArray(filePath).filter((r) => r.leaseId !== leaseId);
+    const list = parseLeaseArray(filePath, { strict: true }).filter((r) => r.leaseId !== leaseId);
     writeLeaseArrayAtomic(filePath, list);
   });
 }
 function updateLeaseRecord(dataDir, lockRoot, leaseId, patch) {
   return withLeaseFileLock(dataDir, lockRoot, (filePath) => {
-    const list = parseLeaseArray(filePath);
+    const list = parseLeaseArray(filePath, { strict: true });
     let updated = false;
     for (const rec of list) {
       if (rec.leaseId === leaseId) {
@@ -34409,8 +34574,27 @@ function updateLeaseRecord(dataDir, lockRoot, leaseId, patch) {
     return updated;
   });
 }
-function clearReconciledSessionLeases(dataDir, sessionId) {
-  if (!sessionId) return;
+function isLeaseOwnerAlive(rec, currentInstanceId) {
+  return isOwnerProcessAlive(rec.pid, {
+    expectedStartTime: rec.pidStartTime,
+    recordStartedAt: rec.startedAt,
+    sameProcessForeignInstance: currentInstanceId !== void 0 && rec.instanceId !== currentInstanceId
+  });
+}
+function matchesReconciledLease(r, filter) {
+  if (r.sessionId !== filter.sessionId) return false;
+  const awaitingReconcile = r.needsReconciliation === true || !isLeaseOwnerAlive(r, filter.currentInstanceId);
+  if (!awaitingReconcile) return false;
+  if (filter.leaseId && r.leaseId !== filter.leaseId) return false;
+  if (filter.taskId && r.taskId !== filter.taskId) return false;
+  if (filter.ownerInstanceId && r.instanceId !== filter.ownerInstanceId) return false;
+  if (filter.ownerPid !== void 0 && r.pid !== filter.ownerPid) return false;
+  if (filter.maxStartedAt !== void 0 && r.startedAt > filter.maxStartedAt) return false;
+  return true;
+}
+function clearReconciledSessionLeases(dataDir, target) {
+  const filter = typeof target === "string" ? { sessionId: target } : target;
+  if (!filter.sessionId) return;
   const dir = path17.join(dataDir, "locks");
   if (!fs21.existsSync(dir)) return;
   let files;
@@ -34424,8 +34608,8 @@ function clearReconciledSessionLeases(dataDir, sessionId) {
     try {
       const handle = acquireIndexLock(`${filePath}.lock`);
       try {
-        const list = parseLeaseArray(filePath);
-        const filtered = list.filter((r) => r.sessionId !== sessionId);
+        const list = parseLeaseArray(filePath, { strict: true });
+        const filtered = list.filter((r) => !matchesReconciledLease(r, filter));
         if (filtered.length !== list.length) writeLeaseArrayAtomic(filePath, filtered);
       } finally {
         releaseIndexLock(handle);
@@ -34451,7 +34635,7 @@ function sleepAbortable(ms, signal) {
 }
 function tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds) {
   return withLeaseFileLock(opts.dataDir, opts.lockRoot, (filePath) => {
-    const existing = parseLeaseArray(filePath);
+    const existing = parseLeaseArray(filePath, { strict: true });
     const kept = [];
     const liveConflicts = [];
     const deadWithSession = [];
@@ -34461,7 +34645,7 @@ function tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds) {
         continue;
       }
       const overlaps = scopesConflict(rec.canonicalScopes, opts.canonicalScopes);
-      const alive = isProcessAlive(rec.pid);
+      const alive = isLeaseOwnerAlive(rec, opts.instanceId);
       if (!alive || rec.needsReconciliation === true) {
         if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue;
         kept.push(rec);
@@ -34478,6 +34662,7 @@ function tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds) {
     kept.push({
       leaseId,
       pid: process.pid,
+      ...CURRENT_PROCESS_START_TIME ? { pidStartTime: CURRENT_PROCESS_START_TIME } : {},
       instanceId: opts.instanceId,
       taskId: opts.taskId,
       ...opts.sessionId ? { sessionId: opts.sessionId } : {},
@@ -34567,6 +34752,7 @@ async function acquireSharedWriteOwnership(state, opts) {
     });
     let released = false;
     return {
+      leaseId: lease.leaseId,
       bindSession: (sid) => lease.bindSession(sid),
       release: () => {
         if (released) return;
@@ -34575,6 +34761,7 @@ async function acquireSharedWriteOwnership(state, opts) {
           lease.retainForReconciliation();
         } else {
           lease.release();
+          opts.onLeaseReleased?.();
         }
         releaseInProcess();
       }
@@ -34606,7 +34793,9 @@ async function verifyOrInterruptDeadOwnerSession(state, dead) {
     dead.sessionId,
     "coder",
     dead.canonicalDir,
-    [dead.lockRoot]
+    [dead.lockRoot],
+    void 0,
+    { taskId: dead.taskId, leaseId: dead.leaseId, ownerInstanceId: dead.instanceId, ownerPid: dead.pid }
   );
   if (confirmed) return { canEvict: true };
   return {
@@ -34721,8 +34910,12 @@ function startWriteLock(state, opts) {
       writeScope: opts.writeScope,
       workspaceRoots: opts.workspaceRoots,
       signal: opts.signal,
-      isSessionUnconfirmed: opts.isSessionUnconfirmed
-    }).then((owned) => owned.release);
+      isSessionUnconfirmed: opts.isSessionUnconfirmed,
+      onLeaseReleased: opts.onWriteLeaseReleased
+    }).then((owned) => {
+      opts.onWriteLeaseAcquired?.(owned.leaseId);
+      return owned.release;
+    });
   }
   return state.fileLocks.acquire(opts.lockDir, opts.writeScope, opts.signal, opts.workspaceRoots);
 }
@@ -36911,7 +37104,7 @@ function finalizeAttemptSuccess(ctx, runOutcome) {
     return;
   }
   if (input.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0) {
+    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
       removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
       managed.worktreePath = void 0;
       managed.worktreeExecDir = void 0;
@@ -37439,6 +37632,7 @@ var TaskRunner = class {
       managed.finishedAt = Date.now();
       if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
       try {
+        captureResultEvidence(managed, result);
         persistTask(this.state, managed, result);
         pruneTaskMap(this.state);
       } catch {
@@ -37471,6 +37665,7 @@ var TaskRunner = class {
       managed.finishedAt = Date.now();
       if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
       try {
+        captureResultEvidence(managed, result);
         persistTask(this.state, managed, result);
         pruneTaskMap(this.state);
       } catch {
@@ -37516,7 +37711,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.3.1";
+var PLUGIN_VERSION = "0.3.2";
 
 // src/mcp/config-tools.ts
 import fs25 from "node:fs";
@@ -37568,7 +37763,8 @@ var BatchItemSchema = external_exports.object({
 });
 function redactStringsOnly(value, seen = /* @__PURE__ */ new WeakSet(), depth = 0) {
   if (typeof value === "string") return redactText(value);
-  if (value === null || typeof value !== "object" || depth > 20) return value;
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 20) return "[REDACTED_DEPTH]";
   if (value instanceof Date || ArrayBuffer.isView(value)) return value;
   if (seen.has(value)) return "[Circular]";
   seen.add(value);
@@ -37585,7 +37781,7 @@ function redactStringsOnly(value, seen = /* @__PURE__ */ new WeakSet(), depth = 
 }
 function jsonResult(data, isError = false) {
   return {
-    content: [{ type: "text", text: JSON.stringify(redactStringsOnly(data), null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(redactStringsOnly(data ?? null), null, 2) ?? "null" }],
     ...isError ? { isError: true } : {}
   };
 }
@@ -39053,9 +39249,7 @@ Usage: node server.mjs [--data-dir=<path>]
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  process.stdin.on("end", () => {
-    void shutdown();
-  });
+  process.stdin.on("end", onSignal);
   const transport = new StdioServerTransport();
   await server.connect(transport);
   if (process.env.AGY_OPENCODE_DEBUG === "1") {

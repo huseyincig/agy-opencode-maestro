@@ -48,9 +48,11 @@ function isContainedInAnyRoot(candidate: string, roots: string[]): boolean {
 
 function statRegularAttachment(canonicalPath: string, rawPath: string): fs.Stats {
   const nonBlock = typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0;
+  // canonicalPath is already realpath-resolved; O_NOFOLLOW blocks a post-resolution symlink swap on the final component.
+  const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
   let fd: number;
   try {
-    fd = fs.openSync(canonicalPath, fs.constants.O_RDONLY | nonBlock);
+    fd = fs.openSync(canonicalPath, fs.constants.O_RDONLY | nonBlock | noFollow);
   } catch (err) {
     throw new Error(`Attachment "${rawPath}" could not be opened: ${(err as Error).message}`);
   }

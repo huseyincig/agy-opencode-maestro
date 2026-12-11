@@ -6,6 +6,7 @@ import { discoverSkills, loadSkillsForInjection } from "../skills.js";
 import type { VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
 import { extractAssistantOutput } from "./output.js";
+import { persistTask } from "./recovery.js";
 import { accumulateMessageTokens } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { auditSessionFiles } from "./write-audit.js";
@@ -411,5 +412,17 @@ export async function archiveOrphanedFreshSession(
 ): Promise<void> {
   if (sessionId && client) {
     await client.updateSession(sessionId, { archived: true }).catch(() => undefined);
+  }
+}
+
+/** Durably reserve the next monotonic turnGeneration before creating a rotated OpenCode session. */
+export function reserveRotatedTurnGeneration(state: RunnerState, t: ManagedTask): number {
+  const nextGen = ++t.turnGeneration;
+  try {
+    persistTask(state, t, t.result, { strict: true });
+    return nextGen;
+  } catch (err) {
+    t.turnGeneration--;
+    throw err;
   }
 }

@@ -2,7 +2,7 @@ import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
 import { clearReconciledSessionLeases } from "../lock-leases.js";
 import { isWriteRole } from "../roles.js";
 import type { OpenCodeClient } from "../opencode/client.js";
-import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
+import { CURRENT_PROCESS_START_TIME, isOwnerProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { classifyErrorCategory } from "../structured.js";
 import type { RoleName, TaskResult, TaskStatus } from "../types.js";
 import { captureEvidenceSnapshot } from "./handoff-freshness.js";
@@ -36,15 +36,18 @@ function buildPersistedWorkspace(managed: ManagedTask) {
   };
 }
 
-function buildPersistedOwnership(state: RunnerState) {
+function buildPersistedOwnership(state: RunnerState, managed: ManagedTask) {
   return {
     ownerInstanceId: state.instanceId,
     ownerPid: process.pid,
+    ...(CURRENT_PROCESS_START_TIME ? { ownerPidStartTime: CURRENT_PROCESS_START_TIME } : {}),
+    ...(managed.writeLeaseId ? { writeLeaseId: managed.writeLeaseId } : {}),
   };
 }
 
 function buildPersistedExecution(managed: ManagedTask, result: TaskResult | undefined) {
   return {
+    turnGeneration: managed.turnGeneration,
     modelUsed: result?.modelUsed ?? managed.modelUsed,
     ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
     ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
@@ -106,7 +109,7 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
   };
 }
 
-function captureResultEvidence(managed: ManagedTask, result: TaskResult | undefined): void {
+export function captureResultEvidence(managed: ManagedTask, result: TaskResult | undefined): void {
   if (!result) return;
   const refs = [
     ...(result.filesChanged ?? []),
@@ -131,13 +134,12 @@ export function persistTask(
   result?: TaskResult,
   opts: { strict?: boolean } = {},
 ): void {
-  captureResultEvidence(managed, result);
   const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
   managed.lockRoot = lockRoot;
   const record: PersistedTaskRecord = {
     ...buildPersistedIdentity(managed, result, lockRoot),
     ...buildPersistedWorkspace(managed),
-    ...buildPersistedOwnership(state),
+    ...buildPersistedOwnership(state, managed),
     ...buildPersistedExecution(managed, result),
     ...buildPersistedMetrics(state, managed, result),
     ...buildPersistedOutcome(managed, result),
@@ -146,17 +148,8 @@ export function persistTask(
   state.liveStatus.sync(state.tasks.values(), { immediate: true });
 }
 
-export function registerUnreconciledSession(
-  state: RunnerState,
-  item: {
-    taskId: string;
-    sessionId: string;
-    baseRole: RoleName;
-    execDir: string;
-    workspaceRoots?: string[];
-  },
-): void {
-  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+export function registerUnreconciledSession(state: RunnerState, item: HydratedInFlightSession): void {
+  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
     state.hydratedInFlightSessions.push(item);
   }
   const managed = state.tasks.get(item.taskId);
@@ -173,7 +166,8 @@ export function registerUnreconciledSession(
 function resolveHydratedBaseRole(rec: PersistedTaskRecord): RoleName {
   if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
   if (isBuiltinRole(rec.role)) return rec.role;
-  return "explorer";
+  // Fail closed for unrecognized legacy/corrupt roles so quarantine and write-safety guards still apply.
+  return "coder";
 }
 
 function isInFlightStatus(status: TaskStatus): boolean {
@@ -187,7 +181,11 @@ function isOwnedByOtherLiveProcess(state: RunnerState, rec: PersistedTaskRecord)
     Boolean(rec.ownerInstanceId) &&
     rec.ownerInstanceId !== state.instanceId &&
     typeof rec.ownerPid === "number" &&
-    isProcessAlive(rec.ownerPid)
+    isOwnerProcessAlive(rec.ownerPid, {
+      expectedStartTime: rec.ownerPidStartTime,
+      recordStartedAt: rec.updatedAt ?? rec.startedAt,
+      sameProcessForeignInstance: true,
+    })
   );
 }
 
@@ -300,7 +298,11 @@ function buildManagedTask(
     phase: status,
     pendingQuestion: rec.pendingQuestion,
     needsReconciliation: pendingReconcile,
-    turnGeneration: 1,
+    ...(rec.writeLeaseId ? { writeLeaseId: rec.writeLeaseId } : {}),
+    // Pre-v0.3.2 legacy records lack turnGeneration; jump past prior turns so post-restart message/session IDs never collide.
+    turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1
+      ? Math.trunc(rec.turnGeneration)
+      : (rec.sessionId ? 1000 : 0),
     confirmedTouchedPaths: new Set<string>(),
     startedAt: rec.startedAt,
     finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
@@ -333,11 +335,11 @@ function hydratePersistedRecord(state: RunnerState, rec: PersistedTaskRecord): v
 
   if (pendingReconcile && rec.sessionId) {
     state.hydratedInFlightSessions.push({
-      taskId: rec.taskId,
-      sessionId: rec.sessionId,
-      baseRole,
-      execDir: rec.worktreeExecDir ?? rec.worktreePath ?? rec.cwd,
-      workspaceRoots: recoveryRoots,
+      taskId: rec.taskId, sessionId: rec.sessionId, baseRole,
+      execDir: rec.worktreeExecDir ?? rec.worktreePath ?? rec.cwd, workspaceRoots: recoveryRoots,
+      ...(rec.writeLeaseId ? { leaseId: rec.writeLeaseId } : {}),
+      ...(rec.ownerInstanceId ? { ownerInstanceId: rec.ownerInstanceId } : {}),
+      ...(rec.ownerPid !== undefined ? { ownerPid: rec.ownerPid } : {}),
     });
   }
 
@@ -385,43 +387,47 @@ async function resolveReconcileClient(state: RunnerState): Promise<ReconcileClie
   }
 }
 
+function clearScopedReconciledLease(
+  state: RunnerState, item: HydratedInFlightSession, managed: ManagedTask | undefined, maxStartedAt: number,
+): void {
+  clearReconciledSessionLeases(state.dataDir, {
+    sessionId: item.sessionId, taskId: item.taskId, currentInstanceId: state.instanceId, maxStartedAt,
+    ...(item.leaseId ? { leaseId: item.leaseId } : {}),
+    ...(item.ownerInstanceId ? { ownerInstanceId: item.ownerInstanceId } : {}),
+    ...(item.ownerPid !== undefined ? { ownerPid: item.ownerPid } : {}),
+  });
+  if (managed && managed.needsReconciliation) {
+    managed.needsReconciliation = false;
+    if (item.leaseId && managed.writeLeaseId === item.leaseId) managed.writeLeaseId = undefined;
+    persistTask(state, managed, managed.result);
+  }
+}
+
 async function reconcileOneSession(
   state: RunnerState,
   client: OpenCodeClient,
   item: HydratedInFlightSession,
   activeSet: Set<string>,
+  reconcileStartedAt: number,
 ): Promise<"inactive" | "interrupted" | "quarantined"> {
   const managed = state.tasks.get(item.taskId);
   if (!activeSet.has(item.sessionId)) {
-    clearReconciledSessionLeases(state.dataDir, item.sessionId);
-    if (managed && managed.needsReconciliation) {
-      managed.needsReconciliation = false;
-      persistTask(state, managed, managed.result);
-    }
+    clearScopedReconciledLease(state, item, managed, reconcileStartedAt);
     return "inactive";
   }
   const confirmed = await interruptAndGuard(
-    state,
-    client,
-    item.sessionId,
-    item.baseRole,
-    item.execDir,
-    item.workspaceRoots ?? managed?.workspaceRoots,
-    managed,
+    state, client, item.sessionId, item.baseRole, item.execDir, item.workspaceRoots ?? managed?.workspaceRoots,
+    managed, { taskId: item.taskId, leaseId: item.leaseId, ownerInstanceId: item.ownerInstanceId, ownerPid: item.ownerPid },
   );
   if (!confirmed) return "quarantined";
-  clearReconciledSessionLeases(state.dataDir, item.sessionId);
-  if (managed) {
-    managed.needsReconciliation = false;
-    persistTask(state, managed, managed.result);
-  }
+  clearScopedReconciledLease(state, item, managed, reconcileStartedAt);
   return "interrupted";
 }
 
 // B02: Retain unresolved sessions in the reconciliation queue (deduped) until confirmed stopped.
 function requeueUnresolvedSessions(state: RunnerState, stillPending: HydratedInFlightSession[]): void {
   for (const item of stillPending) {
-    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId)) {
+    if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
       state.hydratedInFlightSessions.push(item);
     }
   }
@@ -450,6 +456,7 @@ async function reconcilePendingSessions(
   const interrupted: string[] = [];
   const quarantined: string[] = [];
   const stillPending: HydratedInFlightSession[] = [];
+  const reconcileStartedAt = Date.now();
   const resolved = await resolveReconcileClient(state);
   if (!resolved) {
     state.hydratedInFlightSessions.unshift(...pending);
@@ -458,7 +465,7 @@ async function reconcilePendingSessions(
 
   const activeSet = new Set(resolved.activeSessions);
   for (const item of pending) {
-    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet);
+    const outcome = await reconcileOneSession(state, resolved.client, item, activeSet, reconcileStartedAt);
     if (outcome === "interrupted") {
       interrupted.push(item.sessionId);
     } else if (outcome === "quarantined") {

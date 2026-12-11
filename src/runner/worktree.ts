@@ -4,7 +4,7 @@ import path from "node:path";
 import { readonlyGitEnv } from "../git-env.js";
 import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
 import { matchesGlobPattern } from "../roles/permissions.js";
-import { isProcessAlive, type PersistedTaskRecord } from "../run-log.js";
+import { isOwnerProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
 import { persistTask } from "./recovery.js";
 import type { ManagedTask, RunnerState, WorktreeInfo } from "./types.js";
@@ -392,7 +392,10 @@ function findForeignLiveOwner(state: RunnerState, taskId: string): PersistedTask
     const rec = state.runLogs.loadIndex().find((r) => r.taskId === taskId);
     if (!rec) return undefined;
     if (rec.ownerInstanceId === state.instanceId) return undefined;
-    if (typeof rec.ownerPid !== "number" || !isProcessAlive(rec.ownerPid)) return undefined;
+    const ownerLive = typeof rec.ownerPid === "number" && isOwnerProcessAlive(rec.ownerPid, {
+      expectedStartTime: rec.ownerPidStartTime, recordStartedAt: rec.updatedAt ?? rec.startedAt, sameProcessForeignInstance: true,
+    });
+    if (!ownerLive) return undefined;
     const active =
       rec.status === "queued" ||
       rec.status === "running" ||
@@ -457,6 +460,11 @@ export function cleanupWorktree(
     if (t) {
       t.worktreePath = undefined;
       t.worktreeExecDir = undefined;
+      if (t.result) {
+        delete t.result.worktreePath;
+        delete t.result.worktreeStatus;
+      }
+      persistTask(state, t, t.result);
     }
     return { taskId, removed: false };
   }
@@ -467,11 +475,10 @@ export function cleanupWorktree(
         `Worktree for task "${taskId}" has uncommitted changes ([${dirtyFiles.slice(0, 10).join(", ")}]). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
       );
     }
-    // F66: Preserve clean worktrees that still hold detached/unintegrated commits not
-    // reachable from any branch/ref — deleting them would silently discard committed work.
+    // F66 + AOM-R05: Preserve clean worktrees that still hold commits not integrated into parent HEAD.
     if (hasUnintegratedCommits(worktreePath)) {
       throw new Error(
-        `Worktree for task "${taskId}" has commits not reachable from any branch/ref (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
+        `Worktree for task "${taskId}" has commits not yet integrated into parent repository HEAD (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
       );
     }
   }
@@ -480,7 +487,10 @@ export function cleanupWorktree(
   if (removed && t) {
     t.worktreePath = undefined;
     t.worktreeExecDir = undefined;
-    if (t.result) delete t.result.worktreePath;
+    if (t.result) {
+      delete t.result.worktreePath;
+      delete t.result.worktreeStatus;
+    }
     persistTask(state, t, t.result);
   }
   return { taskId, removed, worktreePath };

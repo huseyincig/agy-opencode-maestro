@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-11
+
+Restart, recovery, cross-process lease ownership, worktree status, and full-codebase hardening release.
+
+### Fixed
+
+- **Restart-safe idempotency generations:** Persisted `turnGeneration` on durable task records and saved incremented generations strictly before dispatching prompts or creating rotated sessions so resumes after a restart or failed rotation never collide with prior message or session IDs; legacy persisted records without `turnGeneration` start above prior turn counts safely.
+- **Scoped lease reconciliation, PID-reuse resilience, and fail-closed storage:** Cross-process write-lease reconciliation now filters strictly by lease/task/owner metadata and timestamp and never evicts active healthy leases on reused sessions; corrupt or unreadable lease files fail closed instead of admitting writes; and process ownership checks verify kernel process start times (with a cross-platform boot-time fallback) so recycled PIDs (such as container PID 1) never wedge write admission or recovery.
+- **Evidence freshness stability across non-finalizing persistence:** File-fingerprint snapshots are now captured only when a new execution result finalizes rather than on reconciliation, cancellation, or worktree cleanup, preventing stale prior-turn findings from being re-certified as valid after restart.
+- **Lazy worktree status recovery and cleanup consistency:** Restored tasks now compute live `worktreeStatus` lazily on status/wait inspection (avoiding synchronous Git subprocesses during startup), `cleanupWorktree` and resumed-turn auto-cleanup clear both `worktreePath` and `worktreeStatus`, and `working-tree` base worktrees check for unintegrated commits before removing clean trees.
+- **Full-codebase lifecycle, daemon, config, and validation hardening:** Unknown legacy hydrated roles now fail closed as write-capable for quarantine safety; managed OpenCode daemon startup fails fast on signal termination (`signalCode`) and cancels unreadable health-check bodies; `TaskSnapshot` includes `permissionRejectionCount`; `cancelTask` waits across resume-promise handoffs; embedded `#variant` config patches enforce the 64-character variant limit; `jsonResult` handles `undefined` and fails closed on deeply nested secret strings (`[REDACTED_DEPTH]`); `validateContextFiles` canonicalizes non-existent symlink-aliased paths; attachment opens add `O_NOFOLLOW` after `realpathSync`; multi-paragraph YAML block-scalar skill descriptions preserve text across blank lines; `stdin` close uses the same clean exit path as `SIGINT`/`SIGTERM`; and `scripts/validate-plugin.mjs` reports broken symlinks cleanly.
+
 ## [0.3.1] - 2026-12-11
 
 Release hardening for cross-process write leases, idempotency on OpenCode Go retries, fail-closed Go rotation locking, DAG handoff freshness propagation, target-HEAD worktree integration status, attachment re-validation, rotated-session native skills, and per-request progress isolation.
@@ -153,7 +165,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.0...v0.2.1

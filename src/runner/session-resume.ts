@@ -11,12 +11,12 @@ import {
   extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
 } from "./helpers.js";
 import { fenceRawUpstreamContext } from "./handoff.js";
-import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
+import { captureResultEvidence, hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import {
   absorbResumePartialEvidence, appendResumeRunLogSafely, archiveOrphanedFreshSession, assertResumedModelNotCoolingDown,
   boundedSkillsUsed, cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
   isPrevModelCoolingDown, isResumeModelAuthorized, isStateTaskActive, planResumedSkills, raceResumePrepWithAbort,
-  resumePrepTimeout, verifySessionReusable, type RotationReason, type SteerTaskResult,
+  reserveRotatedTurnGeneration, resumePrepTimeout, verifySessionReusable, type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
 import { runSessionTurn } from "./session-turn.js";
 import { pruneTaskMap } from "./task-store.js";
@@ -173,9 +173,10 @@ async function rotateResumeSession(
   });
   if (resolvedModels.warnings.length > 0) prep.prepWarnings.push(...resolvedModels.warnings);
   const freshModel = resolvedModels.selected;
+  const rotGen = reserveRotatedTurnGeneration(state, t);
   const freshSession = await client!.createSession(
     {
-      id: buildSessionIdempotencyId(taskId, t.turnGeneration + 1, "rot"),
+      id: buildSessionIdempotencyId(taskId, rotGen, "rot"),
       directory: prep.execDir!,
       title: `[aom:${t.role}:resumed] ${message.replace(/\s+/g, " ").slice(0, 50)}`,
       model: freshModel,
@@ -214,6 +215,7 @@ function commitResumeState(prep: PrepState): void {
     baseRole: t.baseRole, agent: t.agent, stallThresholdMs: t.stallThresholdMs, sessionId: t.sessionId,
     modelUsed: t.modelUsed, permissionHash: t.permissionHash, status: t.status, phase: t.phase,
     finishedAt: t.finishedAt, pendingQuestion: t.pendingQuestion, result: t.result,
+    sourceRevision: t.sourceRevision, fileFingerprints: t.fileFingerprints,
     execStartedAt: t.execStartedAt, turnStartedAt: t.turnStartedAt, hydratedFromDisk: t.hydratedFromDisk,
   };
   t.baseRole = baseRole!;
@@ -228,6 +230,8 @@ function commitResumeState(prep: PrepState): void {
   t.finishedAt = undefined;
   t.pendingQuestion = undefined;
   t.result = undefined;
+  t.sourceRevision = undefined;
+  t.fileFingerprints = undefined;
   // F13: A resumed turn starts fresh; keep the prior turn's execution boundary out of its queue metric.
   t.execStartedAt = undefined;
   t.turnStartedAt = Date.now();
@@ -273,9 +277,12 @@ async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnSta
   const { state, t, userPolicy, config, baseRole, resumedModelUsed } = prep;
   const modelBaseKey = extractModelBaseKey(resumedModelUsed!);
   const needsWriteLock = !t.worktreePath && isWriteRole(baseRole!);
+  let acquiredLeaseId: string | undefined;
   run.releaseSlots = await acquireExecutionSlots(state, {
     needsWriteLock, taskId: t.taskId, sessionId: prep.resumedSessionId,
     isSessionUnconfirmed: () => Boolean(t.needsReconciliation || t.confirmedSessionTerminal === false),
+    onWriteLeaseAcquired: (id) => { acquiredLeaseId = id; t.writeLeaseId = id; },
+    onWriteLeaseReleased: () => { if (acquiredLeaseId && t.writeLeaseId === acquiredLeaseId) t.writeLeaseId = undefined; },
     lockDir: t.cwd, writeScope: t.writeScope ?? [], workspaceRoots: t.workspaceRoots, modelBaseKey,
     userModelCap: modelBaseKey ? userPolicy!.modelConcurrency[modelBaseKey] : undefined,
     workspaceModelCap: modelBaseKey ? config!.modelConcurrency[modelBaseKey] : undefined,
@@ -337,33 +344,18 @@ async function handleResumeFailure(
       ? extractStructuredOutput(baseRole!, redactText(partial.partialSummary), partial.partialVerifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })))
       : undefined;
   const { status, finalError, result: res } = buildTerminalFailureResult({
-    taskId,
-    sessionId: prep.resumedSessionId!,
-    role: t.role,
-    baseRole: baseRole!,
-    modelUsed: resumedModelUsed!,
-    fallbackUsed: false,
-    startedAt: t.startedAt,
+    taskId, sessionId: prep.resumedSessionId!, role: t.role, baseRole: baseRole!, modelUsed: resumedModelUsed!,
+    fallbackUsed: false, startedAt: t.startedAt,
     queueMs: run.resumeQueueMs ?? Math.max(0, now - turnStartMs),
     executionMs: run.resumeExecStartMs !== undefined ? Math.max(0, now - run.resumeExecStartMs) : undefined,
-    timeoutMs: run.deadline.getEffectiveBudgetMs(),
-    stallThresholdMs: t.stallThresholdMs,
-    signal: t.abortController.signal,
-    err,
-    logPath: run.logPath,
-    toolCount: t.toolCount,
-    tokens: partial.partialTokens,
-    costUsd: partial.partialCostUsd,
-    skillsInjected: prep.skillsInjected,
-    skillsUsed: boundedSkillsUsed(partial.partialSkillsUsed),
-    partialSummary: partial.partialSummary,
-    maxOutputChars: prep.config!.maxOutputChars,
-    structured: partialStructured,
-    progress: snapshotTaskProgress(t, now),
-    filesChanged: partial.filesChanged,
-    boundaryViolation: partial.boundaryViolation,
-    worktreePath: t.worktreePath,
-    warnings: run.warnings,
+    timeoutMs: run.deadline.getEffectiveBudgetMs(), stallThresholdMs: t.stallThresholdMs,
+    signal: t.abortController.signal, err, logPath: run.logPath, toolCount: t.toolCount,
+    tokens: partial.partialTokens, costUsd: partial.partialCostUsd,
+    skillsInjected: prep.skillsInjected, skillsUsed: boundedSkillsUsed(partial.partialSkillsUsed),
+    partialSummary: partial.partialSummary, maxOutputChars: prep.config!.maxOutputChars,
+    structured: partialStructured, progress: snapshotTaskProgress(t, now),
+    filesChanged: partial.filesChanged, boundaryViolation: partial.boundaryViolation,
+    worktreePath: t.worktreePath, warnings: run.warnings,
   });
   appendResumeRunLogSafely(state, taskId, {
     ts: new Date().toISOString(), type: status, summary: finalError,
@@ -410,7 +402,8 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
   }
   // Archive BEFORE publishing terminal status so a follow-up resume's archived:false cannot race this turn's archived:true.
   cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
-  if (finalResult.worktreePath) attachTaskWorktreeStatus(t, finalResult);
+  if (!t.worktreePath) { delete finalResult.worktreePath; delete finalResult.worktreeStatus; }
+  else if (finalResult.worktreePath) attachTaskWorktreeStatus(t, finalResult);
   if (!t.needsReconciliation && t.confirmedSessionTerminal !== false) {
     await prep.client!.updateSession(prep.resumedSessionId!, { archived: true }).catch(() => undefined);
   }
@@ -427,6 +420,7 @@ function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalRes
   t.activeBackgroundJobs = 0;
   t.finishedAt = Date.now();
   try {
+    captureResultEvidence(t, finalResult);
     persistTask(state, t, finalResult);
     pruneTaskMap(state);
   } catch { /* In-memory terminal state remains authoritative if local persistence fails. */ }

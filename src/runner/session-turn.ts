@@ -7,6 +7,7 @@ import { extractNeedsInputQuestion, extractStructuredOutput } from "../structure
 import type { RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
 import { addTokens, buildPromptMessageId, emptyTokens } from "./helpers.js";
 import { extractAssistantOutput, extractMessageId } from "./output.js";
+import { persistTask } from "./recovery.js";
 import { interruptAndGuard } from "./session-control.js";
 import { subscribeTurnEvents, type TurnEventTracker } from "./session-events.js";
 import {
@@ -178,7 +179,8 @@ async function auditAndMergeFiles(
 async function dispatchPromptIfNeeded(ctx: TurnCtx): Promise<void> {
   const { params, client, sessionId, signal } = ctx;
   if (!params.sendPrompt) return;
-  // B01: Mark dispatched BEFORE awaiting HTTP response — a dropped connection may still have queued the turn server-side.
+  // Durably record the incremented turnGeneration before sending the prompt so a crash/restart cannot reuse the message ID.
+  persistTask(ctx.state, ctx.managed, undefined, { strict: true });
   ctx.promptDispatched = true;
   ctx.tracker.markPromptDispatched();
   await dispatchPromptWithNativeAttachments({

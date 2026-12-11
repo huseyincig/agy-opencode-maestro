@@ -38,6 +38,13 @@ async function verifySessionStopped(client: OpenCodeClient, sessionId: string): 
   return false;
 }
 
+interface LeaseOwnerHint {
+  taskId?: string;
+  leaseId?: string;
+  ownerInstanceId?: string;
+  ownerPid?: number;
+}
+
 function recordUnconfirmedInterrupt(
   state: RunnerState,
   sessionId: string,
@@ -45,17 +52,22 @@ function recordUnconfirmedInterrupt(
   canonicalDir: string,
   workspaceRoots: string[] | undefined,
   managed: ManagedTask | undefined,
+  leaseOwner?: LeaseOwnerHint,
 ): void {
   if (isWriteRole(role)) {
     state.fileLocks.quarantine(canonicalDir, workspaceRoots);
   }
+  const leaseId = leaseOwner?.leaseId ?? managed?.writeLeaseId;
   // B01 + B02: Record every unconfirmed interrupt in persistent reconciliation state.
   registerUnreconciledSession(state, {
-    taskId: managed?.taskId ?? sessionId,
+    taskId: leaseOwner?.taskId ?? managed?.taskId ?? sessionId,
     sessionId,
     baseRole: role,
     execDir: canonicalDir,
     workspaceRoots: workspaceRoots ?? managed?.workspaceRoots,
+    ...(leaseId ? { leaseId } : {}),
+    ownerInstanceId: leaseOwner?.ownerInstanceId ?? state.instanceId,
+    ownerPid: leaseOwner?.ownerPid ?? process.pid,
   });
 }
 
@@ -67,6 +79,7 @@ export async function interruptAndGuard(
   canonicalDir: string,
   workspaceRoots?: string[],
   managed?: ManagedTask,
+  leaseOwner?: LeaseOwnerHint,
 ): Promise<boolean> {
   const existing = state.inflightInterrupts.get(sessionId);
   if (existing) return existing;
@@ -83,7 +96,7 @@ export async function interruptAndGuard(
       confirmed = false;
     } finally {
       if (!confirmed) {
-        recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed);
+        recordUnconfirmedInterrupt(state, sessionId, role, canonicalDir, workspaceRoots, managed, leaseOwner);
       }
       if (confirmed) {
         await client.updateSession(sessionId, { archived: true }).catch(() => undefined);
@@ -249,11 +262,13 @@ async function cancelActiveTask(state: RunnerState, t: ManagedTask): Promise<voi
       );
     }
   }
-  // D006: Await any in-flight resume prep promise as well as the active task promise.
+  // D006: Await any in-flight resume prep promise as well as the active task promise (re-check if resume swapped t.promise).
   if (t.resumePrepPromise) {
     await t.resumePrepPromise.catch(() => undefined);
   }
-  await t.promise.catch(() => undefined);
+  const activePromise = t.promise;
+  await activePromise.catch(() => undefined);
+  if (t.promise !== activePromise) await t.promise.catch(() => undefined);
 }
 
 async function cancelNeedsInputTask(state: RunnerState, t: ManagedTask): Promise<void> {

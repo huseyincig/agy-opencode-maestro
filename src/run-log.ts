@@ -11,7 +11,7 @@ import {
 import { ensurePrivateDir, redactText, redactValue, writeFileAtomicPrivate } from "./security.js";
 
 export type { PersistedTaskRecord } from "./run-log-lock.js";
-export { isProcessAlive } from "./run-log-lock.js";
+export { CURRENT_PROCESS_START_TIME, isOwnerProcessAlive, isProcessAlive } from "./run-log-lock.js";
 
 export interface RunLogEntry {
   ts: string;

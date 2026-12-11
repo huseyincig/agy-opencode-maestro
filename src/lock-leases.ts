@@ -2,13 +2,19 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { scopesConflict, toAbsoluteScopes } from "./locks.js";
-import { acquireIndexLock, isProcessAlive, releaseIndexLock } from "./run-log-lock.js";
+import {
+  acquireIndexLock,
+  CURRENT_PROCESS_START_TIME,
+  isOwnerProcessAlive,
+  releaseIndexLock,
+} from "./run-log-lock.js";
 import { interruptAndGuard } from "./runner/session-control.js";
 import type { RunnerState } from "./runner/types.js";
 
 export interface WriteLeaseRecord {
   leaseId: string;
   pid: number;
+  pidStartTime?: string;
   instanceId: string;
   taskId: string;
   sessionId?: string;
@@ -17,6 +23,16 @@ export interface WriteLeaseRecord {
   canonicalDir: string;
   canonicalScopes: string[];
   startedAt: number;
+}
+
+export interface ReconciledLeaseFilter {
+  sessionId: string;
+  taskId?: string;
+  leaseId?: string;
+  ownerInstanceId?: string;
+  ownerPid?: number;
+  currentInstanceId?: string;
+  maxStartedAt?: number;
 }
 
 export interface CrossProcessLeaseHandle {
@@ -67,20 +83,51 @@ function leaseFilePath(dataDir: string, lockRoot: string): string {
   return path.join(dir, `${hash}.json`);
 }
 
-function parseLeaseArray(filePath: string): WriteLeaseRecord[] {
-  if (!fs.existsSync(filePath)) return [];
+function isValidLeaseRecord(entry: unknown): entry is WriteLeaseRecord {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const r = entry as Record<string, unknown>;
+  return (
+    typeof r.leaseId === "string" && r.leaseId.length > 0 &&
+    typeof r.pid === "number" && Number.isFinite(r.pid) &&
+    typeof r.instanceId === "string" &&
+    typeof r.taskId === "string" &&
+    typeof r.lockRoot === "string" &&
+    typeof r.canonicalDir === "string" &&
+    Array.isArray(r.canonicalScopes) && r.canonicalScopes.every((s) => typeof s === "string") &&
+    typeof r.startedAt === "number" && Number.isFinite(r.startedAt)
+  );
+}
+
+function parseLeaseArray(filePath: string, opts: { strict?: boolean } = {}): WriteLeaseRecord[] {
+  let rawText: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (entry): entry is WriteLeaseRecord =>
-        Boolean(entry && typeof entry === "object" && typeof (entry as WriteLeaseRecord).leaseId === "string" &&
-          typeof (entry as WriteLeaseRecord).pid === "number" &&
-          Array.isArray((entry as WriteLeaseRecord).canonicalScopes)),
-    );
-  } catch {
+    rawText = fs.readFileSync(filePath, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" is unreadable: ${(err as Error).message}`);
     return [];
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch (err) {
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" contains invalid JSON: ${(err as Error).message}`);
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    if (opts.strict) throw new Error(`Write lease file "${filePath}" root must be a JSON array.`);
+    return [];
+  }
+  const valid: WriteLeaseRecord[] = [];
+  let malformed = 0;
+  for (const entry of raw) {
+    if (isValidLeaseRecord(entry)) valid.push(entry);
+    else malformed++;
+  }
+  if (opts.strict && malformed > 0) {
+    throw new Error(`Write lease file "${filePath}" contains ${malformed} malformed lease record(s); refusing write admission.`);
+  }
+  return valid;
 }
 
 function writeLeaseArrayAtomic(filePath: string, records: WriteLeaseRecord[]): void {
@@ -118,7 +165,7 @@ export function writeLeaseRecordForTest(dataDir: string, lockRoot: string, recor
 
 function removeLeaseRecord(dataDir: string, lockRoot: string, leaseId: string): void {
   withLeaseFileLock(dataDir, lockRoot, (filePath) => {
-    const list = parseLeaseArray(filePath).filter((r) => r.leaseId !== leaseId);
+    const list = parseLeaseArray(filePath, { strict: true }).filter((r) => r.leaseId !== leaseId);
     writeLeaseArrayAtomic(filePath, list);
   });
 }
@@ -130,7 +177,7 @@ function updateLeaseRecord(
   patch: Partial<Pick<WriteLeaseRecord, "sessionId" | "needsReconciliation">>,
 ): boolean {
   return withLeaseFileLock(dataDir, lockRoot, (filePath) => {
-    const list = parseLeaseArray(filePath);
+    const list = parseLeaseArray(filePath, { strict: true });
     let updated = false;
     for (const rec of list) {
       if (rec.leaseId === leaseId) {
@@ -143,8 +190,30 @@ function updateLeaseRecord(
   });
 }
 
-export function clearReconciledSessionLeases(dataDir: string, sessionId: string): void {
-  if (!sessionId) return;
+function isLeaseOwnerAlive(rec: WriteLeaseRecord, currentInstanceId?: string): boolean {
+  return isOwnerProcessAlive(rec.pid, {
+    expectedStartTime: rec.pidStartTime,
+    recordStartedAt: rec.startedAt,
+    sameProcessForeignInstance: currentInstanceId !== undefined && rec.instanceId !== currentInstanceId,
+  });
+}
+
+function matchesReconciledLease(r: WriteLeaseRecord, filter: ReconciledLeaseFilter): boolean {
+  if (r.sessionId !== filter.sessionId) return false;
+  // Never evict an active healthy lease owned by a live process not awaiting reconciliation.
+  const awaitingReconcile = r.needsReconciliation === true || !isLeaseOwnerAlive(r, filter.currentInstanceId);
+  if (!awaitingReconcile) return false;
+  if (filter.leaseId && r.leaseId !== filter.leaseId) return false;
+  if (filter.taskId && r.taskId !== filter.taskId) return false;
+  if (filter.ownerInstanceId && r.instanceId !== filter.ownerInstanceId) return false;
+  if (filter.ownerPid !== undefined && r.pid !== filter.ownerPid) return false;
+  if (filter.maxStartedAt !== undefined && r.startedAt > filter.maxStartedAt) return false;
+  return true;
+}
+
+export function clearReconciledSessionLeases(dataDir: string, target: string | ReconciledLeaseFilter): void {
+  const filter: ReconciledLeaseFilter = typeof target === "string" ? { sessionId: target } : target;
+  if (!filter.sessionId) return;
   const dir = path.join(dataDir, "locks");
   if (!fs.existsSync(dir)) return;
   let files: string[];
@@ -158,14 +227,14 @@ export function clearReconciledSessionLeases(dataDir: string, sessionId: string)
     try {
       const handle = acquireIndexLock(`${filePath}.lock`);
       try {
-        const list = parseLeaseArray(filePath);
-        const filtered = list.filter((r) => r.sessionId !== sessionId);
+        const list = parseLeaseArray(filePath, { strict: true });
+        const filtered = list.filter((r) => !matchesReconciledLease(r, filter));
         if (filtered.length !== list.length) writeLeaseArrayAtomic(filePath, filtered);
       } finally {
         releaseIndexLock(handle);
       }
     } catch {
-      // best-effort post-reconciliation lease cleanup
+      // Leave unreadable/corrupt lease files intact; never wipe on error.
     }
   }
 }
@@ -192,7 +261,7 @@ function tryClaimOrFindBlockers(opts: AcquireCrossProcessLeaseOptions, leaseId: 
   deadWithSession: WriteLeaseRecord[];
 } {
   return withLeaseFileLock(opts.dataDir, opts.lockRoot, (filePath) => {
-    const existing = parseLeaseArray(filePath);
+    const existing = parseLeaseArray(filePath, { strict: true });
     const kept: WriteLeaseRecord[] = [];
     const liveConflicts: WriteLeaseRecord[] = [];
     const deadWithSession: WriteLeaseRecord[] = [];
@@ -202,7 +271,7 @@ function tryClaimOrFindBlockers(opts: AcquireCrossProcessLeaseOptions, leaseId: 
         continue;
       }
       const overlaps = scopesConflict(rec.canonicalScopes, opts.canonicalScopes);
-      const alive = isProcessAlive(rec.pid);
+      const alive = isLeaseOwnerAlive(rec, opts.instanceId);
       if (!alive || rec.needsReconciliation === true) {
         if (!rec.sessionId || verifiedDeadIds.has(rec.leaseId)) continue; // safe to drop verified/sessionless lease
         kept.push(rec);
@@ -219,6 +288,7 @@ function tryClaimOrFindBlockers(opts: AcquireCrossProcessLeaseOptions, leaseId: 
     kept.push({
       leaseId,
       pid: process.pid,
+      ...(CURRENT_PROCESS_START_TIME ? { pidStartTime: CURRENT_PROCESS_START_TIME } : {}),
       instanceId: opts.instanceId,
       taskId: opts.taskId,
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
@@ -306,8 +376,9 @@ export async function acquireSharedWriteOwnership(
     workspaceRoots?: string[];
     signal?: AbortSignal;
     isSessionUnconfirmed?: () => boolean;
+    onLeaseReleased?: () => void;
   },
-): Promise<{ release: () => void; bindSession: (sessionId: string) => void }> {
+): Promise<{ leaseId: string; release: () => void; bindSession: (sessionId: string) => void }> {
   const releaseInProcess = await state.fileLocks.acquire(opts.dir, opts.writeScope, opts.signal, opts.workspaceRoots);
   const canonicalDir = state.fileLocks.canonicalDir(opts.dir);
   const lockRoot = state.fileLocks.resolveLockRoot(opts.dir, opts.workspaceRoots);
@@ -326,6 +397,7 @@ export async function acquireSharedWriteOwnership(
     });
     let released = false;
     return {
+      leaseId: lease.leaseId,
       bindSession: (sid: string) => lease.bindSession(sid),
       release: () => {
         if (released) return;
@@ -334,6 +406,7 @@ export async function acquireSharedWriteOwnership(
           lease.retainForReconciliation();
         } else {
           lease.release();
+          opts.onLeaseReleased?.();
         }
         releaseInProcess();
       },
@@ -370,6 +443,8 @@ async function verifyOrInterruptDeadOwnerSession(
     "coder",
     dead.canonicalDir,
     [dead.lockRoot],
+    undefined,
+    { taskId: dead.taskId, leaseId: dead.leaseId, ownerInstanceId: dead.instanceId, ownerPid: dead.pid },
   );
   if (confirmed) return { canEvict: true };
   return {

@@ -29,6 +29,9 @@ export interface PersistedTaskRecord {
   requestedSkills?: string[];
   ownerInstanceId?: string;
   ownerPid?: number;
+  ownerPidStartTime?: string;
+  writeLeaseId?: string;
+  turnGeneration?: number;
   modelUsed: string;
   actualModelUsed?: string;
   permissionHash?: string;
@@ -99,6 +102,8 @@ function sleepSyncMs(ms: number): void {
   Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
 }
 
+export const PROCESS_BOOT_MS = Date.now() - Math.floor(process.uptime() * 1000);
+
 export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -107,6 +112,43 @@ export function isProcessAlive(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === "EPERM";
   }
+}
+
+export function readProcessStartTime(pid: number): string | undefined {
+  if (process.platform !== "linux" || !Number.isInteger(pid) || pid <= 0) return undefined;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) return undefined;
+    const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
+    // Field 22 in /proc/<pid>/stat (starttime) is index 19 after comm (field 2).
+    return fields[19] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const CURRENT_PROCESS_START_TIME = readProcessStartTime(process.pid);
+
+export function isOwnerProcessAlive(
+  pid: number,
+  opts: { expectedStartTime?: string; recordStartedAt?: number; sameProcessForeignInstance?: boolean } = {},
+): boolean {
+  if (!isProcessAlive(pid)) return false;
+  if (opts.expectedStartTime) {
+    const liveStart = readProcessStartTime(pid);
+    if (liveStart && liveStart !== opts.expectedStartTime) return false;
+  }
+  if (
+    opts.sameProcessForeignInstance &&
+    pid === process.pid &&
+    typeof opts.recordStartedAt === "number" &&
+    opts.recordStartedAt > 1_000_000_000_000 &&
+    opts.recordStartedAt < PROCESS_BOOT_MS - 1000
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function makeNonce(): string {
@@ -314,10 +356,10 @@ function isStructuredTaskOutput(value: unknown): boolean {
 
 const OPTIONAL_STRING_RECORD_KEYS = [
   "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision",
-  "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "actualModelUsed", "permissionHash",
+  "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "ownerPidStartTime", "writeLeaseId", "actualModelUsed", "permissionHash",
   "pendingQuestion", "error", "sourceRevision",
 ] as const;
-const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "queueMs", "executionMs", "permissionRejectionCount"] as const;
+const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"] as const;
 const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"] as const;
 const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots", "writeScope", "requestedSkills", "skillsInjected", "skillsRecommended", "skillsUsed", "warnings",

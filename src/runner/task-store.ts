@@ -2,6 +2,7 @@ import { redactText } from "../security.js";
 import type { TaskPhase, TaskResult } from "../types.js";
 import { awaitResumeChange, subscribeTaskProgress } from "./helpers.js";
 import type { ManagedTask, RunnerState, TaskSnapshot } from "./types.js";
+import { attachTaskWorktreeStatus } from "./worktree-status.js";
 
 const IN_FLIGHT_PHASES: ReadonlySet<TaskPhase> = new Set(["receiving_reasoning", "streaming_output", "compacting"]);
 
@@ -86,6 +87,7 @@ export function toSnapshot(t: ManagedTask, opts: { resuming?: boolean } = {}): T
       pendingQuestion: redactOptional(t.pendingQuestion),
     }),
     toolCount: t.toolCount,
+    ...(t.permissionRejectionCount !== undefined ? { permissionRejectionCount: t.permissionRejectionCount } : {}),
     ...compactFields({
       reasoningChars: t.reasoningChars,
       outputChars: t.outputChars,
@@ -122,10 +124,18 @@ export function pruneTaskMap(state: RunnerState): void {
   }
 }
 
+function ensureHydratedWorktreeStatus(t: ManagedTask): void {
+  const res = t.result;
+  if (t.hydratedFromDisk && res?.worktreePath && !res.worktreeStatus) {
+    attachTaskWorktreeStatus(t, res);
+  }
+}
+
 export function getStatus(state: RunnerState, taskId?: string): TaskSnapshot | TaskSnapshot[] {
   if (taskId) {
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
+    ensureHydratedWorktreeStatus(t);
     return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
   }
   return Array.from(state.tasks.values())
@@ -276,8 +286,12 @@ export async function waitTasks(
   const completed: TaskResult[] = [];
   const running: TaskSnapshot[] = [];
   for (const t of tracked) {
-    if (isDone(t)) completed.push(t.result!);
-    else running.push(toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+    if (isDone(t)) {
+      ensureHydratedWorktreeStatus(t);
+      completed.push(t.result!);
+    } else {
+      running.push(toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+    }
   }
   return { completed, running, missing };
 }

@@ -371,10 +371,11 @@ export function validateContextFiles(cwd: string, files: string[]): string[] {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     const candidate = path.isAbsolute(trimmed) ? trimmed : path.resolve(realCwd, trimmed);
-    if (!isPathInsideDir(candidate, realCwd)) {
+    const canonical = resolveCanonicalPath(candidate);
+    if (!isPathInsideDir(canonical, realCwd)) {
       throw new Error(`contextFile escapes workspace cwd: "${raw}"`);
     }
-    const rel = path.relative(realCwd, fs.existsSync(candidate) ? fs.realpathSync(candidate) : candidate);
+    const rel = path.relative(realCwd, canonical);
     validated.push(rel.split(path.sep).join("/"));
   }
   return validated;

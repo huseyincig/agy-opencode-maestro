@@ -52,9 +52,7 @@ async function main(): Promise<void> {
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  process.stdin.on("end", () => {
-    void shutdown();
-  });
+  process.stdin.on("end", onSignal);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

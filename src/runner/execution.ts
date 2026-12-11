@@ -24,7 +24,7 @@ import { captureReviewerGitDiff } from "./reviewer-diff.js";
 import { runSessionTurn } from "./session-turn.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
-import { attachTaskWorktreeStatus } from "./worktree-status.js";
+import { attachTaskWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
 
 function createExecContext(
   state: RunnerState, managed: ManagedTask, input: TaskInput, batchLimiter?: BatchSlotLimiter,
@@ -276,7 +276,7 @@ function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): void {
   // F02/F66: A resumable task still needs its worktree; never clean it up on an intermediate/retry path.
   if (runOutcome.status === "needs_input") { attachTaskWorktreeStatus(managed, runOutcome); return; }
   if (input.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0) {
+    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
       removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
       managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
     } else {

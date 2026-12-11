@@ -125,6 +125,7 @@ export interface ManagedTask {
   pendingQuestion?: string;
   needsReconciliation?: boolean;
   confirmedSessionTerminal?: boolean;
+  writeLeaseId?: string;
   turnGeneration: number;
   activeTurnGeneration?: number;
   steerSeq?: number;
@@ -168,6 +169,9 @@ export interface HydratedInFlightSession {
   baseRole: RoleName;
   execDir: string;
   workspaceRoots?: string[];
+  leaseId?: string;
+  ownerInstanceId?: string;
+  ownerPid?: number;
 }
 
 export interface RunnerState {

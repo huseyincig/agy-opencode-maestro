@@ -99,7 +99,8 @@ export const BatchItemSchema = z.object({
 
 function redactStringsOnly<T>(value: T, seen = new WeakSet<object>(), depth = 0): T {
   if (typeof value === "string") return redactText(value) as T;
-  if (value === null || typeof value !== "object" || depth > 20) return value;
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 20) return "[REDACTED_DEPTH]" as T;
   if (value instanceof Date || ArrayBuffer.isView(value)) return value;
   if (seen.has(value as object)) return "[Circular]" as T;
   seen.add(value as object);
@@ -117,7 +118,7 @@ function redactStringsOnly<T>(value: T, seen = new WeakSet<object>(), depth = 0)
 
 export function jsonResult(data: unknown, isError = false) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(redactStringsOnly(data), null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(redactStringsOnly(data ?? null), null, 2) ?? "null" }],
     ...(isError ? { isError: true } : {}),
   };
 }

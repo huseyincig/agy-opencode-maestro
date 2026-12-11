@@ -17,15 +17,8 @@ export interface SkillRecord {
   content?: string;
 }
 
-export interface SkippedSkill {
-  path: string;
-  reason: string;
-}
-
-export interface SkillDiscoveryResult {
-  skills: SkillRecord[];
-  skippedDefinitions: SkippedSkill[];
-}
+export interface SkippedSkill { path: string; reason: string; }
+export interface SkillDiscoveryResult { skills: SkillRecord[]; skippedDefinitions: SkippedSkill[]; }
 
 const VALID_SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const MAX_SKILL_FILE_BYTES = 256 * 1024;
@@ -91,7 +84,16 @@ function isBlockScalar(val: string): boolean {
 function readBlockScalar(lines: string[], start: number): { value: string; next: number } {
   const block: string[] = [];
   let i = start;
-  while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) block.push(lines[++i].trim());
+  while (i + 1 < lines.length) {
+    const next = lines[i + 1];
+    if (/^\s+/.test(next)) { block.push(next.trim()); i++; continue; }
+    if (next.trim() === "") {
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() === "") j++;
+      if (j < lines.length && /^\s+/.test(lines[j])) { i = j - 1; continue; }
+    }
+    break;
+  }
   return { value: block.join(" "), next: i };
 }
 

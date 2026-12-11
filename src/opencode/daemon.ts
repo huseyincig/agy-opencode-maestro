@@ -4,28 +4,10 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { redactText, writeFileAtomicPrivate } from "../security.js";
-import {
-  buildAuthHeaders,
-  isSupportedV2Major,
-  parseMajorVersion,
-  readServiceRegistration,
-  resolveOpencodeBinary,
-} from "./process-helpers.js";
-import {
-  getProcessStartIdentity,
-  isPidRunning,
-  terminateOwnedPid,
-  terminateOwnedProcess,
-  verifyOpencodeServeProcess,
-} from "./process.js";
+import { buildAuthHeaders, isSupportedV2Major, parseMajorVersion, readServiceRegistration, resolveOpencodeBinary } from "./process-helpers.js";
+import { getProcessStartIdentity, isPidRunning, terminateOwnedPid, terminateOwnedProcess, verifyOpencodeServeProcess } from "./process.js";
 
-export {
-  isSupportedV2Major,
-  parseMajorVersion,
-  readServiceRegistration,
-  resolveOpencodeBinary,
-  type ServiceRegistration,
-} from "./process-helpers.js";
+export { isSupportedV2Major, parseMajorVersion, readServiceRegistration, resolveOpencodeBinary, type ServiceRegistration } from "./process-helpers.js";
 export { verifyOpencodeServeProcess } from "./process.js";
 
 export interface DaemonEndpoint {
@@ -79,7 +61,9 @@ async function isEndpointHealthy(
       await res.body?.cancel().catch(() => undefined);
       return { ok: false };
     }
-    const body = (await res.json()) as { version?: string };
+    let body: { version?: string };
+    try { body = (await res.json()) as { version?: string }; }
+    catch { await res.body?.cancel().catch(() => undefined); return { ok: false }; }
     return { ok: true, version: typeof body.version === "string" ? body.version : undefined };
   } catch (err) {
     return { ok: false, timedOut: isTimeoutError(err) };
@@ -373,9 +357,10 @@ export class OpenCodeDaemonManager {
         if (this.managedChild === child) this.managedChild = null;
         throw new Error(`Failed to spawn OpenCode server (${binary}): ${redactText(spawnState.error.message)}`);
       }
-      if (child.exitCode !== null) {
+      if (child.exitCode !== null || child.signalCode !== null) {
         if (this.managedChild === child) this.managedChild = null;
-        throw new Error(`Private OpenCode server exited early (code ${child.exitCode}): ${redactText(getStderrTail().trim())}`);
+        const exitDesc = child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`;
+        throw new Error(`Private OpenCode server exited early (${exitDesc}): ${redactText(getStderrTail().trim())}`);
       }
       if (await this.tryFinishManagedStartup(child, url, headers)) return this.activeEndpoint as DaemonEndpoint;
       await sleep(250);

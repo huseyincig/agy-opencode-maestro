@@ -32,7 +32,7 @@ import { executeManaged } from "./execution.js";
 import { validateAsyncDependencies } from "./dependencies.js";
 import { buildTerminalFailureResult, emptyTokens } from "./helpers.js";
 import { notifyTaskProgress, subscribeTaskProgress } from "./helpers.js";
-import { hydratePersistedTasks, persistTask, reconcileHydratedTasks } from "./recovery.js";
+import { captureResultEvidence, hydratePersistedTasks, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import { cancelAll, cancelTask, steerTask } from "./session-control.js";
 import type { SteerTaskResult } from "./resume-helpers.js";
 import { getStatus, pruneTaskMap, waitTasks } from "./task-store.js";
@@ -407,6 +407,7 @@ export class TaskRunner {
         if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
         // F38: Local persistence/pruning failures must never strand a task in a non-terminal state.
         try {
+          captureResultEvidence(managed, result);
           persistTask(this.state, managed, result);
           pruneTaskMap(this.state);
         } catch {
@@ -431,6 +432,7 @@ export class TaskRunner {
         managed.finishedAt = Date.now();
         if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
         try {
+          captureResultEvidence(managed, result);
           persistTask(this.state, managed, result);
           pruneTaskMap(this.state);
         } catch {
