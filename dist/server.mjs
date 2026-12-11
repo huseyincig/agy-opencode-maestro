@@ -37711,7 +37711,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.3.2";
+var PLUGIN_VERSION = "0.3.3";
 
 // src/mcp/config-tools.ts
 import fs25 from "node:fs";

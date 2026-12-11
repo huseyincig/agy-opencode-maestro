@@ -152,15 +152,17 @@ if (!fs.existsSync(bundlePath)) {
   }
 }
 
-// 4. Validate rules/AGENTS.md (plain Markdown, NO frontmatter)
-const rulesPath = path.join(root, "rules", "AGENTS.md");
-if (!fs.existsSync(rulesPath)) {
-  fail("Missing rules/AGENTS.md");
-} else {
-  assertNoBom(rulesPath);
-  const rulesText = fs.readFileSync(rulesPath, "utf8");
-  if (rulesText.startsWith("---")) {
-    fail("rules/AGENTS.md must be plain Markdown with NO YAML frontmatter");
+// 4. Validate rules/AGENTS.md and rules/GEMINI.md (plain Markdown, NO frontmatter)
+for (const ruleFile of ["AGENTS.md", "GEMINI.md"]) {
+  const rulesPath = path.join(root, "rules", ruleFile);
+  if (!fs.existsSync(rulesPath)) {
+    fail(`Missing rules/${ruleFile}`);
+  } else {
+    assertNoBom(rulesPath);
+    const rulesText = fs.readFileSync(rulesPath, "utf8");
+    if (rulesText.startsWith("---")) {
+      fail(`rules/${ruleFile} must be plain Markdown with NO YAML frontmatter`);
+    }
   }
 }
 

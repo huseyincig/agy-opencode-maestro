@@ -5,25 +5,40 @@ description: Use when delegating specialist work to OpenCode through Maestro, co
 
 # Maestro — Operational Playbook
 
-Apply the existing engineering and orchestration rules. This skill explains how to use Maestro's actual capabilities; it does not introduce another workflow, permission policy or mandatory review process. Use the live MCP tool schemas as the authority for inputs and limits; consult current effective role settings for actual permissions.
+Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rules. This playbook explains how to use Maestro's runtime capabilities accurately; it does not add a mandatory workflow, permission policy or review chain. Treat the live MCP tool schemas as the authority for inputs and limits, and consult effective role settings for actual permissions.
 
 ## 1. Select the execution shape
 
-| Tool | Use when |
-|---|---|
-| `aom_delegate_task` | One bounded task whose result you need before continuing. |
-| `aom_delegate_batch` | Independent tasks or a known dependency graph within one bounded batch. |
-| `aom_start_task` | Long, uncertain or independent work that can run while you coordinate other work. Supports up to 10 tasks, optional `dependsOnTaskIds` on already-issued task IDs, and optional collaboration group enrollment. |
-| `aom_wait_tasks` | Collect asynchronous results using `mode: "any"` or `"all"`, with optional `summaryMode` (`"full"`, `"excerpt"`, or `"metadata"`) to keep multi-task responses compact. |
-| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Omit `taskId` to list tasks. |
-| `aom_task_logs` | Inspect relevant evidence, errors or unexpected progress using `tail`, `cursor` and `limit`. |
-| `aom_steer_task` | Answer a question, redirect an active worker or continue a previous task/session when supported. |
-| `aom_cancel_task` | Stop work that is no longer needed or cannot safely continue (including waiting or `needs_input`); optionally clean up its worktree. |
-| `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group. |
-| `aom_collab_read` | Read bounded paginated entries, peer membership and unresolved blockers/questions from an authorized collaboration group. |
-| `aom_team` | Manager-only collaboration group lifecycle: `action: "list"` (authorized open groups, optional `includeClosed`), `"status"` (compact member/dependency/question/blocker summary), or `"close"` (end an idle explicit group once all members are settled). |
+### Quick decision guide
 
-Use synchronous execution when the result is needed immediately. Prefer asynchronous execution for uncertain-duration work that benefits from adaptive budgets or concurrent coordination. Batch and asynchronous multi-start accept up to 10 tasks per call; effective concurrency remains subject to runtime limits. For async dependencies on already-started same-workspace tasks, pass `dependsOnTaskIds` (max 10): waiting successors hold no execution slots, file locks or worktrees until all prerequisites succeed under the same success predicate as static batch, and pin prerequisite evidence at readiness. `aom_wait_tasks` accepts up to 20 task IDs; a wait window expiring does not cancel their execution.
+| Work situation | Preferred execution shape |
+|---|---|
+| Small, clear change or quick lookup | Handle directly in Antigravity |
+| One bounded specialist task needed immediately | `aom_delegate_task` |
+| Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
+| Long, uncertain-duration or dynamically evolving work | `aom_start_task` + `aom_wait_tasks` |
+| Dependencies on already-launched async tasks | `aom_start_task` with `dependsOnTaskIds` |
+| Follow-up, fix or course-correction on an existing task | `aom_steer_task` |
+| Cooperating workers that need shared decisions/evidence | Opt-in collaboration group (`aom_collab_*`, `aom_team`) |
+| Independent second opinions on a high-stakes decision | Parallel read-only `aom_delegate_batch` |
+
+### Execution and coordination tools
+
+| Tool | Purpose |
+|---|---|
+| `aom_delegate_task` | Synchronous single-task delegation when the result is needed before continuing. |
+| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves within one bounded deadline. |
+| `aom_start_task` | Async launch (1–10 tasks) supporting adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), and collaboration group enrollment. |
+| `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). An expired wait window never cancels workers. |
+| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Omit `taskId` to list tasks. |
+| `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
+| `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session. |
+| `aom_cancel_task` | Stop unneeded or unsafe work (including queued, waiting or `needs_input`), with optional worktree cleanup. |
+| `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group. |
+| `aom_collab_read` | Read bounded paginated entries, peer membership and unresolved blockers/questions from an authorized group. |
+| `aom_team` | Manager-only collaboration lifecycle: `"list"` (open groups, optional `includeClosed`), `"status"`, or `"close"` (idle explicit groups only). |
+
+Waiting `dependsOnTaskIds` successors hold no execution slots, file locks or worktrees until all prerequisites succeed under the same success predicate as static batch, and pin prerequisite evidence at readiness. Effective concurrency always follows runtime limits. When collecting many parallel tasks via `aom_wait_tasks`, prefer `summaryMode: "excerpt"` or `"metadata"` and inspect full details selectively via `aom_task_logs` to keep manager context lean.
 
 ## 2. Select the specialist
 
@@ -37,17 +52,24 @@ Use synchronous execution when the result is needed immediately. Prefer asynchro
 | `writer` | Technical documentation and specifications | `technical-writing` |
 | `vision` | Visual artifacts and observable interface inspection | `interface-inspection` |
 
-Use a configured custom role when it fits better. `role: "auto"` assists classification when the appropriate specialist is unclear. Choose `effort: "fast"`, `"balanced"`, `"deep"` or `"auto"` to suit the task and effective model variant mapping. Respect the configured main model and fallback chain; do not substitute models merely for speed or convenience.
+Use a configured custom role when it fits better. `role: "auto"` assists classification when the right specialist is unclear. Choose `effort: "fast"`, `"balanced"`, `"deep"` or `"auto"` for the task and effective model variant mapping; respect configured models and fallback chains.
 
-All roles have local read/search and native skill permissions. Explorer also has LSP, web and configured research MCP access; architect, sentinel, coder and designer have LSP. Explorer, architect, sentinel and vision are read-only. Coder/designer may edit authorized paths and run allowed shell commands; writer is intended for authorized documentation writes (default Markdown/MDX/text, source extensions denied). Designer and coder share the same code-write capability profile; task intent determines their specialization. Tasks across `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` support native local `attachments` (up to 8 authorized workspace `.png`/`.jpg`/`.jpeg`/`.webp`/`.gif` or `.pdf` files, `<=10 MB` each, `<=20 MB` total); Maestro validates image vs. PDF model input modalities separately (rejecting known-incompatible models, emitting a warning when a model omits modality metadata, re-validating files at dispatch after queue waits, and failing closed if the host rejects `files[]`). Browser control or live UI rendering still depends on actual host/tooling availability.
+### Capability boundaries & attachments
+
+- **Read/search & LSP:** All roles have local read/search and native skill access. `explorer` adds LSP, web and configured research MCP access; `architect`, `sentinel`, `coder` and `designer` have LSP.
+- **Write scope:** `explorer`, `architect`, `sentinel` and `vision` are read-only. `coder` and `designer` share the same code-write and allowed-shell profile (task intent determines the role). `writer` is scoped to documentation writes (default Markdown/MDX/text; source extensions denied).
+- **Native attachments (`attachments[]`):** Supported on `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` for up to 8 authorized local workspace `.png`/`.jpg`/`.jpeg`/`.webp`/`.gif` or `.pdf` files (`<=10 MB` each, `<=20 MB` total). Maestro checks image vs. PDF model modalities separately, warns when a model omits modality metadata, re-validates files at dispatch after queue waits, and fails closed if the host rejects `files[]`. Browser control or live UI rendering depends on actual host tooling.
 
 ## 3. Prepare and dispatch work
 
-Use `prompt` for the objective, expected deliverable, relevant requirements, exclusions and sufficient acceptance evidence. Use `cwd`, `contextFiles`, `writeScope`, `skills` and other structured fields for their respective purposes rather than duplicating them in prose. `contextFiles` are workspace-relative reading hints, not a restriction on reading. Give specialists freedom to choose methods within the task and effective permissions. No fixed skill, tool sequence, worker count or task file count is required.
+Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes and skills in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions.
 
-Partition substantial work by independent outcomes, actual contracts and ownership, not an arbitrary file count. Start compatible work together; do not wait for an unrelated investigation before starting an already clear implementation. For broad unknown-scope discovery or general bug-hunting scans, fan out independent `explorer` slices via `aom_start_task` or `aom_delegate_batch` and pass relevant evidence to follow-up specialists through `contextFiles` and `handoffFromTaskIds`; dispatch `architect` or `sentinel` directly only when a specific architectural or security target is already clear (using `gitDiffScope` for diff-focused reviews). Assign compatible scopes to concurrent writers, including shared manifests, lockfiles, generated artifacts and snapshots. A dependency is needed only when a consumer actually requires a producer's output.
+- Fan out independent `explorer` slices via `aom_start_task` or `aom_delegate_batch` for broad unknown-scope discovery or codebase-wide bug scans; pass narrowed evidence via `contextFiles` and `handoffFromTaskIds`.
+- Dispatch `architect` or `sentinel` directly when a specific architectural or security target is already clear (using `gitDiffScope` for diff-focused reviews).
+- Assign compatible write scopes to concurrent writers (including shared manifests, lockfiles, generated files and snapshots). Declare a dependency only when a consumer genuinely requires a producer's output.
+- For high-stakes design, security or debugging decisions that benefit from independent second opinions, dispatch 2–3 parallel read-only tasks via `aom_delegate_batch` using distinct authorized models or roles on the same `prompt` and `contextFiles`, then synthesize and judge their evidence directly in Antigravity rather than chaining sequential reviews.
 
-Example arguments for `aom_delegate_batch` (adapt paths, tasks and time budget to the project):
+Example `aom_delegate_batch` payload:
 
 ```json
 {
@@ -58,54 +80,97 @@ Example arguments for `aom_delegate_batch` (adapt paths, tasks and time budget t
 }
 ```
 
-For a dependent item, specify `dependsOn: ["api"]` using the producer's batch item ID. The ready queue starts a consumer after its dependencies succeed; the runtime success predicate requires `completed` and no explicit `structured.verification.ok === false`. Failed, cancelled, empty, timed-out or needs-input prerequisites block their dependents. Upstream summaries are bounded context, not a replacement for the actual artifact. If acceptance requires judgment beyond the runtime predicate, inspect the prerequisite before dispatching its consumer. A resumed worker does not automatically revive an earlier batch's skipped items.
-
-When a high-stakes design, security or debugging decision genuinely benefits from independent second opinions, dispatch 2–3 parallel read-only tasks via `aom_delegate_batch` with distinct authorized models (or roles) on the same prompt and `contextFiles`, then synthesize and judge their evidence directly in Antigravity rather than chaining sequential reviews.
+For dependent items (`dependsOn: ["api"]`), the ready queue requires `completed` and no explicit `structured.verification.ok === false`. Failed, cancelled, empty, timed-out or `needs_input` prerequisites block dependents. Upstream summaries are bounded context, not replacements for actual artifacts, and resuming a worker does not automatically revive a prior batch's skipped items.
 
 ## 4. Ownership, worktrees and review
 
-`writeScope` narrows effective direct write/edit permissions within the role's `allowedWriteGlobs`; omitted/empty scope uses the effective role allowance. It does not narrow ordinary read or LSP permissions to those paths. Shared-tree writers with overlapping scopes serialize within the process and across concurrent local Maestro processes via repository-root write leases (with dead-process OpenCode session reconciliation before reclaiming a lease), while `useWorktree: true` tasks run independently without blocking shared-tree leases. Shell allowlists and direct-tool permissions are host-enforced; project scripts and child processes can have effects beyond direct edit permissions. Account for generated outputs and shared resources when scheduling. Post-run auditing detects relevant changes but is not preventive OS isolation or automatic rollback.
+### Shared-tree ownership
 
-`useWorktree: true` is available for coder/designer when separate Git working trees genuinely help. By default (`worktreeBase: "head"`) it branches from `HEAD` and warns when uncommitted edits exist in the main working tree; pass `worktreeBase: "working-tree"` to snapshot current uncommitted tracked and safe untracked changes into the isolated worktree. A worktree is not an OS sandbox. Inspect its returned `worktreePath`, integrate the intended changes into the main working tree, and verify the integrated outcome. Do not discard unintegrated work. `aom_cancel_task` supports `cleanupWorktree: true` and a separate destructive `forceCleanupWorktree` option; use force only when explicitly authorized to discard the changes.
+`writeScope` narrows direct write/edit permissions within the role's `allowedWriteGlobs` (omitted/empty uses the role allowance) without restricting reads or LSP. Overlapping shared-tree writers serialize in-process and across concurrent local Maestro processes via repository-root write leases (with dead-owner OpenCode session reconciliation before eviction). Shell allowlists and direct tools are host-enforced; scripts and child processes can affect files beyond direct edit permissions. Post-run auditing detects unauthorized changes after the turn rather than acting as preventive OS sandboxing or automatic rollback.
 
-For independent review, use architect or sentinel with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}` as appropriate. Supply the requirements without leading the reviewer toward the implementer's conclusion. Account for diff exclusions, truncation, current revision and evidence gaps; do not infer full repository coverage from a limited diff.
+### Isolated worktrees & `worktreeStatus`
+
+`useWorktree: true` is available for `coder` and `designer` when separate Git working trees genuinely help. Default `worktreeBase: "head"` branches from `HEAD` and warns about uncommitted main-tree edits; `worktreeBase: "working-tree"` snapshots uncommitted tracked and safe untracked changes into the worktree. A worktree is not an OS sandbox.
+
+Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrifted`, `unintegratedCommitCount`, `integrationState`) whenever returned (after a restart, call single-task `aom_task_status({taskId})` or `aom_wait_tasks` to refresh live `worktreeStatus` lazily rather than relying on the list-all view):
+
+- Treat `isolated_changes_pending` and `unintegrated_commits` as pending integration, not completed delivery.
+- If `integrationState` is `unknown` or `headDrifted` is `true`, inspect the relevant Git state before integrating or cleaning up.
+- A `clean_empty` worktree does not independently establish task acceptance.
+- Integrate intended changes into the main working tree and verify the integrated outcome. Never discard unintegrated work without authorization; `aom_cancel_task` supports `cleanupWorktree: true` and a separate destructive `forceCleanupWorktree: true` flag.
+
+### Independent diff review
+
+Use `architect` or `sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}`. Supply requirements without steering the reviewer toward the implementer's conclusion. Account for diff exclusions, truncation, current revision and uninspected paths.
 
 ## 5. Time, progress and main-model continuity
 
-Choose time budgets deliberately. Current runtime behavior (milliseconds in tool inputs):
+Choose time budgets deliberately (milliseconds in tool inputs):
 
-- `aom_delegate_task` and `aom_start_task`: omitting `timeoutMs` uses a 120-second initial execution budget, with separate queue waiting and controlled progress-based extensions of up to 60 seconds per step, capped at 1,800 seconds (30 minutes) of execution while observed progress continues within `stallThresholdMs` (up to 120 s). Bounded streaming finish grace applies in 30-second steps (up to +120 seconds / 1,920 seconds total) only while `streaming_output` continues growing with recent progress, and one wrap-up steer is sent 60 seconds before the cap on adaptive standalone tasks. Extensions require recent observed progress and active work; they are not guaranteed.
-- An explicit task or resume `timeoutMs` disables speculative 60-second adaptive extensions. The tool accepts 1,000–1,800,000 ms. Real-scale explicit tasks (`>= 90 s`) still send one pre-deadline wrap-up steer, and tasks (`>= 60 s`) still receive bounded streaming finish grace in 30-second steps (up to +120 seconds) only while `streaming_output` continues growing with recent progress. Queue waiting is guarded separately; this is not a promise of the same total wall-clock duration for standalone tasks.
-- `aom_delegate_batch` has an overall deadline (default 240 seconds, maximum 1,800 seconds) including queueing and dependencies; its items receive explicit remaining-budget limits. Omitting an item's timeout does not enable standalone adaptive extensions inside a batch.
-- `aom_wait_tasks.timeoutMs` is a wait window (default 60 seconds, maximum 300 seconds), not the worker execution deadline. Collect unfinished tasks later using their IDs.
+- **Adaptive standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** 120 s initial execution budget with separate queue waiting and progress-based extensions up to 60 s per step, capped at 1,800 s (30 min) while progress continues within `stallThresholdMs` (up to 120 s). Bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows, with one wrap-up steer sent 60 s before the cap. Extensions require observed active progress and are not guaranteed.
+- **Explicit `timeoutMs` (1,000–1,800,000 ms):** Disables 60 s adaptive extensions. Tasks `>= 90 s` still send one pre-deadline wrap-up steer, and tasks `>= 60 s` still receive bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
+- **Batch (`aom_delegate_batch`):** Overall deadline (default 240 s, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
+- **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
 
-For uncertain-duration work, use `aom_start_task` without an explicit timeout when adaptive execution is desired; collect with `aom_wait_tasks` while preserving the user's actual deadline requirements. Do not set a short explicit timeout merely to make a synchronous call return sooner.
+Use `aom_start_task` without an explicit timeout for uncertain-duration work and collect with `aom_wait_tasks`. Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
 
-Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue and execution times. `stale: true` indicates missing recent events, not a proven model failure. Long reasoning, text generation, compaction and active tools are not reasons to switch models. Investigate the actual session and available evidence before steering, cancelling or retrying. Use the configured fallback and account-rotation behavior for genuine supported technical failures; do not change configuration to work around ordinary slowness.
+## 6. Continue, handoff, collaborate and accept
 
-## 6. Continue, recover and accept
+### Session continuation (`aom_steer_task`)
 
-For `needs_input` or partially finished work that needs a quick follow-up within the same scope, prefer `aom_steer_task({taskId, message})` on the existing task to preserve its warm prompt cache rather than spawning a cold replacement task; if the returned report is already sufficient and needs no follow-up, close a `needs_input` task with `aom_cancel_task` so it does not remain pending. Use `delivery: "steer"` for a meaningful course correction, or `"queue"` for a follow-up to the active session. Do not steer a queued task. A continuation verifies that the archived session can be unarchived and checks native OpenCode token utilization before reusing it; if policy drifted, unarchive failed, or native context is saturated, Maestro rotates cleanly to a fresh session and reports `sessionReused` and `rotationReason`.
+Prefer continuing an existing compatible task for related follow-up work to preserve useful session context and avoid unnecessary re-investigation. Session reuse may improve prompt cache utilization, but actual cache hits depend on the provider, model and request prefix.
 
-Use `handoffFromTaskIds` (up to five prior same-workspace task IDs) or batch/async dependencies for unified structured handoff: Maestro transfers bounded, redacted, nonce-fenced evidence (status, verification, findings, changed paths, revision and per-file freshness tags `valid`/`stale`/`missing`/`isolated`/`unverified`, worktree visibility and summary within a 16,000-character total budget) without duplicating sources. For optional shared context across cooperating tasks within one Maestro process, opt in with `createCollaborationGroup: true` / `collaborationGroupId` (or `enableCollaborationGroup: true` on batch) and coordinate via `aom_collab_publish`, `aom_collab_read` and `aom_team` (`list`, `status`, `close`). Implicit static-batch groups close automatically when their batch ends; explicit manager-created groups stay open and idle (holding no worker or model slots) after members finish so you can inspect results and add follow-up tasks, then close deliberately with `aom_team({action:"close", groupId})` once no member is running, queued, resuming, transitioning, needs input or pending reconciliation (up to 20 open groups and 50 retained closed groups; capacity rejects new groups rather than silently closing open ones). Worker-to-worker coordination remains manager-mediated via collaboration tools and `aom_steer_task` rather than direct worker-to-worker HTTP calls. For interrupted work, inspect actual files, task/session status, warnings and available partial evidence before resuming or creating a replacement. Respect pending reconciliation; do not launch conflicting work or assume interruption rolled back changes. Avoid repeated status polling when the wait tool suffices.
+- Use `delivery: "steer"` for a meaningful course correction or `needs_input` answer, or `"queue"` for a follow-up to an active session. Never steer a queued task.
+- If a `needs_input` report is already sufficient and needs no follow-up, close it with `aom_cancel_task`.
+- Maestro verifies unarchiving and checks native OpenCode token usage before reusing a session; on policy drift, unarchive failure or context saturation, it rotates cleanly to a fresh session and reports `sessionReused` and `rotationReason`.
 
-`completed` is execution status, not unconditional acceptance. Inspect relevant `filesChanged`, `warnings`, `errorCategory`, `actualModelUsed`, `fallbackUsed`, `skillsInjected`, `skillsRecommended`, `skillsUsed`, `structured` and progress evidence where returned. Empty, failed, cancelled and timed-out results may still contain useful evidence or partial effects. Preserve successful independent work. `verifiedByToolEvents` describes completeness of observed numeric command exit codes, not correctness or complete test coverage; check the actual commands and results. For architect/sentinel/vision, parsed `structured.findings` is a bounded convenience view of the text, not independent confirmation or exhaustive coverage. Review findings are claims to assess, not automatic defects or mandatory changes.
+### Structured handoff & evidence freshness
 
-Integrate results and perform the smallest sufficient verification of the actual user outcome. Request independent review where useful or required. Do not repeat every specialist investigation or silently accept an incomplete result.
+Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async dependencies to transfer bounded, redacted, nonce-fenced evidence (status, verification, findings, changed paths, revision, per-file freshness tags, worktree status and summary within a 16,000-character budget).
+
+`valid` confirms only that the file fingerprint still matches; it does not prove the worker's claim is correct. Act on freshness tags deliberately:
+
+| Freshness tag | Recommended Antigravity action |
+|---|---|
+| `valid` | Reuse existing evidence without re-scanning; still evaluate claim correctness |
+| `stale` | Re-check the affected source before relying on prior findings |
+| `missing` | Verify whether the referenced file was deleted or moved |
+| `isolated` | Interpret the finding within the referenced worktree context |
+| `unverified` | Perform targeted verification when the decision depends on it |
+
+### Optional collaboration groups & interruption recovery
+
+- Opt in to single-process shared context with `createCollaborationGroup: true` / `collaborationGroupId` (or `enableCollaborationGroup: true` on batch) and coordinate via `aom_collab_publish`, `aom_collab_read` and `aom_team`.
+- Implicit static-batch groups close automatically when the batch ends; explicit manager-created groups stay open and idle (holding no worker/model slots) until closed with `aom_team({action:"close", groupId})` once all members are settled (limits: 20 open groups, 50 retained closed groups; capacity rejects new groups rather than closing open ones). Worker-to-worker coordination remains manager-mediated.
+- For interrupted or restarted tasks, inspect actual files, task/session state, warnings and partial evidence before resuming or replacing. Respect pending reconciliation; do not launch conflicting work or assume interruption rolled back edits.
+
+### Acceptance & verification
+
+`completed` is execution status, not unconditional acceptance. Inspect `filesChanged`, `warnings`, `errorCategory`, `actualModelUsed`, `fallbackUsed`, `skillsInjected`, `skillsRecommended`, `skillsUsed`, `structured`, `worktreeStatus` and progress evidence. Partial, failed, cancelled or timed-out tasks may still hold usable evidence or file changes. `verifiedByToolEvents` tracks observed numeric exit codes, not correctness or complete test coverage; parsed `structured.findings` is a bounded view of review text, not independent proof. Integrate contributions and run the smallest sufficient verification of the user's actual outcome.
 
 ## 7. Skills, models and configuration
 
 | Tool | Purpose |
 |---|---|
-| `aom_doctor` | Diagnose OpenCode connectivity, role/model health, configuration warnings and relevant recovery state. |
-| `aom_list_roles` | Discover effective roles, default skills, permissions, models and available native agents. |
+| `aom_doctor` | Diagnose OpenCode connectivity, role/model health, configuration warnings and recovery state. |
+| `aom_list_roles` | Discover effective roles, default skills, permissions, models and native agents. |
 | `aom_list_models` | Discover live models and supported reasoning variants. |
 | `aom_find_skills` | Discover relevant project, global, bundled and OpenCode skills. |
-| `aom_configure_role` | Make authorized user/workspace configuration changes. |
-| `aom_feedback` | Compile a project-agnostic, sanitized AOM issue draft from recent run telemetry (`action: "draft"`) and open a GitHub issue (`action: "submit"`) ONLY after showing the draft and receiving explicit user approval (`confirmSubmit: true`, matching `draftHash`). |
+| `aom_configure_role` | Apply authorized user/workspace configuration changes. |
+| `aom_feedback` | Draft a project-agnostic, sanitized AOM issue from recent run telemetry (`action: "draft"`) and open a GitHub issue (`action: "submit"`) only after explicit user approval (`confirmSubmit: true`, matching `draftHash`). |
 
-Use discovery when necessary, not as a ritual before every dispatch. A healthy role/model catalog does not establish every model or tool capability in a live session. Bundled specialist skills are configured defaults, not immutable mandatory content. Skill discovery precedence is project, global (including installed Antigravity plugin skill directories `~/.gemini/config/plugins/*/skills` except Maestro's own skill), bundled, then OpenCode catalog. Same-name higher-priority definitions can shadow bundled skills; user `defaultSkills: []` can clear the role defaults, while workspace defaults are additive. Explicit `skills` add task-specific skills; nonempty explicit selection suppresses automatic relevance selection. Omitting `skills` or passing an empty array does not itself disable auto-selection. Local skill bodies may be injected subject to runtime limits (currently 64,000 characters per skill and 128,000 total); OpenCode-native-only skills not injected as bodies are attached via native prompt `skills[]` (with graceful fallback on older servers) and never double-sent. Distinguish injected, recommended and actually invoked skills.
+### Skill selection & precedence
 
-Use `agent` only when a discovered native agent is appropriate and compatible with effective permissions. Avoid redundant model overrides; if requested, select an authorized live model and supported variant. `allowAdHocModelOverride` independently controls explicit models outside the role pool; disabling `strictModelPolicy` can add catalog candidates. `strictExplicitModel: true` with an explicit model disables other-model fallback, not same-model Go account recovery.
+Use discovery when needed, not as a ritual before every call. Precedence is **project → global** (including installed Antigravity plugin skill directories `~/.gemini/config/plugins/*/skills` except Maestro's own skill) **→ bundled → OpenCode catalog**; higher-priority same-name skills shadow bundled defaults.
 
-Respect effective user and workspace configuration. The user file is `${PLUGIN_DATA}/config.json`; use reported `configPaths` rather than guessing installation paths. Workspace settings and configuration mutations follow the runtime's actual policy. Do not impose factory-default restrictions when the user has configured a different permitted policy. Do not change model assignments, role instructions, skill defaults, permissions or other settings merely to finish an unrelated task. OpenCode Go account rotation follows the user-only `autoRotateGoAccounts` setting. Eligible quota/rate-limit failures may trigger same-model retry on another native credential (up to three such retries per execution, separate from the `maxFallbackAttempts` model-candidate limit). Generic 429 with healthy quota or unavailable usage verification preserves the account; explicit quota signals can trigger recovery even if usage verification fails. Credential switching is shared server state. Inspect warnings and account health. When no healthy candidate is selected and any candidate usage probe was unavailable, recovery falls back (`model_fallback` with `unverifiedCandidates: true`) instead of claiming `all_exhausted`; `all_exhausted` is reported only when depletion was verified for every candidate.
+- When a role's bundled default skill suffices, do not construct a manual `skills` list.
+- Pass explicit `skills` when the user requested a specific skill or the task needs specialized methodology; nonempty explicit `skills` suppresses automatic relevance selection, while omitting `skills` or passing `skills: []` does not disable auto-selection.
+- Local skill bodies inject up to 64,000 chars per skill (128,000 chars total); OpenCode-native-only skills not injected as bodies pass via native prompt `skills[]` without double-sending (falling back cleanly on older servers).
+- Distinguish `skillsInjected`, `skillsRecommended` (not proof of use) and `skillsUsed`. Avoid attaching oversized skills that add no value to the task. User `defaultSkills: []` clears role defaults; workspace defaults are additive.
+
+### Models, agents & configuration policy
+
+- Use `agent` only when a discovered native agent fits the task and effective permissions.
+- Avoid redundant model overrides. `allowAdHocModelOverride` controls explicit models outside the role pool; disabling `strictModelPolicy` may widen catalog candidates; `strictExplicitModel: true` disables other-model fallback without disabling same-model Go account recovery.
+- Respect effective user (`${PLUGIN_DATA}/config.json`, reported in `configPaths`) and workspace configuration. Do not impose factory-default restrictions over permitted user policy, and never mutate configuration merely to finish an unrelated task.
+- OpenCode Go account rotation follows user-only `autoRotateGoAccounts`: eligible quota/rate-limit failures may retry the same model on another native credential (up to 3 retries per execution, separate from `maxFallbackAttempts`). Generic 429 with healthy quota or unavailable usage preserves the account; explicit quota signals can recover even when usage probes fail. When no healthy candidate is selected and any probe was unavailable, recovery falls back (`model_fallback` with `unverifiedCandidates: true`) rather than claiming `all_exhausted`.

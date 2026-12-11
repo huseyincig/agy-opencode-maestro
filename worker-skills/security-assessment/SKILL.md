@@ -70,7 +70,7 @@ Distinguish confirmed, plausible, unverified and refuted findings without requir
 Strong static proof may confirm a code-level vulnerability, not production exposure or demonstrated impact.
 Track demonstrated impact separately from realistic reachability and confidence; use the current result schema when supplied. A reasoned counterexample may establish a broken invariant without claiming a demonstrated production exploit.
 A failed validation attempt is inconclusive unless evidence actually establishes a protective control.
-Use critical/high/medium/low/informational severity when applicable; base it on actual or credible impact, reachability, required privileges and affected scope.
+Use Maestro's canonical finding labels (`Critical`, `Important`, `Minor`, `Info`) when reporting under the structured findings contract; include finer-grained security severity (such as high/medium/low/informational) and confidence details in the finding text, grounded in actual or credible impact, reachability, required privileges and affected scope.
 Explain confidence independently from severity.
 Do not equate a high-confidence code smell with a demonstrated high-impact compromise.
 For a finding dependent on deployed exposure, inspect feature gates, effective deployment configuration and permissions or label exposure unverified.

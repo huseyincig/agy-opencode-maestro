@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-11
+
+Orchestration rule refinement, decision-oriented Maestro playbook restructuring, security-finding label alignment, and plugin validator completeness.
+
+### Changed
+
+- **Refined orchestration rules (`rules/AGENTS.md`):** Scoped Maestro's identity cleanly to specialist orchestration, reinforced using Maestro as the primary execution path for substantial specialist work while keeping simple tasks direct, guided Antigravity to advance independent work instead of duplicating active worker investigations or polling repeatedly, and clarified choosing roles by domain responsibility rather than configured model.
+- **Decision-oriented Maestro playbook (`skills/agy-opencode-maestro/SKILL.md`):** Added a quick execution-shape decision table, split long combined paragraphs into scannable subsections, added explicit consumption rules for handoff evidence freshness tags (`valid`, `stale`, `missing`, `isolated`, `unverified`), documented actionable `worktreeStatus` inspection (including post-restart single-task refresh), added compact `summaryMode` guidance for multi-task waits, separated skill-selection guidance cleanly, and replaced unmeasured prompt-cache claims on session reuse with accurate provider/context wording.
+- **Worker finding contract & plugin validation alignment:** Aligned `worker-skills/security-assessment/SKILL.md` with Maestro's canonical finding severity labels (`Critical`, `Important`, `Minor`, `Info`) while preserving security-specific severity/confidence detail in prose, and updated `scripts/validate-plugin.mjs` to validate `rules/GEMINI.md` alongside `rules/AGENTS.md`.
+
 ## [0.3.2] - 2026-12-11
 
 Restart, recovery, cross-process lease ownership, worktree status, and full-codebase hardening release.
@@ -165,7 +175,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.2.1...v0.3.0
