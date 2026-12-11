@@ -17,7 +17,7 @@ const RESUME_WORKTREE_CLEANUP_STATUSES: ReadonlySet<string> = new Set(["complete
 
 /** Resume preparation shares the task timeout budget, clamped so a hung client cannot block forever. */
 export function resumePrepTimeout(timeoutMsOverride?: number): number {
-  return Math.max(50, Math.min(600_000, Math.trunc(timeoutMsOverride ?? 120_000)));
+  return Math.max(50, Math.min(1_800_000, Math.trunc(timeoutMsOverride ?? 120_000)));
 }
 
 /** Race a prep await against the prepared AbortSignal so getClient/reconcile cannot overrun the budget. */

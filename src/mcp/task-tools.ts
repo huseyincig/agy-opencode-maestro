@@ -310,7 +310,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
     {
       tasks: z.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
-      timeoutMs: z.number().int().min(1000).max(600_000).optional().describe("Overall batch deadline in ms."),
+      timeoutMs: z.number().int().min(1000).max(1_800_000).optional().describe("Overall batch deadline in ms (1000–1800000, default 240000)."),
       failFast: z.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
       enableCollaborationGroup: z
         .boolean()
@@ -342,6 +342,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
       contextFiles: z.array(z.string()).optional(),
       writeScope: z.array(z.string().min(1)).max(50).optional(),
       useWorktree: z.boolean().optional(),
+      worktreeBase: z.enum(["head", "working-tree"]).optional(),
       handoffFromTaskIds: z.array(z.string().min(1)).max(5).optional(),
       dependsOnTaskIds: z.array(z.string().min(1)).max(10).optional(),
       collaborationGroupId: z.string().min(1).optional().describe("Optional existing collaboration group to enroll this task in."),
@@ -355,10 +356,10 @@ export function registerTaskTools(deps: TaskToolDeps): void {
         .number()
         .int()
         .min(1000)
-        .max(600_000)
+        .max(1_800_000)
         .optional()
         .describe(
-          "Optional hard execution timeout in ms (1000–600000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension.",
+          "Optional hard execution timeout in ms (1000–1800000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
         ),
       gitDiffScope: GitDiffScopeSchema.optional(),
       tasks: z.array(z.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel."),
@@ -417,10 +418,10 @@ export function registerTaskTools(deps: TaskToolDeps): void {
         .number()
         .int()
         .min(1000)
-        .max(600_000)
+        .max(1_800_000)
         .optional()
         .describe(
-          "Optional hard timeout in ms when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension.",
+          "Optional hard timeout in ms (1000–1800000) when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
         ),
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args)),

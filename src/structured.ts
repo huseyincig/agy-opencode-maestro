@@ -247,16 +247,52 @@ interface ExitEvidenceSummary {
   complete: boolean;
   evidence: "complete" | "partial" | "none";
   anyFailed: boolean;
+  hasVerificationCommand: boolean;
 }
 
-function summarizeExitEvidence(cmds: VerifiedCommandRecord[]): ExitEvidenceSummary {
+const READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
+
+function isReadOnlyInspectionCommand(command: string): boolean {
+  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
+}
+
+function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunRecovery: boolean): ExitEvidenceSummary {
   const exitCodes = cmds.map((c) => c.exitCode).filter((c): c is number => typeof c === "number");
   const complete = cmds.length > 0 && exitCodes.length === cmds.length;
   const partial = exitCodes.length > 0 && exitCodes.length < cmds.length;
+
+  // Evaluate verification pass/fail only on actual verification commands (not read-only
+  // inspection like `rg`, where exit 1 merely means "no matches"). On completed turns with
+  // worker output (allowRerunRecovery=true), if the exact same verification command is re-run
+  // in a later distinct call (TDD red -> fix -> green), use its latest observed exit code.
+  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const callIdExits = new Map<string, Set<number>>();
+  let hasCallIdConflict = false;
+  let anyRawFailure = false;
+  const latestByNormCmd = new Map<string, number>();
+
+  for (const c of verificationCmds) {
+    if (typeof c.exitCode !== "number") continue;
+    if (c.exitCode !== 0) anyRawFailure = true;
+    const cid = (c as VerifiedCommandRecord & { callID?: string }).callID;
+    if (cid) {
+      const seen = callIdExits.get(cid) ?? new Set<number>();
+      seen.add(c.exitCode);
+      callIdExits.set(cid, seen);
+      if (seen.size > 1) hasCallIdConflict = true;
+    }
+    const key = c.command.trim().replace(/\s+/g, " ");
+    latestByNormCmd.set(key, c.exitCode);
+  }
+
+  const anyFailed = allowRerunRecovery
+    ? hasCallIdConflict || Array.from(latestByNormCmd.values()).some((code) => code !== 0)
+    : anyRawFailure;
   return {
     complete,
     evidence: complete ? "complete" : partial ? "partial" : "none",
-    anyFailed: exitCodes.some((code) => code !== 0),
+    anyFailed,
+    hasVerificationCommand: latestByNormCmd.size > 0,
   };
 }
 
@@ -265,7 +301,7 @@ function resolveWorkerOk(
   summary: ExitEvidenceSummary,
 ): boolean | undefined {
   if (summary.anyFailed) return false;
-  if (summary.complete && textVerification?.ok === undefined) return true;
+  if (summary.complete && summary.hasVerificationCommand && textVerification?.ok === undefined) return true;
   return textVerification?.ok;
 }
 
@@ -324,7 +360,7 @@ function buildWorkerOutput(
 
   // M18 + B15.3 + D044: Distinguish complete vs partial vs none exit-code tool evidence;
   // verifiedByToolEvents=true only when EVERY recorded command has an observed numeric exitCode.
-  const summary = summarizeExitEvidence(cmds);
+  const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
   return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents) };
 }
 

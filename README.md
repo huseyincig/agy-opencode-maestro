@@ -1,7 +1,7 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.1.4](https://img.shields.io/badge/Version-v0.1.4-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.1.5](https://img.shields.io/badge/Version-v0.1.5-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.4.6%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 16 aom_*](https://img.shields.io/badge/MCP%20Tools-16%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-16-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -22,7 +22,7 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 The project's recorded acceptance baseline on **9 December 2026** used **OpenCode v2.4.6** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 344/344 tests across 55 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
+- **Automated unit and regression suite:** 349/349 tests across 56 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution deadlines, file ownership, DAG scheduling, unified structured handoff, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction and Go account recovery.
 - **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
 - **Live MCP/OpenCode acceptance:** recorded checks of discovery tools, unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
@@ -165,9 +165,9 @@ Use synchronous delegation for a needed immediate result, batch for a bounded in
 
 | Execution method | Current behavior |
 | :--- | :--- |
-| Standalone task, `timeoutMs` omitted | Initial 120 s execution budget; separate queue guard; progress-based extensions in up to 60 s steps, capped at 600 s of execution, plus bounded streaming finish grace in 30 s steps (up to +120 s / 720 s total) only while `streaming_output` keeps growing with recent progress; one wrap-up steer is sent 60 s before the cap on adaptive standalone tasks |
-| Explicit task/resume `timeoutMs` | Fixed execution budget with separate queue/preparation guards; no speculative 60 s extensions, while real-scale tasks (`>= 90 s`) still receive a pre-deadline wrap-up cue and tasks (`>= 60 s`) receive bounded streaming finish grace in 30 s steps (up to +120 s) only while actively streaming growing output |
-| Batch | Overall deadline, default 240 s and maximum 600 s, including dependencies and queueing; items receive explicit remaining-budget limits |
+| Standalone task, `timeoutMs` omitted | Initial 120 s execution budget; separate queue guard; progress-based extensions in up to 60 s steps, capped at 1800 s (30 min) of execution (with active progress window up to `stallThresholdMs`, max 120 s), plus bounded streaming finish grace in 30 s steps (up to +120 s / 1920 s total) only while `streaming_output` keeps growing with recent progress; one wrap-up steer is sent 60 s before the cap on adaptive standalone tasks |
+| Explicit task/resume `timeoutMs` | Fixed execution budget (1,000–1,800,000 ms) with separate queue/preparation guards; no speculative 60 s extensions, while real-scale tasks (`>= 90 s`) still receive a pre-deadline wrap-up cue and tasks (`>= 60 s`) receive bounded streaming finish grace in 30 s steps (up to +120 s) only while actively streaming growing output |
+| Batch | Overall deadline, default 240 s and maximum 1800 s, including dependencies and queueing; items receive explicit remaining-budget limits |
 | Wait | Observation window, default 60 s and maximum 300 s; expiry does not cancel the underlying worker |
 
 Extensions are conditional on recent observed progress and active work. A long task is not guaranteed ten minutes. Use asynchronous tasks with omitted task timeouts when adaptive execution is desired and no binding shorter deadline exists. All methods remain subject to host availability, configured concurrency and actual runtime limits.

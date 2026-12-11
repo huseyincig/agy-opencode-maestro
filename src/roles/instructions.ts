@@ -110,7 +110,7 @@ export function buildRoleInstructions(
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection — do not run shell ls/wc/find; run only matching verification commands directly without shell chaining or leading cd):\n${pats.join(", ")}`,
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection — do not chain shell commands with | head/tail or leading cd; a permission denial on a non-allowlisted command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
       );
     } else {
       parts.push(

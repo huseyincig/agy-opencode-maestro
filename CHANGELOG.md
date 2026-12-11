@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-11
+
+Removes operational friction on long refactors, nested `writeScope` globs, skill discovery/size caps, shell verification, and test-result accuracy.
+
+### Fixed
+
+- **`writeScope` `/**/` glob parity with OpenCode:** Write/edit rules containing `/**/` or leading `**/` now automatically emit their zero-depth counterparts (`dir/**/*.mjs` → also `dir/*.mjs`, `**/*.ts` → also `*.ts`), fixing permission denials on root-level files inside a globbed directory.
+- **Accurate `structured.verification.ok` after read-only searches and TDD re-runs:** Read-only inspection commands (`rg`, `git status|diff|log|show`, `wc -l`) no longer mark verification failed when returning non-zero (such as `rg` exit 1 for no matches), and re-running the same verification command after a fix uses its latest exit code while keeping conflicting same-call evidence and unresolved failures fail-closed.
+- **Premature 120 s timeout during deep reasoning synthesis:** Adaptive extension's active progress window now follows `stallThresholdMs` (up to 120 s instead of clamping to 60 s), preventing active deep-reasoning models from being cut off at 120 s during a 60–120 s synthesis pause.
+- **Single-task `aom_start_task` `worktreeBase` schema parity:** Exposed `worktreeBase: "head" | "working-tree"` on top-level single-task `aom_start_task` calls in addition to `tasks[]`, `aom_delegate_task`, and `aom_delegate_batch`.
+
+### Changed
+
+- **Higher adaptive execution ceiling (1,800 s / 30 min):** Raised the adaptive execution hard cap and explicit `timeoutMs` maximum from 600 s to 1,800 s (30 minutes) so actively progressing refactors finish cleanly instead of hitting a 10-minute wall, while `stallThresholdMs` (120 s) continues aborting stalled tasks promptly.
+- **Full-body skill injection & Antigravity plugin skill discovery:** Raised default skill injection budgets from 16,000/64,000 chars to 64,000 chars per skill and 128,000 chars total, and added automatic discovery of installed Antigravity plugin skill directories (`~/.gemini/config/plugins/*/skills`, excluding Maestro's own skill).
+- **Additional safe verification shell patterns & clearer denial guidance:** Added `wc -l*`, absolute Node verification paths (`/usr/bin/node --test*`, `/usr/bin/node --check*`, `/usr/local/bin/node --test*`, `/usr/local/bin/node --check*`), and repo verification script globs (`node scripts/*test*`, `*check*`, `*gate*`, `*validate*`, `*verify*`, `*lint*`) across defaults, shipped example configs, and worker instructions; clarified in instructions that a denial on one non-allowlisted command does not disable allowlisted verification commands.
+- **Clearer session-reuse guidance:** Updated the Maestro operational skill to emphasize preferring `aom_steer_task` on `needs_input` or partial tasks to preserve warm prompt caches.
+
 ## [0.1.4] - 2026-12-10
 
 OpenCode v2.5 tool-event wire-format parity and broader polyglot verification shell defaults.
@@ -79,7 +97,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.1.1...v0.1.2

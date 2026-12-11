@@ -51,31 +51,32 @@ function readVerifiedFd(fd: number, expected: string): string {
   const st = fs.fstatSync(fd);
   if (!st.isFile()) throw new Error("SKILL.md is not a regular file");
   if (st.size > MAX_SKILL_FILE_BYTES) throw new Error(`SKILL.md exceeds ${MAX_SKILL_FILE_BYTES} byte limit`);
-  try {
-    assertSafeCanonical(fs.realpathSync(`/proc/self/fd/${fd}`), expected);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
+  try { assertSafeCanonical(fs.realpathSync(`/proc/self/fd/${fd}`), expected); }
+  catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
   return fs.readFileSync(fd, "utf8");
 }
 
 /** Re-read a discovered SKILL.md, re-verifying it is the same regular file and not a sensitive path. */
 function readSkillFileSafely(filePath: string, discoveredRealPath?: string): string {
   const canonical = fs.realpathSync(filePath);
-  const expected = discoveredRealPath ?? canonical;
-  assertSafeCanonical(canonical, expected);
+  assertSafeCanonical(canonical, discoveredRealPath ?? canonical);
   // F52: O_NONBLOCK opens a swapped-in FIFO without blocking; the fd is then validated.
   const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
-  try {
-    return readVerifiedFd(fd, expected);
-  } finally {
-    fs.closeSync(fd);
-  }
+  try { return readVerifiedFd(fd, discoveredRealPath ?? canonical); }
+  finally { fs.closeSync(fd); }
 }
 
-export function defaultGlobalSkillDirs(): string[] {
-  const home = os.homedir();
-  return [path.join(home, ".gemini", "config", "skills"), path.join(home, ".config", "opencode", "skills")];
+export function defaultGlobalSkillDirs(homeDir = os.homedir()): string[] {
+  const dirs = [path.join(homeDir, ".gemini", "config", "skills"), path.join(homeDir, ".config", "opencode", "skills")];
+  const pluginsDir = path.join(homeDir, ".gemini", "config", "plugins");
+  try {
+    for (const entry of fs.readdirSync(pluginsDir, { withFileTypes: true })) {
+      if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name === "agy-opencode-maestro") continue;
+      const skillDir = path.join(pluginsDir, entry.name, "skills");
+      if (fs.existsSync(skillDir)) dirs.push(skillDir);
+    }
+  } catch { /* no Antigravity plugins dir */ }
+  return dirs;
 }
 
 export function defaultBuiltinSkillDir(pluginRoot?: string): string {
@@ -440,7 +441,7 @@ function buildInjection(
 }
 
 function resolveInjectionBudget(opts: { maxPerSkillChars?: number; maxTotalChars?: number }): { maxPerSkill: number; maxTotal: number } {
-  return { maxPerSkill: opts.maxPerSkillChars ?? 16_000, maxTotal: opts.maxTotalChars ?? 64_000 };
+  return { maxPerSkill: opts.maxPerSkillChars ?? 64_000, maxTotal: opts.maxTotalChars ?? 128_000 };
 }
 
 function resolveRequestedSkill(rec: SkillRecord, name: string, remainingTotal: number, maxPerSkill: number, maxTotal: number, missing: string[], warnings: string[]): InjectionOutcome {

@@ -304,7 +304,7 @@ function isInFlightToolOrJob(managed: ManagedTask): boolean {
 function computeActiveWindowMs(managed: ManagedTask): number {
   return isInFlightToolOrJob(managed)
     ? managed.stallThresholdMs * 3
-    : Math.min(managed.stallThresholdMs, 60_000);
+    : Math.min(managed.stallThresholdMs, 120_000);
 }
 
 function computeExtensionStep(opts: {
@@ -325,7 +325,7 @@ function computeExtensionStep(opts: {
 
 export function createExecutionDeadline(opts: ExecutionDeadlineOptions): ExecutionDeadlineController {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
-  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 600_000);
+  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 1_800_000);
   const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 60_000);
   // AOM-03: Real-scale tasks (>= 60s) get bounded streaming finish grace (30s steps up to +120s while outputChars keeps growing)
   // even with explicit timeoutMs, while short sub-minute/test explicit deadlines remain strictly bounded unless explicitly set.

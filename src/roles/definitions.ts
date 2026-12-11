@@ -93,6 +93,16 @@ export const DEFAULT_SHELL_PATTERNS = [
   // Direct JS / TS test, syntax, typecheck & lint runners
   "node --test*",
   "node --check*",
+  "/usr/bin/node --test*",
+  "/usr/bin/node --check*",
+  "/usr/local/bin/node --test*",
+  "/usr/local/bin/node --check*",
+  "node scripts/*test*",
+  "node scripts/*check*",
+  "node scripts/*gate*",
+  "node scripts/*validate*",
+  "node scripts/*verify*",
+  "node scripts/*lint*",
   "tsc*",
   "npx tsc*",
   "vue-tsc*",
@@ -165,13 +175,14 @@ export const DEFAULT_SHELL_PATTERNS = [
   "zig build test*",
   "phpunit*",
   "composer test*",
-  // Plugin validation & read-only Git / search
+  // Plugin validation & read-only Git / search / line-count
   "agy plugin validate*",
   "git status*",
   "git diff*",
   "git log*",
   "git show*",
   "rg *",
+  "wc -l*",
 ];
 
 export function isCodeWriteRole(role: RoleName): boolean {

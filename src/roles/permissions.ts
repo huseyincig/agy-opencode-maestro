@@ -200,6 +200,22 @@ function pushMcpAllowRules(rules: PermissionRule[], mcpAllows: string[]): void {
   }
 }
 
+function expandWriteGlobVariants(glob: string, disallowWildcardAll: boolean): string[] {
+  const out = new Set<string>();
+  const add = (g: string) => {
+    if (!g) return;
+    if (disallowWildcardAll && (g === "*" || g === "**" || g === "**/*")) return;
+    out.add(g);
+  };
+  add(glob);
+  // OpenCode's permission glob matcher requires >=1 intermediate segment for `/**/` and leading `**/`.
+  // Emit zero-depth counterparts (e.g. `dir/**/*.mjs` -> `dir/*.mjs`, `**/*.ts` -> `*.ts`) so OpenCode
+  // enforces the exact same semantics as Maestro's matchesGlobPattern().
+  if (glob.includes("/**/")) add(glob.replace(/\/\*\*\//g, "/"));
+  if (glob.startsWith("**/") && glob.length > 3) add(glob.slice(3));
+  return Array.from(out);
+}
+
 function pushWriterWriteRules(
   rules: PermissionRule[],
   options: CompileRolePermissionsOptions,
@@ -208,8 +224,10 @@ function pushWriterWriteRules(
   const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
   for (const glob of globs) {
     if (!glob || glob === "*" || glob === "**/*") continue;
-    rules.push({ action: "write", resource: glob, effect: "allow" });
-    rules.push({ action: "edit", resource: glob, effect: "allow" });
+    for (const expanded of expandWriteGlobVariants(glob, true)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
   }
 }
 
@@ -221,8 +239,10 @@ function pushCodeWriteRules(
   const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
   for (const glob of globs) {
     if (!glob) continue;
-    rules.push({ action: "write", resource: glob, effect: "allow" });
-    rules.push({ action: "edit", resource: glob, effect: "allow" });
+    for (const expanded of expandWriteGlobVariants(glob, false)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
   }
   const patterns =
     options.allowedShellPatterns !== undefined ? options.allowedShellPatterns : def.defaultShellPatterns;

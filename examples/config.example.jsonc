@@ -1,5 +1,5 @@
 // ============================================================================
-// Antigravity OpenCode Maestro — Annotated Configuration Reference (v0.1.4)
+// Antigravity OpenCode Maestro — Annotated Configuration Reference (v0.1.5)
 // ============================================================================
 //
 // IMPORTANT:
@@ -198,6 +198,16 @@
         "bun run validate*",
         "node --test*",
         "node --check*",
+        "/usr/bin/node --test*",
+        "/usr/bin/node --check*",
+        "/usr/local/bin/node --test*",
+        "/usr/local/bin/node --check*",
+        "node scripts/*test*",
+        "node scripts/*check*",
+        "node scripts/*gate*",
+        "node scripts/*validate*",
+        "node scripts/*verify*",
+        "node scripts/*lint*",
         "tsc*",
         "npx tsc*",
         "vue-tsc*",
@@ -270,7 +280,8 @@
         "git diff*",
         "git log*",
         "git show*",
-        "rg *"
+        "rg *",
+        "wc -l*"
       ],
       "extraMcpAllows": []
     },
@@ -330,6 +341,16 @@
         "bun run validate*",
         "node --test*",
         "node --check*",
+        "/usr/bin/node --test*",
+        "/usr/bin/node --check*",
+        "/usr/local/bin/node --test*",
+        "/usr/local/bin/node --check*",
+        "node scripts/*test*",
+        "node scripts/*check*",
+        "node scripts/*gate*",
+        "node scripts/*validate*",
+        "node scripts/*verify*",
+        "node scripts/*lint*",
         "tsc*",
         "npx tsc*",
         "vue-tsc*",
@@ -402,7 +423,8 @@
         "git diff*",
         "git log*",
         "git show*",
-        "rg *"
+        "rg *",
+        "wc -l*"
       ],
       "extraMcpAllows": []
     },

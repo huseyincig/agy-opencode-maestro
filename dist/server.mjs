@@ -22400,6 +22400,16 @@ var DEFAULT_SHELL_PATTERNS = [
   // Direct JS / TS test, syntax, typecheck & lint runners
   "node --test*",
   "node --check*",
+  "/usr/bin/node --test*",
+  "/usr/bin/node --check*",
+  "/usr/local/bin/node --test*",
+  "/usr/local/bin/node --check*",
+  "node scripts/*test*",
+  "node scripts/*check*",
+  "node scripts/*gate*",
+  "node scripts/*validate*",
+  "node scripts/*verify*",
+  "node scripts/*lint*",
   "tsc*",
   "npx tsc*",
   "vue-tsc*",
@@ -22472,13 +22482,14 @@ var DEFAULT_SHELL_PATTERNS = [
   "zig build test*",
   "phpunit*",
   "composer test*",
-  // Plugin validation & read-only Git / search
+  // Plugin validation & read-only Git / search / line-count
   "agy plugin validate*",
   "git status*",
   "git diff*",
   "git log*",
   "git show*",
-  "rg *"
+  "rg *",
+  "wc -l*"
 ];
 function isCodeWriteRole(role) {
   return role === "coder" || role === "designer";
@@ -23209,20 +23220,36 @@ function pushMcpAllowRules(rules, mcpAllows) {
     rules.push({ action: mcpAction, resource: "*", effect: "allow" });
   }
 }
+function expandWriteGlobVariants(glob, disallowWildcardAll) {
+  const out = /* @__PURE__ */ new Set();
+  const add = (g) => {
+    if (!g) return;
+    if (disallowWildcardAll && (g === "*" || g === "**" || g === "**/*")) return;
+    out.add(g);
+  };
+  add(glob);
+  if (glob.includes("/**/")) add(glob.replace(/\/\*\*\//g, "/"));
+  if (glob.startsWith("**/") && glob.length > 3) add(glob.slice(3));
+  return Array.from(out);
+}
 function pushWriterWriteRules(rules, options, def) {
   const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
   for (const glob of globs) {
     if (!glob || glob === "*" || glob === "**/*") continue;
-    rules.push({ action: "write", resource: glob, effect: "allow" });
-    rules.push({ action: "edit", resource: glob, effect: "allow" });
+    for (const expanded of expandWriteGlobVariants(glob, true)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
   }
 }
 function pushCodeWriteRules(rules, options, def) {
   const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
   for (const glob of globs) {
     if (!glob) continue;
-    rules.push({ action: "write", resource: glob, effect: "allow" });
-    rules.push({ action: "edit", resource: glob, effect: "allow" });
+    for (const expanded of expandWriteGlobVariants(glob, false)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
   }
   const patterns = options.allowedShellPatterns !== void 0 ? options.allowedShellPatterns : def.defaultShellPatterns;
   for (const pat of patterns) {
@@ -26710,7 +26737,7 @@ ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 do not run shell ls/wc/find; run only matching verification commands directly without shell chaining or leading cd):
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 do not chain shell commands with | head/tail or leading cd; a permission denial on a non-allowlisted command does NOT mean shell is disabled, retry directly with an allowlisted command):
 ${pats.join(", ")}`
       );
     } else {
@@ -27702,18 +27729,26 @@ function readVerifiedFd(fd, expected) {
 }
 function readSkillFileSafely(filePath, discoveredRealPath) {
   const canonical = fs12.realpathSync(filePath);
-  const expected = discoveredRealPath ?? canonical;
-  assertSafeCanonical(canonical, expected);
+  assertSafeCanonical(canonical, discoveredRealPath ?? canonical);
   const fd = fs12.openSync(filePath, fs12.constants.O_RDONLY | (fs12.constants.O_NONBLOCK ?? 0));
   try {
-    return readVerifiedFd(fd, expected);
+    return readVerifiedFd(fd, discoveredRealPath ?? canonical);
   } finally {
     fs12.closeSync(fd);
   }
 }
-function defaultGlobalSkillDirs() {
-  const home = os2.homedir();
-  return [path9.join(home, ".gemini", "config", "skills"), path9.join(home, ".config", "opencode", "skills")];
+function defaultGlobalSkillDirs(homeDir = os2.homedir()) {
+  const dirs = [path9.join(homeDir, ".gemini", "config", "skills"), path9.join(homeDir, ".config", "opencode", "skills")];
+  const pluginsDir = path9.join(homeDir, ".gemini", "config", "plugins");
+  try {
+    for (const entry of fs12.readdirSync(pluginsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink() || entry.name === "agy-opencode-maestro") continue;
+      const skillDir = path9.join(pluginsDir, entry.name, "skills");
+      if (fs12.existsSync(skillDir)) dirs.push(skillDir);
+    }
+  } catch {
+  }
+  return dirs;
 }
 function defaultBuiltinSkillDir(pluginRoot) {
   if (pluginRoot) return path9.join(pluginRoot, "worker-skills");
@@ -27994,7 +28029,7 @@ function buildInjection(rec, name, raw, remainingTotal, maxPerSkill, maxTotal, w
   return { kind: "injected", content, truncated };
 }
 function resolveInjectionBudget(opts) {
-  return { maxPerSkill: opts.maxPerSkillChars ?? 16e3, maxTotal: opts.maxTotalChars ?? 64e3 };
+  return { maxPerSkill: opts.maxPerSkillChars ?? 64e3, maxTotal: opts.maxTotalChars ?? 128e3 };
 }
 function resolveRequestedSkill(rec, name, remainingTotal, maxPerSkill, maxTotal, missing, warnings) {
   const resolved = resolveSkillContent(rec, name, missing, warnings);
@@ -30157,19 +30192,43 @@ function parseVerifierSummary(text) {
     failingTests: failingTests.slice(0, 30)
   };
 }
-function summarizeExitEvidence(cmds) {
+var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
+function isReadOnlyInspectionCommand(command) {
+  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
+}
+function summarizeExitEvidence(cmds, allowRerunRecovery) {
   const exitCodes = cmds.map((c) => c.exitCode).filter((c) => typeof c === "number");
   const complete = cmds.length > 0 && exitCodes.length === cmds.length;
   const partial2 = exitCodes.length > 0 && exitCodes.length < cmds.length;
+  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const callIdExits = /* @__PURE__ */ new Map();
+  let hasCallIdConflict = false;
+  let anyRawFailure = false;
+  const latestByNormCmd = /* @__PURE__ */ new Map();
+  for (const c of verificationCmds) {
+    if (typeof c.exitCode !== "number") continue;
+    if (c.exitCode !== 0) anyRawFailure = true;
+    const cid = c.callID;
+    if (cid) {
+      const seen = callIdExits.get(cid) ?? /* @__PURE__ */ new Set();
+      seen.add(c.exitCode);
+      callIdExits.set(cid, seen);
+      if (seen.size > 1) hasCallIdConflict = true;
+    }
+    const key = c.command.trim().replace(/\s+/g, " ");
+    latestByNormCmd.set(key, c.exitCode);
+  }
+  const anyFailed = allowRerunRecovery ? hasCallIdConflict || Array.from(latestByNormCmd.values()).some((code) => code !== 0) : anyRawFailure;
   return {
     complete,
     evidence: complete ? "complete" : partial2 ? "partial" : "none",
-    anyFailed: exitCodes.some((code) => code !== 0)
+    anyFailed,
+    hasVerificationCommand: latestByNormCmd.size > 0
   };
 }
 function resolveWorkerOk(textVerification, summary) {
   if (summary.anyFailed) return false;
-  if (summary.complete && textVerification?.ok === void 0) return true;
+  if (summary.complete && summary.hasVerificationCommand && textVerification?.ok === void 0) return true;
   return textVerification?.ok;
 }
 function selectBoundedVerifiedCommands(cmds, limit = 30) {
@@ -30213,7 +30272,7 @@ function buildWorkerOutput(text, verifiedCommands) {
   const cmds = verifiedCommands ?? [];
   const hasToolEvents = cmds.length > 0;
   if (!textVerification && !hasToolEvents) return void 0;
-  const summary = summarizeExitEvidence(cmds);
+  const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
   return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents) };
 }
 function extractStructuredOutput(baseRole, text, verifiedCommands) {
@@ -30740,7 +30799,7 @@ function isInFlightToolOrJob(managed) {
   return managed.phase === "compacting" || (managed.activeToolCalls ?? 0) > 0 || (managed.activeBackgroundJobs ?? 0) > 0;
 }
 function computeActiveWindowMs(managed) {
-  return isInFlightToolOrJob(managed) ? managed.stallThresholdMs * 3 : Math.min(managed.stallThresholdMs, 6e4);
+  return isInFlightToolOrJob(managed) ? managed.stallThresholdMs * 3 : Math.min(managed.stallThresholdMs, 12e4);
 }
 function computeExtensionStep(opts) {
   const { managed, now, execStartedAt, hardCapMs, effectiveBudgetMs } = opts;
@@ -30752,7 +30811,7 @@ function computeExtensionStep(opts) {
 }
 function createExecutionDeadline(opts) {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
-  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 6e5);
+  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 18e5);
   const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 6e4);
   const defaultStreamingGrace = baseTimeoutMs >= 6e4 || !explicitTimeout && hardCapMs >= 18e4 ? 3e4 : 0;
   const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
@@ -31172,7 +31231,7 @@ function computeBatchStatus(orderedResults) {
 async function executeBatch(runner, opts) {
   const startedAt = Date.now();
   const { waves, idMap } = validateBatchDag(opts.tasks);
-  const overallTimeoutMs = Math.max(50, Math.min(6e5, Math.trunc(opts.timeoutMs ?? 24e4)));
+  const overallTimeoutMs = Math.max(50, Math.min(18e5, Math.trunc(opts.timeoutMs ?? 24e4)));
   const deadline = startedAt + overallTimeoutMs;
   const failFast = opts.failFast === true;
   const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));
@@ -32819,7 +32878,7 @@ var MAX_PARTIAL_SKILLS = 50;
 var MAX_PARTIAL_SUMMARY_CHARS = 8e3;
 var RESUME_WORKTREE_CLEANUP_STATUSES = /* @__PURE__ */ new Set(["completed", "empty"]);
 function resumePrepTimeout(timeoutMsOverride) {
-  return Math.max(50, Math.min(6e5, Math.trunc(timeoutMsOverride ?? 12e4)));
+  return Math.max(50, Math.min(18e5, Math.trunc(timeoutMsOverride ?? 12e4)));
 }
 function raceResumePrepWithAbort(promise, signal, message) {
   if (signal.aborted) return Promise.reject(new Error(message));
@@ -35424,7 +35483,7 @@ function createExecContext(state, managed, input, batchLimiter) {
   managed.stallThresholdMs = config2.stallThresholdMs;
   const maxOutputChars = input.maxOutputChars ?? config2.maxOutputChars;
   const explicitTimeout = input.timeoutMs !== void 0;
-  const timeoutMs = Math.max(50, Math.min(6e5, Math.trunc(input.timeoutMs ?? 12e4)));
+  const timeoutMs = Math.max(50, Math.min(18e5, Math.trunc(input.timeoutMs ?? 12e4)));
   const warnings = [...config2.warnings];
   const logPath = state.runLogs.getLogPath(managed.taskId);
   const deadline = createExecutionDeadline({
@@ -35922,7 +35981,7 @@ function finalizeDependencyFailure(state, managed, failure) {
 }
 async function resolveDependencyInput(state, managed, input) {
   if (!input.dependsOnTaskIds || input.dependsOnTaskIds.length === 0) return { input };
-  const budgetMs = Math.max(50, Math.min(6e5, Math.trunc(input.timeoutMs ?? 6e5)));
+  const budgetMs = Math.max(50, Math.min(18e5, Math.trunc(input.timeoutMs ?? 18e5)));
   const outcome = await awaitDependencies(state, managed, input.dependsOnTaskIds, {
     budgetMs,
     signal: managed.abortController.signal
@@ -36313,7 +36372,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.1.4";
+var PLUGIN_VERSION = "0.1.5";
 
 // src/mcp/config-tools.ts
 import fs20 from "node:fs";
@@ -36352,8 +36411,8 @@ var TaskPayloadFields = {
   collaborationGroupId: external_exports.string().min(1).optional().describe("Optional collaboration group id; the task is enrolled and receives bounded shared group context while staying workspace-scoped."),
   outputFormat: OutputFormatEnum.optional().describe("Output style: summary, structured, or bullets."),
   maxOutputChars: external_exports.number().int().min(500).max(2e5).optional().describe("Max summary chars (default 24000, from global.maxOutputChars)."),
-  timeoutMs: external_exports.number().int().min(1e3).max(6e5).optional().describe(
-    "Optional hard execution timeout in ms (1000\u2013600000). Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); setting an explicit value disables auto-extension."
+  timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
+    "Optional hard execution timeout in ms (1000\u20131800000). Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); setting an explicit value disables auto-extension."
   ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch).")
 };
@@ -37132,7 +37191,7 @@ function registerTaskTools(deps) {
     {
       tasks: external_exports.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: external_exports.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
-      timeoutMs: external_exports.number().int().min(1e3).max(6e5).optional().describe("Overall batch deadline in ms."),
+      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe("Overall batch deadline in ms (1000\u20131800000, default 240000)."),
       failFast: external_exports.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
       enableCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
       collaborationGroupId: external_exports.string().min(1).optional().describe("Apply an existing collaboration group to every item instead of creating a new one.")
@@ -37154,14 +37213,15 @@ function registerTaskTools(deps) {
       contextFiles: external_exports.array(external_exports.string()).optional(),
       writeScope: external_exports.array(external_exports.string().min(1)).max(50).optional(),
       useWorktree: external_exports.boolean().optional(),
+      worktreeBase: external_exports.enum(["head", "working-tree"]).optional(),
       handoffFromTaskIds: external_exports.array(external_exports.string().min(1)).max(5).optional(),
       dependsOnTaskIds: external_exports.array(external_exports.string().min(1)).max(10).optional(),
       collaborationGroupId: external_exports.string().min(1).optional().describe("Optional existing collaboration group to enroll this task in."),
       createCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
       outputFormat: OutputFormatEnum.optional(),
       maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
-      timeoutMs: external_exports.number().int().min(1e3).max(6e5).optional().describe(
-        "Optional hard execution timeout in ms (1000\u2013600000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension."
+      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
+        "Optional hard execution timeout in ms (1000\u20131800000) for single-task launch. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
       ),
       gitDiffScope: GitDiffScopeSchema.optional(),
       tasks: external_exports.array(external_exports.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel.")
@@ -37205,8 +37265,8 @@ function registerTaskTools(deps) {
       taskId: external_exports.string().describe("Task ID to steer, answer, or resume."),
       message: external_exports.string().describe("Follow-up, answer, or steering instruction."),
       delivery: external_exports.enum(["steer", "queue"]).optional().describe("OpenCode V2 delivery mode (default steer)."),
-      timeoutMs: external_exports.number().int().min(1e3).max(6e5).optional().describe(
-        "Optional hard timeout in ms when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); an explicit value disables auto-extension."
+      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
+        "Optional hard timeout in ms (1000\u20131800000) when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
       )
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args))

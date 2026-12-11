@@ -218,7 +218,7 @@ describe("v0.1.3 operational regressions", () => {
       outputFormat: "structured",
       allowedShellPatterns: ["node --test*", "oxlint*"],
     });
-    expect(withShell).toContain("do not run shell ls/wc/find");
+    expect(withShell).toContain("use read/glob/grep for file inspection");
     expect(withShell).toContain("node --test*, oxlint*");
 
     const noShell = buildRoleInstructions("coder", { outputFormat: "structured", allowedShellPatterns: [] });

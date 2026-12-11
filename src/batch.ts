@@ -429,7 +429,7 @@ export async function executeBatch(
 ): Promise<BatchResult> {
   const startedAt = Date.now();
   const { waves, idMap } = validateBatchDag(opts.tasks);
-  const overallTimeoutMs = Math.max(50, Math.min(600_000, Math.trunc(opts.timeoutMs ?? 240_000)));
+  const overallTimeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(opts.timeoutMs ?? 240_000)));
   const deadline = startedAt + overallTimeoutMs;
   const failFast = opts.failFast === true;
   const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));

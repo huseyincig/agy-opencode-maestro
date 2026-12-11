@@ -78,10 +78,10 @@ export const TaskPayloadFields = {
     .number()
     .int()
     .min(1000)
-    .max(600_000)
+    .max(1_800_000)
     .optional()
     .describe(
-      "Optional hard execution timeout in ms (1000–600000). Omit for adaptive execution (120s initial, auto-extends up to 600s while actively progressing); setting an explicit value disables auto-extension.",
+      "Optional hard execution timeout in ms (1000–1800000). Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); setting an explicit value disables auto-extension.",
     ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
 };

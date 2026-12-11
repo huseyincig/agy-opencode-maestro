@@ -35,7 +35,7 @@ function createExecContext(
   managed.stallThresholdMs = config.stallThresholdMs;
   const maxOutputChars = input.maxOutputChars ?? config.maxOutputChars;
   const explicitTimeout = input.timeoutMs !== undefined;
-  const timeoutMs = Math.max(50, Math.min(600_000, Math.trunc(input.timeoutMs ?? 120_000)));
+  const timeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 120_000)));
   const warnings: string[] = [...config.warnings];
   const logPath = state.runLogs.getLogPath(managed.taskId);
   const deadline = createExecutionDeadline({
@@ -461,7 +461,7 @@ async function resolveDependencyInput(
   state: RunnerState, managed: ManagedTask, input: TaskInput,
 ): Promise<{ input: TaskInput; failure?: Extract<AwaitDependenciesResult, { ok: false }> }> {
   if (!input.dependsOnTaskIds || input.dependsOnTaskIds.length === 0) return { input };
-  const budgetMs = Math.max(50, Math.min(600_000, Math.trunc(input.timeoutMs ?? 600_000)));
+  const budgetMs = Math.max(50, Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 1_800_000)));
   const outcome = await awaitDependencies(state, managed, input.dependsOnTaskIds, {
     budgetMs,
     signal: managed.abortController.signal,
