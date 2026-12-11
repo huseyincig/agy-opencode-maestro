@@ -31046,6 +31046,13 @@ function combineTurnUsage(prior, current) {
   } : current.tokens;
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
+var INTERMEDIATE_NARRATION_RE = /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to|next,?\s+i(?:'ll| will)?)\s+(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+function isSuspectedIncompleteNarration(text) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (/^#{1,4}\s/m.test(trimmed) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(trimmed)) return false;
+  return INTERMEDIATE_NARRATION_RE.test(trimmed);
+}
 function appendTurnTelemetryWarnings(warnings, opts) {
   if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
     warnings.push(
@@ -31055,6 +31062,11 @@ function appendTurnTelemetryWarnings(warnings, opts) {
   if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
     warnings.push(
       `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
+    );
+  }
+  if (opts.finalStatus === "completed" && (opts.toolCalls ?? 0) >= 3 && (opts.currentTurnFileCount ?? 0) === 0 && opts.text && isSuspectedIncompleteNarration(opts.text)) {
+    warnings.push(
+      `Suspected incomplete output: worker stopped with a short intermediate narration (${opts.text.trim().length} chars after ${opts.toolCalls} tool calls); continue the session with aom_steer_task if a full report was expected.`
     );
   }
 }
@@ -32826,8 +32838,7 @@ function shellCommandForCall(ctx, callId, payload) {
 function recordShellCompletion(ctx, toolName, callId, payload) {
   if (!isShellToolName(toolName) && !(callId && ctx.shellCmdByCallId.has(callId))) return;
   const evStatus = String(payload.status ?? "").toLowerCase();
-  const notExecuted = evStatus === "rejected" || evStatus === "denied" || evStatus === "pending" || evStatus === "running";
-  if (notExecuted) return;
+  if (evStatus === "rejected" || evStatus === "denied" || evStatus === "pending" || evStatus === "running") return;
   const cmd = shellCommandForCall(ctx, callId, payload);
   if (!cmd) return;
   const exitCode = shellExitCode(payload);
@@ -32850,7 +32861,20 @@ function handleToolCompleted(ctx, event, payload, now) {
   decrementActiveTool(ctx, callId);
   const toolName = String(payload.tool ?? payload.name ?? (callId ? ctx.toolNameByCallId.get(callId) : void 0) ?? "");
   const toolFailed = isToolEventFailed(event.type, payload, evStatus);
-  if (!toolFailed) ctx.successfulToolCalls++;
+  if (!toolFailed) {
+    ctx.successfulToolCalls++;
+  } else {
+    const statusLabel = evStatus || (event.type === "session.tool.failed" ? "failed" : "error");
+    const exitCode = isShellToolName(toolName) ? shellExitCode(payload) : void 0;
+    const errDetail = redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160);
+    const label = toolName || "unknown";
+    safeAppendEventLog(ctx, {
+      ts: new Date(now).toISOString(),
+      type: "tool_error",
+      summary: `[${label}] ${statusLabel}${exitCode !== void 0 ? ` (exit ${exitCode})` : ""}${errDetail && errDetail !== "Unknown OpenCode execution error" ? `: ${errDetail}` : ""}`,
+      data: { tool: label, status: statusLabel, ...exitCode !== void 0 ? { exitCode } : {} }
+    });
+  }
   recordSkillCompletion(ctx, toolName, callId, payload, toolFailed);
   recordWriteCompletion(ctx, toolName, callId, payload, toolFailed);
   recordShellCompletion(ctx, toolName, callId, payload);
@@ -33331,11 +33355,6 @@ async function handleSuccessfulTurn(ctx) {
     baselineMessageCount: ctx.baselineMessageCount,
     baselineMessageIds: ctx.baselineMessageIds
   });
-  appendTurnTelemetryWarnings(params.warnings, {
-    recoveredErrors: extracted.recoveredErrors,
-    reasoningChars: managed.reasoningChars,
-    reasoningTokens: extracted.tokens.reasoning
-  });
   const turnToolCalls = Math.max(tracker.getTurnToolCount(), extracted.toolCallsFromMessages);
   managed.toolCount = Math.max(managed.toolCount, turnToolCalls);
   const executedToolCalls = Math.max(tracker.getSuccessfulToolCount(), extracted.successfulToolCalls);
@@ -33370,6 +33389,15 @@ async function handleSuccessfulTurn(ctx) {
     pendingQuestion,
     isSilentNoop
   );
+  appendTurnTelemetryWarnings(params.warnings, {
+    recoveredErrors: extracted.recoveredErrors,
+    reasoningChars: managed.reasoningChars,
+    reasoningTokens: extracted.tokens.reasoning,
+    finalStatus,
+    text: extracted.text,
+    toolCalls: turnToolCalls,
+    currentTurnFileCount: currentTurnFiles.length
+  });
   const structured = extractStructuredOutput(
     ctx.baseRole,
     redactText(extracted.text),
@@ -33781,6 +33809,8 @@ async function prepareResumedSession(prep) {
   const policyDrifted = !t.permissionHash || t.permissionHash !== prep.currentHash || !modelStillAuthorized || prevModelCoolingDown || agentDrifted;
   prep.resumedSessionId = t.sessionId;
   prep.resumedModelUsed = t.modelUsed;
+  prep.skillsInjected = [...t.result?.skillsInjected ?? []];
+  prep.skillsRecommended = [...t.result?.skillsRecommended ?? []];
   const priorSummary = t.result?.summary ?? "";
   prep.prepWarnings = [...effectiveConfig.warnings];
   if (policyDrifted) {
@@ -37711,7 +37741,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.3.3";
+var PLUGIN_VERSION = "0.3.4";
 
 // src/mcp/config-tools.ts
 import fs25 from "node:fs";

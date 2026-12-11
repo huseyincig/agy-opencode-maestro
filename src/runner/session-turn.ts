@@ -403,9 +403,6 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   const extracted = extractAssistantOutput(messages, {
     baselineMessageCount: ctx.baselineMessageCount, baselineMessageIds: ctx.baselineMessageIds,
   });
-  appendTurnTelemetryWarnings(params.warnings, {
-    recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning,
-  });
   // D008: Use turn-local tool count for empty/noop detection so prior turns never mask an empty resumed turn.
   const turnToolCalls = Math.max(tracker.getTurnToolCount(), extracted.toolCallsFromMessages);
   managed.toolCount = Math.max(managed.toolCount, turnToolCalls);
@@ -437,6 +434,10 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   const { finalStatus, finalError, errorCategory } = classifyTurnStatus(
     extracted, boundaryViolation, pendingQuestion, isSilentNoop,
   );
+  appendTurnTelemetryWarnings(params.warnings, {
+    recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning,
+    finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length,
+  });
   const structured = extractStructuredOutput(
     ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })),
   );

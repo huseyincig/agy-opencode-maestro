@@ -1,14 +1,9 @@
 import type { OpenCodeClient, OpenCodeEvent } from "../opencode/client.js";
 import { redactText } from "../security.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
-import {
-  extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload,
-  isShellToolName, isWriteToolName, notifyTaskProgress,
-} from "./helpers.js";
+import { extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload, isShellToolName, isWriteToolName, notifyTaskProgress } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
-import {
-  extractEventMessageId, extractShellOutput, isToolEventFailed, shellExitCode,
-} from "./turn-helpers.js";
+import { extractEventMessageId, extractShellOutput, isToolEventFailed, shellExitCode } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { normalizeRelRepoPath } from "./write-audit.js";
 
@@ -58,7 +53,7 @@ function latchOutcome(ctx: EventCtx, next: TurnOutcome, errText?: string): boole
   return true;
 }
 
-function safeAppendEventLog(ctx: EventCtx, entry: { ts: string; type: string; summary: string }): void {
+function safeAppendEventLog(ctx: EventCtx, entry: { ts: string; type: string; summary: string; data?: Record<string, unknown> }): void {
   try { ctx.state.runLogs.append(ctx.managed.taskId, entry); } catch { /* N17: diagnostic log errors must never break event handling */ }
 }
 
@@ -297,18 +292,11 @@ function shellCommandForCall(ctx: EventCtx, callId: string, payload: Record<stri
   return String(input?.command ?? "").trim();
 }
 
-function recordShellCompletion(
-  ctx: EventCtx, toolName: string, callId: string, payload: Record<string, unknown>,
-): void {
+function recordShellCompletion(ctx: EventCtx, toolName: string, callId: string, payload: Record<string, unknown>): void {
   if (!isShellToolName(toolName) && !(callId && ctx.shellCmdByCallId.has(callId))) return;
   const evStatus = String(payload.status ?? "").toLowerCase();
-  const notExecuted =
-    evStatus === "rejected" ||
-    evStatus === "denied" ||
-    evStatus === "pending" ||
-    evStatus === "running";
   // F46: rejected/denied/unexecuted shell calls are never verified commands.
-  if (notExecuted) return;
+  if (evStatus === "rejected" || evStatus === "denied" || evStatus === "pending" || evStatus === "running") return;
   const cmd = shellCommandForCall(ctx, callId, payload);
   if (!cmd) return;
   const exitCode = shellExitCode(payload);
@@ -316,8 +304,7 @@ function recordShellCompletion(
   if (exitCode === undefined) return;
   const rawOut = extractShellOutput(payload);
   ctx.sseVerifiedCommands.push({
-    command: redactText(cmd).slice(0, 300),
-    exitCode,
+    command: redactText(cmd).slice(0, 300), exitCode,
     ...(callId ? { callID: callId } : {}),
     ...(rawOut ? { outputExcerpt: redactText(rawOut).slice(0, 300) } : {}),
   });
@@ -335,9 +322,20 @@ function handleToolCompleted(ctx: EventCtx, event: OpenCodeEvent, payload: Recor
   decrementActiveTool(ctx, callId);
   const toolName = String(payload.tool ?? payload.name ?? (callId ? ctx.toolNameByCallId.get(callId) : undefined) ?? "");
   const toolFailed = isToolEventFailed(event.type, payload, evStatus);
-  // F67-output/F67-turn: track meaningful successful calls separately from
-  // rejected/denied/errored attempts.
-  if (!toolFailed) ctx.successfulToolCalls++;
+  // F67-output/F67-turn: track meaningful successful calls separately from rejected/denied/errored attempts.
+  if (!toolFailed) {
+    ctx.successfulToolCalls++;
+  } else {
+    const statusLabel = evStatus || (event.type === "session.tool.failed" ? "failed" : "error");
+    const exitCode = isShellToolName(toolName) ? shellExitCode(payload) : undefined;
+    const errDetail = redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160);
+    const label = toolName || "unknown";
+    safeAppendEventLog(ctx, {
+      ts: new Date(now).toISOString(), type: "tool_error",
+      summary: `[${label}] ${statusLabel}${exitCode !== undefined ? ` (exit ${exitCode})` : ""}${errDetail && errDetail !== "Unknown OpenCode execution error" ? `: ${errDetail}` : ""}`,
+      data: { tool: label, status: statusLabel, ...(exitCode !== undefined ? { exitCode } : {}) },
+    });
+  }
   recordSkillCompletion(ctx, toolName, callId, payload, toolFailed);
   recordWriteCompletion(ctx, toolName, callId, payload, toolFailed);
   recordShellCompletion(ctx, toolName, callId, payload);

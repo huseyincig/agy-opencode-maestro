@@ -341,9 +341,27 @@ export function combineTurnUsage(
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
 
+const INTERMEDIATE_NARRATION_RE =
+  /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to|next,?\s+i(?:'ll| will)?)\s+(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+
+export function isSuspectedIncompleteNarration(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (/^#{1,4}\s/m.test(trimmed) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(trimmed)) return false;
+  return INTERMEDIATE_NARRATION_RE.test(trimmed);
+}
+
 export function appendTurnTelemetryWarnings(
   warnings: string[],
-  opts: { recoveredErrors?: string[]; reasoningChars?: number; reasoningTokens: number },
+  opts: {
+    recoveredErrors?: string[];
+    reasoningChars?: number;
+    reasoningTokens: number;
+    finalStatus?: TaskStatus;
+    text?: string;
+    toolCalls?: number;
+    currentTurnFileCount?: number;
+  },
 ): void {
   if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
     warnings.push(
@@ -353,6 +371,17 @@ export function appendTurnTelemetryWarnings(
   if ((opts.reasoningChars ?? 0) >= 1000 && opts.reasoningTokens === 0) {
     warnings.push(
       `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`,
+    );
+  }
+  if (
+    opts.finalStatus === "completed" &&
+    (opts.toolCalls ?? 0) >= 3 &&
+    (opts.currentTurnFileCount ?? 0) === 0 &&
+    opts.text &&
+    isSuspectedIncompleteNarration(opts.text)
+  ) {
+    warnings.push(
+      `Suspected incomplete output: worker stopped with a short intermediate narration (${opts.text.trim().length} chars after ${opts.toolCalls} tool calls); continue the session with aom_steer_task if a full report was expected.`,
     );
   }
 }

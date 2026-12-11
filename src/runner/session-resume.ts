@@ -140,6 +140,8 @@ async function prepareResumedSession(prep: PrepState): Promise<void> {
     !modelStillAuthorized || prevModelCoolingDown || agentDrifted;
   prep.resumedSessionId = t.sessionId!;
   prep.resumedModelUsed = t.modelUsed;
+  prep.skillsInjected = [...(t.result?.skillsInjected ?? [])];
+  prep.skillsRecommended = [...(t.result?.skillsRecommended ?? [])];
   const priorSummary = t.result?.summary ?? "";
   prep.prepWarnings = [...effectiveConfig.warnings];
   if (policyDrifted) {

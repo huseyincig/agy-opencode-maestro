@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-12
+
+Small field telemetry and output-visibility improvements from live multi-worker runs.
+
+### Fixed
+
+- **Preserved `skillsInjected` / `skillsRecommended` on resumed session reuse:** Continuing a finished task via `aom_steer_task` while reusing the same OpenCode session now preserves the session's initial `skillsInjected` and `skillsRecommended` metadata in the returned `TaskResult` instead of resetting them to empty arrays, without re-injecting instructions.
+- **Failed and denied tool logging in JSONL run logs:** Tool completions that fail or are denied/rejected now append a structured `tool_error` entry (tool name, status, optional exit code and redacted reason) to `${PLUGIN_DATA}/runs/<taskId>.jsonl`, keeping successful read logs compact while making permission denials and tool errors directly visible.
+- **Suspected incomplete narration warning:** Completed turns that stop after multiple tool calls (`>= 3`) with zero file edits and a short (`<= 240` char) unstructured intermediate narration (e.g. `"Let me read ... / Let me use grep."`) now emit a non-blocking warning suggesting `aom_steer_task` continuation without altering task status.
+
 ## [0.3.3] - 2026-12-11
 
 Orchestration rule refinement, decision-oriented Maestro playbook restructuring, security-finding label alignment, and plugin validator completeness.
@@ -175,7 +185,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.0...v0.3.1
