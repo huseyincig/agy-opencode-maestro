@@ -255,9 +255,12 @@ function messageCreatedAtMs(raw: unknown): number | undefined {
 
 function isSiblingEvidenceEligible(other: ManagedTask, sinceMs?: number): boolean {
   // F49: Without a turn window keep legacy behaviour. With one, only accept a
-  // sibling whose active turn or completed turn intersects the window.
+  // sibling whose active/finalizing execution or completed turn intersects the window.
   if (sinceMs === undefined) return true;
   if (other.activeTurnGeneration !== undefined) return true;
+  // A sibling between activeTurnGeneration clear (session-turn finally) and finishedAt stamp
+  // (e.g. awaiting updateSession({ archived: true })) is still running and overlaps [sinceMs, now].
+  if (other.finishedAt === undefined && other.status === "running") return true;
   return other.finishedAt !== undefined && other.finishedAt >= sinceMs;
 }
 
@@ -268,11 +271,13 @@ function hasConfirmedTouchedPath(
   sinceMs?: number,
 ): boolean {
   if (!isSiblingEvidenceEligible(other, sinceMs)) return false;
+  const siblingStillRunning =
+    other.activeTurnGeneration !== undefined || (other.finishedAt === undefined && other.status === "running");
   for (const tp of other.confirmedTouchedPaths) {
     if (toCanonicalAbs(otherExecDir, tp) !== targetAbs) continue;
     if (sinceMs === undefined) return true;
     const at = other.confirmedTouchedPathsAt?.get(tp);
-    if (at !== undefined ? at >= sinceMs : other.activeTurnGeneration !== undefined) return true;
+    if (at !== undefined ? at >= sinceMs : siblingStillRunning) return true;
   }
   // If a sibling already completed inside our turn window, its finalized filesChanged is positive evidence
   // even after its OpenCode session has been archived.

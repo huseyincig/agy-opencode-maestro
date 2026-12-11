@@ -31977,15 +31977,17 @@ function messageCreatedAtMs(raw) {
 function isSiblingEvidenceEligible(other, sinceMs) {
   if (sinceMs === void 0) return true;
   if (other.activeTurnGeneration !== void 0) return true;
+  if (other.finishedAt === void 0 && other.status === "running") return true;
   return other.finishedAt !== void 0 && other.finishedAt >= sinceMs;
 }
 function hasConfirmedTouchedPath(other, otherExecDir, targetAbs, sinceMs) {
   if (!isSiblingEvidenceEligible(other, sinceMs)) return false;
+  const siblingStillRunning = other.activeTurnGeneration !== void 0 || other.finishedAt === void 0 && other.status === "running";
   for (const tp of other.confirmedTouchedPaths) {
     if (toCanonicalAbs(otherExecDir, tp) !== targetAbs) continue;
     if (sinceMs === void 0) return true;
     const at = other.confirmedTouchedPathsAt?.get(tp);
-    if (at !== void 0 ? at >= sinceMs : other.activeTurnGeneration !== void 0) return true;
+    if (at !== void 0 ? at >= sinceMs : siblingStillRunning) return true;
   }
   if (other.result?.filesChanged?.length && other.finishedAt !== void 0 && (sinceMs === void 0 || other.finishedAt >= sinceMs)) {
     for (const fc of other.result.filesChanged) {
@@ -36372,7 +36374,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.2.0";
+var PLUGIN_VERSION = "0.2.1";
 
 // src/mcp/config-tools.ts
 import fs20 from "node:fs";

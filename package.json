@@ -1,6 +1,6 @@
 {
   "name": "agy-opencode-maestro",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Native Antigravity plugin orchestrating 7 permission-bounded OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision) with built-in skills over MCP.",
   "keywords": [
     "antigravity",

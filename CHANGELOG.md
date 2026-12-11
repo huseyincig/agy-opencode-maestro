@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+Fixes a race condition in parallel write-scope boundary auditing when two shared-tree writers finish nearly simultaneously.
+
+### Fixed
+
+- **Parallel writer boundary audit during sibling finalization:** Kept a sibling writer's positive write evidence eligible while it is still finalizing (between turn completion and session archival / terminal timestamping), preventing false-positive boundary violations on concurrently finishing shared-tree tasks while preserving strict turn-window filtering.
+
 ## [0.2.0] - 2026-12-11
 
 Adds a project-agnostic, privacy-sanitized, approval-gated GitHub issue feedback tool (`aom_feedback`).
