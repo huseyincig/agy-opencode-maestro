@@ -262,24 +262,23 @@ describe("live progress observability, queue/execution deadline separation & par
     expect(r3.executionMs).toBeDefined();
   });
 
-  it("extends default deadline while active progress continues, stops when unresponsive, and strictly enforces explicit timeouts", async () => {
-    // 1. Default timeout extends while active streaming continues, then stops at hardCap
+  it("keeps actively progressing tasks alive via stall watchdog up to hardCap, aborts stalled tasks, and strictly enforces explicit timeouts", async () => {
+    // 1. Default watchdog keeps actively progressing task alive until hardCap with zero extension churn
     const mActive = {
       phase: "streaming_output",
-      stallThresholdMs: 1000,
+      stallThresholdMs: 50,
       lastEventAt: Date.now(),
       lastProgressAt: Date.now(),
       abortController: new AbortController(),
     } as ManagedTask;
-    let extensions = 0;
+    let graceExtensions = 0;
     const d1 = createExecutionDeadline({
       managed: mActive,
       baseTimeoutMs: 60,
       explicitTimeout: false,
       hardCapMs: 120,
-      extensionStepMs: 60,
       onExtend: () => {
-        extensions++;
+        graceExtensions++;
       },
     });
     d1.startExecution(Date.now());
@@ -288,7 +287,7 @@ describe("live progress observability, queue/execution deadline separation & par
     }, 20);
     await new Promise((r) => setTimeout(r, 85));
     expect(mActive.abortController.signal.aborted).toBe(false);
-    expect(extensions).toBe(1);
+    expect(graceExtensions).toBe(0);
     expect(d1.getEffectiveBudgetMs()).toBe(120);
     await new Promise((r) => setTimeout(r, 60));
     clearInterval(ticker);
@@ -308,7 +307,6 @@ describe("live progress observability, queue/execution deadline separation & par
       baseTimeoutMs: 60,
       explicitTimeout: true,
       hardCapMs: 300,
-      extensionStepMs: 60,
     });
     d2.startExecution(Date.now());
     mExplicit.lastProgressAt = Date.now() + 10;

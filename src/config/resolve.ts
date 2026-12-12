@@ -2,10 +2,10 @@ import { ROLE_DEFINITIONS } from "../roles/definitions.js";
 import { ROLE_NAMES, type OutputFormat, type RoleName } from "../types.js";
 import { getUserConfigPath, getWorkspaceConfigPath } from "./defaults.js";
 import {
-  buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampStallThreshold, combineModelAndVariant, dedupeStrings,
+  buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampRetainedRuns, clampStallThreshold, combineModelAndVariant, dedupeStrings,
   DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE, DEFAULT_ALLOW_AGENT_POLICY_ESCALATION, DEFAULT_ALLOW_EXTERNAL_CWD,
   DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION, DEFAULT_AUTO_ROTATE_GO_ACCOUNTS, DEFAULT_AUTO_ROUTING, DEFAULT_AUTO_SELECT_SKILLS,
-  DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_STALL_THRESHOLD_MS,
+  DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_MAX_RETAINED_RUNS, DEFAULT_STALL_THRESHOLD_MS,
   DEFAULT_STRICT_MODEL_POLICY, getModelBaseKey, isBuiltinRole, isValidCustomRoleName, mergeVariantsByEffort,
   normalizeInstructions, normalizeOptionalString, PRIVILEGE_KEYS, readConfigFile, USER_ONLY_GLOBAL_KEYS,
   type ConfigFile, type CustomRoleConfigOverride, type EffectiveConfig, type EffectiveRoleConfig, type RoleConfigOverride,
@@ -117,8 +117,9 @@ function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: s
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS,
   );
   const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
 }
 
 function resolveUserGlobalPolicyFlags(userCfg: ConfigFile) {
@@ -153,6 +154,7 @@ function resolveGlobalSettings(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
+    maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
     stallThresholdMs: limits.stallThresholdMs,
     modelConcurrency: limits.modelConcurrency,

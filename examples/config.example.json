@@ -2,6 +2,7 @@
   "global": {
     "maxConcurrency": 5,
     "maxOutputChars": 24000,
+    "maxRetainedRuns": 200,
     "maxFallbackAttempts": 3,
     "stallThresholdMs": 120000,
     "modelConcurrency": {},

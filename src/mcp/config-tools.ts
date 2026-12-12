@@ -80,15 +80,13 @@ export function createOptionalCwdResolver(resolveToolCwd: (explicitCwd?: string)
 
 function buildGlobalSettings(cfg: EffectiveConfig, includeMaxOutputChars: boolean) {
   return {
-    maxConcurrency: cfg.maxConcurrency,
-    ...(includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {}),
-    maxFallbackAttempts: cfg.maxFallbackAttempts, stallThresholdMs: cfg.stallThresholdMs,
+    maxConcurrency: cfg.maxConcurrency, ...(includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {}),
+    maxRetainedRuns: cfg.maxRetainedRuns, maxFallbackAttempts: cfg.maxFallbackAttempts, stallThresholdMs: cfg.stallThresholdMs,
     modelConcurrency: cfg.modelConcurrency, strictModelPolicy: cfg.strictModelPolicy,
     allowAdHocModelOverride: cfg.allowAdHocModelOverride, allowWorkspaceModelExpansion: cfg.allowWorkspaceModelExpansion,
     allowAgentPolicyEscalation: cfg.allowAgentPolicyEscalation, allowExternalCwd: cfg.allowExternalCwd,
     allowedExternalRoots: cfg.allowedExternalRoots, autoRouting: cfg.autoRouting,
-    autoSelectSkills: cfg.autoSelectSkills, autoRotateGoAccounts: cfg.autoRotateGoAccounts,
-    diffExcludePaths: cfg.diffExcludePaths,
+    autoSelectSkills: cfg.autoSelectSkills, autoRotateGoAccounts: cfg.autoRotateGoAccounts, diffExcludePaths: cfg.diffExcludePaths,
   };
 }
 
@@ -381,22 +379,15 @@ async function handleConfigureRole(ctx: ConfigHandlerContext, args: ConfigureRol
       allowedShellPatterns: args.allowedShellPatterns,
       extraMcpAllows: args.extraMcpAllows,
       outputFormat: args.outputFormat,
-      maxConcurrency: args.maxConcurrency,
-      maxOutputChars: args.maxOutputChars,
-      maxFallbackAttempts: args.maxFallbackAttempts,
-      stallThresholdMs: args.stallThresholdMs,
-      modelConcurrency: args.modelConcurrency,
-      diffExcludePaths: args.diffExcludePaths,
-      strictModelPolicy: args.strictModelPolicy,
-      allowAdHocModelOverride: args.allowAdHocModelOverride,
-      allowWorkspaceModelExpansion: args.allowWorkspaceModelExpansion,
-      allowExternalCwd: args.allowExternalCwd,
-      allowedExternalRoots: args.allowedExternalRoots,
-      autoRouting: args.autoRouting,
-      autoSelectSkills: args.autoSelectSkills,
+      maxConcurrency: args.maxConcurrency, maxOutputChars: args.maxOutputChars, maxRetainedRuns: args.maxRetainedRuns,
+      maxFallbackAttempts: args.maxFallbackAttempts, stallThresholdMs: args.stallThresholdMs, modelConcurrency: args.modelConcurrency,
+      diffExcludePaths: args.diffExcludePaths, strictModelPolicy: args.strictModelPolicy, allowAdHocModelOverride: args.allowAdHocModelOverride,
+      allowWorkspaceModelExpansion: args.allowWorkspaceModelExpansion, allowExternalCwd: args.allowExternalCwd,
+      allowedExternalRoots: args.allowedExternalRoots, autoRouting: args.autoRouting, autoSelectSkills: args.autoSelectSkills,
       autoRotateGoAccounts: args.autoRotateGoAccounts,
     },
   });
+  if (scope === "user" && result.effective?.maxRetainedRuns) ctx.runLogs.setMaxRetainedRuns(result.effective.maxRetainedRuns);
   return jsonResult(result);
 }
 
@@ -419,11 +410,12 @@ const ConfigureRoleSchema = z.object({
   instructions: z.string().nullable().optional().describe("Optional persistent custom instructions for this role (max 2000 chars, or null to clear)."),
   routingKeywords: z.array(z.string()).optional().describe("Optional keywords/phrases that automatically route role='auto' tasks to this role."),
   allowedWriteGlobs: z.array(z.string()).optional().describe("User scope only: writer/coder/designer allowed write globs."),
-  allowedShellPatterns: z.array(z.string()).optional().describe("User scope only: coder/designer allowed shell patterns."),
+  allowedShellPatterns: z.array(z.string()).optional().describe('User scope only: coder/designer allowlisted shell patterns (default: safe polyglot verification allowlist; optional ["workspace-safe"] for trusted workstations; [] disables shell).'),
   extraMcpAllows: z.array(z.string()).optional().describe("User scope only: extra MCP action patterns for this role."),
   outputFormat: OutputFormatEnum.optional(),
   maxConcurrency: z.number().int().min(1).max(16).optional().describe("Global concurrent task limit (1..16)."),
   maxOutputChars: z.number().int().min(500).max(200_000).optional().describe("Default summary truncation cap in chars (500..200000, default 24000)."),
+  maxRetainedRuns: z.number().int().min(10).max(1_000).optional().describe("User scope only: max persisted terminal records retained in runs/index.json (10..1000, default 200; newest 50 retain full .jsonl logs while older entries stay compact)."),
   maxFallbackAttempts: z.number().int().min(1).max(10).optional().describe("Max configured main+fallback attempts per task on retryable errors (default 3)."),
   stallThresholdMs: z.number().int().min(10_000).max(600_000).optional().describe("No-event duration in ms before flagging a running worker as stale (default 120000)."),
   modelConcurrency: z.record(z.string(), z.number().int().min(1).max(16)).optional().describe("Optional per-model concurrency caps."),

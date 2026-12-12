@@ -144,6 +144,7 @@ export interface ManagedTask {
   activeToolCalls?: number;
   activeBackgroundJobs?: number;
   timeoutExtendedMs?: number;
+  budgetExtensions?: number;
   lastTool?: string;
   recentBreadcrumbs: string[];
   abortController: AbortController;

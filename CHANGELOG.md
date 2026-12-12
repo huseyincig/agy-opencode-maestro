@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-12
+
+Structural reliability, shell flexibility, protocol-driven turn recovery, diff packing, and two-tier run retention improvements from real multi-worker runs.
+
+### Changed
+
+- **Pure liveness/stall watchdog for default standalone runs:** Replaced fixed 120 s countdown + repeated 60 s budget-extension warnings with an event-scheduled liveness watchdog up to the 30-minute safety cap. Actively progressing workers run cleanly without warning noise; stalled workers still abort promptly after `stallThresholdMs` (3x during active tools, background jobs, or compaction) and report actual elapsed duration rather than the 30-minute ceiling. Resumed sessions now also receive a single pre-deadline wrap-up steer and bounded streaming finish grace.
+- **Whole-file boundary packing for reviewer diffs (`gitDiffScope`):** Multi-file diffs that exceed `maxChars` now stop cleanly at file (`diff --git`) boundaries instead of slicing patches mid-hunk, listing omitted patch files accurately while strictly respecting `maxChars` (falling back to a line-boundary slice only when the very first file alone exceeds the budget).
+- **Two-tier run retention (`global.maxRetainedRuns`):** Added user-scoped `maxRetainedRuns` (default `200`, configurable `10..1000`, protected against unauthorized MCP modification while `allowAgentPolicyEscalation` is `false`). The newest 50 terminal runs (plus all active, `needs_input`, and reconciliation-pending runs) retain full `.jsonl` event logs and full index metadata, while older retained runs up to `maxRetainedRuns` remain as compact ledger entries in `runs/index.json` with their bulky `.jsonl` files pruned.
+
+### Added
+
+- **Protocol-first incomplete-turn recovery:** Assistant output extraction now reads OpenCode v2.5's native `finish` reason (`length`, `tool-calls`, `unknown`, resetting cleanly across messages and excluding `content-filter`) alongside stream-truncation and language-agnostic structural checks, automatically issuing at most one in-session continuation steer when a read-only turn stops prematurely mid-task.
+- **Flexible allowlisted verification commands & opt-in `workspace-safe` profile:** Explicit `allowedShellPatterns` now automatically accept safe environment-variable prefixes (`KEY=VAL <cmd>`, `env KEY=VAL <cmd>`), reordered Node verification flags (`node --import ./path --test ...`), and `./node_modules/.bin/*` local binaries while enforcing a defense-in-depth deny floor (blocking dangerous loader/path env vars, command substitution, semicolon chaining, inline interpreters, network/git-mutation commands, and secret paths). Trusted workstations can also opt into `["workspace-safe"]` in `config.json` while fresh installs preserve the conservative positive allowlist.
+- **Persisted run-ledger telemetry fields:** `runs/index.json` now persists `costProvenance`, `errorCategory`, `boundaryViolation`, and `fallbackReason` alongside existing run metrics for accurate post-run diagnostics.
+
+### Fixed
+
+- **Scoped verification target accuracy:** `structured.verification.ok` now tracks verification outcomes per tool and target scope (project/file/filter), preventing earlier TDD red-phase failures or CLI usage probes from causing false negatives after a clean rerun while ensuring distinct `tsconfig`/lint targets, filtered test subsets, and non-verification commands cannot mask genuine failures or fabricate `ok: true`.
+- **Read-only tool and workspace boundary clarity:** Normalized host `No tool named "shell"` errors on read-only roles into clear role-policy messages and explicitly documented disabled `bash`/`shell` and `external_directory` boundaries in worker instructions and built-in research skills.
+- **Compacted `verifiedCommands` output:** Passing verification commands no longer duplicate verbose `outputExcerpt` text in structured results, and read-only inspection commands (`rg`, `git status/diff/log/show`, `wc -l`) are filtered out when real verification commands are present.
+
 ## [0.3.4] - 2026-12-12
 
 Small field telemetry and output-visibility improvements from live multi-worker runs.

@@ -3,7 +3,7 @@ import { redactText } from "../security.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
 import { extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload, isShellToolName, isWriteToolName, notifyTaskProgress } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
-import { extractEventMessageId, extractShellOutput, isToolEventFailed, shellExitCode } from "./turn-helpers.js";
+import { extractEventMessageId, extractShellOutput, isToolEventFailed, normalizeToolErrorDetail, shellExitCode } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { normalizeRelRepoPath } from "./write-audit.js";
 
@@ -328,8 +328,8 @@ function handleToolCompleted(ctx: EventCtx, event: OpenCodeEvent, payload: Recor
   } else {
     const statusLabel = evStatus || (event.type === "session.tool.failed" ? "failed" : "error");
     const exitCode = isShellToolName(toolName) ? shellExitCode(payload) : undefined;
-    const errDetail = redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160);
     const label = toolName || "unknown";
+    const errDetail = normalizeToolErrorDetail(ctx.baseRole, label, redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160));
     safeAppendEventLog(ctx, {
       ts: new Date(now).toISOString(), type: "tool_error",
       summary: `[${label}] ${statusLabel}${exitCode !== undefined ? ` (exit ${exitCode})` : ""}${errDetail && errDetail !== "Unknown OpenCode execution error" ? `: ${errDetail}` : ""}`,

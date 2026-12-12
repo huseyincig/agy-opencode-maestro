@@ -8,6 +8,7 @@ import {
   assertValidVariantValue,
   clampConcurrency,
   clampFallbackAttempts,
+  clampRetainedRuns,
   clampStallThreshold,
   getModelBaseKey,
   isBuiltinRole,
@@ -45,6 +46,7 @@ type RoleDefinition = (typeof ROLE_DEFINITIONS)[RoleName];
 const GLOBAL_PATCH_KEYS = [
   "maxConcurrency",
   "maxOutputChars",
+  "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
   "modelConcurrency",
@@ -69,6 +71,9 @@ function applyGlobalNumericFields(global: GlobalConfigOverride, opts: ApplyRoleC
   if (patch.maxConcurrency !== undefined) global.maxConcurrency = clampConcurrency(patch.maxConcurrency);
   if (patch.maxOutputChars !== undefined) {
     global.maxOutputChars = Math.max(500, Math.min(200_000, Math.trunc(patch.maxOutputChars)));
+  }
+  if (opts.scope === "user" && patch.maxRetainedRuns !== undefined) {
+    global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);
   }
   if (patch.maxFallbackAttempts !== undefined) {
     global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);

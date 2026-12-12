@@ -21,6 +21,9 @@
     // Integer 500..200000 (source default: 24000). Default summary truncation cap.
     "maxOutputChars": 24000,
 
+    // Integer 10..1000 (user-only, source default: 200). Max persisted terminal records kept in runs/index.json (newest 50 retain full .jsonl logs; older records stay as compact ledger entries).
+    "maxRetainedRuns": 200,
+
     // Integer 1..10 (source default: 3). Maximum primary+fallback attempts per task on retryable errors.
     "maxFallbackAttempts": 3,
 
@@ -166,6 +169,7 @@
         "**/*"
       ],
       // Subcommand-scoped test/build/lint/inspection allowlist (user scope only; bare "*" is ignored).
+      // Trusted workstations may optionally set ["workspace-safe"] for broad local commands with a best-effort denylist (not an OS sandbox).
       "allowedShellPatterns": [
         "npm test*",
         "npm run test*",

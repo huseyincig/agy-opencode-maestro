@@ -43,6 +43,7 @@ export interface CustomRoleConfigOverride extends RoleConfigOverride {
 export interface GlobalConfigOverride {
   maxConcurrency?: number;
   maxOutputChars?: number;
+  maxRetainedRuns?: number;
   maxFallbackAttempts?: number;
   stallThresholdMs?: number;
   modelConcurrency?: Record<string, number>;
@@ -86,6 +87,7 @@ export interface EffectiveRoleConfig {
 export interface EffectiveConfig {
   maxConcurrency: number;
   maxOutputChars: number;
+  maxRetainedRuns: number;
   maxFallbackAttempts: number;
   stallThresholdMs: number;
   modelConcurrency: Record<string, number>;
@@ -106,6 +108,7 @@ export interface EffectiveConfig {
 
 export const DEFAULT_MAX_CONCURRENCY = 5;
 export const DEFAULT_MAX_OUTPUT_CHARS = 24_000;
+export const DEFAULT_MAX_RETAINED_RUNS = 200;
 export const DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
 export const DEFAULT_STALL_THRESHOLD_MS = 120_000;
 export const DEFAULT_STRICT_MODEL_POLICY = true;
@@ -125,6 +128,7 @@ export const PRIVILEGE_KEYS = [
 ] as const;
 
 export const USER_ONLY_GLOBAL_KEYS = [
+  "maxRetainedRuns",
   "strictModelPolicy",
   "allowAdHocModelOverride",
   "allowWorkspaceModelExpansion",
@@ -180,6 +184,7 @@ const KNOWN_TOP_KEYS = new Set(["global", "roles", "customRoles"]);
 const KNOWN_GLOBAL_KEYS = new Set([
   "maxConcurrency",
   "maxOutputChars",
+  "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
   "modelConcurrency",
@@ -245,6 +250,7 @@ const ConfigFileSchema = z.object({
     .object({
       maxConcurrency: z.number().int().min(1).optional(),
       maxOutputChars: z.number().int().min(500).max(200_000).optional(),
+      maxRetainedRuns: z.number().int().min(10).max(1_000).optional(),
       maxFallbackAttempts: z.number().int().min(1).max(10).optional(),
       stallThresholdMs: z.number().int().min(10_000).max(600_000).optional(),
       modelConcurrency: z.record(z.string(), z.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
@@ -358,6 +364,10 @@ export function mergeVariantsByEffort(
 
 export function clampFallbackAttempts(value: number): number {
   return Math.max(1, Math.min(10, Math.trunc(value)));
+}
+
+export function clampRetainedRuns(value: number): number {
+  return Math.max(10, Math.min(1_000, Math.trunc(value)));
 }
 
 export function clampStallThreshold(value: number): number {

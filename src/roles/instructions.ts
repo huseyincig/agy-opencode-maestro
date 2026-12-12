@@ -1,5 +1,5 @@
 import type { OutputFormat, RoleName } from "../types.js";
-import { isCodeWriteRole, isWriteRole } from "./definitions.js";
+import { isCodeWriteRole, isWriteRole, WORKSPACE_SAFE_SHELL_TOKEN } from "./definitions.js";
 
 const ROLE_PROMPTS: Record<RoleName, string> = {
   explorer: [
@@ -51,6 +51,13 @@ const ROLE_PROMPTS: Record<RoleName, string> = {
     "Remain strictly read-only. Do not modify files or run shell commands. Provide precise, actionable visual findings ranked by impact (Critical, Important, Minor) and reasoned recommendations. State limitations honestly when required views, states, image capabilities or measurements are unavailable.",
   ].join("\n\n"),
 };
+
+function describeNonShellTools(role: RoleName): string {
+  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, webfetch, skill";
+  if (role === "architect" || role === "sentinel") return "read, glob, grep, list, lsp, skill";
+  if (role === "writer") return "read, glob, grep, list, write, edit, skill";
+  return "read, glob, grep, list, skill";
+}
 
 export function buildRoleInstructions(
   role: RoleName,
@@ -108,16 +115,28 @@ export function buildRoleInstructions(
 
   if (isCodeWriteRole(role) && options.allowedShellPatterns !== undefined) {
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
-    if (pats.length > 0) {
+    if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection — do not chain shell commands with | head/tail or leading cd; a permission denial on a non-allowlisted command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
+        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; use read/glob/grep for file inspection and list instead of ls/grep in shell): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope — a denial on one command does NOT mean shell is disabled.",
+      );
+    } else if (pats.length > 0) {
+      parts.push(
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection and list instead of ls/grep in shell; safe env prefixes like KEY=VAL and reordered node test flags like \`node --import ... --test\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials — a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
       );
     } else {
       parts.push(
-        "Shell execution is disabled for this role by configuration; do not attempt shell commands — report verification commands as NOT_RUN for the orchestrator.",
+        "Tool boundary (enforced by host): Shell execution is disabled for this role by configuration (`bash` and `shell` tools are unavailable — never call `bash` or `shell`); report verification commands as NOT_RUN for the orchestrator.",
       );
     }
+  } else if (!isCodeWriteRole(role)) {
+    parts.push(
+      `Tool boundary (enforced by host): \`bash\` and \`shell\` tools are disabled and unavailable in the ${role} role — never call \`bash\` or \`shell\` (any call fails immediately). Use native tools directly: ${describeNonShellTools(role)}.`,
+    );
   }
+
+  parts.push(
+    "Workspace boundary (enforced by host): All file reads, searches, and edits are strictly restricted to the assigned workspace directory (cwd); paths outside the workspace (including /tmp or sibling repositories) are denied by `external_directory` policy — do not attempt to access external directories.",
+  );
 
   if (options.recommendedSkills && options.recommendedSkills.length > 0) {
     parts.push(

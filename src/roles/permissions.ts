@@ -5,6 +5,9 @@ import {
   NON_OVERRIDABLE_CODE_EXTENSIONS,
   READ_ALLOWED_SECRET_CODE_EXTENSIONS,
   ROLE_DEFINITIONS,
+  SHELL_SAFETY_DENY_COMMANDS,
+  SHELL_SAFETY_DENY_PATTERNS,
+  WORKSPACE_SAFE_SHELL_TOKEN,
   type RoleDefinition,
 } from "./definitions.js";
 
@@ -231,6 +234,66 @@ function pushWriterWriteRules(
   }
 }
 
+const DANGEROUS_SHELL_ENV_VARS = [
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "BASH_ENV",
+  "ENV",
+  "NODE_OPTIONS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "RUBYOPT",
+  "PERL5OPT",
+  "PERL5LIB",
+  "IFS",
+  "PATH",
+  "GIT_SSH_COMMAND",
+  "GIT_EXEC_PATH",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+] as const;
+
+const LOCAL_JS_BIN_TOOL_RE =
+  /^(?:tsc|vue-tsc|svelte-check|vitest|jest|mocha|playwright|oxlint|eslint|biome|prettier)(?:\b|\*)/;
+const NODE_VERIFY_PAT_RE = /^((?:\/usr(?:\/local)?\/bin\/)?node)\s+(--test|--check)(\*?)$/;
+const NODE_PRE_VERIFY_FLAGS = [
+  "--import *",
+  "--require *",
+  "--loader *",
+  "--env-file=*",
+  "--experimental-*",
+] as const;
+
+export function expandShellPatternVariants(rawPattern: string): string[] {
+  const pat = rawPattern.trim();
+  if (!pat || pat === "*") return [];
+  const base = new Set<string>([pat]);
+  const nodeMatch = pat.match(NODE_VERIFY_PAT_RE);
+  if (nodeMatch) {
+    const [, bin, flag, star] = nodeMatch;
+    const suffix = star || "*";
+    for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
+      base.add(`${bin} ${preFlag} ${flag}${suffix}`);
+    }
+  }
+  if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
+    base.add(`./node_modules/.bin/${pat}`);
+    base.add(`node_modules/.bin/${pat}`);
+  }
+  const out = new Set<string>();
+  for (const item of base) {
+    out.add(item);
+    if (!item.includes("=") && !item.startsWith("env ")) {
+      out.add(`*=* ${item}`);
+      out.add(`env *=* ${item}`);
+    }
+  }
+  return Array.from(out);
+}
+
 function pushCodeWriteRules(
   rules: PermissionRule[],
   options: CompileRolePermissionsOptions,
@@ -246,10 +309,21 @@ function pushCodeWriteRules(
   }
   const patterns =
     options.allowedShellPatterns !== undefined ? options.allowedShellPatterns : def.defaultShellPatterns;
+  if (patterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
+    // Capability-based workspace-safe profile: broad workspace commands allowed before the
+    // non-overridable SHELL_SAFETY_DENY_COMMANDS/PATTERNS/DANGEROUS_SHELL_ENV_VARS floor emitted last.
+    rules.push({ action: "shell", resource: "*", effect: "allow" });
+    rules.push({ action: "bash", resource: "*", effect: "allow" });
+    return;
+  }
+  const emitted = new Set<string>();
   for (const pat of patterns) {
-    if (!pat || pat === "*") continue;
-    rules.push({ action: "shell", resource: pat, effect: "allow" });
-    rules.push({ action: "bash", resource: pat, effect: "allow" });
+    for (const variant of expandShellPatternVariants(pat)) {
+      if (emitted.has(variant)) continue;
+      emitted.add(variant);
+      rules.push({ action: "shell", resource: variant, effect: "allow" });
+      rules.push({ action: "bash", resource: variant, effect: "allow" });
+    }
   }
 }
 
@@ -278,6 +352,20 @@ function pushFloorAndDenyRules(rules: PermissionRule[]): void {
   }
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
+    for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
+      rules.push({ action: "shell", resource: form, effect: "deny" });
+      rules.push({ action: "bash", resource: form, effect: "deny" });
+    }
+  }
+  for (const secretPat of SHELL_SAFETY_DENY_PATTERNS) {
+    rules.push({ action: "shell", resource: secretPat, effect: "deny" });
+    rules.push({ action: "bash", resource: secretPat, effect: "deny" });
+  }
+  for (const envVar of DANGEROUS_SHELL_ENV_VARS) {
+    rules.push({ action: "shell", resource: `*${envVar}=*`, effect: "deny" });
+    rules.push({ action: "bash", resource: `*${envVar}=*`, effect: "deny" });
   }
   rules.push(
     { action: "subagent", resource: "*", effect: "deny" },

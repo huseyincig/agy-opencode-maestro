@@ -271,6 +271,7 @@ export function snapshotTaskProgress(managed: ManagedTask, now = Date.now()): Ta
     activeBackgroundJobs: managed.activeBackgroundJobs ?? 0,
     lastEventAgeMs: Math.max(0, now - managed.lastEventAt),
     ...(managed.timeoutExtendedMs ? { timeoutExtendedMs: managed.timeoutExtendedMs } : {}),
+    ...(managed.budgetExtensions ? { budgetExtensions: managed.budgetExtensions } : {}),
   };
 }
 
@@ -281,15 +282,16 @@ export interface ExecutionDeadlineController {
 }
 
 /**
- * Separates queue waiting from actual execution time.
- * - Explicit caller/batch timeouts are strictly enforced from execution start.
- * - Default timeouts (when omitted) grant controlled grace extensions up to hardCapMs
- *   ONLY while the primary model is actively making real progress (reasoning/text/tools/compaction/jobs).
+ * Separates queue waiting from actual execution time:
+ * - Default mode (explicitTimeout=false): pure liveness/stall watchdog up to hardCapMs
+ *   (aborts promptly if stalled beyond stallThresholdMs, with zero extension churn while actively progressing).
+ * - Explicit mode (explicitTimeout=true): strictly enforces baseTimeoutMs from execution start.
+ * Both modes support a single pre-cap wrap-up cue and bounded streaming finish grace while outputChars grows.
  */
 interface ExecutionDeadlineOptions {
-  managed: ManagedTask; baseTimeoutMs: number; explicitTimeout: boolean; hardCapMs?: number; extensionStepMs?: number;
+  managed: ManagedTask; baseTimeoutMs: number; explicitTimeout: boolean; hardCapMs?: number;
   streamingGraceMs?: number; streamingGraceMaxMs?: number; wrapUpLeadMs?: number;
-  onExtend?: (info: { extendedByMs: number; totalBudgetMs: number; phase: TaskPhase }) => void;
+  onExtend?: (info: { extendedByMs: number; totalExtendedMs: number; totalBudgetMs: number; count: number; phase: TaskPhase }) => void;
   onWrapUp?: (info: { remainingMs: number; phase: TaskPhase }) => void;
 }
 
@@ -302,43 +304,27 @@ function isInFlightToolOrJob(managed: ManagedTask): boolean {
 }
 
 function computeActiveWindowMs(managed: ManagedTask): number {
-  return isInFlightToolOrJob(managed)
-    ? managed.stallThresholdMs * 3
-    : Math.min(managed.stallThresholdMs, 120_000);
-}
-
-function computeExtensionStep(opts: {
-  managed: ManagedTask;
-  now: number;
-  execStartedAt: number;
-  hardCapMs: number;
-  effectiveBudgetMs: number;
-  extensionStepMs: number;
-}): number | null {
-  const { managed, now, execStartedAt, hardCapMs, effectiveBudgetMs } = opts;
-  const lastProg = managed.lastProgressAt ?? execStartedAt;
-  const hasRecentProgress = lastProg > execStartedAt && now - lastProg <= computeActiveWindowMs(managed);
-  const remainingCap = hardCapMs - effectiveBudgetMs;
-  if (!hasRecentProgress || managed.phase === "needs_input" || remainingCap <= 0) return null;
-  return Math.min(opts.extensionStepMs, remainingCap);
+  const base = Math.max(10, managed.stallThresholdMs || 120_000);
+  return isInFlightToolOrJob(managed) ? base * 3 : base;
 }
 
 export function createExecutionDeadline(opts: ExecutionDeadlineOptions): ExecutionDeadlineController {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
-  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 1_800_000);
-  const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 60_000);
-  // AOM-03: Real-scale tasks (>= 60s) get bounded streaming finish grace (30s steps up to +120s while outputChars keeps growing)
-  // even with explicit timeoutMs, while short sub-minute/test explicit deadlines remain strictly bounded unless explicitly set.
-  const defaultStreamingGrace = baseTimeoutMs >= 60_000 || (!explicitTimeout && hardCapMs >= 180_000) ? 30_000 : 0;
+  const hardCapMs = explicitTimeout ? Math.max(10, baseTimeoutMs) : Math.max(10, opts.hardCapMs ?? 1_800_000);
+  const defaultStreamingGrace = (explicitTimeout ? baseTimeoutMs >= 60_000 : hardCapMs >= 180_000) ? 30_000 : 0;
   const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
   const defaultStreamingGraceMax = opts.streamingGraceMs !== undefined ? streamingGraceMs : streamingGraceMs * 4;
   const streamingGraceMaxMs = Math.max(0, opts.streamingGraceMaxMs ?? defaultStreamingGraceMax);
-  const defaultWrapUpLead = explicitTimeout && baseTimeoutMs >= 90_000 ? Math.min(60_000, Math.floor(baseTimeoutMs * 0.2)) : 0;
+  const defaultWrapUpLead = explicitTimeout
+    ? baseTimeoutMs >= 90_000 ? Math.min(60_000, Math.floor(baseTimeoutMs * 0.2)) : 0
+    : hardCapMs >= 180_000 ? 60_000 : 0;
   const wrapUpLeadMs = Math.max(0, opts.wrapUpLeadMs ?? defaultWrapUpLead);
-  let effectiveBudgetMs = baseTimeoutMs;
+  let effectiveBudgetMs = hardCapMs;
+  let extensionCount = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let wrapUpTimer: ReturnType<typeof setTimeout> | null = null;
   let execStartedAt: number | null = null;
+  let hardCapAt = 0;
   let cleared = false;
   let wrapUpSent = false;
   let streamingGraceTotalMs = 0;
@@ -347,7 +333,7 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
   const arm = (delayMs: number, cb: () => void) => {
     if (timer) clearTimeout(timer);
     if (cleared) return;
-    timer = setTimeout(cb, delayMs);
+    timer = setTimeout(cb, Math.max(1, delayMs));
   };
 
   // Guard queue/lock waiting separately: default tasks can wait up to hardCapMs while active slots finish,
@@ -357,23 +343,8 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
     if (!cleared && execStartedAt === null) managed.abortController.abort("timeout");
   });
 
-  const onExecutionTick = () => {
+  const handleBudgetExhausted = (now: number) => {
     if (cleared || execStartedAt === null) return;
-    const now = Date.now();
-    if (!explicitTimeout) {
-      const step = computeExtensionStep({ managed, now, execStartedAt, hardCapMs, effectiveBudgetMs, extensionStepMs });
-      if (step !== null) {
-        effectiveBudgetMs += step;
-        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-        opts.onExtend?.({ extendedByMs: step, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-        if (!wrapUpSent && hardCapMs >= 180_000 && effectiveBudgetMs >= hardCapMs && managed.phase !== "streaming_output") {
-          wrapUpSent = true;
-          opts.onWrapUp?.({ remainingMs: step, phase: managed.phase });
-        }
-        arm(step, onExecutionTick);
-        return;
-      }
-    }
     const lastProg = managed.lastProgressAt ?? execStartedAt;
     const remainingGrace = streamingGraceMaxMs - streamingGraceTotalMs;
     const curOutput = managed.outputChars ?? 0;
@@ -386,30 +357,58 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
       streamingGraceTotalMs += graceStep;
       lastGraceOutputChars = curOutput;
       effectiveBudgetMs += graceStep;
-      managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-      opts.onExtend?.({ extendedByMs: graceStep, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-      arm(graceStep, onExecutionTick);
+      extensionCount += 1;
+      managed.timeoutExtendedMs = streamingGraceTotalMs;
+      managed.budgetExtensions = extensionCount;
+      opts.onExtend?.({ extendedByMs: graceStep, totalExtendedMs: streamingGraceTotalMs, totalBudgetMs: effectiveBudgetMs, count: extensionCount, phase: managed.phase });
+      arm(graceStep, () => handleBudgetExhausted(Date.now()));
       return;
     }
     managed.abortController.abort("timeout");
+  };
+
+  const onWatchdogTick = () => {
+    if (cleared || execStartedAt === null) return;
+    const now = Date.now();
+    if (now >= hardCapAt) {
+      handleBudgetExhausted(now);
+      return;
+    }
+    const activeWindow = computeActiveWindowMs(managed);
+    const lastProg = managed.lastProgressAt ?? execStartedAt;
+    const idleMs = Math.max(0, now - lastProg);
+    if (managed.phase !== "needs_input" && idleMs >= activeWindow) {
+      effectiveBudgetMs = Math.max(1, now - execStartedAt);
+      managed.abortController.abort("timeout");
+      return;
+    }
+    const remainingToCap = Math.max(1, hardCapAt - now);
+    const untilStall = managed.phase === "needs_input" ? activeWindow : Math.max(10, activeWindow - idleMs);
+    arm(Math.min(untilStall, remainingToCap), onWatchdogTick);
   };
 
   return {
     startExecution(startMs: number) {
       if (cleared || execStartedAt !== null) return;
       execStartedAt = startMs;
+      hardCapAt = startMs + hardCapMs;
       managed.execStartedAt = startMs;
       managed.lastProgressAt = startMs;
       managed.timeoutExtendedMs = 0;
-      if (explicitTimeout && wrapUpLeadMs > 0 && baseTimeoutMs > wrapUpLeadMs) {
+      managed.budgetExtensions = 0;
+      if (wrapUpLeadMs > 0 && hardCapMs > wrapUpLeadMs) {
         wrapUpTimer = setTimeout(() => {
           if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
             wrapUpSent = true;
             opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
           }
-        }, baseTimeoutMs - wrapUpLeadMs);
+        }, hardCapMs - wrapUpLeadMs);
       }
-      arm(baseTimeoutMs, onExecutionTick);
+      if (explicitTimeout) {
+        arm(hardCapMs, () => handleBudgetExhausted(Date.now()));
+      } else {
+        arm(Math.min(computeActiveWindowMs(managed), hardCapMs), onWatchdogTick);
+      }
     },
     clear() {
       cleared = true;

@@ -21984,6 +21984,7 @@ function canonicalizeModelConcurrencyKeys(existing) {
 // src/config/schema.ts
 var DEFAULT_MAX_CONCURRENCY = 5;
 var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
+var DEFAULT_MAX_RETAINED_RUNS = 200;
 var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
 var DEFAULT_STRICT_MODEL_POLICY = true;
@@ -22001,6 +22002,7 @@ var PRIVILEGE_KEYS = [
   "extraMcpAllows"
 ];
 var USER_ONLY_GLOBAL_KEYS = [
+  "maxRetainedRuns",
   "strictModelPolicy",
   "allowAdHocModelOverride",
   "allowWorkspaceModelExpansion",
@@ -22044,6 +22046,7 @@ var KNOWN_TOP_KEYS = /* @__PURE__ */ new Set(["global", "roles", "customRoles"])
 var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
   "maxConcurrency",
   "maxOutputChars",
+  "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
   "modelConcurrency",
@@ -22101,6 +22104,7 @@ var ConfigFileSchema = external_exports.object({
   global: external_exports.object({
     maxConcurrency: external_exports.number().int().min(1).optional(),
     maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
+    maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
     maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
@@ -22191,6 +22195,9 @@ function mergeVariantsByEffort(base, ...layers) {
 }
 function clampFallbackAttempts(value) {
   return Math.max(1, Math.min(10, Math.trunc(value)));
+}
+function clampRetainedRuns(value) {
+  return Math.max(10, Math.min(1e3, Math.trunc(value)));
 }
 function clampStallThreshold(value) {
   return Math.max(1e4, Math.min(6e5, Math.trunc(value)));
@@ -22367,6 +22374,7 @@ var DEFAULT_EXPLORER_MCPS = [
   "deepwiki_*",
   "gh_grep_*"
 ];
+var WORKSPACE_SAFE_SHELL_TOKEN = "workspace-safe";
 var DEFAULT_SHELL_PATTERNS = [
   // Node / JS / TS package-manager verification scripts
   "npm test*",
@@ -22450,13 +22458,12 @@ var DEFAULT_SHELL_PATTERNS = [
   "pyright*",
   "uv run pyright*",
   "flake8*",
-  // Go
+  // Go & Rust
   "go test*",
   "go vet*",
   "go build*",
   "golangci-lint run*",
   "staticcheck*",
-  // Rust
   "cargo test*",
   "cargo check*",
   "cargo clippy*",
@@ -22491,6 +22498,154 @@ var DEFAULT_SHELL_PATTERNS = [
   "git show*",
   "rg *",
   "wc -l*"
+];
+var SHELL_SAFETY_DENY_COMMANDS = [
+  // Network & exfiltration (direct and path-qualified)
+  "curl *",
+  "*/curl *",
+  "wget *",
+  "*/wget *",
+  "ssh *",
+  "scp *",
+  "sftp *",
+  "rsync *",
+  "nc *",
+  "ncat *",
+  "netcat *",
+  "socat *",
+  "telnet *",
+  "ftp *",
+  // Git state mutation & remote operations (including global-flag forms like `git -C . push`)
+  "git push*",
+  "*/git push*",
+  "git -* push*",
+  "git commit*",
+  "*/git commit*",
+  "git -* commit*",
+  "git reset*",
+  "git -* reset*",
+  "git clean*",
+  "git -* clean*",
+  "git rebase*",
+  "git cherry-pick*",
+  "git checkout*",
+  "git -* checkout*",
+  "git switch*",
+  "git merge*",
+  "git tag*",
+  "git branch -d*",
+  "git branch -D*",
+  "git remote*",
+  "git config*",
+  "git stash*",
+  "git pull*",
+  "git fetch*",
+  "git add*",
+  "git rm*",
+  "git mv*",
+  "git init*",
+  "git clone*",
+  "git --git-dir*",
+  // Package/release publishing & external CLIs
+  "npm publish*",
+  "pnpm publish*",
+  "yarn publish*",
+  "cargo publish*",
+  "twine upload*",
+  "gem push*",
+  "gh *",
+  // Privilege escalation, system/container control & destructive outer-FS commands
+  "sudo *",
+  "su *",
+  "doas *",
+  "chmod *",
+  "chown *",
+  "chgrp *",
+  "rm -rf /*",
+  "rm -fr /*",
+  "rm -rf ~*",
+  "rm -fr ~*",
+  "rm -rf ..*",
+  "rm -fr ..*",
+  "dd *",
+  "mkfs*",
+  "fdisk*",
+  "mount *",
+  "umount *",
+  "shutdown*",
+  "reboot*",
+  "systemctl *",
+  "service *",
+  "kill *",
+  "pkill *",
+  "killall *",
+  "docker *",
+  "podman *",
+  "kubectl *",
+  // Arbitrary inline interpreters, env dumpers & subshell/eval wrappers
+  "bash -c*",
+  "*/bash -c*",
+  "bash -lc*",
+  "sh -c*",
+  "*/sh -c*",
+  "dash -c*",
+  "ksh -c*",
+  "zsh -c*",
+  "eval *",
+  "exec *",
+  "node -e*",
+  "node --eval*",
+  "python -c*",
+  "python3 -c*",
+  "perl -e*",
+  "ruby -e*",
+  "php -r*",
+  "printenv*",
+  "xargs *"
+];
+var SHELL_SAFETY_DENY_PATTERNS = [
+  "*$(*",
+  "*`*",
+  "*;*",
+  "*--import /*",
+  "*--import ../*",
+  "*--require /*",
+  "*--require ../*",
+  "*--loader /*",
+  "*--loader ../*",
+  "*--env-file=/*",
+  "*--env-file=../*",
+  "*.env",
+  "*.env *",
+  "*.env.*",
+  "*/*.env",
+  "*/*.env *",
+  "*/*.env.*",
+  "*.pem",
+  "*.pem *",
+  "*/*.pem",
+  "*/*.pem *",
+  "*.key",
+  "*.key *",
+  "*/*.key",
+  "*/*.key *",
+  "*secrets/*",
+  "*id_rsa*",
+  "*id_ed25519*",
+  "*/etc/shadow*",
+  "*/proc/*/environ*",
+  "*~/.ssh*",
+  "*~/.aws*",
+  "*~/.gnupg*",
+  "*~/.config/gh*",
+  "*/.ssh/*",
+  "*/.aws/*",
+  "*/.gnupg/*",
+  "*/.config/gh/*",
+  "*$HOME/.ssh*",
+  "*$HOME/.aws*",
+  "*${HOME}/.ssh*",
+  "*${HOME}/.aws*"
 ];
 function isCodeWriteRole(role) {
   return role === "coder" || role === "designer";
@@ -22634,6 +22789,7 @@ function buildDefaultConfigFile() {
     global: {
       maxConcurrency: DEFAULT_MAX_CONCURRENCY,
       maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
+      maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
       maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
       stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
       modelConcurrency: {},
@@ -22757,8 +22913,9 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
   );
   const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
 }
 function resolveUserGlobalPolicyFlags(userCfg) {
   const strictModelPolicy = userCfg.global?.strictModelPolicy ?? DEFAULT_STRICT_MODEL_POLICY;
@@ -22792,6 +22949,7 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
+    maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
     stallThresholdMs: limits.stallThresholdMs,
     modelConcurrency: limits.modelConcurrency,
@@ -23243,6 +23401,62 @@ function pushWriterWriteRules(rules, options, def) {
     }
   }
 }
+var DANGEROUS_SHELL_ENV_VARS = [
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "BASH_ENV",
+  "ENV",
+  "NODE_OPTIONS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "RUBYOPT",
+  "PERL5OPT",
+  "PERL5LIB",
+  "IFS",
+  "PATH",
+  "GIT_SSH_COMMAND",
+  "GIT_EXEC_PATH",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM"
+];
+var LOCAL_JS_BIN_TOOL_RE = /^(?:tsc|vue-tsc|svelte-check|vitest|jest|mocha|playwright|oxlint|eslint|biome|prettier)(?:\b|\*)/;
+var NODE_VERIFY_PAT_RE = /^((?:\/usr(?:\/local)?\/bin\/)?node)\s+(--test|--check)(\*?)$/;
+var NODE_PRE_VERIFY_FLAGS = [
+  "--import *",
+  "--require *",
+  "--loader *",
+  "--env-file=*",
+  "--experimental-*"
+];
+function expandShellPatternVariants(rawPattern) {
+  const pat = rawPattern.trim();
+  if (!pat || pat === "*") return [];
+  const base = /* @__PURE__ */ new Set([pat]);
+  const nodeMatch = pat.match(NODE_VERIFY_PAT_RE);
+  if (nodeMatch) {
+    const [, bin, flag, star] = nodeMatch;
+    const suffix = star || "*";
+    for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
+      base.add(`${bin} ${preFlag} ${flag}${suffix}`);
+    }
+  }
+  if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
+    base.add(`./node_modules/.bin/${pat}`);
+    base.add(`node_modules/.bin/${pat}`);
+  }
+  const out = /* @__PURE__ */ new Set();
+  for (const item of base) {
+    out.add(item);
+    if (!item.includes("=") && !item.startsWith("env ")) {
+      out.add(`*=* ${item}`);
+      out.add(`env *=* ${item}`);
+    }
+  }
+  return Array.from(out);
+}
 function pushCodeWriteRules(rules, options, def) {
   const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
   for (const glob of globs) {
@@ -23253,10 +23467,19 @@ function pushCodeWriteRules(rules, options, def) {
     }
   }
   const patterns = options.allowedShellPatterns !== void 0 ? options.allowedShellPatterns : def.defaultShellPatterns;
+  if (patterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
+    rules.push({ action: "shell", resource: "*", effect: "allow" });
+    rules.push({ action: "bash", resource: "*", effect: "allow" });
+    return;
+  }
+  const emitted = /* @__PURE__ */ new Set();
   for (const pat of patterns) {
-    if (!pat || pat === "*") continue;
-    rules.push({ action: "shell", resource: pat, effect: "allow" });
-    rules.push({ action: "bash", resource: pat, effect: "allow" });
+    for (const variant of expandShellPatternVariants(pat)) {
+      if (emitted.has(variant)) continue;
+      emitted.add(variant);
+      rules.push({ action: "shell", resource: variant, effect: "allow" });
+      rules.push({ action: "bash", resource: variant, effect: "allow" });
+    }
   }
 }
 function pushWriterCodeExtensionFloor(rules) {
@@ -23281,6 +23504,20 @@ function pushFloorAndDenyRules(rules) {
   }
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
+    for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
+      rules.push({ action: "shell", resource: form, effect: "deny" });
+      rules.push({ action: "bash", resource: form, effect: "deny" });
+    }
+  }
+  for (const secretPat of SHELL_SAFETY_DENY_PATTERNS) {
+    rules.push({ action: "shell", resource: secretPat, effect: "deny" });
+    rules.push({ action: "bash", resource: secretPat, effect: "deny" });
+  }
+  for (const envVar of DANGEROUS_SHELL_ENV_VARS) {
+    rules.push({ action: "shell", resource: `*${envVar}=*`, effect: "deny" });
+    rules.push({ action: "bash", resource: `*${envVar}=*`, effect: "deny" });
   }
   rules.push(
     { action: "subagent", resource: "*", effect: "deny" },
@@ -23365,6 +23602,9 @@ function collectCapacityViolations(before, after, violations) {
   if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
     violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
   }
+  if (after.maxRetainedRuns !== before.maxRetainedRuns) {
+    violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
+  }
   collectModelConcurrencyViolations(before, after, violations);
 }
 function collectBaseRoleChangeViolation(existingBaseline, afterRole, violations) {
@@ -23399,11 +23639,14 @@ function collectListAdditions(role, label, after, baseline, violations) {
     if (!base.has(item)) violations.push(`${role}.${label}+=${item}`);
   }
 }
-function collectRoleViolation(afterRole, baseline, existingBaseline, violations) {
-  if (existingBaseline && existingBaseline.baseRole !== afterRole.baseRole) {
-    collectBaseRoleChangeViolation(existingBaseline, afterRole, violations);
+function collectShellPatternViolations(afterRole, baseline, violations) {
+  const baseHasWorkspaceSafe = baseline.allowedShellPatterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN);
+  if (baseHasWorkspaceSafe) {
+    for (const item of afterRole.allowedShellPatterns) {
+      if (item.trim() === "*") violations.push(`${afterRole.role}.allowedShellPatterns+=${item}`);
+    }
+    return;
   }
-  collectWriteGlobViolations(afterRole, baseline, violations);
   collectListAdditions(
     afterRole.role,
     "allowedShellPatterns",
@@ -23411,6 +23654,13 @@ function collectRoleViolation(afterRole, baseline, existingBaseline, violations)
     baseline.allowedShellPatterns,
     violations
   );
+}
+function collectRoleViolation(afterRole, baseline, existingBaseline, violations) {
+  if (existingBaseline && existingBaseline.baseRole !== afterRole.baseRole) {
+    collectBaseRoleChangeViolation(existingBaseline, afterRole, violations);
+  }
+  collectWriteGlobViolations(afterRole, baseline, violations);
+  collectShellPatternViolations(afterRole, baseline, violations);
   collectListAdditions(afterRole.role, "extraMcpAllows", afterRole.extraMcpAllows, baseline.extraMcpAllows, violations);
 }
 function collectRolePolicyViolations(before, after, violations) {
@@ -23473,6 +23723,7 @@ function collectFlagBlockedReasons(opts, blockedReasons) {
   if (patch.allowWorkspaceModelExpansion === true) blockedReasons.push("allowWorkspaceModelExpansion=true");
   if (patch.allowExternalCwd === true) blockedReasons.push("allowExternalCwd=true");
   if (patch.autoRotateGoAccounts !== void 0) blockedReasons.push("autoRotateGoAccounts");
+  if (patch.maxRetainedRuns !== void 0) blockedReasons.push("maxRetainedRuns");
   if (opts.mode !== "remove" && patch.allowedExternalRoots !== void 0) {
     blockedReasons.push("allowedExternalRoots");
   }
@@ -23536,6 +23787,7 @@ function assertPatchAllowedByPolicy(opts) {
 var GLOBAL_PATCH_KEYS = [
   "maxConcurrency",
   "maxOutputChars",
+  "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
   "modelConcurrency",
@@ -23558,6 +23810,9 @@ function applyGlobalNumericFields(global, opts) {
   if (patch.maxConcurrency !== void 0) global.maxConcurrency = clampConcurrency(patch.maxConcurrency);
   if (patch.maxOutputChars !== void 0) {
     global.maxOutputChars = Math.max(500, Math.min(2e5, Math.trunc(patch.maxOutputChars)));
+  }
+  if (opts.scope === "user" && patch.maxRetainedRuns !== void 0) {
+    global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);
   }
   if (patch.maxFallbackAttempts !== void 0) {
     global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);
@@ -26006,12 +26261,15 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "writeLeaseId",
   "actualModelUsed",
   "permissionHash",
+  "costProvenance",
   "pendingQuestion",
   "error",
+  "errorCategory",
+  "fallbackReason",
   "sourceRevision"
 ];
 var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"];
-var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"];
+var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"];
 var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots",
   "writeScope",
@@ -26091,6 +26349,8 @@ function parseIndexRecords(rawText, strict, indexPath) {
 // src/run-log.ts
 var SAFE_TASK_ID_RE2 = /^[A-Za-z0-9._-]{1,100}$/;
 var MAX_PERSISTED_SUMMARY_EXCERPT = 4e3;
+var COMPACT_LEDGER_SUMMARY_EXCERPT = 300;
+var DEFAULT_HOT_LOG_RUNS = 50;
 var LOG_READ_CHUNK_BYTES = 64 * 1024;
 function parseLogLine(raw, line) {
   try {
@@ -26113,13 +26373,14 @@ function sanitizeVerification(summary) {
   };
 }
 function sanitizeRecord(record2) {
-  const { pendingQuestion, error: error2, ...rest } = record2;
+  const { pendingQuestion, error: error2, fallbackReason, ...rest } = record2;
   const sanitized = {
     ...rest,
     updatedAt: record2.updatedAt ?? Date.now(),
     summaryExcerpt: redactText(record2.summaryExcerpt).slice(0, MAX_PERSISTED_SUMMARY_EXCERPT),
     ...typeof pendingQuestion === "string" && pendingQuestion ? { pendingQuestion: redactText(pendingQuestion).slice(0, 1e3) } : {},
-    ...typeof error2 === "string" && error2 ? { error: redactText(error2) } : {}
+    ...typeof error2 === "string" && error2 ? { error: redactText(error2) } : {},
+    ...typeof fallbackReason === "string" && fallbackReason ? { fallbackReason: redactText(fallbackReason).slice(0, 500) } : {}
   };
   if (record2.requestedSkills) sanitized.requestedSkills = sanitizeTextArray(record2.requestedSkills, 50, 200);
   if (record2.skillsInjected) sanitized.skillsInjected = sanitizeTextArray(record2.skillsInjected, 50, 200);
@@ -26134,17 +26395,37 @@ function sanitizeRecord(record2) {
 function isProtectedRecord(item, activeIds) {
   return activeIds.has(item.taskId) || item.needsReconciliation === true || item.status === "needs_input" || item.status === "queued" || item.status === "running";
 }
-function partitionRecords(sorted, activeIds, maxRetainedRuns) {
+function compactLedgerRecord(record2) {
+  const { structured: _dropStructured, warnings, ...rest } = record2;
+  return {
+    ...rest,
+    summaryExcerpt: record2.summaryExcerpt.slice(0, COMPACT_LEDGER_SUMMARY_EXCERPT),
+    ...warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 5).map((w) => w.slice(0, 200)) } : {}
+  };
+}
+function partitionRecords(sorted, activeIds, maxRetainedRuns, hotLogLimit) {
   const retained = [];
-  const evicted = [];
+  const logPruned = [];
+  const effectiveHot = Math.max(1, Math.min(hotLogLimit, maxRetainedRuns));
+  let nonProtectedKept = 0;
   for (const item of sorted) {
-    if (isProtectedRecord(item, activeIds) || retained.length < maxRetainedRuns) {
+    if (isProtectedRecord(item, activeIds)) {
       retained.push(item);
+      continue;
+    }
+    if (retained.length < maxRetainedRuns) {
+      nonProtectedKept++;
+      if (nonProtectedKept <= effectiveHot) {
+        retained.push(item);
+      } else {
+        retained.push(compactLedgerRecord(item));
+        logPruned.push(item);
+      }
     } else {
-      evicted.push(item);
+      logPruned.push(item);
     }
   }
-  return { retained, evicted };
+  return { retained, logPruned };
 }
 function pruneUnindexedLogs(files, opts) {
   let unindexedKept = 0;
@@ -26223,10 +26504,15 @@ function finalizeRead(state, params, logPath) {
 var RunLogStore = class {
   runsDir;
   maxRetainedRuns;
+  hotLogLimit;
   getActiveTaskIds;
-  constructor(dataDir, maxRetainedRuns = 50) {
+  constructor(dataDir, maxRetainedRuns = 200, hotLogLimit = DEFAULT_HOT_LOG_RUNS) {
     this.runsDir = path5.join(dataDir, "runs");
     this.maxRetainedRuns = Math.max(1, maxRetainedRuns);
+    this.hotLogLimit = Math.max(1, Math.trunc(hotLogLimit));
+  }
+  setMaxRetainedRuns(limit) {
+    if (Number.isFinite(limit)) this.maxRetainedRuns = Math.max(1, Math.min(1e3, Math.trunc(limit)));
   }
   setActiveTaskIdsProvider(fn) {
     this.getActiveTaskIds = fn;
@@ -26289,10 +26575,10 @@ var RunLogStore = class {
         const sorted = [sanitized, ...existing].sort(
           (a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0)
         );
-        const { retained, evicted } = partitionRecords(sorted, activeIds, this.maxRetainedRuns);
+        const { retained, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
         writeFileAtomicPrivate(this.getIndexPath(), `${JSON.stringify(retained, null, 2)}
 `);
-        this.removeEvictedLogs(evicted, activeIds);
+        this.removeEvictedLogs(logPruned, activeIds);
       });
     } catch (err) {
       if (!opts.strict) return;
@@ -26340,11 +26626,22 @@ var RunLogStore = class {
     try {
       if (!fs8.existsSync(this.runsDir)) return;
       const activeIds = this.getActiveTaskIds?.() ?? /* @__PURE__ */ new Set();
-      const retainedIndexIds = new Set(this.loadIndex({ strict: true }).map((r) => r.taskId));
-      const maxUnindexed = retainedIndexIds.size > 0 ? Math.max(0, this.maxRetainedRuns - retainedIndexIds.size) : this.maxRetainedRuns;
+      const indexed = this.loadIndex({ strict: true });
+      const effectiveHot = Math.max(1, Math.min(this.hotLogLimit, this.maxRetainedRuns));
+      const hotIndexIds = /* @__PURE__ */ new Set();
+      let hotTerminal = 0;
+      for (const rec of indexed) {
+        if (isProtectedRecord(rec, activeIds)) {
+          hotIndexIds.add(rec.taskId);
+        } else if (hotTerminal < effectiveHot) {
+          hotTerminal++;
+          hotIndexIds.add(rec.taskId);
+        }
+      }
+      const maxUnindexed = indexed.length > 0 ? Math.max(0, this.maxRetainedRuns - indexed.length) : this.maxRetainedRuns;
       pruneUnindexedLogs(this.listLogFiles(protectTaskId), {
         activeIds,
-        retainedIndexIds,
+        retainedIndexIds: hotIndexIds,
         protectTaskId,
         maxUnindexed
       });
@@ -26783,6 +27080,12 @@ var ROLE_PROMPTS = {
     "Remain strictly read-only. Do not modify files or run shell commands. Provide precise, actionable visual findings ranked by impact (Critical, Important, Minor) and reasoned recommendations. State limitations honestly when required views, states, image capabilities or measurements are unavailable."
   ].join("\n\n")
 };
+function describeNonShellTools(role) {
+  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, webfetch, skill";
+  if (role === "architect" || role === "sentinel") return "read, glob, grep, list, lsp, skill";
+  if (role === "writer") return "read, glob, grep, list, write, edit, skill";
+  return "read, glob, grep, list, skill";
+}
 function buildRoleInstructions(role, options) {
   const reviewRole = role === "architect" || role === "sentinel" || role === "vision";
   const formatGuide = {
@@ -26811,17 +27114,28 @@ ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
   }
   if (isCodeWriteRole(role) && options.allowedShellPatterns !== void 0) {
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
-    if (pats.length > 0) {
+    if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 do not chain shell commands with | head/tail or leading cd; a permission denial on a non-allowlisted command does NOT mean shell is disabled, retry directly with an allowlisted command):
+        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; use read/glob/grep for file inspection and list instead of ls/grep in shell): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope \u2014 a denial on one command does NOT mean shell is disabled."
+      );
+    } else if (pats.length > 0) {
+      parts.push(
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection and list instead of ls/grep in shell; safe env prefixes like KEY=VAL and reordered node test flags like \`node --import ... --test\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials \u2014 a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):
 ${pats.join(", ")}`
       );
     } else {
       parts.push(
-        "Shell execution is disabled for this role by configuration; do not attempt shell commands \u2014 report verification commands as NOT_RUN for the orchestrator."
+        "Tool boundary (enforced by host): Shell execution is disabled for this role by configuration (`bash` and `shell` tools are unavailable \u2014 never call `bash` or `shell`); report verification commands as NOT_RUN for the orchestrator."
       );
     }
+  } else if (!isCodeWriteRole(role)) {
+    parts.push(
+      `Tool boundary (enforced by host): \`bash\` and \`shell\` tools are disabled and unavailable in the ${role} role \u2014 never call \`bash\` or \`shell\` (any call fails immediately). Use native tools directly: ${describeNonShellTools(role)}.`
+    );
   }
+  parts.push(
+    "Workspace boundary (enforced by host): All file reads, searches, and edits are strictly restricted to the assigned workspace directory (cwd); paths outside the workspace (including /tmp or sibling repositories) are denied by `external_directory` policy \u2014 do not attempt to access external directories."
+  );
   if (options.recommendedSkills && options.recommendedSkills.length > 0) {
     parts.push(
       `Recommended native OpenCode skills (load them via your \`skill\` tool if relevant):
@@ -28861,6 +29175,240 @@ async function dispatchPromptWithNativeAttachments(opts) {
   }
 }
 
+// src/structured-verification.ts
+var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
+function isReadOnlyInspectionCommand(command) {
+  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
+}
+var LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)+/;
+var PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
+var NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
+var NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
+var NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
+var TEST_FILE_TOKEN_RE = /(?:^|\/)[^\s"'`]+\.(?:test|spec)\.[a-z0-9]+$/i;
+var GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
+var CLI_USAGE_OUTPUT_RE = /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
+var FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
+  "--test-name-pattern",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--import",
+  "--require",
+  "--loader",
+  "--conditions",
+  "--tsconfig",
+  "--project",
+  "-t",
+  "-g",
+  "-k",
+  "-p",
+  "-c",
+  "--config",
+  "--reporter",
+  "--filter",
+  "--grep",
+  "-m",
+  "--testNamePattern"
+]);
+var TEST_FILTER_FLAGS = /* @__PURE__ */ new Set([
+  "--test-name-pattern",
+  "-t",
+  "-g",
+  "-k",
+  "--grep",
+  "--filter",
+  "-m",
+  "--testNamePattern"
+]);
+var PROJECT_FLAGS = /* @__PURE__ */ new Set(["-p", "--project", "--tsconfig", "-c", "--config"]);
+function stripEnvPrefix(cmd) {
+  return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
+}
+function hasTestFilterFlag(tokens) {
+  return tokens.some((tok) => {
+    const flag = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
+    return TEST_FILTER_FLAGS.has(flag);
+  });
+}
+function extractProjectScope(tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (PROJECT_FLAGS.has(tok) && i + 1 < tokens.length) return tokens[i + 1].replace(/^\.\//, "");
+    const eqIdx = tok.indexOf("=");
+    if (eqIdx > 0 && PROJECT_FLAGS.has(tok.slice(0, eqIdx))) return tok.slice(eqIdx + 1).replace(/^\.\//, "");
+  }
+  return void 0;
+}
+function extractTargetFiles(tokens) {
+  const files = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (FLAGS_WITH_VALUE.has(tok)) {
+      i++;
+      continue;
+    }
+    if (tok.startsWith("-")) continue;
+    if (TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || tok.includes("/") && !tok.startsWith("http")) {
+      files.push(tok.replace(/^\.\//, ""));
+    }
+  }
+  return Array.from(new Set(files)).sort();
+}
+function buildTestTarget(clean, tokens) {
+  const files = extractTargetFiles(tokens);
+  const filtered = hasTestFilterFlag(tokens);
+  if (filtered) {
+    return {
+      key: `verify:test:filtered:${clean}`,
+      family: "test",
+      isSuite: false,
+      ...files.length > 0 ? { files } : {}
+    };
+  }
+  return files.length > 0 ? { key: `verify:test:files:${files.join(",")}`, family: "test", files } : { key: "verify:test:suite", family: "test", isSuite: true };
+}
+function buildScopedToolTarget(family, tool, tokens) {
+  const project = extractProjectScope(tokens);
+  const files = extractTargetFiles(tokens);
+  if (project) {
+    return { key: `verify:${family}:${tool}:project:${project}`, family, tool, isSuite: false };
+  }
+  if (files.length > 0) {
+    return { key: `verify:${family}:${tool}:files:${files.join(",")}`, family, tool, files, isSuite: false };
+  }
+  return { key: `verify:${family}:${tool}:suite`, family, tool, isSuite: true };
+}
+function canonicalVerificationTarget(rawCommand) {
+  const clean = stripEnvPrefix(rawCommand);
+  const lower = clean.toLowerCase();
+  const tokens = clean.split(" ");
+  const pkg = lower.match(PKG_MGR_RUN_RE);
+  if (pkg) {
+    const script = pkg[1];
+    const extraTokens = tokens.slice(tokens[1] === "run" ? 3 : 2);
+    if (script === "typecheck" || script === "check") return buildScopedToolTarget("typecheck", `pkg:${script}`, extraTokens);
+    if (script === "lint" || script === "format:check") return buildScopedToolTarget("lint", `pkg:${script}`, extraTokens);
+    if (script === "build") return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
+    if (script === "test" || script.startsWith("test:")) return buildTestTarget(clean, extraTokens);
+  }
+  if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1));
+  if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget("typecheck", "node-check", tokens.slice(1));
+  const binMatch = lower.match(NPX_OR_LOCAL_BIN_RE);
+  const bin = binMatch?.[1] ?? "";
+  const argStart = lower.startsWith("npx ") ? 2 : 1;
+  if (["tsc", "vue-tsc", "svelte-check", "mypy", "pyright"].includes(bin)) {
+    return buildScopedToolTarget("typecheck", bin, tokens.slice(argStart));
+  }
+  if (/^(?:cargo\s+check|go\s+vet)\b/.test(lower)) {
+    return buildScopedToolTarget("typecheck", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+  }
+  if (["oxlint", "eslint", "biome", "prettier", "ruff", "flake8", "golangci-lint", "staticcheck", "shellcheck"].includes(bin)) {
+    return buildScopedToolTarget("lint", bin, tokens.slice(argStart));
+  }
+  if (/^cargo\s+(?:clippy|fmt)\b/.test(lower)) {
+    return buildScopedToolTarget("lint", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+  }
+  if (/^(?:cargo\s+build|go\s+build|dotnet\s+build|swift\s+build|make\s+build)\b/.test(lower)) {
+    return { key: `verify:build:${clean}`, family: "build", isSuite: true };
+  }
+  if (["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) || /^(?:(?:npx\s+)?playwright\s+test|go\s+test|cargo\s+test|dotnet\s+test|swift\s+test|make\s+test|python3?\s+-m\s+(?:pytest|unittest)|uv\s+run\s+pytest)\b/.test(lower)) {
+    return buildTestTarget(clean, tokens.slice(argStart));
+  }
+  return { key: clean, family: "other" };
+}
+function isCliUsageProbeFailure(cmd) {
+  if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
+  const excerpt = cmd.outputExcerpt ?? "";
+  if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(stripEnvPrefix(cmd.command))) return true;
+  return CLI_USAGE_OUTPUT_RE.test(excerpt);
+}
+function isSubset(subset, superset) {
+  if (!subset || subset.length === 0 || !superset || superset.length === 0) return false;
+  const set = new Set(superset);
+  return subset.every((f) => set.has(f));
+}
+function supersedesPrevious(prev, next) {
+  if (prev.family !== next.family) return false;
+  if (next.family === "test") {
+    if (next.isSuite) return true;
+    return isSubset(prev.files, next.files) && !next.key.startsWith("verify:test:filtered:");
+  }
+  if ((next.family === "typecheck" || next.family === "lint") && prev.tool === next.tool) {
+    if (next.isSuite && prev.files && prev.files.length > 0) return true;
+    return isSubset(prev.files, next.files);
+  }
+  return false;
+}
+function summarizeExitEvidence(cmds, allowRerunRecovery) {
+  const exitCodes = cmds.map((c) => c.exitCode).filter((c) => typeof c === "number");
+  const complete = cmds.length > 0 && exitCodes.length === cmds.length;
+  const partial2 = exitCodes.length > 0 && exitCodes.length < cmds.length;
+  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const callIdExits = /* @__PURE__ */ new Map();
+  let hasCallIdConflict = false;
+  let anyRawFailure = false;
+  let rawFailures = 0;
+  const passingFamilies = /* @__PURE__ */ new Set();
+  for (const c of verificationCmds) {
+    const target = canonicalVerificationTarget(c.command);
+    if (c.exitCode === 0 && target.family !== "other") passingFamilies.add(target.family);
+  }
+  const latestByKey = /* @__PURE__ */ new Map();
+  let ignoredUsageProbes = 0;
+  for (const c of verificationCmds) {
+    if (typeof c.exitCode !== "number") continue;
+    const cid = c.callID;
+    if (cid) {
+      const seen = callIdExits.get(cid) ?? /* @__PURE__ */ new Set();
+      seen.add(c.exitCode);
+      callIdExits.set(cid, seen);
+      if (seen.size > 1) hasCallIdConflict = true;
+    }
+    const target = canonicalVerificationTarget(c.command);
+    if (c.exitCode !== 0) {
+      anyRawFailure = true;
+      rawFailures++;
+      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c)) {
+        ignoredUsageProbes++;
+        continue;
+      }
+    }
+    latestByKey.set(target.key, { exitCode: c.exitCode, target });
+    if (allowRerunRecovery && c.exitCode === 0 && target.family !== "other") {
+      for (const [prevKey, prev] of latestByKey) {
+        if (prevKey === target.key || prev.exitCode === 0) continue;
+        if (supersedesPrevious(prev.target, target)) {
+          latestByKey.set(prevKey, { exitCode: 0, target: prev.target });
+        }
+      }
+    }
+  }
+  const surviving = Array.from(latestByKey.values());
+  const remainingFailures = surviving.filter((v) => v.exitCode !== 0).length;
+  const hasRecognizedVerification = surviving.some((v) => v.target.family !== "other");
+  const anyFailed = allowRerunRecovery ? hasCallIdConflict || remainingFailures > 0 : anyRawFailure;
+  const intermediateFailures = allowRerunRecovery ? Math.max(0, rawFailures - remainingFailures) : ignoredUsageProbes;
+  return {
+    complete,
+    evidence: complete ? "complete" : partial2 ? "partial" : "none",
+    anyFailed,
+    hasVerificationCommand: hasRecognizedVerification,
+    intermediateFailures
+  };
+}
+function compactVerifiedCommand(cmd) {
+  const extended = cmd;
+  const out = {
+    command: cmd.command,
+    ...cmd.exitCode !== void 0 ? { exitCode: cmd.exitCode } : {},
+    ...cmd.status !== void 0 ? { status: cmd.status } : {}
+  };
+  if (typeof cmd.exitCode === "number" && cmd.exitCode !== 0 && extended.outputExcerpt) {
+    out.outputExcerpt = extended.outputExcerpt.slice(0, 200);
+  }
+  return out;
+}
+
 // src/structured.ts
 var NEEDS_INPUT_RE = /(?:^|\r?\n)\s*\[NEEDS_INPUT\]\s*:\s*([^\r\n]+)/i;
 var TRIVIAL_NEEDS_INPUT_RE = /^(?:none|n\/?a|nothing|null|no|[-–—]+)[.!]?$/i;
@@ -29058,62 +29606,35 @@ function parseVerifierSummary(text) {
     failingTests: failingTests.slice(0, 30)
   };
 }
-var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
-function isReadOnlyInspectionCommand(command) {
-  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
-}
-function summarizeExitEvidence(cmds, allowRerunRecovery) {
-  const exitCodes = cmds.map((c) => c.exitCode).filter((c) => typeof c === "number");
-  const complete = cmds.length > 0 && exitCodes.length === cmds.length;
-  const partial2 = exitCodes.length > 0 && exitCodes.length < cmds.length;
-  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
-  const callIdExits = /* @__PURE__ */ new Map();
-  let hasCallIdConflict = false;
-  let anyRawFailure = false;
-  const latestByNormCmd = /* @__PURE__ */ new Map();
-  for (const c of verificationCmds) {
-    if (typeof c.exitCode !== "number") continue;
-    if (c.exitCode !== 0) anyRawFailure = true;
-    const cid = c.callID;
-    if (cid) {
-      const seen = callIdExits.get(cid) ?? /* @__PURE__ */ new Set();
-      seen.add(c.exitCode);
-      callIdExits.set(cid, seen);
-      if (seen.size > 1) hasCallIdConflict = true;
-    }
-    const key = c.command.trim().replace(/\s+/g, " ");
-    latestByNormCmd.set(key, c.exitCode);
-  }
-  const anyFailed = allowRerunRecovery ? hasCallIdConflict || Array.from(latestByNormCmd.values()).some((code) => code !== 0) : anyRawFailure;
-  return {
-    complete,
-    evidence: complete ? "complete" : partial2 ? "partial" : "none",
-    anyFailed,
-    hasVerificationCommand: latestByNormCmd.size > 0
-  };
-}
 function resolveWorkerOk(textVerification, summary) {
   if (summary.anyFailed) return false;
   if (summary.complete && summary.hasVerificationCommand && textVerification?.ok === void 0) return true;
   return textVerification?.ok;
 }
 function selectBoundedVerifiedCommands(cmds, limit = 30) {
-  if (cmds.length <= limit) return cmds;
-  const failures = cmds.filter((c) => typeof c.exitCode === "number" && c.exitCode !== 0);
-  if (failures.length === 0) return cmds.slice(0, limit);
-  if (failures.length >= limit) return failures.slice(0, limit);
-  const retained = new Set(failures);
-  const out = [];
-  let nonFailureBudget = limit - failures.length;
-  for (const c of cmds) {
-    if (retained.has(c)) {
-      out.push(c);
-    } else if (nonFailureBudget > 0) {
-      out.push(c);
-      nonFailureBudget--;
+  const nonReadOnly = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const pool = nonReadOnly.length > 0 ? nonReadOnly : cmds;
+  let selected;
+  if (pool.length <= limit) {
+    selected = pool;
+  } else {
+    const failures = pool.filter((c) => typeof c.exitCode === "number" && c.exitCode !== 0);
+    if (failures.length === 0) selected = pool.slice(0, limit);
+    else if (failures.length >= limit) selected = failures.slice(0, limit);
+    else {
+      const retained = new Set(failures);
+      selected = [];
+      let nonFailureBudget = limit - failures.length;
+      for (const c of pool) {
+        if (retained.has(c)) selected.push(c);
+        else if (nonFailureBudget > 0) {
+          selected.push(c);
+          nonFailureBudget--;
+        }
+      }
     }
   }
-  return out;
+  return selected.map(compactVerifiedCommand);
 }
 function buildVerification(textVerification, cmds, summary, hasToolEvents) {
   const ok = resolveWorkerOk(textVerification, summary);
@@ -29125,6 +29646,7 @@ function buildVerification(textVerification, cmds, summary, hasToolEvents) {
     failingTests: textVerification?.failingTests ?? [],
     verifiedByToolEvents: summary.complete,
     verificationEvidence: summary.evidence,
+    ...summary.intermediateFailures > 0 ? { intermediateFailures: summary.intermediateFailures } : {},
     ...hasToolEvents ? { verifiedCommands: selectBoundedVerifiedCommands(cmds, 30) } : {}
   };
 }
@@ -29691,37 +30213,32 @@ function snapshotTaskProgress(managed, now = Date.now()) {
     activeTools: managed.activeToolCalls ?? 0,
     activeBackgroundJobs: managed.activeBackgroundJobs ?? 0,
     lastEventAgeMs: Math.max(0, now - managed.lastEventAt),
-    ...managed.timeoutExtendedMs ? { timeoutExtendedMs: managed.timeoutExtendedMs } : {}
+    ...managed.timeoutExtendedMs ? { timeoutExtendedMs: managed.timeoutExtendedMs } : {},
+    ...managed.budgetExtensions ? { budgetExtensions: managed.budgetExtensions } : {}
   };
 }
 function isInFlightToolOrJob(managed) {
   return managed.phase === "compacting" || (managed.activeToolCalls ?? 0) > 0 || (managed.activeBackgroundJobs ?? 0) > 0;
 }
 function computeActiveWindowMs(managed) {
-  return isInFlightToolOrJob(managed) ? managed.stallThresholdMs * 3 : Math.min(managed.stallThresholdMs, 12e4);
-}
-function computeExtensionStep(opts) {
-  const { managed, now, execStartedAt, hardCapMs, effectiveBudgetMs } = opts;
-  const lastProg = managed.lastProgressAt ?? execStartedAt;
-  const hasRecentProgress = lastProg > execStartedAt && now - lastProg <= computeActiveWindowMs(managed);
-  const remainingCap = hardCapMs - effectiveBudgetMs;
-  if (!hasRecentProgress || managed.phase === "needs_input" || remainingCap <= 0) return null;
-  return Math.min(opts.extensionStepMs, remainingCap);
+  const base = Math.max(10, managed.stallThresholdMs || 12e4);
+  return isInFlightToolOrJob(managed) ? base * 3 : base;
 }
 function createExecutionDeadline(opts) {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
-  const hardCapMs = Math.max(baseTimeoutMs, opts.hardCapMs ?? 18e5);
-  const extensionStepMs = Math.max(50, opts.extensionStepMs ?? 6e4);
-  const defaultStreamingGrace = baseTimeoutMs >= 6e4 || !explicitTimeout && hardCapMs >= 18e4 ? 3e4 : 0;
+  const hardCapMs = explicitTimeout ? Math.max(10, baseTimeoutMs) : Math.max(10, opts.hardCapMs ?? 18e5);
+  const defaultStreamingGrace = (explicitTimeout ? baseTimeoutMs >= 6e4 : hardCapMs >= 18e4) ? 3e4 : 0;
   const streamingGraceMs = Math.max(0, opts.streamingGraceMs ?? defaultStreamingGrace);
   const defaultStreamingGraceMax = opts.streamingGraceMs !== void 0 ? streamingGraceMs : streamingGraceMs * 4;
   const streamingGraceMaxMs = Math.max(0, opts.streamingGraceMaxMs ?? defaultStreamingGraceMax);
-  const defaultWrapUpLead = explicitTimeout && baseTimeoutMs >= 9e4 ? Math.min(6e4, Math.floor(baseTimeoutMs * 0.2)) : 0;
+  const defaultWrapUpLead = explicitTimeout ? baseTimeoutMs >= 9e4 ? Math.min(6e4, Math.floor(baseTimeoutMs * 0.2)) : 0 : hardCapMs >= 18e4 ? 6e4 : 0;
   const wrapUpLeadMs = Math.max(0, opts.wrapUpLeadMs ?? defaultWrapUpLead);
-  let effectiveBudgetMs = baseTimeoutMs;
+  let effectiveBudgetMs = hardCapMs;
+  let extensionCount = 0;
   let timer = null;
   let wrapUpTimer = null;
   let execStartedAt = null;
+  let hardCapAt = 0;
   let cleared = false;
   let wrapUpSent = false;
   let streamingGraceTotalMs = 0;
@@ -29729,29 +30246,14 @@ function createExecutionDeadline(opts) {
   const arm = (delayMs, cb) => {
     if (timer) clearTimeout(timer);
     if (cleared) return;
-    timer = setTimeout(cb, delayMs);
+    timer = setTimeout(cb, Math.max(1, delayMs));
   };
   const queueBudgetMs = explicitTimeout ? baseTimeoutMs : Math.max(baseTimeoutMs, hardCapMs);
   arm(queueBudgetMs, () => {
     if (!cleared && execStartedAt === null) managed.abortController.abort("timeout");
   });
-  const onExecutionTick = () => {
+  const handleBudgetExhausted = (now) => {
     if (cleared || execStartedAt === null) return;
-    const now = Date.now();
-    if (!explicitTimeout) {
-      const step = computeExtensionStep({ managed, now, execStartedAt, hardCapMs, effectiveBudgetMs, extensionStepMs });
-      if (step !== null) {
-        effectiveBudgetMs += step;
-        managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-        opts.onExtend?.({ extendedByMs: step, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-        if (!wrapUpSent && hardCapMs >= 18e4 && effectiveBudgetMs >= hardCapMs && managed.phase !== "streaming_output") {
-          wrapUpSent = true;
-          opts.onWrapUp?.({ remainingMs: step, phase: managed.phase });
-        }
-        arm(step, onExecutionTick);
-        return;
-      }
-    }
     const lastProg = managed.lastProgressAt ?? execStartedAt;
     const remainingGrace = streamingGraceMaxMs - streamingGraceTotalMs;
     const curOutput = managed.outputChars ?? 0;
@@ -29761,29 +30263,56 @@ function createExecutionDeadline(opts) {
       streamingGraceTotalMs += graceStep;
       lastGraceOutputChars = curOutput;
       effectiveBudgetMs += graceStep;
-      managed.timeoutExtendedMs = effectiveBudgetMs - baseTimeoutMs;
-      opts.onExtend?.({ extendedByMs: graceStep, totalBudgetMs: effectiveBudgetMs, phase: managed.phase });
-      arm(graceStep, onExecutionTick);
+      extensionCount += 1;
+      managed.timeoutExtendedMs = streamingGraceTotalMs;
+      managed.budgetExtensions = extensionCount;
+      opts.onExtend?.({ extendedByMs: graceStep, totalExtendedMs: streamingGraceTotalMs, totalBudgetMs: effectiveBudgetMs, count: extensionCount, phase: managed.phase });
+      arm(graceStep, () => handleBudgetExhausted(Date.now()));
       return;
     }
     managed.abortController.abort("timeout");
+  };
+  const onWatchdogTick = () => {
+    if (cleared || execStartedAt === null) return;
+    const now = Date.now();
+    if (now >= hardCapAt) {
+      handleBudgetExhausted(now);
+      return;
+    }
+    const activeWindow = computeActiveWindowMs(managed);
+    const lastProg = managed.lastProgressAt ?? execStartedAt;
+    const idleMs = Math.max(0, now - lastProg);
+    if (managed.phase !== "needs_input" && idleMs >= activeWindow) {
+      effectiveBudgetMs = Math.max(1, now - execStartedAt);
+      managed.abortController.abort("timeout");
+      return;
+    }
+    const remainingToCap = Math.max(1, hardCapAt - now);
+    const untilStall = managed.phase === "needs_input" ? activeWindow : Math.max(10, activeWindow - idleMs);
+    arm(Math.min(untilStall, remainingToCap), onWatchdogTick);
   };
   return {
     startExecution(startMs) {
       if (cleared || execStartedAt !== null) return;
       execStartedAt = startMs;
+      hardCapAt = startMs + hardCapMs;
       managed.execStartedAt = startMs;
       managed.lastProgressAt = startMs;
       managed.timeoutExtendedMs = 0;
-      if (explicitTimeout && wrapUpLeadMs > 0 && baseTimeoutMs > wrapUpLeadMs) {
+      managed.budgetExtensions = 0;
+      if (wrapUpLeadMs > 0 && hardCapMs > wrapUpLeadMs) {
         wrapUpTimer = setTimeout(() => {
           if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
             wrapUpSent = true;
             opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
           }
-        }, baseTimeoutMs - wrapUpLeadMs);
+        }, hardCapMs - wrapUpLeadMs);
       }
-      arm(baseTimeoutMs, onExecutionTick);
+      if (explicitTimeout) {
+        arm(hardCapMs, () => handleBudgetExhausted(Date.now()));
+      } else {
+        arm(Math.min(computeActiveWindowMs(managed), hardCapMs), onWatchdogTick);
+      }
     },
     clear() {
       cleared = true;
@@ -30007,6 +30536,7 @@ function buildPersistedMetrics(state, managed, result) {
   return {
     tokens: result?.tokens ?? emptyTokens(),
     costUsd: result?.costUsd ?? 0,
+    ...result?.costProvenance ? { costProvenance: result.costProvenance } : {},
     filesChanged: result?.filesChanged ?? [],
     summaryExcerpt: result?.summary ?? "",
     logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId)
@@ -30030,7 +30560,10 @@ function buildPersistedOutcome(managed, result) {
     ...result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {},
     ...managed.needsReconciliation ? { needsReconciliation: true } : {},
     ...result?.error ? { error: result.error } : {},
+    ...result?.errorCategory ? { errorCategory: result.errorCategory } : {},
+    ...result?.boundaryViolation ? { boundaryViolation: true } : {},
     ...result?.fallbackUsed !== void 0 ? { fallbackUsed: result.fallbackUsed } : {},
+    ...result?.fallbackReason ? { fallbackReason: result.fallbackReason } : {},
     ...result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {},
     ...result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {},
     ...result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {},
@@ -31046,13 +31579,50 @@ function combineTurnUsage(prior, current) {
   } : current.tokens;
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
-var INTERMEDIATE_NARRATION_RE = /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to|next,?\s+i(?:'ll| will)?)\s+(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+var INCOMPLETE_FINISH_REASONS = /* @__PURE__ */ new Set([
+  "length",
+  "tool-calls",
+  "unknown"
+]);
+var INTERMEDIATE_NARRATION_RE = /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to)\s+(?:\w+\s+)?(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+var DANGLING_SUFFIX_RE = /(?::|\.{3}|…)\s*$/;
+var FILE_LOCATOR_RE = /\b[A-Za-z0-9_./-]+\.[a-z]{1,6}:\d+\b/;
+var STREAM_TRUNCATION_ERR_RE = /(?:provider\.invalid-output|without\s+finish_reason|stream\s+ended|unexpected\s+eof)/i;
+var DISABLED_SHELL_ERR_RE = /no\s+tool\s+named\s+["']?(?:shell|bash)["']?/i;
+function isIncompleteFinishReason(finishReason) {
+  return Boolean(finishReason && INCOMPLETE_FINISH_REASONS.has(finishReason.trim().toLowerCase()));
+}
+function hasStructuredSections(text) {
+  return /^#{1,4}\s/m.test(text) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(text) || /```/.test(text) || FILE_LOCATOR_RE.test(text);
+}
 function isSuspectedIncompleteNarration(text) {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 240) return false;
-  if (/^#{1,4}\s/m.test(trimmed) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(trimmed)) return false;
-  return INTERMEDIATE_NARRATION_RE.test(trimmed);
+  if (hasStructuredSections(trimmed)) return false;
+  return INTERMEDIATE_NARRATION_RE.test(trimmed) || DANGLING_SUFFIX_RE.test(trimmed);
 }
+function hasStreamTruncationError(recoveredErrors) {
+  return Boolean(recoveredErrors?.some((err) => STREAM_TRUNCATION_ERR_RE.test(err)));
+}
+function shouldAutoContinueIncompleteTurn(opts) {
+  if (opts.finalStatus !== "completed" || opts.boundaryViolation || opts.pendingQuestion || opts.currentTurnFileCount > 0) {
+    return false;
+  }
+  if (isIncompleteFinishReason(opts.finishReason)) return true;
+  const trimmed = opts.text.trim();
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  if (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)) return true;
+  if (isSuspectedIncompleteNarration(trimmed) && (opts.toolCalls >= 3 || streamTruncated)) return true;
+  return false;
+}
+function normalizeToolErrorDetail(baseRole, toolName, errDetail) {
+  const lowerTool = toolName.toLowerCase();
+  if (!isCodeWriteRole(baseRole) && (lowerTool === "bash" || lowerTool === "shell") && DISABLED_SHELL_ERR_RE.test(errDetail)) {
+    return `Role policy: bash/shell tool disabled for ${baseRole} role (host alias: shell)`;
+  }
+  return errDetail;
+}
+var AUTO_CONTINUE_PROMPT = "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
 function appendTurnTelemetryWarnings(warnings, opts) {
   if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
     warnings.push(
@@ -31064,9 +31634,13 @@ function appendTurnTelemetryWarnings(warnings, opts) {
       `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
     );
   }
-  if (opts.finalStatus === "completed" && (opts.toolCalls ?? 0) >= 3 && (opts.currentTurnFileCount ?? 0) === 0 && opts.text && isSuspectedIncompleteNarration(opts.text)) {
+  const trimmed = opts.text?.trim() ?? "";
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
+  if (opts.finalStatus === "completed" && (opts.currentTurnFileCount ?? 0) === 0 && (incompleteFinish || isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated) || streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed))) {
+    const cause = incompleteFinish ? ` finish=${opts.finishReason}` : streamTruncated ? " following stream truncation" : "";
     warnings.push(
-      `Suspected incomplete output: worker stopped with a short intermediate narration (${opts.text.trim().length} chars after ${opts.toolCalls} tool calls); continue the session with aom_steer_task if a full report was expected.`
+      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`
     );
   }
 }
@@ -31456,6 +32030,8 @@ function accumulateAssistantMeta(info, msg, acc) {
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
   const assistantError = readAssistantError(info);
   if (assistantError !== void 0) acc.assistantError = assistantError;
+  const finish = typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
+  if (finish) acc.lastFinishReason = finish;
 }
 function readToolStatus(state, part) {
   const fromState = state.status;
@@ -31602,6 +32178,7 @@ function processAssistantMessage(msg, acc) {
   if (role !== "assistant") return;
   const toolsBefore = acc.toolCallsFromMessages;
   const stepError = readAssistantError(info);
+  acc.lastFinishReason = void 0;
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
   const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
@@ -31649,6 +32226,7 @@ function buildExtractionResult(acc) {
     toolCallsFromMessages: acc.toolCallsFromMessages,
     successfulToolCalls: acc.successfulToolCalls,
     ...acc.actualModelUsed ? { actualModelUsed: acc.actualModelUsed } : {},
+    ...acc.lastFinishReason ? { lastFinishReason: acc.lastFinishReason } : {},
     skillsUsed: Array.from(acc.skillsUsed),
     touchedPaths: Array.from(acc.touchedPaths),
     verifiedCommands: acc.verifiedCommands,
@@ -32866,8 +33444,8 @@ function handleToolCompleted(ctx, event, payload, now) {
   } else {
     const statusLabel = evStatus || (event.type === "session.tool.failed" ? "failed" : "error");
     const exitCode = isShellToolName(toolName) ? shellExitCode(payload) : void 0;
-    const errDetail = redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160);
     const label = toolName || "unknown";
+    const errDetail = normalizeToolErrorDetail(ctx.baseRole, label, redactText(extractStructuredError(payload.error ?? payload.reason ?? payload.message)).slice(0, 160));
     safeAppendEventLog(ctx, {
       ts: new Date(now).toISOString(),
       type: "tool_error",
@@ -33383,57 +33961,20 @@ async function handleSuccessfulTurn(ctx) {
     if (deferred.outcome === "interrupted") return handleInterruptedTurn(ctx);
     throw new Error(deferred.errText ?? "OpenCode session execution failed");
   }
-  const { finalStatus, finalError, errorCategory } = classifyTurnStatus(
-    extracted,
-    boundaryViolation,
-    pendingQuestion,
-    isSilentNoop
-  );
-  appendTurnTelemetryWarnings(params.warnings, {
-    recoveredErrors: extracted.recoveredErrors,
-    reasoningChars: managed.reasoningChars,
-    reasoningTokens: extracted.tokens.reasoning,
-    finalStatus,
-    text: extracted.text,
-    toolCalls: turnToolCalls,
-    currentTurnFileCount: currentTurnFiles.length
-  });
-  const structured = extractStructuredOutput(
-    ctx.baseRole,
-    redactText(extracted.text),
-    verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))
-  );
+  const { finalStatus, finalError, errorCategory } = classifyTurnStatus(extracted, boundaryViolation, pendingQuestion, isSilentNoop);
   const { tokens: combinedTokens, costUsd: combinedCostUsd } = combineTurnUsage(params, extracted);
-  logTurnResult(ctx, {
-    status: finalStatus,
-    tokens: combinedTokens,
-    costUsd: combinedCostUsd,
-    filesChanged,
-    boundaryViolation,
-    skillsUsed,
-    actualModelUsed: extracted.actualModelUsed,
-    pendingQuestion,
-    errorCategory,
-    summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop)
-  });
+  if (params.allowAutoContinue !== false && !ctx.signal.aborted && shouldAutoContinueIncompleteTurn({ finalStatus, boundaryViolation, pendingQuestion, currentTurnFileCount: currentTurnFiles.length, text: extracted.text, toolCalls: turnToolCalls, finishReason: extracted.lastFinishReason, recoveredErrors: extracted.recoveredErrors })) {
+    if (extracted.recoveredErrors && extracted.recoveredErrors.length > 0) appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningTokens: extracted.tokens.reasoning });
+    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason };
+    return baseTurnResult(ctx, finalStatus);
+  }
+  appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning, finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length, finishReason: extracted.lastFinishReason });
+  const structured = extractStructuredOutput(ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })));
+  logTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, skillsUsed, actualModelUsed: extracted.actualModelUsed, pendingQuestion, errorCategory, summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop) });
   const { summary, truncated } = truncateSummary(redactText(extracted.text), params.maxOutputChars, params.logPath);
   managed.activeToolCalls = 0;
   managed.activeBackgroundJobs = 0;
-  return completedTurnResult(ctx, {
-    status: finalStatus,
-    tokens: combinedTokens,
-    costUsd: combinedCostUsd,
-    filesChanged,
-    boundaryViolation,
-    redactedQuestion,
-    summary,
-    truncated,
-    actualModelUsed: extracted.actualModelUsed,
-    skillsUsed,
-    structured,
-    finalError,
-    errorCategory
-  });
+  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory });
 }
 async function resolveTurnOutcome(ctx) {
   const { state, client, managed, sessionId, baseRole, execDir, signal, tracker } = ctx;
@@ -33456,21 +33997,14 @@ async function runSessionTurn(state, params) {
   const ctx = createTurnContext(state, params);
   await snapshotReusedBaseline(ctx);
   await setupTurnEvents(ctx);
+  let outcome;
   try {
     await dispatchPromptIfNeeded(ctx);
     await waitForTurnCompletion(ctx);
-    return await resolveTurnOutcome(ctx);
+    outcome = await resolveTurnOutcome(ctx);
   } catch (err) {
     if (ctx.promptDispatched && !ctx.sessionConfirmedTerminal) {
-      const confirmed = await interruptAndGuard(
-        state,
-        ctx.client,
-        ctx.sessionId,
-        ctx.baseRole,
-        ctx.execDir,
-        ctx.managed.workspaceRoots,
-        ctx.managed
-      );
+      const confirmed = await interruptAndGuard(state, ctx.client, ctx.sessionId, ctx.baseRole, ctx.execDir, ctx.managed.workspaceRoots, ctx.managed);
       if (confirmed) markSessionConfirmed(ctx);
     }
     throw err;
@@ -33479,6 +34013,18 @@ async function runSessionTurn(state, params) {
     if (ctx.managed.activeTurnGeneration === ctx.turnGen) ctx.managed.activeTurnGeneration = void 0;
     ctx.tracker.cleanup();
   }
+  if (ctx.autoContinue && !ctx.signal.aborted) {
+    const ac = ctx.autoContinue;
+    const cause = ac.finishReason && ac.finishReason !== "stop" ? ` finish=${ac.finishReason}` : ac.streamTruncated ? " following stream truncation" : "";
+    const msg = `Detected incomplete output (${ac.summaryLen} chars after ${ac.toolCalls} tool calls${cause}); automatically sent 1 continuation cue in the same session.`;
+    params.warnings.push(msg);
+    try {
+      state.runLogs.append(ctx.managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: msg });
+    } catch {
+    }
+    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: void 0, revalidateFiles: void 0, skills: void 0, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
+  }
+  return outcome;
 }
 
 // src/runner/task-store.ts
@@ -34100,14 +34646,16 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
     managed: t,
     baseTimeoutMs: prep.timeoutMs,
     explicitTimeout: prep.timeoutMsOverride !== void 0,
-    onExtend: ({ extendedByMs, totalBudgetMs, phase }) => {
-      const msg = `Extended resumed execution budget by ${Math.round(extendedByMs / 1e3)}s (total ${Math.round(totalBudgetMs / 1e3)}s) while worker actively progressed in phase=${phase}.`;
-      run.warnings.push(msg);
-      appendResumeRunLogSafely(prep.state, prep.taskId, {
-        ts: (/* @__PURE__ */ new Date()).toISOString(),
-        type: "progress",
-        summary: msg
-      }, run.warnings);
+    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
+      const msg = `Granted +${Math.round(extendedByMs / 1e3)}s resumed streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s).`;
+      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: msg }, run.warnings);
+    },
+    onWrapUp: ({ remainingMs }) => {
+      if (!prep.resumedSessionId || !prep.client) return;
+      const secs = Math.round(remainingMs / 1e3);
+      run.warnings.push(`Final wrap-up cue sent near resumed execution deadline (~${secs}s remaining).`);
+      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: `Sent final wrap-up cue (~${secs}s remaining)` }, run.warnings);
+      void prep.client.promptSession(prep.resumedSessionId, { text: `Approaching execution time limit (~${secs}s remaining). Stop starting new tool calls and write your concise final response now.`, delivery: "steer" }, AbortSignal.timeout(5e3)).catch(() => void 0);
     }
   });
   t.confirmedTouchedPaths.clear();
@@ -36746,37 +37294,91 @@ function buildLocalCoverageNotice(untrackedFiles, sections) {
   return `
 [Local diff coverage limits: ${parts.join("; ")} \u2014 use your read tool to inspect omitted paths before flagging missing context]`;
 }
-function findOmittedDiffFiles(keptPatchSlice, candidateFiles) {
-  if (candidateFiles.length === 0) return [];
-  const omitted = [];
-  for (const rel of candidateFiles) {
-    if (!keptPatchSlice.includes(`diff --git a/${rel} b/${rel}`) && !keptPatchSlice.includes(`+++ b/${rel}`)) {
-      omitted.push(rel);
-    }
+function splitDiffBlocks(bodies) {
+  if (!bodies) return [];
+  const rawParts = bodies.split(/(?=^diff --git )/m).map((p) => p.trimEnd()).filter(Boolean);
+  return rawParts.map((text) => {
+    const m = text.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    return { filePath: m ? m[2] : null, text };
+  });
+}
+function sliceAtLineBoundary(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const cut = text.slice(0, maxChars);
+  const lastNl = cut.lastIndexOf("\n");
+  return lastNl > Math.floor(maxChars * 0.5) ? cut.slice(0, lastNl) : cut;
+}
+function formatTruncNotice(maxChars, omitted, partialFile) {
+  const tail = " \u2014 use your read tool to inspect omitted files directly before flagging missing context or conclusions]";
+  const partialTag = partialFile ? ` (first file partially shown: ${partialFile})` : "";
+  const build = (limit2) => {
+    const listed = omitted.slice(0, limit2);
+    const more = omitted.length > listed.length ? `, ... (+${omitted.length - listed.length} more)` : "";
+    const omittedClause = omitted.length > 0 ? `
+Omitted patch bodies (${omitted.length} file(s)): ${listed.join(", ")}${more}` : "";
+    return `
+
+[diff truncated at ${maxChars} chars${partialTag}${omittedClause}${tail}`;
+  };
+  let limit = Math.min(30, omitted.length);
+  let notice = build(limit);
+  while (notice.length > Math.floor(maxChars * 0.4) && limit > 1) {
+    limit = Math.max(1, Math.floor(limit / 2));
+    notice = build(limit);
   }
-  return omitted;
+  if (notice.length > maxChars) {
+    return `
+
+[diff truncated at ${maxChars} chars${tail}`.slice(0, maxChars);
+  }
+  return notice;
+}
+function packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles) {
+  const blocks = splitDiffBlocks(bodies);
+  const candidateOmitted = (included) => candidateFiles.filter((f) => !included.has(f));
+  const maxNoticeLen = formatTruncNotice(maxChars, candidateFiles).length;
+  const bodyBudget = Math.max(0, maxChars - header.length - maxNoticeLen);
+  if (bodyBudget === 0 || blocks.length === 0) {
+    return { kept: header.slice(0, Math.max(0, maxChars - maxNoticeLen)), omitted: [...candidateFiles] };
+  }
+  const packed = [];
+  const includedPaths = /* @__PURE__ */ new Set();
+  let partialFile;
+  let used = 0;
+  for (const block of blocks) {
+    const sep = packed.length > 0 ? 2 : 0;
+    if (used + sep + block.text.length <= bodyBudget) {
+      packed.push(block.text);
+      used += sep + block.text.length;
+      if (block.filePath) includedPaths.add(block.filePath);
+      continue;
+    }
+    if (packed.length > 0) break;
+    packed.push(sliceAtLineBoundary(block.text, bodyBudget));
+    if (block.filePath) {
+      includedPaths.add(block.filePath);
+      partialFile = block.filePath;
+    }
+    break;
+  }
+  const omitted = blocks.length > 0 ? [
+    ...blocks.filter((b) => b.filePath && !includedPaths.has(b.filePath)).map((b) => b.filePath),
+    ...candidateOmitted(includedPaths).filter((f) => !blocks.some((b) => b.filePath === f))
+  ] : candidateOmitted(includedPaths);
+  const keptBody = packed.join("\n\n");
+  return { kept: `${header}${keptBody}`, omitted: Array.from(new Set(omitted)), partialFile };
 }
 function assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles = []) {
   const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
   const combined = `${header}${bodies}`;
   if (combined.length <= maxChars) return { combined };
-  const baseNotice = `
-
-[diff truncated at ${maxChars} chars \u2014 use your read tool to inspect omitted files listed in the diff summary above before flagging missing context]`;
-  const prelimKeep = Math.max(0, maxChars - baseNotice.length);
-  const prelimBodySlice = prelimKeep > header.length ? bodies.slice(0, prelimKeep - header.length) : "";
-  const omitted = findOmittedDiffFiles(prelimBodySlice, candidateFiles);
-  const omittedClause = omitted.length > 0 ? `
-Omitted patch bodies (${omitted.length} file(s)): ${omitted.slice(0, 30).join(", ")}${omitted.length > 30 ? `, ... (+${omitted.length - 30} more)` : ""}` : "";
-  const truncNotice = `
-
-[diff truncated at ${maxChars} chars${omittedClause} \u2014 use your read tool to inspect omitted files before flagging missing context]`;
-  const keepBudget = Math.max(0, maxChars - truncNotice.length);
-  const kept = header.length <= keepBudget ? `${header}${bodies.slice(0, keepBudget - header.length)}` : combined.slice(0, keepBudget);
-  return { combined: `${kept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
+  const { kept, omitted, partialFile } = packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles);
+  const truncNotice = formatTruncNotice(maxChars, omitted, partialFile);
+  const finalKept = kept.length + truncNotice.length <= maxChars ? kept : sliceAtLineBoundary(kept, Math.max(0, maxChars - truncNotice.length));
+  return { combined: `${finalKept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
 }
 function captureReviewerGitDiff(cwd, scope) {
-  const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? 48e3)));
+  const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? 64e3)));
   const excludeSpecs = buildGitExcludePathspecs(buildExcludePatterns(scope));
   const realCwd = resolveCanonicalPath(cwd);
   try {
@@ -36836,10 +37438,9 @@ function createExecContext(state, managed, input, batchLimiter) {
     managed,
     baseTimeoutMs: timeoutMs,
     explicitTimeout,
-    onExtend: ({ extendedByMs, totalBudgetMs, phase }) => {
-      const msg = `Extended execution budget by ${Math.round(extendedByMs / 1e3)}s (total ${Math.round(totalBudgetMs / 1e3)}s) while worker actively progressed in phase=${phase}.`;
-      warnings.push(msg);
-      safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: msg }, warnings);
+    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
+      const logMsg = `Granted +${Math.round(extendedByMs / 1e3)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s) while worker actively streamed final output.`;
+      safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: logMsg }, warnings);
     },
     onWrapUp: ({ remainingMs }) => {
       if (!managed.sessionId) return;
@@ -37741,7 +38342,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.3.4";
+var PLUGIN_VERSION = "0.3.5";
 
 // src/mcp/config-tools.ts
 import fs25 from "node:fs";
@@ -37756,14 +38357,14 @@ var GitDiffScopeSchema = external_exports.object({
   baseRef: external_exports.string().optional(),
   excludeLockfiles: external_exports.boolean().optional().describe("Exclude common lockfiles and minified/sourcemap noise from the diff patch (default true)."),
   excludePaths: external_exports.array(external_exports.string().min(1)).max(50).optional().describe("Additional relative glob patterns to exclude from the diff patch (e.g. dist/**, *.snap)."),
-  maxChars: external_exports.number().int().min(4e3).max(2e5).optional().describe("Max characters for the captured diff body (default 48000).")
+  maxChars: external_exports.number().int().min(4e3).max(2e5).optional().describe("Max characters for the captured diff body (default 64000).")
 });
 var TaskPayloadFields = {
   role: RoleOptionSchema.optional().describe(
     'Specialist worker role: "auto" (default), built-in (explorer, architect, sentinel, coder, designer, writer, vision), or any configured customRole name.'
   ),
   effort: EffortOptionEnum.optional().describe(
-    `Reasoning effort tier: "auto" (default), fast, balanced, or deep \u2014 selects matching variant strictly within the role's configured model.`
+    `Reasoning effort tier: "auto" (default), "fast", "balanced", or "deep" (use "balanced" rather than "medium") \u2014 selects matching variant strictly within the role's configured model.`
   ),
   prompt: external_exports.string().describe("Clear, self-contained task instruction for the worker."),
   cwd: external_exports.string().optional().describe("Workspace root directory (defaults to MCP workspace root)."),
@@ -37782,7 +38383,7 @@ var TaskPayloadFields = {
   outputFormat: OutputFormatEnum.optional().describe("Output style: summary, structured, or bullets."),
   maxOutputChars: external_exports.number().int().min(500).max(2e5).optional().describe("Max summary chars (default 24000, from global.maxOutputChars)."),
   timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
-    "Optional hard execution timeout in ms (1000\u20131800000). Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); setting an explicit value disables auto-extension."
+    "Optional hard execution timeout in ms (1000\u20131800000). Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap."
   ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch).")
 };
@@ -37846,6 +38447,7 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
   return {
     maxConcurrency: cfg.maxConcurrency,
     ...includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {},
+    maxRetainedRuns: cfg.maxRetainedRuns,
     maxFallbackAttempts: cfg.maxFallbackAttempts,
     stallThresholdMs: cfg.stallThresholdMs,
     modelConcurrency: cfg.modelConcurrency,
@@ -38128,6 +38730,7 @@ async function handleConfigureRole(ctx, args) {
       outputFormat: args.outputFormat,
       maxConcurrency: args.maxConcurrency,
       maxOutputChars: args.maxOutputChars,
+      maxRetainedRuns: args.maxRetainedRuns,
       maxFallbackAttempts: args.maxFallbackAttempts,
       stallThresholdMs: args.stallThresholdMs,
       modelConcurrency: args.modelConcurrency,
@@ -38142,6 +38745,7 @@ async function handleConfigureRole(ctx, args) {
       autoRotateGoAccounts: args.autoRotateGoAccounts
     }
   });
+  if (scope === "user" && result.effective?.maxRetainedRuns) ctx.runLogs.setMaxRetainedRuns(result.effective.maxRetainedRuns);
   return jsonResult(result);
 }
 var ConfigureRoleSchema = external_exports.object({
@@ -38160,11 +38764,12 @@ var ConfigureRoleSchema = external_exports.object({
   instructions: external_exports.string().nullable().optional().describe("Optional persistent custom instructions for this role (max 2000 chars, or null to clear)."),
   routingKeywords: external_exports.array(external_exports.string()).optional().describe("Optional keywords/phrases that automatically route role='auto' tasks to this role."),
   allowedWriteGlobs: external_exports.array(external_exports.string()).optional().describe("User scope only: writer/coder/designer allowed write globs."),
-  allowedShellPatterns: external_exports.array(external_exports.string()).optional().describe("User scope only: coder/designer allowed shell patterns."),
+  allowedShellPatterns: external_exports.array(external_exports.string()).optional().describe('User scope only: coder/designer allowlisted shell patterns (default: safe polyglot verification allowlist; optional ["workspace-safe"] for trusted workstations; [] disables shell).'),
   extraMcpAllows: external_exports.array(external_exports.string()).optional().describe("User scope only: extra MCP action patterns for this role."),
   outputFormat: OutputFormatEnum.optional(),
   maxConcurrency: external_exports.number().int().min(1).max(16).optional().describe("Global concurrent task limit (1..16)."),
   maxOutputChars: external_exports.number().int().min(500).max(2e5).optional().describe("Default summary truncation cap in chars (500..200000, default 24000)."),
+  maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional().describe("User scope only: max persisted terminal records retained in runs/index.json (10..1000, default 200; newest 50 retain full .jsonl logs while older entries stay compact)."),
   maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional().describe("Max configured main+fallback attempts per task on retryable errors (default 3)."),
   stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional().describe("No-event duration in ms before flagging a running worker as stale (default 120000)."),
   modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(16)).optional().describe("Optional per-model concurrency caps."),
@@ -39102,7 +39707,8 @@ function createMaestroServer(opts) {
   };
   const cooldowns = new ProviderCooldownTracker();
   const models = new ModelCatalogService({ client: getClient, cooldowns });
-  const runLogs = new RunLogStore(opts.dataDir, 50);
+  const initialMaxRetainedRuns = loadEffectiveConfig({ dataDir: opts.dataDir }).maxRetainedRuns;
+  const runLogs = new RunLogStore(opts.dataDir, initialMaxRetainedRuns);
   const runner = new TaskRunner({
     dataDir: opts.dataDir,
     pluginRoot: opts.pluginRoot,

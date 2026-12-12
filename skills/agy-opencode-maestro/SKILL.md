@@ -107,8 +107,8 @@ Use `architect` or `sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{
 
 Choose time budgets deliberately (milliseconds in tool inputs):
 
-- **Adaptive standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** 120 s initial execution budget with separate queue waiting and progress-based extensions up to 60 s per step, capped at 1,800 s (30 min) while progress continues within `stallThresholdMs` (up to 120 s). Bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows, with one wrap-up steer sent 60 s before the cap. Extensions require observed active progress and are not guaranteed.
-- **Explicit `timeoutMs` (1,000–1,800,000 ms):** Disables 60 s adaptive extensions. Tasks `>= 90 s` still send one pre-deadline wrap-up steer, and tasks `>= 60 s` still receive bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
+- **Default standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** Pure liveness/stall watchdog with separate queue waiting — stays alive without arbitrary step extensions or warning noise while progress continues within `stallThresholdMs` (default 120 s; 3x during active tools/jobs/compaction), aborts promptly if stalled, and enforces a 1,800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows.
+- **Explicit `timeoutMs` (1,000–1,800,000 ms):** Enforces a strict wall-clock execution cap. Tasks `>= 90 s` still send one pre-deadline wrap-up steer, and tasks `>= 60 s` still receive bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
 - **Batch (`aom_delegate_batch`):** Overall deadline (default 240 s, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
 - **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
 

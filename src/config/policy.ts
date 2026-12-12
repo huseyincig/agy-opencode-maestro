@@ -1,3 +1,4 @@
+import { WORKSPACE_SAFE_SHELL_TOKEN } from "../roles/definitions.js";
 import { compileRolePermissions, isPatternAllowedByGlobs } from "../roles/permissions.js";
 import { parseModelString } from "../security.js";
 import { getUserConfigPath } from "./defaults.js";
@@ -86,6 +87,9 @@ function collectCapacityViolations(before: EffectiveConfig, after: EffectiveConf
   if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
     violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
   }
+  if (after.maxRetainedRuns !== before.maxRetainedRuns) {
+    violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
+  }
   collectModelConcurrencyViolations(before, after, violations);
 }
 
@@ -143,6 +147,28 @@ function collectListAdditions(
   }
 }
 
+function collectShellPatternViolations(
+  afterRole: EffectiveRoleConfig,
+  baseline: EffectiveRoleConfig,
+  violations: string[],
+): void {
+  const baseHasWorkspaceSafe = baseline.allowedShellPatterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN);
+  if (baseHasWorkspaceSafe) {
+    // Narrowing from workspace-safe to specific non-wildcard patterns is allowed; bare "*" is always widening.
+    for (const item of afterRole.allowedShellPatterns) {
+      if (item.trim() === "*") violations.push(`${afterRole.role}.allowedShellPatterns+=${item}`);
+    }
+    return;
+  }
+  collectListAdditions(
+    afterRole.role,
+    "allowedShellPatterns",
+    afterRole.allowedShellPatterns,
+    baseline.allowedShellPatterns,
+    violations,
+  );
+}
+
 function collectRoleViolation(
   afterRole: EffectiveRoleConfig,
   baseline: EffectiveRoleConfig,
@@ -153,13 +179,7 @@ function collectRoleViolation(
     collectBaseRoleChangeViolation(existingBaseline, afterRole, violations);
   }
   collectWriteGlobViolations(afterRole, baseline, violations);
-  collectListAdditions(
-    afterRole.role,
-    "allowedShellPatterns",
-    afterRole.allowedShellPatterns,
-    baseline.allowedShellPatterns,
-    violations,
-  );
+  collectShellPatternViolations(afterRole, baseline, violations);
   collectListAdditions(afterRole.role, "extraMcpAllows", afterRole.extraMcpAllows, baseline.extraMcpAllows, violations);
 }
 
@@ -237,6 +257,7 @@ function collectFlagBlockedReasons(opts: PatchPolicyOptions, blockedReasons: str
   if (patch.allowWorkspaceModelExpansion === true) blockedReasons.push("allowWorkspaceModelExpansion=true");
   if (patch.allowExternalCwd === true) blockedReasons.push("allowExternalCwd=true");
   if (patch.autoRotateGoAccounts !== undefined) blockedReasons.push("autoRotateGoAccounts");
+  if (patch.maxRetainedRuns !== undefined) blockedReasons.push("maxRetainedRuns");
   if (opts.mode !== "remove" && patch.allowedExternalRoots !== undefined) {
     blockedReasons.push("allowedExternalRoots");
   }

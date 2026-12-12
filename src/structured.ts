@@ -1,4 +1,10 @@
 import { redactText } from "./security.js";
+import {
+  compactVerifiedCommand,
+  isReadOnlyInspectionCommand,
+  summarizeExitEvidence,
+  type ExitEvidenceSummary,
+} from "./structured-verification.js";
 import type {
   ErrorCategory,
   RoleName,
@@ -243,59 +249,6 @@ export function parseVerifierSummary(text: string): StructuredVerification | und
   };
 }
 
-interface ExitEvidenceSummary {
-  complete: boolean;
-  evidence: "complete" | "partial" | "none";
-  anyFailed: boolean;
-  hasVerificationCommand: boolean;
-}
-
-const READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
-
-function isReadOnlyInspectionCommand(command: string): boolean {
-  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
-}
-
-function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunRecovery: boolean): ExitEvidenceSummary {
-  const exitCodes = cmds.map((c) => c.exitCode).filter((c): c is number => typeof c === "number");
-  const complete = cmds.length > 0 && exitCodes.length === cmds.length;
-  const partial = exitCodes.length > 0 && exitCodes.length < cmds.length;
-
-  // Evaluate verification pass/fail only on actual verification commands (not read-only
-  // inspection like `rg`, where exit 1 merely means "no matches"). On completed turns with
-  // worker output (allowRerunRecovery=true), if the exact same verification command is re-run
-  // in a later distinct call (TDD red -> fix -> green), use its latest observed exit code.
-  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
-  const callIdExits = new Map<string, Set<number>>();
-  let hasCallIdConflict = false;
-  let anyRawFailure = false;
-  const latestByNormCmd = new Map<string, number>();
-
-  for (const c of verificationCmds) {
-    if (typeof c.exitCode !== "number") continue;
-    if (c.exitCode !== 0) anyRawFailure = true;
-    const cid = (c as VerifiedCommandRecord & { callID?: string }).callID;
-    if (cid) {
-      const seen = callIdExits.get(cid) ?? new Set<number>();
-      seen.add(c.exitCode);
-      callIdExits.set(cid, seen);
-      if (seen.size > 1) hasCallIdConflict = true;
-    }
-    const key = c.command.trim().replace(/\s+/g, " ");
-    latestByNormCmd.set(key, c.exitCode);
-  }
-
-  const anyFailed = allowRerunRecovery
-    ? hasCallIdConflict || Array.from(latestByNormCmd.values()).some((code) => code !== 0)
-    : anyRawFailure;
-  return {
-    complete,
-    evidence: complete ? "complete" : partial ? "partial" : "none",
-    anyFailed,
-    hasVerificationCommand: latestByNormCmd.size > 0,
-  };
-}
-
 function resolveWorkerOk(
   textVerification: StructuredVerification | undefined,
   summary: ExitEvidenceSummary,
@@ -306,22 +259,29 @@ function resolveWorkerOk(
 }
 
 function selectBoundedVerifiedCommands(cmds: VerifiedCommandRecord[], limit = 30): VerifiedCommandRecord[] {
-  if (cmds.length <= limit) return cmds;
-  const failures = cmds.filter((c) => typeof c.exitCode === "number" && c.exitCode !== 0);
-  if (failures.length === 0) return cmds.slice(0, limit);
-  if (failures.length >= limit) return failures.slice(0, limit);
-  const retained = new Set(failures);
-  const out: VerifiedCommandRecord[] = [];
-  let nonFailureBudget = limit - failures.length;
-  for (const c of cmds) {
-    if (retained.has(c)) {
-      out.push(c);
-    } else if (nonFailureBudget > 0) {
-      out.push(c);
-      nonFailureBudget--;
+  const nonReadOnly = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const pool = nonReadOnly.length > 0 ? nonReadOnly : cmds;
+  let selected: VerifiedCommandRecord[];
+  if (pool.length <= limit) {
+    selected = pool;
+  } else {
+    const failures = pool.filter((c) => typeof c.exitCode === "number" && c.exitCode !== 0);
+    if (failures.length === 0) selected = pool.slice(0, limit);
+    else if (failures.length >= limit) selected = failures.slice(0, limit);
+    else {
+      const retained = new Set(failures);
+      selected = [];
+      let nonFailureBudget = limit - failures.length;
+      for (const c of pool) {
+        if (retained.has(c)) selected.push(c);
+        else if (nonFailureBudget > 0) {
+          selected.push(c);
+          nonFailureBudget--;
+        }
+      }
     }
   }
-  return out;
+  return selected.map(compactVerifiedCommand);
 }
 
 function buildVerification(
@@ -339,6 +299,7 @@ function buildVerification(
     failingTests: textVerification?.failingTests ?? [],
     verifiedByToolEvents: summary.complete,
     verificationEvidence: summary.evidence,
+    ...(summary.intermediateFailures > 0 ? { intermediateFailures: summary.intermediateFailures } : {}),
     ...(hasToolEvents ? { verifiedCommands: selectBoundedVerifiedCommands(cmds, 30) } : {}),
   };
 }

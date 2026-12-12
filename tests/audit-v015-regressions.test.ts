@@ -82,41 +82,36 @@ describe("v0.1.5 operational regressions", () => {
     expect(inspectionOnly?.verification?.ok).toBeUndefined();
   });
 
-  it("uses up to 120s active progress window (aligned with stallThresholdMs) and supports 1800s default adaptive hard cap", async () => {
+  it("uses stallThresholdMs liveness window without premature abort and supports 1800s default hard cap", async () => {
     const start = Date.now();
-    // Simulate a deep reasoning model that paused 75s after its last progress event (< 120s stallThresholdMs).
+    // Simulate a worker with 100ms stallThresholdMs that refreshes progress at 40ms, then stops.
     const managed = {
       phase: "running",
-      stallThresholdMs: 120_000,
+      stallThresholdMs: 70,
       lastEventAt: start,
-      lastProgressAt: start - 75_000,
+      lastProgressAt: start,
       activeToolCalls: 0,
       activeBackgroundJobs: 0,
       abortController: new AbortController(),
     } as unknown as ManagedTask;
 
-    const extensions: Array<{ extendedByMs: number; totalBudgetMs: number }> = [];
     const deadline = createExecutionDeadline({
       managed,
-      baseTimeoutMs: 40,
+      baseTimeoutMs: 120_000,
       explicitTimeout: false,
-      extensionStepMs: 60,
-      onExtend: (info) => {
-        extensions.push({ extendedByMs: info.extendedByMs, totalBudgetMs: info.totalBudgetMs });
-        managed.abortController.abort("done");
-      },
+      hardCapMs: 1_800_000,
     });
-    // Set execStartedAt 100s ago, then record progress 25s later (75s ago, which is >60s but <120s stallThresholdMs).
-    deadline.startExecution(start - 100_000);
-    managed.lastProgressAt = start - 75_000;
-    await new Promise<void>((resolve) => {
-      if (managed.abortController.signal.aborted) resolve();
-      else managed.abortController.signal.addEventListener("abort", () => resolve(), { once: true });
-    });
+    expect(deadline.getEffectiveBudgetMs()).toBe(1_800_000);
+    deadline.startExecution(start);
+    await new Promise((r) => setTimeout(r, 35));
+    managed.lastProgressAt = Date.now();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(managed.abortController.signal.aborted).toBe(false);
+    // Stop progressing: watchdog aborts after stallThresholdMs
+    await new Promise((r) => setTimeout(r, 95));
     deadline.clear();
-
-    expect(extensions.length).toBe(1);
-    expect(managed.abortController.signal.reason).toBe("done");
+    expect(managed.abortController.signal.aborted).toBe(true);
+    expect(managed.abortController.signal.reason).toBe("timeout");
 
     // Verify timeoutMs schema accepts up to 1,800,000ms (30 min) and rejects above it.
     expect(TaskPayloadFields.timeoutMs.safeParse(1_800_000).success).toBe(true);
@@ -155,12 +150,13 @@ describe("v0.1.5 operational regressions", () => {
     expect(dirs).not.toContain(selfSkills);
   });
 
-  it("allows safe wc -l, absolute node test/check paths, and verification scripts while clarifying single denial behavior", () => {
+  it("allows safe wc -l, absolute node test/check paths, and verification scripts while enforcing defense-in-depth deny floor", () => {
     const coderRules = compileRolePermissions("coder", {});
     const designerRules = compileRolePermissions("designer", {});
     for (const rules of [coderRules, designerRules]) {
       const shells = new Set(rules.filter((r) => r.action === "shell" && r.effect === "allow").map((r) => r.resource));
       const bashes = new Set(rules.filter((r) => r.action === "bash" && r.effect === "allow").map((r) => r.resource));
+      const denied = new Set(rules.filter((r) => r.action === "shell" && r.effect === "deny").map((r) => r.resource));
       for (const pat of [
         "wc -l*",
         "/usr/bin/node --test*",
@@ -177,10 +173,11 @@ describe("v0.1.5 operational regressions", () => {
         expect(shells.has(pat)).toBe(true);
         expect(bashes.has(pat)).toBe(true);
       }
-      // Content-reading commands remain excluded to protect .env/secrets.
+      expect(shells.has("*")).toBe(false);
       expect(shells.has("cat *")).toBe(false);
-      expect(shells.has("head *")).toBe(false);
-      expect(shells.has("tail *")).toBe(false);
+      for (const blocked of ["curl *", "git push*", "node -e*", "python3 -c*", "*$(*", "*;*", "*LD_PRELOAD=*"]) {
+        expect(denied.has(blocked)).toBe(true);
+      }
     }
 
     const instr = buildRoleInstructions("designer", {

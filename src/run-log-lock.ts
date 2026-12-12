@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import type { RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskStatus, TokenUsage } from "./types.js";
+import type { ErrorCategory, RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskStatus, TokenUsage } from "./types.js";
 
 export interface PersistedVerificationSummary {
   ok: boolean;
@@ -46,6 +46,7 @@ export interface PersistedTaskRecord {
   permissionRejectionCount?: number;
   tokens: TokenUsage;
   costUsd: number;
+  costProvenance?: "measured" | "unknown";
   filesChanged: string[];
   summaryExcerpt: string;
   logPath: string;
@@ -53,8 +54,11 @@ export interface PersistedTaskRecord {
   pendingQuestion?: string;
   needsReconciliation?: boolean;
   error?: string;
+  errorCategory?: ErrorCategory;
+  boundaryViolation?: boolean;
   /** F15: bounded recovery/status evidence persisted alongside the task identity. */
   fallbackUsed?: boolean;
+  fallbackReason?: string;
   skillsInjected?: string[];
   skillsRecommended?: string[];
   skillsUsed?: string[];
@@ -357,10 +361,10 @@ function isStructuredTaskOutput(value: unknown): boolean {
 const OPTIONAL_STRING_RECORD_KEYS = [
   "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision",
   "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "ownerPidStartTime", "writeLeaseId", "actualModelUsed", "permissionHash",
-  "pendingQuestion", "error", "sourceRevision",
+  "costProvenance", "pendingQuestion", "error", "errorCategory", "fallbackReason", "sourceRevision",
 ] as const;
 const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"] as const;
-const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "fallbackUsed", "truncated"] as const;
+const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"] as const;
 const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots", "writeScope", "requestedSkills", "skillsInjected", "skillsRecommended", "skillsUsed", "warnings",
 ] as const;

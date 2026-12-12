@@ -14,6 +14,7 @@ import {
   DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MAX_FALLBACK_ATTEMPTS,
   DEFAULT_MAX_OUTPUT_CHARS,
+  DEFAULT_MAX_RETAINED_RUNS,
   DEFAULT_STALL_THRESHOLD_MS,
   DEFAULT_STRICT_MODEL_POLICY,
   type ConfigFile,
@@ -53,6 +54,7 @@ export function buildDefaultConfigFile(): ConfigFile {
     global: {
       maxConcurrency: DEFAULT_MAX_CONCURRENCY,
       maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
+      maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
       maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
       stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
       modelConcurrency: {},

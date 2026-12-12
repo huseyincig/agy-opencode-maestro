@@ -70,7 +70,8 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
 
   const cooldowns = new ProviderCooldownTracker();
   const models = new ModelCatalogService({ client: getClient, cooldowns });
-  const runLogs = new RunLogStore(opts.dataDir, 50);
+  const initialMaxRetainedRuns = loadEffectiveConfig({ dataDir: opts.dataDir }).maxRetainedRuns;
+  const runLogs = new RunLogStore(opts.dataDir, initialMaxRetainedRuns);
   const runner = new TaskRunner({
     dataDir: opts.dataDir,
     pluginRoot: opts.pluginRoot,

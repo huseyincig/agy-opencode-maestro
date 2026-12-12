@@ -67,6 +67,7 @@ function buildPersistedMetrics(state: RunnerState, managed: ManagedTask, result:
   return {
     tokens: result?.tokens ?? emptyTokens(),
     costUsd: result?.costUsd ?? 0,
+    ...(result?.costProvenance ? { costProvenance: result.costProvenance } : {}),
     filesChanged: result?.filesChanged ?? [],
     summaryExcerpt: result?.summary ?? "",
     logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId),
@@ -94,7 +95,10 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
     ...(result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {}),
     ...(managed.needsReconciliation ? { needsReconciliation: true } : {}),
     ...(result?.error ? { error: result.error } : {}),
+    ...(result?.errorCategory ? { errorCategory: result.errorCategory } : {}),
+    ...(result?.boundaryViolation ? { boundaryViolation: true } : {}),
     ...(result?.fallbackUsed !== undefined ? { fallbackUsed: result.fallbackUsed } : {}),
+    ...(result?.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
     ...(result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {}),
     ...(result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {}),
     ...(result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {}),

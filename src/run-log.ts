@@ -29,6 +29,8 @@ interface LogFile { full: string; taskId: string; mtimeMs: number; }
 
 const SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const MAX_PERSISTED_SUMMARY_EXCERPT = 4_000;
+const COMPACT_LEDGER_SUMMARY_EXCERPT = 300;
+const DEFAULT_HOT_LOG_RUNS = 50;
 const LOG_READ_CHUNK_BYTES = 64 * 1024;
 
 function parseLogLine(raw: string, line: number): RunLogEntryWithLine {
@@ -57,7 +59,7 @@ function sanitizeVerification(
 }
 
 function sanitizeRecord(record: PersistedTaskRecord): PersistedTaskRecord {
-  const { pendingQuestion, error, ...rest } = record;
+  const { pendingQuestion, error, fallbackReason, ...rest } = record;
   const sanitized: PersistedTaskRecord = {
     ...rest,
     updatedAt: record.updatedAt ?? Date.now(),
@@ -66,6 +68,9 @@ function sanitizeRecord(record: PersistedTaskRecord): PersistedTaskRecord {
       ? { pendingQuestion: redactText(pendingQuestion).slice(0, 1000) }
       : {}),
     ...(typeof error === "string" && error ? { error: redactText(error) } : {}),
+    ...(typeof fallbackReason === "string" && fallbackReason
+      ? { fallbackReason: redactText(fallbackReason).slice(0, 500) }
+      : {}),
   };
   // F15: bound and redact persisted recovery/status evidence alongside the task identity.
   if (record.requestedSkills) sanitized.requestedSkills = sanitizeTextArray(record.requestedSkills, 50, 200);
@@ -89,22 +94,47 @@ function isProtectedRecord(item: PersistedTaskRecord, activeIds: Set<string>): b
   );
 }
 
+function compactLedgerRecord(record: PersistedTaskRecord): PersistedTaskRecord {
+  const { structured: _dropStructured, warnings, ...rest } = record;
+  return {
+    ...rest,
+    summaryExcerpt: record.summaryExcerpt.slice(0, COMPACT_LEDGER_SUMMARY_EXCERPT),
+    ...(warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 5).map((w) => w.slice(0, 200)) } : {}),
+  };
+}
+
 function partitionRecords(
   sorted: PersistedTaskRecord[],
   activeIds: Set<string>,
   maxRetainedRuns: number,
-): { retained: PersistedTaskRecord[]; evicted: PersistedTaskRecord[] } {
-  // Unified retention (F13 + B10): always retain active, needs_input, and needsReconciliation tasks.
+  hotLogLimit: number,
+): { retained: PersistedTaskRecord[]; logPruned: PersistedTaskRecord[] } {
+  // Two-tier retention:
+  // - Hot tier (protected + newest hotLogLimit terminal records): full index record + full .jsonl log file.
+  // - Cold ledger tier (older terminal records up to maxRetainedRuns): compact index record, .jsonl pruned.
+  // - Beyond maxRetainedRuns: evicted from index.json and .jsonl pruned.
   const retained: PersistedTaskRecord[] = [];
-  const evicted: PersistedTaskRecord[] = [];
+  const logPruned: PersistedTaskRecord[] = [];
+  const effectiveHot = Math.max(1, Math.min(hotLogLimit, maxRetainedRuns));
+  let nonProtectedKept = 0;
   for (const item of sorted) {
-    if (isProtectedRecord(item, activeIds) || retained.length < maxRetainedRuns) {
+    if (isProtectedRecord(item, activeIds)) {
       retained.push(item);
+      continue;
+    }
+    if (retained.length < maxRetainedRuns) {
+      nonProtectedKept++;
+      if (nonProtectedKept <= effectiveHot) {
+        retained.push(item);
+      } else {
+        retained.push(compactLedgerRecord(item));
+        logPruned.push(item);
+      }
     } else {
-      evicted.push(item);
+      logPruned.push(item);
     }
   }
-  return { retained, evicted };
+  return { retained, logPruned };
 }
 
 function pruneUnindexedLogs(files: LogFile[], opts: { activeIds: Set<string>; retainedIndexIds: Set<string>; protectTaskId?: string; maxUnindexed: number }): void {
@@ -195,12 +225,18 @@ function finalizeRead(state: ReadState, params: ReadParams, logPath: string): Re
 
 export class RunLogStore {
   private readonly runsDir: string;
-  private readonly maxRetainedRuns: number;
+  private maxRetainedRuns: number;
+  private readonly hotLogLimit: number;
   private getActiveTaskIds?: () => Set<string>;
 
-  constructor(dataDir: string, maxRetainedRuns = 50) {
+  constructor(dataDir: string, maxRetainedRuns = 200, hotLogLimit = DEFAULT_HOT_LOG_RUNS) {
     this.runsDir = path.join(dataDir, "runs");
     this.maxRetainedRuns = Math.max(1, maxRetainedRuns);
+    this.hotLogLimit = Math.max(1, Math.trunc(hotLogLimit));
+  }
+
+  setMaxRetainedRuns(limit: number): void {
+    if (Number.isFinite(limit)) this.maxRetainedRuns = Math.max(1, Math.min(1_000, Math.trunc(limit)));
   }
 
   setActiveTaskIdsProvider(fn: () => Set<string>): void {
@@ -273,12 +309,12 @@ export class RunLogStore {
         const sorted = [sanitized, ...existing].sort(
           (a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0),
         );
-        const { retained, evicted } = partitionRecords(sorted, activeIds, this.maxRetainedRuns);
+        const { retained, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
 
         writeFileAtomicPrivate(this.getIndexPath(), `${JSON.stringify(retained, null, 2)}\n`);
 
-        // Remove JSONL files for evicted records in lockstep
-        this.removeEvictedLogs(evicted, activeIds);
+        // Remove JSONL files for cold-tier and evicted records in lockstep
+        this.removeEvictedLogs(logPruned, activeIds);
       });
     } catch (err) {
       if (!opts.strict) return;
@@ -341,14 +377,25 @@ export class RunLogStore {
       // Never delete a .jsonl file belonging to an active, indexed, or currently written task; only prune unindexed orphan logs.
       // F22: Read the index strictly. If it is corrupt/unreadable or holds malformed records,
       // abort pruning entirely so protected logs and the corrupt bytes are preserved.
-      const retainedIndexIds = new Set(this.loadIndex({ strict: true }).map((r) => r.taskId));
-      const maxUnindexed = retainedIndexIds.size > 0
-        ? Math.max(0, this.maxRetainedRuns - retainedIndexIds.size)
+      const indexed = this.loadIndex({ strict: true });
+      const effectiveHot = Math.max(1, Math.min(this.hotLogLimit, this.maxRetainedRuns));
+      const hotIndexIds = new Set<string>();
+      let hotTerminal = 0;
+      for (const rec of indexed) {
+        if (isProtectedRecord(rec, activeIds)) {
+          hotIndexIds.add(rec.taskId);
+        } else if (hotTerminal < effectiveHot) {
+          hotTerminal++;
+          hotIndexIds.add(rec.taskId);
+        }
+      }
+      const maxUnindexed = indexed.length > 0
+        ? Math.max(0, this.maxRetainedRuns - indexed.length)
         : this.maxRetainedRuns;
 
       pruneUnindexedLogs(this.listLogFiles(protectTaskId), {
         activeIds,
-        retainedIndexIds,
+        retainedIndexIds: hotIndexIds,
         protectTaskId,
         maxUnindexed,
       });

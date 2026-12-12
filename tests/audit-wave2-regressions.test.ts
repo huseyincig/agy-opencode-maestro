@@ -265,34 +265,28 @@ it("compileRolePermissions applies extraMcpAllows to all roles while blocking re
   expect(visionRules.filter((r) => r.effect === "allow").map((r) => r.action)).not.toContain("custom_mcp_*");
 });
 
-it("createExecutionDeadline extends during post-tool running gap when progress is recent", async () => {
+it("createExecutionDeadline stays alive during post-tool running gap when progress is recent", async () => {
   const now = Date.now();
   const managed = {
     phase: "running",
-    stallThresholdMs: 5000,
+    stallThresholdMs: 70,
     activeToolCalls: 0,
     activeBackgroundJobs: 0,
     lastProgressAt: now,
     abortController: new AbortController(),
   } as unknown as ManagedTask;
 
-  let extended = 0;
   const deadline = createExecutionDeadline({
     managed,
     baseTimeoutMs: 60,
     explicitTimeout: false,
-    hardCapMs: 200,
-    extensionStepMs: 60,
-    onExtend: () => {
-      extended++;
-    },
+    hardCapMs: 250,
   });
   try {
     deadline.startExecution(now);
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 40));
     managed.lastProgressAt = Date.now();
-    await new Promise((r) => setTimeout(r, 60));
-    expect(extended).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, 50));
     expect(managed.abortController.signal.aborted).toBe(false);
   } finally {
     deadline.clear();
@@ -447,7 +441,6 @@ it("createExecutionDeadline grants one streaming finish grace at hardCapMs and s
     baseTimeoutMs: 50,
     explicitTimeout: false,
     hardCapMs: 50,
-    extensionStepMs: 50,
     streamingGraceMs: 60,
     onExtend: ({ extendedByMs }) => extensions.push(extendedByMs),
   });

@@ -8,9 +8,11 @@ import type { ModelRef, RoleName, TaskResult, TokenUsage, VerifiedCommandRecord 
 import type { OpenCodeClient } from "../opencode/client.js";
 import { acquireExecutionSlots } from "./admission.js";
 import {
-  addTokens, buildSessionIdempotencyId, createExecutionDeadline, decideAttemptRecovery, emptyTokens,
-  isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey, type ExecutionDeadlineController,
+  addTokens, buildSessionIdempotencyId, createExecutionDeadline, decideAttemptRecovery,
+  emptyTokens, isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey,
+  type ExecutionDeadlineController,
 } from "./helpers.js";
+import { mergeVerifiedCommands } from "./turn-helpers.js";
 import {
   buildTerminalFailureResult, buildTurnParams, cooldownAction, prepareModelsAndSkills,
   preparePermissionsAndInstructions, safeRunLogAppend, type ExecCtx,
@@ -18,7 +20,6 @@ import {
 import { awaitDependencies, buildDependencyFailureResult, type AwaitDependenciesResult } from "./dependencies.js";
 import { buildHandoffContext, fenceRawUpstreamContext } from "./handoff.js";
 import { buildPartialStructured, collectPartialAttemptEvidence } from "./output.js";
-import { mergeVerifiedCommands } from "./turn-helpers.js";
 import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import { captureReviewerGitDiff } from "./reviewer-diff.js";
 import { runSessionTurn } from "./session-turn.js";
@@ -41,10 +42,9 @@ function createExecContext(
   const logPath = state.runLogs.getLogPath(managed.taskId);
   const deadline = createExecutionDeadline({
     managed, baseTimeoutMs: timeoutMs, explicitTimeout,
-    onExtend: ({ extendedByMs, totalBudgetMs, phase }) => {
-      const msg = `Extended execution budget by ${Math.round(extendedByMs / 1000)}s (total ${Math.round(totalBudgetMs / 1000)}s) while worker actively progressed in phase=${phase}.`;
-      warnings.push(msg);
-      safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: msg }, warnings);
+    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
+      const logMsg = `Granted +${Math.round(extendedByMs / 1000)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1000)}s total, cap ${Math.round(totalBudgetMs / 1000)}s) while worker actively streamed final output.`;
+      safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: logMsg }, warnings);
     },
     onWrapUp: ({ remainingMs }) => {
       if (!managed.sessionId) return;

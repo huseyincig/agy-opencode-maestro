@@ -383,12 +383,16 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
     managed: t,
     baseTimeoutMs: prep.timeoutMs!,
     explicitTimeout: prep.timeoutMsOverride !== undefined,
-    onExtend: ({ extendedByMs, totalBudgetMs, phase }) => {
-      const msg = `Extended resumed execution budget by ${Math.round(extendedByMs / 1000)}s (total ${Math.round(totalBudgetMs / 1000)}s) while worker actively progressed in phase=${phase}.`;
-      run.warnings.push(msg);
-      appendResumeRunLogSafely(prep.state, prep.taskId, {
-        ts: new Date().toISOString(), type: "progress", summary: msg,
-      }, run.warnings);
+    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
+      const msg = `Granted +${Math.round(extendedByMs / 1000)}s resumed streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1000)}s total, cap ${Math.round(totalBudgetMs / 1000)}s).`;
+      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: new Date().toISOString(), type: "progress", summary: msg }, run.warnings);
+    },
+    onWrapUp: ({ remainingMs }) => {
+      if (!prep.resumedSessionId || !prep.client) return;
+      const secs = Math.round(remainingMs / 1000);
+      run.warnings.push(`Final wrap-up cue sent near resumed execution deadline (~${secs}s remaining).`);
+      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: new Date().toISOString(), type: "progress", summary: `Sent final wrap-up cue (~${secs}s remaining)` }, run.warnings);
+      void prep.client.promptSession(prep.resumedSessionId, { text: `Approaching execution time limit (~${secs}s remaining). Stop starting new tool calls and write your concise final response now.`, delivery: "steer" }, AbortSignal.timeout(5000)).catch(() => undefined);
     },
   });
   // Clear prior turn's touched paths before dispatch gates so pre-dispatch failures never inherit old edits.

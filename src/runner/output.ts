@@ -12,7 +12,7 @@ export { buildHandoffContext } from "./handoff.js";
 interface AssistantOutputExtraction {
   text: string; tokens: TokenUsage; costUsd: number; toolCallsFromMessages: number;
   successfulToolCalls: number;
-  actualModelUsed?: string; skillsUsed: string[]; touchedPaths: string[];
+  actualModelUsed?: string; lastFinishReason?: string; skillsUsed: string[]; touchedPaths: string[];
   verifiedCommands: VerifiedCommandRecord[]; error?: string; recoveredErrors?: string[];
 }
 
@@ -20,8 +20,8 @@ interface ExtractionAccumulator {
   tokens: TokenUsage; costUsd: number; lastAssistantText: string; toolCallsFromMessages: number;
   successfulToolCalls: number;
   seenToolCallIds: Set<string>; seenSuccessfulToolCallIds: Set<string>;
-  assistantError?: string; recoveredErrors: string[]; actualModelUsed?: string; skillsUsed: Set<string>;
-  touchedPaths: Set<string>; verifiedCommands: VerifiedCommandRecord[];
+  assistantError?: string; recoveredErrors: string[]; actualModelUsed?: string; lastFinishReason?: string;
+  skillsUsed: Set<string>; touchedPaths: Set<string>; verifiedCommands: VerifiedCommandRecord[];
 }
 
 interface PartialAttemptEvidence {
@@ -97,6 +97,8 @@ function accumulateAssistantMeta(
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
   const assistantError = readAssistantError(info);
   if (assistantError !== undefined) acc.assistantError = assistantError;
+  const finish = typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
+  if (finish) acc.lastFinishReason = finish;
 }
 
 function readToolStatus(state: Record<string, unknown>, part: Record<string, unknown>): string {
@@ -314,6 +316,7 @@ function processAssistantMessage(msg: Record<string, unknown>, acc: ExtractionAc
   if (role !== "assistant") return;
   const toolsBefore = acc.toolCallsFromMessages;
   const stepError = readAssistantError(info);
+  acc.lastFinishReason = undefined;
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
   const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
@@ -369,6 +372,7 @@ function buildExtractionResult(acc: ExtractionAccumulator): AssistantOutputExtra
     toolCallsFromMessages: acc.toolCallsFromMessages,
     successfulToolCalls: acc.successfulToolCalls,
     ...(acc.actualModelUsed ? { actualModelUsed: acc.actualModelUsed } : {}),
+    ...(acc.lastFinishReason ? { lastFinishReason: acc.lastFinishReason } : {}),
     skillsUsed: Array.from(acc.skillsUsed),
     touchedPaths: Array.from(acc.touchedPaths),
     verifiedCommands: acc.verifiedCommands,

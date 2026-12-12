@@ -64,6 +64,7 @@ export interface TaskProgressInfo {
   activeBackgroundJobs: number;
   lastEventAgeMs: number;
   timeoutExtendedMs?: number;
+  budgetExtensions?: number;
 }
 
 export interface PermissionRule {
@@ -129,6 +130,8 @@ export interface VerifiedCommandRecord {
   command: string;
   exitCode?: number;
   status?: string;
+  callID?: string;
+  outputExcerpt?: string;
 }
 
 export interface StructuredVerification {
@@ -139,6 +142,7 @@ export interface StructuredVerification {
   failingTests: string[];
   verifiedByToolEvents?: boolean;
   verificationEvidence?: "complete" | "partial" | "none";
+  intermediateFailures?: number;
   verifiedCommands?: VerifiedCommandRecord[];
 }
 

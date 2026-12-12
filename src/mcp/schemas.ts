@@ -24,7 +24,7 @@ export const GitDiffScopeSchema = z.object({
     .min(4_000)
     .max(200_000)
     .optional()
-    .describe("Max characters for the captured diff body (default 48000)."),
+    .describe("Max characters for the captured diff body (default 64000)."),
 });
 
 export const TaskPayloadFields = {
@@ -32,7 +32,7 @@ export const TaskPayloadFields = {
     'Specialist worker role: "auto" (default), built-in (explorer, architect, sentinel, coder, designer, writer, vision), or any configured customRole name.',
   ),
   effort: EffortOptionEnum.optional().describe(
-    'Reasoning effort tier: "auto" (default), fast, balanced, or deep — selects matching variant strictly within the role\'s configured model.',
+    'Reasoning effort tier: "auto" (default), "fast", "balanced", or "deep" (use "balanced" rather than "medium") — selects matching variant strictly within the role\'s configured model.',
   ),
   prompt: z.string().describe("Clear, self-contained task instruction for the worker."),
   cwd: z.string().optional().describe("Workspace root directory (defaults to MCP workspace root)."),
@@ -86,7 +86,7 @@ export const TaskPayloadFields = {
     .max(1_800_000)
     .optional()
     .describe(
-      "Optional hard execution timeout in ms (1000–1800000). Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); setting an explicit value disables auto-extension.",
+      "Optional hard execution timeout in ms (1000–1800000). Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap.",
     ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
 };

@@ -234,15 +234,102 @@ function buildLocalCoverageNotice(
   return `\n[Local diff coverage limits: ${parts.join("; ")} — use your read tool to inspect omitted paths before flagging missing context]`;
 }
 
-function findOmittedDiffFiles(keptPatchSlice: string, candidateFiles: string[]): string[] {
-  if (candidateFiles.length === 0) return [];
-  const omitted: string[] = [];
-  for (const rel of candidateFiles) {
-    if (!keptPatchSlice.includes(`diff --git a/${rel} b/${rel}`) && !keptPatchSlice.includes(`+++ b/${rel}`)) {
-      omitted.push(rel);
-    }
+interface DiffFileBlock {
+  filePath: string | null;
+  text: string;
+}
+
+function splitDiffBlocks(bodies: string): DiffFileBlock[] {
+  if (!bodies) return [];
+  const rawParts = bodies.split(/(?=^diff --git )/m).map((p) => p.trimEnd()).filter(Boolean);
+  return rawParts.map((text) => {
+    const m = text.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    return { filePath: m ? m[2] : null, text };
+  });
+}
+
+function sliceAtLineBoundary(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const cut = text.slice(0, maxChars);
+  const lastNl = cut.lastIndexOf("\n");
+  return lastNl > Math.floor(maxChars * 0.5) ? cut.slice(0, lastNl) : cut;
+}
+
+function formatTruncNotice(maxChars: number, omitted: string[], partialFile?: string): string {
+  const tail = " — use your read tool to inspect omitted files directly before flagging missing context or conclusions]";
+  const partialTag = partialFile ? ` (first file partially shown: ${partialFile})` : "";
+  const build = (limit: number): string => {
+    const listed = omitted.slice(0, limit);
+    const more = omitted.length > listed.length ? `, ... (+${omitted.length - listed.length} more)` : "";
+    const omittedClause = omitted.length > 0
+      ? `\nOmitted patch bodies (${omitted.length} file(s)): ${listed.join(", ")}${more}`
+      : "";
+    return `\n\n[diff truncated at ${maxChars} chars${partialTag}${omittedClause}${tail}`;
+  };
+  let limit = Math.min(30, omitted.length);
+  let notice = build(limit);
+  while (notice.length > Math.floor(maxChars * 0.4) && limit > 1) {
+    limit = Math.max(1, Math.floor(limit / 2));
+    notice = build(limit);
   }
-  return omitted;
+  if (notice.length > maxChars) {
+    return `\n\n[diff truncated at ${maxChars} chars${tail}`.slice(0, maxChars);
+  }
+  return notice;
+}
+
+function packWholeFileDiffBlocks(
+  bodies: string,
+  header: string,
+  maxChars: number,
+  candidateFiles: string[],
+): { kept: string; omitted: string[]; partialFile?: string } {
+  const blocks = splitDiffBlocks(bodies);
+  const candidateOmitted = (included: Set<string>) =>
+    candidateFiles.filter((f) => !included.has(f));
+
+  // Estimate worst-case notice size for all candidate files so packed body always fits cleanly.
+  const maxNoticeLen = formatTruncNotice(maxChars, candidateFiles).length;
+  const bodyBudget = Math.max(0, maxChars - header.length - maxNoticeLen);
+  if (bodyBudget === 0 || blocks.length === 0) {
+    return { kept: header.slice(0, Math.max(0, maxChars - maxNoticeLen)), omitted: [...candidateFiles] };
+  }
+
+  const packed: string[] = [];
+  const includedPaths = new Set<string>();
+  let partialFile: string | undefined;
+  let used = 0;
+
+  for (const block of blocks) {
+    const sep = packed.length > 0 ? 2 : 0;
+    if (used + sep + block.text.length <= bodyBudget) {
+      packed.push(block.text);
+      used += sep + block.text.length;
+      if (block.filePath) includedPaths.add(block.filePath);
+      continue;
+    }
+    // Whole-file packing: once >=1 complete file fits, stop cleanly on the file boundary (zero mid-hunk slicing).
+    if (packed.length > 0) break;
+    // Single-file fallback when even the first file exceeds the entire budget: slice cleanly at a newline boundary.
+    packed.push(sliceAtLineBoundary(block.text, bodyBudget));
+    if (block.filePath) {
+      includedPaths.add(block.filePath);
+      partialFile = block.filePath;
+    }
+    break;
+  }
+
+  const omitted = blocks.length > 0
+    ? [
+      ...blocks
+        .filter((b) => b.filePath && !includedPaths.has(b.filePath))
+        .map((b) => b.filePath!),
+      ...candidateOmitted(includedPaths).filter((f) => !blocks.some((b) => b.filePath === f)),
+    ]
+    : candidateOmitted(includedPaths);
+
+  const keptBody = packed.join("\n\n");
+  return { kept: `${header}${keptBody}`, omitted: Array.from(new Set(omitted)), partialFile };
 }
 
 function assembleDiffBody(
@@ -255,23 +342,16 @@ function assembleDiffBody(
   const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
   const combined = `${header}${bodies}`;
   if (combined.length <= maxChars) return { combined };
-  const baseNotice = `\n\n[diff truncated at ${maxChars} chars — use your read tool to inspect omitted files listed in the diff summary above before flagging missing context]`;
-  const prelimKeep = Math.max(0, maxChars - baseNotice.length);
-  const prelimBodySlice = prelimKeep > header.length ? bodies.slice(0, prelimKeep - header.length) : "";
-  const omitted = findOmittedDiffFiles(prelimBodySlice, candidateFiles);
-  const omittedClause = omitted.length > 0
-    ? `\nOmitted patch bodies (${omitted.length} file(s)): ${omitted.slice(0, 30).join(", ")}${omitted.length > 30 ? `, ... (+${omitted.length - 30} more)` : ""}`
-    : "";
-  const truncNotice = `\n\n[diff truncated at ${maxChars} chars${omittedClause} — use your read tool to inspect omitted files before flagging missing context]`;
-  const keepBudget = Math.max(0, maxChars - truncNotice.length);
-  const kept = header.length <= keepBudget
-    ? `${header}${bodies.slice(0, keepBudget - header.length)}`
-    : combined.slice(0, keepBudget);
-  return { combined: `${kept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
+  const { kept, omitted, partialFile } = packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles);
+  const truncNotice = formatTruncNotice(maxChars, omitted, partialFile);
+  const finalKept = kept.length + truncNotice.length <= maxChars
+    ? kept
+    : sliceAtLineBoundary(kept, Math.max(0, maxChars - truncNotice.length));
+  return { combined: `${finalKept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
 }
 
 export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenced: string; warning?: string } {
-  const maxChars = Math.max(4_000, Math.min(200_000, Math.trunc(scope.maxChars ?? 48_000)));
+  const maxChars = Math.max(4_000, Math.min(200_000, Math.trunc(scope.maxChars ?? 64_000)));
   const excludeSpecs = buildGitExcludePathspecs(buildExcludePatterns(scope));
   const realCwd = resolveCanonicalPath(cwd);
 

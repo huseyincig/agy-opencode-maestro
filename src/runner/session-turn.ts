@@ -11,8 +11,8 @@ import { persistTask } from "./recovery.js";
 import { interruptAndGuard } from "./session-control.js";
 import { subscribeTurnEvents, type TurnEventTracker } from "./session-events.js";
 import {
-  appendTurnTelemetryWarnings, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
-  isSilentTurn, resolveTurnEvidence, turnSummaryText,
+  appendTurnTelemetryWarnings, AUTO_CONTINUE_PROMPT, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
+  hasStreamTruncationError, isSilentTurn, resolveTurnEvidence, shouldAutoContinueIncompleteTurn, turnSummaryText,
 } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { auditSessionFiles, capturePreDirtySnapshot, normalizeRelRepoPath } from "./write-audit.js";
@@ -30,6 +30,7 @@ interface TurnParams {
   delivery?: "steer" | "queue";
   sendPrompt: boolean;
   isReusedSession?: boolean;
+  allowAutoContinue?: boolean;
   resolvedRole: RoleId;
   baseRole: RoleName;
   modelStr: string;
@@ -71,9 +72,8 @@ interface TurnCtx {
   preDirtySnapshot?: Map<string, string>;
   baselineMessageCount: number;
   baselineMessageIds: Set<string>;
-  turnGen: number;
-  promptDispatched: boolean;
-  sessionConfirmedTerminal: boolean;
+  turnGen: number; promptDispatched: boolean; sessionConfirmedTerminal: boolean;
+  autoContinue?: { tokens: TokenUsage; costUsd: number; skillsUsed: string[]; verifiedCommands: VerifiedCommandRecord[]; summaryLen: number; toolCalls: number; streamTruncated: boolean; finishReason?: string };
 }
 
 type Extracted = ReturnType<typeof extractAssistantOutput>;
@@ -431,30 +431,19 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
     if (deferred.outcome === "interrupted") return handleInterruptedTurn(ctx);
     throw new Error(deferred.errText ?? "OpenCode session execution failed");
   }
-  const { finalStatus, finalError, errorCategory } = classifyTurnStatus(
-    extracted, boundaryViolation, pendingQuestion, isSilentNoop,
-  );
-  appendTurnTelemetryWarnings(params.warnings, {
-    recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning,
-    finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length,
-  });
-  const structured = extractStructuredOutput(
-    ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })),
-  );
+  const { finalStatus, finalError, errorCategory } = classifyTurnStatus(extracted, boundaryViolation, pendingQuestion, isSilentNoop);
   const { tokens: combinedTokens, costUsd: combinedCostUsd } = combineTurnUsage(params, extracted);
-  logTurnResult(ctx, {
-    status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation,
-    skillsUsed, actualModelUsed: extracted.actualModelUsed, pendingQuestion, errorCategory,
-    summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop),
-  });
-  // F68-turn: redact before truncation so a secret spanning the boundary cannot leak partially.
+  if (params.allowAutoContinue !== false && !ctx.signal.aborted && shouldAutoContinueIncompleteTurn({ finalStatus, boundaryViolation, pendingQuestion, currentTurnFileCount: currentTurnFiles.length, text: extracted.text, toolCalls: turnToolCalls, finishReason: extracted.lastFinishReason, recoveredErrors: extracted.recoveredErrors })) {
+    if (extracted.recoveredErrors && extracted.recoveredErrors.length > 0) appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningTokens: extracted.tokens.reasoning });
+    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason };
+    return baseTurnResult(ctx, finalStatus);
+  }
+  appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning, finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length, finishReason: extracted.lastFinishReason });
+  const structured = extractStructuredOutput(ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })));
+  logTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, skillsUsed, actualModelUsed: extracted.actualModelUsed, pendingQuestion, errorCategory, summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop) });
   const { summary, truncated } = truncateSummary(redactText(extracted.text), params.maxOutputChars, params.logPath);
   managed.activeToolCalls = 0; managed.activeBackgroundJobs = 0;
-  return completedTurnResult(ctx, {
-    status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation,
-    redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed,
-    structured, finalError, errorCategory,
-  });
+  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory });
 }
 
 async function resolveTurnOutcome(ctx: TurnCtx): Promise<TaskResult> {
@@ -479,16 +468,14 @@ export async function runSessionTurn(state: RunnerState, params: TurnParams): Pr
   const ctx = createTurnContext(state, params);
   await snapshotReusedBaseline(ctx);
   await setupTurnEvents(ctx);
+  let outcome: TaskResult;
   try {
     await dispatchPromptIfNeeded(ctx);
     await waitForTurnCompletion(ctx);
-    return await resolveTurnOutcome(ctx);
+    outcome = await resolveTurnOutcome(ctx);
   } catch (err) {
-    // B01: Never release locks after an uncertain prompt/wait failure without verifying session termination.
     if (ctx.promptDispatched && !ctx.sessionConfirmedTerminal) {
-      const confirmed = await interruptAndGuard(
-        state, ctx.client, ctx.sessionId, ctx.baseRole, ctx.execDir, ctx.managed.workspaceRoots, ctx.managed,
-      );
+      const confirmed = await interruptAndGuard(state, ctx.client, ctx.sessionId, ctx.baseRole, ctx.execDir, ctx.managed.workspaceRoots, ctx.managed);
       if (confirmed) markSessionConfirmed(ctx);
     }
     throw err;
@@ -497,4 +484,13 @@ export async function runSessionTurn(state: RunnerState, params: TurnParams): Pr
     if (ctx.managed.activeTurnGeneration === ctx.turnGen) ctx.managed.activeTurnGeneration = undefined;
     ctx.tracker.cleanup();
   }
+  if (ctx.autoContinue && !ctx.signal.aborted) {
+    const ac = ctx.autoContinue;
+    const cause = ac.finishReason && ac.finishReason !== "stop" ? ` finish=${ac.finishReason}` : ac.streamTruncated ? " following stream truncation" : "";
+    const msg = `Detected incomplete output (${ac.summaryLen} chars after ${ac.toolCalls} tool calls${cause}); automatically sent 1 continuation cue in the same session.`;
+    params.warnings.push(msg);
+    try { state.runLogs.append(ctx.managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: msg }); } catch { /* diagnostic */ }
+    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: undefined, revalidateFiles: undefined, skills: undefined, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
+  }
+  return outcome;
 }

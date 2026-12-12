@@ -1,4 +1,5 @@
 import { truncateSummary } from "../run-log.js";
+import { isCodeWriteRole } from "../roles.js";
 import { redactText } from "../security.js";
 import { classifyErrorCategory, extractStructuredOutput } from "../structured.js";
 import type { RoleName, StructuredTaskOutput, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
@@ -341,15 +342,77 @@ export function combineTurnUsage(
   return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
 }
 
+const INCOMPLETE_FINISH_REASONS: ReadonlySet<string> = new Set([
+  "length",
+  "tool-calls",
+  "unknown",
+]);
 const INTERMEDIATE_NARRATION_RE =
-  /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to|next,?\s+i(?:'ll| will)?)\s+(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+  /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to)\s+(?:\w+\s+)?(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+const DANGLING_SUFFIX_RE = /(?::|\.{3}|…)\s*$/;
+const FILE_LOCATOR_RE = /\b[A-Za-z0-9_./-]+\.[a-z]{1,6}:\d+\b/;
+
+const STREAM_TRUNCATION_ERR_RE = /(?:provider\.invalid-output|without\s+finish_reason|stream\s+ended|unexpected\s+eof)/i;
+const DISABLED_SHELL_ERR_RE = /no\s+tool\s+named\s+["']?(?:shell|bash)["']?/i;
+
+export function isIncompleteFinishReason(finishReason?: string): boolean {
+  return Boolean(finishReason && INCOMPLETE_FINISH_REASONS.has(finishReason.trim().toLowerCase()));
+}
+
+export function hasStructuredSections(text: string): boolean {
+  return (
+    /^#{1,4}\s/m.test(text) ||
+    /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(text) ||
+    /```/.test(text) ||
+    FILE_LOCATOR_RE.test(text)
+  );
+}
 
 export function isSuspectedIncompleteNarration(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 240) return false;
-  if (/^#{1,4}\s/m.test(trimmed) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(trimmed)) return false;
-  return INTERMEDIATE_NARRATION_RE.test(trimmed);
+  if (hasStructuredSections(trimmed)) return false;
+  return INTERMEDIATE_NARRATION_RE.test(trimmed) || DANGLING_SUFFIX_RE.test(trimmed);
 }
+
+export function hasStreamTruncationError(recoveredErrors?: string[]): boolean {
+  return Boolean(recoveredErrors?.some((err) => STREAM_TRUNCATION_ERR_RE.test(err)));
+}
+
+export function shouldAutoContinueIncompleteTurn(opts: {
+  finalStatus: TaskStatus;
+  boundaryViolation: boolean;
+  pendingQuestion?: string;
+  currentTurnFileCount: number;
+  text: string;
+  toolCalls: number;
+  finishReason?: string;
+  recoveredErrors?: string[];
+}): boolean {
+  if (opts.finalStatus !== "completed" || opts.boundaryViolation || opts.pendingQuestion || opts.currentTurnFileCount > 0) {
+    return false;
+  }
+  // 1. Authoritative OpenCode v2.5 protocol signal: non-stop finish reason (length, tool-calls, content-filter, unknown).
+  if (isIncompleteFinishReason(opts.finishReason)) return true;
+  const trimmed = opts.text.trim();
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  // 2. Provider stream truncation before producing substantive structured content.
+  if (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)) return true;
+  // 3. Language-agnostic structural fragment or mid-thought narration after tool work.
+  if (isSuspectedIncompleteNarration(trimmed) && (opts.toolCalls >= 3 || streamTruncated)) return true;
+  return false;
+}
+
+export function normalizeToolErrorDetail(baseRole: RoleName, toolName: string, errDetail: string): string {
+  const lowerTool = toolName.toLowerCase();
+  if (!isCodeWriteRole(baseRole) && (lowerTool === "bash" || lowerTool === "shell") && DISABLED_SHELL_ERR_RE.test(errDetail)) {
+    return `Role policy: bash/shell tool disabled for ${baseRole} role (host alias: shell)`;
+  }
+  return errDetail;
+}
+
+export const AUTO_CONTINUE_PROMPT =
+  "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
 
 export function appendTurnTelemetryWarnings(
   warnings: string[],
@@ -361,6 +424,7 @@ export function appendTurnTelemetryWarnings(
     text?: string;
     toolCalls?: number;
     currentTurnFileCount?: number;
+    finishReason?: string;
   },
 ): void {
   if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
@@ -373,15 +437,23 @@ export function appendTurnTelemetryWarnings(
       `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`,
     );
   }
+  const trimmed = opts.text?.trim() ?? "";
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
   if (
     opts.finalStatus === "completed" &&
-    (opts.toolCalls ?? 0) >= 3 &&
     (opts.currentTurnFileCount ?? 0) === 0 &&
-    opts.text &&
-    isSuspectedIncompleteNarration(opts.text)
+    (incompleteFinish ||
+      (isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated)) ||
+      (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)))
   ) {
+    const cause = incompleteFinish
+      ? ` finish=${opts.finishReason}`
+      : streamTruncated
+        ? " following stream truncation"
+        : "";
     warnings.push(
-      `Suspected incomplete output: worker stopped with a short intermediate narration (${opts.text.trim().length} chars after ${opts.toolCalls} tool calls); continue the session with aom_steer_task if a full report was expected.`,
+      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`,
     );
   }
 }
