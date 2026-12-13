@@ -3,6 +3,8 @@ import type { JSX } from "preact";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { ScopeParams } from "../router.js";
 import { buildOverviewViewModel } from "../viewmodel/overview.js";
+import { scopeHref, TasksLink } from "../components/Links.js";
+import { formatAgo, formatClock, formatDateTime, formatDuration } from "../format.js";
 import {
   Banner,
   CostBadge,
@@ -29,15 +31,19 @@ function toneClass(tone: string): string {
 }
 
 function fmtElapsed(startedAt: number, nowMs: number): string {
-  const ms = Math.max(0, nowMs - startedAt);
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m`;
-  return `${Math.floor(ms / 3_600_000)}h`;
+  return formatDuration(Math.max(0, nowMs - startedAt));
 }
 
-function fmtClock(ms: number | null): JSX.Element {
-  if (ms === null || !Number.isFinite(ms)) return <ValueMissing label="Not recorded" />;
-  return <span>{new Date(ms).toISOString().slice(11, 19)}</span>;
+function Kpi(props: { label: string; href: string | null; children: JSX.Element; hint?: string }): JSX.Element {
+  const inner = (
+    <>
+      <div class="cc-muted">{props.label}</div>
+      <div>{props.children}</div>
+    </>
+  );
+  return props.href === null ? <div>{inner}</div> : (
+    <div><a class="cc-kpi-link" href={props.href} title={props.hint}>{inner}</a></div>
+  );
 }
 
 export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
@@ -94,18 +100,18 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
     <div>
       <div class="cc-section-head">
         <h1 class="cc-page-title">Overview</h1>
-        <span class="cc-freshness">{`as of ${new Date(vm.asOf).toISOString().slice(11, 19)}`}</span>
+        <span class="cc-freshness">{`as of ${formatClock(vm.asOf)} (local)`}</span>
       </div>
 
       <div class="cc-card" aria-label="Health and capacity">
         <h2 class="cc-card-title">Health / Capacity</h2>
-        <div class="cc-grid">
-          <div><div class="cc-muted">Active</div><div><ZeroValue value={vm.health.active} /></div></div>
-          <div><div class="cc-muted">Queued</div><div><ZeroValue value={vm.health.queued} /></div></div>
-          <div><div class="cc-muted">Attention</div><div><ZeroValue value={vm.health.attention} /></div></div>
-          <div><div class="cc-muted">Retained</div><div><ZeroValue value={vm.health.totalRetained} /></div></div>
-          <div><div class="cc-muted">Hot</div><div><ZeroValue value={vm.health.hot} /></div></div>
-          <div><div class="cc-muted">Cold</div><div><ZeroValue value={vm.health.cold} /></div></div>
+        <div class="cc-kpi-grid">
+          <Kpi label="Active" href={scopeHref("tasks", props.scope, { status: "active" })} hint="Show running and queued tasks"><ZeroValue value={vm.health.active} /></Kpi>
+          <Kpi label="Queued" href={scopeHref("tasks", props.scope, { status: "queued" })} hint="Show queued tasks"><ZeroValue value={vm.health.queued} /></Kpi>
+          <Kpi label="Attention" href={scopeHref("recovery", props.scope, {})} hint="Open Recovery"><ZeroValue value={vm.health.attention} /></Kpi>
+          <Kpi label="Retained" href={scopeHref("tasks", props.scope, {})} hint="Open all retained tasks"><ZeroValue value={vm.health.totalRetained} /></Kpi>
+          <Kpi label="Hot" href={null}><ZeroValue value={vm.health.hot} /></Kpi>
+          <Kpi label="Cold" href={null}><ZeroValue value={vm.health.cold} /></Kpi>
           {runtime.hasRuntime ? (
             <div><div class="cc-muted">Live slots</div><div><span class="cc-value-zero">{`${runtime.active}/${runtime.limit} active, ${runtime.waiting} waiting`}</span></div></div>
           ) : null}
@@ -118,7 +124,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
 
       <h2 class="cc-card-title">Attention</h2>
       {vm.attentionStack.length === 0 ? (
-        <Notice>Idle — no active workers</Notice>
+        <Notice>Nothing needs attention right now.</Notice>
       ) : (
         <ul class="cc-attention-list">
           {vm.attentionStack.map((item) => (
@@ -140,22 +146,27 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
           <Notice>Idle — no active workers</Notice>
         ) : (
           <div class="cc-scroll-x">
-            <div class="cc-table-wrap">
-              <table class="cc-table">
-                <thead><tr><th>Task</th><th>Role</th><th>Phase</th><th>Tools</th><th>Reasoning</th><th>Elapsed</th><th>Liveness</th></tr></thead>
+            <div class="cc-table-wrap cc-table-responsive">
+              <table class="cc-table cc-table-responsive">
+                <thead><tr><th>Started</th><th>Task</th><th>Role</th><th>Model</th><th>Phase</th><th>Tools</th><th>Reasoning</th><th>Elapsed</th><th>Liveness</th></tr></thead>
                 <tbody>
                   {vm.activeWorkers.map((w) => {
                     const live = liveById.get(w.taskId);
                     const reasoning = live?.reasoningChars ?? null;
                     return (
                       <tr key={w.taskId}>
-                        <td><button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(w.taskId)}>{w.taskId}</button></td>
-                        <td>{w.role}</td>
-                        <td><span class="cc-badge cc-badge-info">{w.phase}</span></td>
-                        <td>{w.toolCount === null ? <ValueMissing label="Not reported" /> : <ZeroValue value={w.toolCount} />}</td>
-                        <td>{reasoning === null ? <ValueMissing label="Not reported" /> : <ZeroValue value={reasoning} />}</td>
-                        <td><span class="cc-value-zero">{fmtElapsed(w.startedAt, vm.asOf)}</span></td>
-                        <td>{w.stale ? <span class="cc-badge cc-badge-warn">Stale</span> : <span class="cc-badge cc-badge-ok">Live</span>}</td>
+                        <td class="cc-time" data-label="Started">{formatDateTime(w.startedAt)}</td>
+                        <td data-label="Task">
+                          <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(w.taskId)}>{w.taskId}</button>
+                          {w.summary !== null ? <span class="cc-cell-sub" title={w.summary}>{w.summary}</span> : null}
+                        </td>
+                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: w.baseRole }}>{w.role}</TasksLink></td>
+                        <td class="cc-mono cc-truncate" data-label="Model"><TasksLink scope={props.scope} patch={{ model: w.modelUsed.split("#")[0] ?? w.modelUsed }}>{w.modelUsed}</TasksLink></td>
+                        <td data-label="Phase"><span class="cc-badge cc-badge-info">{w.phase}</span></td>
+                        <td data-label="Tools">{w.toolCount === null ? <ValueMissing label="Not reported" /> : <ZeroValue value={w.toolCount} />}</td>
+                        <td data-label="Reasoning">{reasoning === null ? <ValueMissing label="Not reported" /> : <ZeroValue value={reasoning} />}</td>
+                        <td data-label="Elapsed"><span class="cc-value-zero">{fmtElapsed(w.startedAt, vm.asOf)}</span></td>
+                        <td data-label="Liveness">{w.stale ? <span class="cc-badge cc-badge-warn">Stale</span> : <span class="cc-badge cc-badge-ok">Live</span>}</td>
                       </tr>
                     );
                   })}
@@ -172,18 +183,27 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
           <p class="cc-muted" style={{ margin: 0 }}>No completed runs in scope yet.</p>
         ) : (
           <div class="cc-scroll-x">
-            <div class="cc-table-wrap">
-              <table class="cc-table">
-                <thead><tr><th>Task</th><th>Finished</th><th>Cost</th><th>Milestones</th></tr></thead>
+            <div class="cc-table-wrap cc-table-responsive">
+              <table class="cc-table cc-table-responsive">
+                <thead><tr><th>Finished</th><th>Task</th><th>Role</th><th>Model</th><th>Duration</th><th>Cost</th><th>Milestones</th></tr></thead>
                 <tbody>
                   {vm.recentCompletions.slice(0, 10).map((c) => {
                     const full = taskById.get(c.taskId);
                     return (
                       <tr key={c.taskId}>
-                        <td><button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(c.taskId)}>{c.taskId}</button></td>
-                        <td>{c.finishedAt === null ? <ValueMissing label="Not recorded" /> : fmtClock(c.finishedAt)}</td>
-                        <td><CostBadge costUsd={full?.costUsd ?? null} provenance={full?.costProvenance} /></td>
-                        <td>
+                        <td class="cc-time" data-label="Finished">
+                          {c.finishedAt === null ? <ValueMissing label="Not recorded" /> : formatDateTime(c.finishedAt)}
+                          {c.finishedAt !== null ? <span class="cc-cell-sub">{formatAgo(c.finishedAt, vm.asOf)}</span> : null}
+                        </td>
+                        <td data-label="Task">
+                          <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(c.taskId)}>{c.taskId}</button>
+                          {c.summary !== null ? <span class="cc-cell-sub" title={c.summary}>{c.summary}</span> : null}
+                        </td>
+                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: c.baseRole }}>{c.role}</TasksLink></td>
+                        <td class="cc-mono cc-truncate" data-label="Model"><TasksLink scope={props.scope} patch={{ model: c.modelUsed.split("#")[0] ?? c.modelUsed }}>{c.modelUsed}</TasksLink></td>
+                        <td class="cc-time" data-label="Duration">{c.durationMs === null ? <ValueMissing label="Not recorded" /> : formatDuration(c.durationMs)}</td>
+                        <td data-label="Cost"><CostBadge costUsd={full?.costUsd ?? null} provenance={full?.costProvenance} /></td>
+                        <td data-label="Milestones">
                           <MilestoneBadges
                             execLabel={c.executionMilestone.label}
                             verifyLabel={c.verificationMilestone.label}

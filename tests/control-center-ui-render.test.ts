@@ -1,3 +1,4 @@
+import { dayKey } from "../src/control-center/ui/format.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Fragment, h } from "preact";
 import { renderToString } from "preact-render-to-string";
@@ -197,9 +198,12 @@ describe("TasksScreen", () => {
     expect(render(h(TasksScreen, { snapshot: null, scope: {}, onSelectTask: noop }))).toContain("Loading tasks");
     expect(render(h(TasksScreen, { snapshot: emptySnapshot(), scope: {}, onSelectTask: noop }))).toContain("No tasks yet");
   });
-  it("rich snapshot: batch groups, mode tabs, legacy banner, cold tier and missing durations", () => {
+  it("rich snapshot: day groups, local-time columns, cross-links, mode tabs, legacy banner, cold tier and missing durations", () => {
     const html = render(h(TasksScreen, { snapshot: richSnapshot(), scope: {}, onSelectTask: noop }));
-    expect(html).toContain("bat_1 (2)");
+    expect(html).toContain(dayKey(1_699_999_990_000)); // day group heading (viewer-local date)
+    expect(html).toContain("Group by Antigravity session");
+    expect(html).toContain('href="#/tasks?role=coder"'); // role cross-link
+    expect(html).toContain('href="#/tasks?instance=inst-a"'); // session cross-link
     expect(html).toContain("tsk_done"); expect(html).toContain("tsk_legacy");
     for (const label of ["List", "Gantt", "DAG"]) expect(html).toContain(label);
     expect(html).toContain("Legacy rows present");

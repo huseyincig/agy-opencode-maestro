@@ -3,6 +3,10 @@ import type { JSX } from "preact";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { ScopeParams } from "../router.js";
 import { apiFetch, ApiError } from "../api.js";
+import { buildHash } from "../router.js";
+import { normalizeTaskDetail } from "../detail.js";
+import { scopeHref, TasksLink } from "../components/Links.js";
+import { formatAgo, formatDateTimeSeconds, formatDuration, shortId, summaryLine } from "../format.js";
 import { buildReadOnlyCommandHints } from "../viewmodel/tasks.js";
 import {
   Banner,
@@ -65,8 +69,8 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
     setDetail(null);
     (async () => {
       try {
-        const data = await apiFetch<DetailTask>(`/api/tasks/${encodeURIComponent(props.taskId)}`);
-        if (!cancelled) setDetail(data);
+        const data = await apiFetch<unknown>(`/api/tasks/${encodeURIComponent(props.taskId)}`);
+        if (!cancelled) setDetail(normalizeTaskDetail(data));
       } catch (e) {
         if (cancelled) return;
         if (e instanceof ApiError) {
@@ -115,6 +119,27 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
         <h1 class="cc-page-title cc-mono cc-truncate">{props.taskId}</h1>
         {detail ? <StatusBadge status={detail.status} /> : null}
       </div>
+
+      {detail ? (
+        <div class="cc-card">
+          <p style={{ margin: 0 }}>
+            <strong>{summaryLine(detail.summaryExcerpt) ?? "No summary recorded"}</strong>
+          </p>
+          <p class="cc-muted" style={{ margin: "6px 0 0" }}>
+            {`Started ${formatDateTimeSeconds(detail.startedAt)} (${formatAgo(detail.startedAt, Date.now())})`}
+            {detail.finishedAt ? ` · finished ${formatDateTimeSeconds(detail.finishedAt)}` : ""}
+            {detail.durationMs != null ? ` · took ${formatDuration(detail.durationMs)}` : ""}
+            {" · local time · "}
+            <TasksLink scope={props.scope} patch={{ role: detail.baseRole }}>{detail.role}</TasksLink>
+            {" · "}
+            <TasksLink scope={props.scope} patch={{ model: (detail.actualModelUsed ?? detail.modelUsed).split("#")[0] ?? detail.modelUsed }}>
+              <span class="cc-mono">{detail.actualModelUsed ?? detail.modelUsed}</span>
+            </TasksLink>
+            {" · "}
+            <a class="cc-link" href={scopeHref("tasks", props.scope, {})}>All tasks</a>
+          </p>
+        </div>
+      ) : null}
 
       <div class="cc-tabs" role="tablist" aria-label="Task detail tabs">
         {TABS.map((t) => (
@@ -165,12 +190,21 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
             <p style={{ margin: "8px 0 0" }}>
               <span class="cc-muted">Cost: </span>
               <CostBadge costUsd={detail.costUsd ?? null} provenance={detail.costProvenance} />
-              {detail.costProvenance !== "measured" ? <span class="cc-cost-unknown"> Subscription / Unknown</span> : null}
             </p>
             <p style={{ margin: "8px 0 0" }}>
-              <span class="cc-muted">Session: </span>
-              {detail.sessionId ? <span class="cc-mono">{detail.sessionId}</span> : <ValueMissing label="Not recorded" />}
+              <span class="cc-muted">OpenCode session: </span>
+              {detail.sessionId ? (
+                <a class="cc-link cc-mono" href={buildHash({ section: "tasks", taskId: detail.taskId, tab: "native", scope: props.scope })} title="Open the Native session tab">{detail.sessionId}</a>
+              ) : <ValueMissing label="Not recorded" />}
               {detail.sessionReused ? <span class="cc-muted"> · reused (continuity only, not cache proof)</span> : null}
+            </p>
+            <p style={{ margin: "8px 0 0" }}>
+              <span class="cc-muted">Antigravity session: </span>
+              {detail.instanceId
+                ? <TasksLink scope={props.scope} patch={{ instance: detail.instanceId }} title="All tasks from this session"><span class="cc-mono">{shortId(detail.instanceId)}</span></TasksLink>
+                : <ValueMissing label="Not recorded" />}
+              {detail.batchId ? <span class="cc-muted"> · batch </span> : null}
+              {detail.batchId ? <TasksLink scope={props.scope} patch={{ batch: detail.batchId }} title="All tasks in this batch"><span class="cc-mono">{shortId(detail.batchId)}</span></TasksLink> : null}
             </p>
           </div>
 
@@ -178,10 +212,10 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
             <h2 class="cc-card-title">Read-only command hints</h2>
             <p class="cc-muted" style={{ margin: "0 0 8px" }}>Copy into your MCP client — Control Center never executes them.</p>
             {hints.map((h, i) => (
-              <div key={`${h.tool}-${i}`} style={{ marginBottom: "8px" }}>
+              <div key={`${h.tool}-${i}`} class="cc-hint">
                 <div><strong>{h.label}</strong> <span class="cc-muted">{h.description}</span></div>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center", marginTop: "4px" }}>
-                  <code class="cc-mono cc-truncate" style={{ flex: 1 }}>{h.command}</code>
+                <div class="cc-hint-row">
+                  <code class="cc-mono cc-hint-code">{h.command}</code>
                   <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => void copyHint(h.command, i)}>
                     {copied === i ? "Copied" : "Copy"}
                   </button>

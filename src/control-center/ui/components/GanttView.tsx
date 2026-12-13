@@ -1,6 +1,6 @@
 // Pure-SVG Gantt wrapper. Geometry comes from ui/layout/gantt.ts; this
 // file only paints with P04 .cc-gantt-* classes. No chart libraries.
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { computeGanttLayout } from "../layout/gantt";
 import type { GanttInputItem } from "../layout/gantt";
@@ -22,15 +22,31 @@ export function GanttView({
   items,
   selectedTaskId,
   onSelect,
+  formatTick,
 }: {
   items: GanttInputItem[];
   selectedTaskId?: string;
   onSelect?: (taskId: string) => void;
+  formatTick?: (ms: number, durationMs: number) => string;
 }): JSX.Element {
   const [zoom, setZoom] = useState(1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [baseWidth, setBaseWidth] = useState(760);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = (): void => {
+      const w = Math.floor(el.clientWidth);
+      if (Number.isFinite(w) && w >= 280) setBaseWidth(w);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const layout = useMemo(
-    () => computeGanttLayout(items, { width: Math.round(760 * zoom), rowHeight: ROW_H }),
-    [items, zoom],
+    () => computeGanttLayout(items, { width: Math.round(baseWidth * zoom), rowHeight: ROW_H, ...(formatTick ? { formatTick } : {}) }),
+    [items, zoom, baseWidth, formatTick],
   );
 
   if (layout.isEmpty || layout.rows.length === 0) {
@@ -43,7 +59,7 @@ export function GanttView({
   const zoomIn = (): void => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100));
 
   return (
-    <div>
+    <div ref={containerRef} class="cc-gantt-wrap">
       <div class="cc-filter-bar" role="group" aria-label="Gantt zoom">
         <button type="button" class="cc-btn cc-btn-small" onClick={zoomOut} disabled={zoom <= 0.5}>
           Zoom out

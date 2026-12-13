@@ -116,16 +116,16 @@ export function RecoveryScreen(props: RecoveryScreenProps): JSX.Element {
                   <span class={`cc-badge ${badge}`}>{`${label} (${rows.length})`}</span>
                 </h3>
                 {rows.length === 0 ? <p class="cc-muted" style={{ margin: 0 }}>None.</p> : (
-                  <div class="cc-table-wrap">
-                    <table class="cc-table">
+                  <div class="cc-table-wrap cc-table-responsive">
+                    <table class="cc-table cc-table-responsive">
                       <thead><tr><th>Task</th><th>Owner</th><th>PID</th><th>Write scope</th></tr></thead>
                       <tbody>
                         {rows.map((lease) => (
                           <tr key={`${lease.taskId}:${lease.ownerInstanceId}`}>
-                            <td><button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => props.onSelectTask(lease.taskId)}><span class="cc-mono">{lease.taskId}</span></button></td>
-                            <td class="cc-mono">{lease.ownerInstanceId}</td>
-                            <td>{lease.ownerPidLabel}</td>
-                            <td class="cc-mono">{lease.writeScope.length > 0 ? lease.writeScope.join(", ") : "—"}</td>
+                            <td data-label="Task"><button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => props.onSelectTask(lease.taskId)}><span class="cc-mono">{lease.taskId}</span></button></td>
+                            <td class="cc-mono" data-label="Owner">{lease.ownerInstanceId}</td>
+                            <td data-label="PID">{lease.ownerPidLabel}</td>
+                            <td class="cc-mono" data-label="Write scope">{lease.writeScope.length > 0 ? lease.writeScope.join(", ") : "—"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -141,22 +141,21 @@ export function RecoveryScreen(props: RecoveryScreenProps): JSX.Element {
       <div class="cc-card">
         <h2 class="cc-card-title">Worktree integration audit</h2>
         {vm.worktreeAudit.length === 0 ? <EmptyState title="Nothing to audit" body="No tasks with worktree integration state in this scope." /> : (
-          <div class="cc-table-wrap">
-            <table class="cc-table">
+          <div class="cc-table-wrap cc-table-responsive">
+            <table class="cc-table cc-table-responsive">
               <thead><tr><th>Task</th><th>Execution</th><th>Verification</th><th>Integration</th><th>Acceptance</th><th>Read-only hints</th></tr></thead>
               <tbody>
                 {vm.worktreeAudit.map((item) => (
                   <tr key={item.taskId}>
-                    <td><button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => props.onSelectTask(item.taskId)}><span class="cc-mono">{item.taskId}</span></button></td>
-                    <td><span class="cc-milestone cc-ms-exec">{item.executionMilestone.detail}</span></td>
-                    <td><span class="cc-milestone cc-ms-verify">{item.verificationMilestone.detail}</span></td>
-                    <td><span class="cc-milestone cc-ms-integrate">{item.integrationMilestone.detail}</span></td>
-                    <td><span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span></td>
-                    <td>
+                    <td data-label="Task"><button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => props.onSelectTask(item.taskId)}><span class="cc-mono">{item.taskId}</span></button></td>
+                    <td data-label="Execution"><span class="cc-milestone cc-ms-exec">{item.executionMilestone.detail}</span></td>
+                    <td data-label="Verification"><span class="cc-milestone cc-ms-verify">{item.verificationMilestone.detail}</span></td>
+                    <td data-label="Integration"><span class="cc-milestone cc-ms-integrate">{item.integrationMilestone.detail}</span></td>
+                    <td data-label="Acceptance"><span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span></td>
+                    <td data-label="Read-only hints">
                       {READONLY_HINTS.map((hint) => (
-                        <p key={hint} style={{ margin: "0 0 4px" }}>
-                          <code class="cc-mono">{hint}</code>
-                          {` `}
+                        <p key={hint} class="cc-hint-row" style={{ margin: "0 0 4px" }}>
+                          <code class="cc-mono cc-hint-code">{hint}</code>
                           <button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => copyHint(hint)}>
                             {copied === hint ? "Copied" : "Copy"}
                           </button>

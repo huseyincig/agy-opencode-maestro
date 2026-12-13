@@ -20470,7 +20470,13 @@ var ControlCenterLauncher = class {
       String(opts.idleTimeoutSec ?? 1800),
       "--no-open",
       "--json-ready"
-    ], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    ], {
+      detached: true,
+      // Never inherit the MCP server's cwd: after a plugin reinstall it can point at a deleted
+      // directory, which makes the child crash on startup. dataDir always exists (Maestro owns it).
+      cwd: opts.dataDir,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
     child.on("error", () => void 0);
     let ready;
     try {
@@ -39130,7 +39136,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.0";
+var PLUGIN_VERSION = "0.4.1";
 
 // src/mcp/config-tools.ts
 import fs26 from "node:fs";

@@ -5,6 +5,7 @@ import type { ComponentChildren, JSX } from "preact";
 import type { ConnectionState } from "../api";
 import type { Route, Section } from "../router";
 import { buildHash } from "../router";
+import { formatClock, shortId } from "../format";
 
 export interface NavCount {
   section: Section;
@@ -17,6 +18,9 @@ interface ShellProps {
   lastSyncAtMs: number | null;
   workspaces: string[];
   instances: string[];
+  /** Optional human labels (workspace folder name / session short id) keyed by id. */
+  workspaceLabels?: Record<string, string>;
+  instanceLabels?: Record<string, string>;
   ranges: string[];
   search: string;
   attentionCount: number;
@@ -87,7 +91,7 @@ export function Shell(props: ShellProps): JSX.Element {
           >
             <option value="">All workspaces</option>
             {props.workspaces.map((w) => (
-              <option key={w} value={w}>{w}</option>
+              <option key={w} value={w}>{props.workspaceLabels?.[w] ?? w}</option>
             ))}
           </select>
           <label class="cc-visually-hidden" htmlFor="cc-instance">Instance</label>
@@ -97,9 +101,9 @@ export function Shell(props: ShellProps): JSX.Element {
             value={route.scope.instance ?? ""}
             onChange={(e) => props.onScopeChange({ instance: (e.target as HTMLSelectElement).value || undefined })}
           >
-            <option value="">All instances</option>
+            <option value="">All sessions</option>
             {props.instances.map((i) => (
-              <option key={i} value={i}>{i}</option>
+              <option key={i} value={i}>{props.instanceLabels?.[i] ?? shortId(i)}</option>
             ))}
           </select>
           <label class="cc-visually-hidden" htmlFor="cc-range">Range</label>
@@ -163,7 +167,7 @@ export function Shell(props: ShellProps): JSX.Element {
         <span class="cc-status-item">
           {props.lastSyncAtMs === null
             ? "Sync time unknown"
-            : `Synced ${new Date(props.lastSyncAtMs).toISOString().slice(11, 19)}`}
+            : `Synced ${formatClock(props.lastSyncAtMs)} (local)`}
         </span>
       </footer>
     </div>

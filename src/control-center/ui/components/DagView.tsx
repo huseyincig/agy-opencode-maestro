@@ -30,7 +30,7 @@ export function DagView({
   const totalHeight = layout.height + pad * 2;
 
   return (
-    <div>
+    <div class="cc-dag-wrap">
       {layout.hasCycle ? (
         <div class="cc-banner cc-banner-warn">Dependency cycle detected — layout is best-effort, edges kept as recorded.</div>
       ) : null}

@@ -94,6 +94,10 @@ describe("ControlCenterLauncher lifecycle (real dist/control-center.mjs)", () =>
     expect(s1.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
     expect(s1.port).toBeGreaterThan(0);
     firstPid = s1.pid as number;
+    if (process.platform === "linux") {
+      // Regression: the child must not inherit the (possibly deleted) cwd of the MCP server.
+      expect(fs.realpathSync(`/proc/${firstPid}/cwd`)).toBe(fs.realpathSync(dataDir));
+    }
     const s2 = await launcher.ensureStarted({ dataDir, pluginRoot });
     expect(s2.running).toBe(true);
     expect(s2.pid).toBe(firstPid);

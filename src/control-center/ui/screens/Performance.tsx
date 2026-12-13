@@ -12,6 +12,8 @@ import type {
   PerformanceReport,
 } from "../../snapshot/types.js";
 import { Banner, EmptyState, ErrorBox, SkeletonRows } from "../components/States.js";
+import { TasksLink } from "../components/Links.js";
+import { formatClock } from "../format.js";
 
 interface PerformanceScreenProps {
   snapshot: ControlCenterSnapshot | null;
@@ -91,7 +93,7 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
     <section aria-label="Performance">
       <div class="cc-section-head">
         <h1 class="cc-page-title">Performance</h1>
-        <span class="cc-freshness">{`as of ${vm.asOf !== null ? new Date(vm.asOf).toISOString().slice(11, 19) : "unknown"} · ${vm.totalTasksLabel} tasks`}</span>
+        <span class="cc-freshness">{`as of ${vm.asOf !== null ? formatClock(vm.asOf) : "unknown"} (local) · ${vm.totalTasksLabel} tasks`}</span>
       </div>
       {report !== null && props.snapshot === null ? (
         <Banner tone="info">Snapshot not loaded — aggregates below are from the performance endpoint only.</Banner>
@@ -100,22 +102,24 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
       <div class="cc-card">
         <h2 class="cc-card-title">Models</h2>
         {vm.models.length === 0 ? <EmptyState title="No models" body="No model rows reported for this scope." /> : (
-          <div class="cc-table-wrap">
-            <table class="cc-table">
+          <div class="cc-table-wrap cc-table-responsive">
+            <table class="cc-table cc-table-responsive">
               <thead><tr><th>Model</th><th>Tasks (K/N)</th><th>Done</th><th>Failed</th><th>Cost</th><th>Inspect</th></tr></thead>
               <tbody>
                 {vm.models.map((row) => {
                   const failed = firstFailedTask(props.snapshot, row.model);
                   return (
                     <tr key={row.model}>
-                      <td class="cc-mono">{row.model}</td>
-                      <td>{row.sampleDenominator}</td>
-                      <td><span class="cc-value-zero">{row.completedCount}</span></td>
-                      <td><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></td>
-                      <td>{row.costKind === "measured" || row.costKind === "measured_zero"
+                      <td class="cc-mono" data-label="Model"><TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model }} title="Show this model's tasks">{row.model}</TasksLink></td>
+                      <td data-label="Tasks (K/N)">{row.sampleDenominator}</td>
+                      <td data-label="Done"><TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model, status: "completed" }}><span class="cc-value-zero">{row.completedCount}</span></TasksLink></td>
+                      <td data-label="Failed">{row.failedCount + row.timedOutCount > 0
+                        ? <TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model, status: "failed" }} title="Show failed and timed-out tasks"><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></TasksLink>
+                        : <span class="cc-value-zero">0</span>}</td>
+                      <td data-label="Cost">{row.costKind === "measured" || row.costKind === "measured_zero"
                         ? <span class="cc-badge cc-badge-cost-measured">{row.costLabel}</span>
                         : <span class="cc-badge cc-badge-cost-unknown">Subscription / Unknown</span>}</td>
-                      <td>{failed !== null
+                      <td data-label="Inspect">{failed !== null
                         ? <button type="button" class="cc-btn cc-btn-small" onClick={() => props.onSelectTask(failed)}>Failed task</button>
                         : <span class="cc-muted">—</span>}</td>
                     </tr>
@@ -130,17 +134,19 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
       <div class="cc-card">
         <h2 class="cc-card-title">Roles</h2>
         {vm.roles.length === 0 ? <EmptyState title="No roles" body="No role rows reported for this scope." /> : (
-          <div class="cc-table-wrap">
-            <table class="cc-table">
+          <div class="cc-table-wrap cc-table-responsive">
+            <table class="cc-table cc-table-responsive">
               <thead><tr><th>Role</th><th>Tasks (K/N)</th><th>Done</th><th>Failed</th><th>Cost</th></tr></thead>
               <tbody>
                 {vm.roles.map((row) => (
                   <tr key={row.role}>
-                    <td>{row.role}{row.baseRole !== row.role ? <span class="cc-muted">{` ← ${row.baseRole}`}</span> : null}</td>
-                    <td>{row.sampleDenominator}</td>
-                    <td><span class="cc-value-zero">{row.completedCount}</span></td>
-                    <td><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></td>
-                    <td>{row.costKind === "measured" || row.costKind === "measured_zero"
+                    <td data-label="Role"><TasksLink scope={scope} patch={{ role: row.baseRole }} title="Show this role's tasks">{row.role}</TasksLink>{row.baseRole !== row.role ? <span class="cc-muted">{` ← ${row.baseRole}`}</span> : null}</td>
+                    <td data-label="Tasks (K/N)">{row.sampleDenominator}</td>
+                    <td data-label="Done"><TasksLink scope={scope} patch={{ role: row.baseRole, status: "completed" }}><span class="cc-value-zero">{row.completedCount}</span></TasksLink></td>
+                    <td data-label="Failed">{row.failedCount + row.timedOutCount > 0
+                      ? <TasksLink scope={scope} patch={{ role: row.baseRole, status: "failed" }} title="Show failed and timed-out tasks"><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></TasksLink>
+                      : <span class="cc-value-zero">0</span>}</td>
+                    <td data-label="Cost">{row.costKind === "measured" || row.costKind === "measured_zero"
                       ? <span class="cc-badge cc-badge-cost-measured">{row.costLabel}</span>
                       : <span class="cc-badge cc-badge-cost-unknown">Subscription / Unknown</span>}</td>
                   </tr>
@@ -153,32 +159,32 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
 
       <div class="cc-card">
         <h2 class="cc-card-title">Skills funnel (requested → injected → recommended → used)</h2>
-        <div class="cc-table-wrap">
-          <table class="cc-table">
+        <div class="cc-table-wrap cc-table-responsive">
+          <table class="cc-table cc-table-responsive">
             <thead><tr><th>Stage</th><th>Known (K/N)</th><th>Assignments</th></tr></thead>
             <tbody>
               {vm.skillStages.map((stage) => (
                 <tr key={stage.stage}>
-                  <td>{stage.label}</td>
-                  <td>{stage.sampleDenominator}</td>
-                  <td>{stage.assignmentCount === null ? <span class="cc-value-missing">Not recorded</span> : <span class="cc-value-zero">{stage.assignmentCount}</span>}</td>
+                  <td data-label="Stage">{stage.label}</td>
+                  <td data-label="Known (K/N)">{stage.sampleDenominator}</td>
+                  <td data-label="Assignments">{stage.assignmentCount === null ? <span class="cc-value-missing">Not recorded</span> : <span class="cc-value-zero">{stage.assignmentCount}</span>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         {vm.skillFunnel.length > 0 ? (
-          <div class="cc-table-wrap" style={{ marginTop: "12px" }}>
-            <table class="cc-table">
+          <div class="cc-table-wrap cc-table-responsive" style={{ marginTop: "12px" }}>
+            <table class="cc-table cc-table-responsive">
               <thead><tr><th>Skill</th><th>Requested</th><th>Injected</th><th>Recommended</th><th>Used</th></tr></thead>
               <tbody>
                 {vm.skillFunnel.map((row) => (
                   <tr key={row.skill}>
-                    <td class="cc-mono">{row.skill}</td>
-                    <td><span class="cc-value-zero">{row.requestedCount}</span></td>
-                    <td><span class="cc-value-zero">{row.injectedCount}</span></td>
-                    <td><span class="cc-value-zero">{row.recommendedCount}</span></td>
-                    <td><span class="cc-value-zero">{row.usedCount}</span></td>
+                    <td class="cc-mono" data-label="Skill"><TasksLink scope={scope} patch={{ skill: row.skill }} title="Show tasks that requested, received or used this skill">{row.skill}</TasksLink></td>
+                    <td data-label="Requested"><span class="cc-value-zero">{row.requestedCount}</span></td>
+                    <td data-label="Injected"><span class="cc-value-zero">{row.injectedCount}</span></td>
+                    <td data-label="Recommended"><span class="cc-value-zero">{row.recommendedCount}</span></td>
+                    <td data-label="Used"><span class="cc-value-zero">{row.usedCount}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -189,17 +195,17 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
 
       <div class="cc-card">
         <h2 class="cc-card-title">Tokens and cache</h2>
-        <div class="cc-table-wrap">
-          <table class="cc-table">
+        <div class="cc-table-wrap cc-table-responsive">
+          <table class="cc-table cc-table-responsive">
             <thead><tr><th>Field</th><th>Known (K/N)</th><th>Total</th></tr></thead>
             <tbody>
               {vm.tokens.length === 0 ? (
-                <tr><td colspan={3}><span class="cc-value-missing">Not reported by provider</span></td></tr>
+                <tr><td colspan={3} data-label="Field"><span class="cc-value-missing">Not reported by provider</span></td></tr>
               ) : vm.tokens.map((row) => (
                 <tr key={row.field}>
-                  <td>{row.field}</td>
-                  <td>{row.sampleDenominator}</td>
-                  <td>{row.total === null
+                  <td data-label="Field">{row.field}</td>
+                  <td data-label="Known (K/N)">{row.sampleDenominator}</td>
+                  <td data-label="Total">{row.total === null
                     ? <span class="cc-value-missing">Not reported by provider</span>
                     : <span class="cc-value-zero">{row.total}</span>}</td>
                 </tr>
@@ -231,7 +237,7 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
               <span class={account.healthy ? "cc-badge cc-badge-ok" : "cc-badge cc-badge-warn"}>{account.healthy ? "Healthy" : "Degraded"}</span>
               {account.active ? null : <span class="cc-muted"> (inactive)</span>}
             </p>
-            <div style={{ background: "var(--cc-surface-2)", borderRadius: "4px", height: "8px", maxWidth: "320px" }} role="img" aria-label={account.bottleneckLabel}>
+            <div style={{ background: "var(--cc-surface-2)", borderRadius: "4px", height: "8px", maxWidth: "min(320px, 100%)", width: "100%" }} role="img" aria-label={account.bottleneckLabel}>
               <div style={{ width: `${account.bottleneckPercent ?? 0}%`, background: "var(--cc-accent)", borderRadius: "4px", height: "8px" }} />
             </div>
             <p class="cc-muted" style={{ margin: "4px 0 0" }}>{account.bottleneckLabel}{account.bottleneckPercent === null ? " (quota window not reported)" : " of quota window used"}</p>

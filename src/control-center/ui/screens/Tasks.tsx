@@ -1,11 +1,18 @@
 import { useMemo, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
+import { navigate, withScope } from "../router.js";
 import type { ScopeParams } from "../router.js";
-import { buildTasksViewModel } from "../viewmodel/tasks.js";
-import type { TaskRow } from "../viewmodel/tasks.js";
+import {
+  buildTasksViewModel,
+  focusGanttItems,
+  GANTT_WINDOWS,
+  groupTaskRows,
+} from "../viewmodel/tasks.js";
+import type { GanttWindowKey, TaskGroupMode, TaskRow } from "../viewmodel/tasks.js";
 import { DagView } from "../components/DagView.js";
 import { GanttView } from "../components/GanttView.js";
+import { scopeHref, TasksLink } from "../components/Links.js";
 import {
   Banner,
   CostBadge,
@@ -13,8 +20,8 @@ import {
   Notice,
   SkeletonRows,
   ValueMissing,
-  ZeroValue,
 } from "../components/States.js";
+import { dayKey, formatAgo, formatClock, formatDateTime, formatDuration, shortId } from "../format.js";
 
 interface TasksScreenProps {
   snapshot: ControlCenterSnapshot | null;
@@ -23,6 +30,19 @@ interface TasksScreenProps {
 }
 
 type Mode = "list" | "gantt" | "dag";
+
+const STATUS_OPTIONS: Array<[string, string]> = [
+  ["active", "Active (running + queued)"],
+  ["running", "running"],
+  ["queued", "queued"],
+  ["needs_input", "needs_input"],
+  ["completed", "completed"],
+  ["failed", "failed / timed_out"],
+  ["cancelled", "cancelled"],
+];
+
+const FILTER_KEYS = ["role", "model", "status", "batch", "skill", "instance"] as const;
+const CLEARED: Partial<ScopeParams> = { role: "", model: "", status: "", batch: "", skill: "", instance: "" };
 
 function statusTone(status: string): string {
   if (status === "completed") return "cc-badge cc-badge-ok";
@@ -33,70 +53,72 @@ function statusTone(status: string): string {
   return "cc-badge cc-badge-neutral";
 }
 
-function TaskCells(props: { row: TaskRow; onSelectTask: (taskId: string) => void }): JSX.Element {
+function localTick(ms: number, durationMs: number): string {
+  return durationMs >= 86_400_000 ? dayKey(ms) : formatClock(ms);
+}
+
+function TaskRowView(props: {
+  row: TaskRow;
+  scope: ScopeParams;
+  nowMs: number;
+  onSelectTask: (taskId: string) => void;
+}): JSX.Element {
   const r = props.row;
   return (
-    <>
-      <td><button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(r.taskId)}>{r.taskId}</button></td>
-      <td>{r.role}</td>
-      <td><span class={statusTone(r.status)}>{r.status}</span></td>
-      <td class="cc-mono cc-truncate">{r.modelUsed}</td>
-      <td>
-        {r.storageTier === "cold"
-          ? <span class="cc-badge cc-badge-cold">Cold — ledger only</span>
-          : <span class="cc-badge cc-badge-hot">Hot</span>}
+    <tr>
+      <td class="cc-time" data-label="Started" title={`${formatDateTime(r.startedAt)} (${r.startedAt})`}>
+        {formatDateTime(r.startedAt)}
+        <span class="cc-cell-sub">{formatAgo(r.startedAt, props.nowMs)}</span>
       </td>
-      <td>{r.durationMs === null ? <ValueMissing label="Not recorded" /> : <ZeroValue value={`${r.durationMs} ms`} />}</td>
-      <td><CostBadge costUsd={r.costUsd} provenance={r.costProvenance} /></td>
-    </>
+      <td data-label="Task">
+        <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(r.taskId)}>
+          {r.taskId}
+        </button>
+        {r.storageTier === "cold" ? <span class="cc-badge cc-badge-cold">Cold — ledger only</span> : null}
+        {r.summary !== null ? <span class="cc-cell-sub" title={r.summary}>{r.summary}</span> : null}
+      </td>
+      <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: r.baseRole }} title={`Show all ${r.baseRole} tasks`}>{r.role}</TasksLink></td>
+      <td data-label="Status"><span class={statusTone(r.status)}>{r.status}</span></td>
+      <td class="cc-mono cc-truncate" data-label="Model">
+        <TasksLink scope={props.scope} patch={{ model: r.modelUsed.split("#")[0] ?? r.modelUsed }} title={`Show all tasks on ${r.modelUsed}`}>
+          {r.modelUsed}
+        </TasksLink>
+      </td>
+      <td class="cc-time" data-label="Duration">{r.durationMs === null ? <ValueMissing label="Not recorded" /> : formatDuration(r.durationMs)}</td>
+      <td data-label="Session">
+        {r.instanceId ? (
+          <TasksLink scope={props.scope} patch={{ instance: r.instanceId }} title={`Antigravity session ${r.instanceId}`}>
+            <span class="cc-mono">{shortId(r.instanceId)}</span>
+          </TasksLink>
+        ) : <ValueMissing label="Unknown" />}
+      </td>
+      <td data-label="Cost"><CostBadge costUsd={r.costUsd} provenance={r.costProvenance} /></td>
+    </tr>
   );
 }
 
 export function TasksScreen(props: TasksScreenProps): JSX.Element {
+  const { scope } = props;
   const [mode, setMode] = useState<Mode>("list");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [groupMode, setGroupMode] = useState<TaskGroupMode>("day");
+  const [windowKey, setWindowKey] = useState<GanttWindowKey>("auto");
 
-  const vm = useMemo(
-    () => buildTasksViewModel(props.snapshot, props.scope),
-    [props.snapshot, props.scope],
+  const vm = useMemo(() => buildTasksViewModel(props.snapshot, scope), [props.snapshot, scope]);
+  // Option lists come from the scope *without* attribute filters so options never disappear.
+  const optionVm = useMemo(
+    () => buildTasksViewModel(props.snapshot, withScope(scope, CLEARED)),
+    [props.snapshot, scope],
   );
+  const roles = useMemo(() => [...new Set(optionVm.rows.map((r) => r.baseRole))].sort(), [optionVm]);
+  const nowMs = props.snapshot?.asOf ?? Date.now();
+  const groups = useMemo(() => groupTaskRows(vm.rows, groupMode, nowMs), [vm, groupMode, nowMs]);
 
-  const statuses = useMemo(() => [...new Set(vm.rows.map((r) => r.status))].sort(), [vm]);
-  const roles = useMemo(() => [...new Set(vm.rows.map((r) => r.role))].sort(), [vm]);
+  const focused = useMemo(() => focusGanttItems(vm.ganttItems, windowKey, nowMs), [vm, windowKey, nowMs]);
+  const focusedIds = useMemo(() => new Set(focused.map((g) => g.taskId)), [focused]);
+  const focusedDag = useMemo(() => vm.dagNodes.filter((n) => focusedIds.has(n.taskId)), [vm, focusedIds]);
 
-  const filtered = useMemo(
-    () => vm.rows.filter((r) =>
-      (statusFilter === "all" || r.status === statusFilter) &&
-      (roleFilter === "all" || r.role === roleFilter),
-    ),
-    [vm, statusFilter, roleFilter],
-  );
-
-  const groups = useMemo(() => {
-    const map = new Map<string | null, TaskRow[]>();
-    for (const row of filtered) {
-      const list = map.get(row.batchId) ?? [];
-      list.push(row);
-      map.set(row.batchId, list);
-    }
-    return [...map.entries()]
-      .map(([batchId, rows]) => ({ batchId, rows }))
-      .sort((a, b) => {
-        if (a.batchId === null) return 1;
-        if (b.batchId === null) return -1;
-        return a.batchId.localeCompare(b.batchId);
-      });
-  }, [filtered]);
-
-  const activeFilters: string[] = [];
-  if (statusFilter !== "all") activeFilters.push(`status=${statusFilter}`);
-  if (roleFilter !== "all") activeFilters.push(`role=${roleFilter}`);
-
-  const clearFilters = (): void => {
-    setStatusFilter("all");
-    setRoleFilter("all");
-  };
+  const setFilter = (patch: Partial<ScopeParams>): void =>
+    navigate({ section: "tasks", scope: withScope(scope, patch) });
 
   if (props.snapshot === null) {
     return (
@@ -107,7 +129,10 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
     );
   }
 
-  if (vm.isEmpty) {
+  const activeFilters = FILTER_KEYS.filter((k) => scope[k] !== undefined);
+  const hasFilters = activeFilters.length > 0;
+
+  if (vm.isEmpty && !hasFilters) {
     return (
       <div>
         <div class="cc-section-head"><h1 class="cc-page-title">Tasks</h1></div>
@@ -121,14 +146,11 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
     );
   }
 
-  const filteredGantt = filtered.map((r) => vm.ganttItems.find((g) => g.taskId === r.taskId)).filter((g) => g !== undefined);
-  const filteredDag = filtered.map((r) => vm.dagNodes.find((d) => d.taskId === r.taskId)).filter((d) => d !== undefined);
-
   return (
     <div>
       <div class="cc-section-head">
         <h1 class="cc-page-title">Tasks</h1>
-        <span class="cc-muted">{`${filtered.length}/${vm.total} shown`}</span>
+        <span class="cc-muted">{`${vm.total} shown`}</span>
       </div>
 
       <div class="cc-tabs" role="tablist" aria-label="Task view mode">
@@ -148,55 +170,90 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
 
       <div class="cc-filter-bar" aria-label="Quick filters">
         <label class="cc-visually-hidden" htmlFor="cc-status-filter">Status</label>
-        <select id="cc-status-filter" class="cc-select" value={statusFilter} onChange={(e) => setStatusFilter((e.target as HTMLSelectElement).value)}>
-          <option value="all">All statuses</option>
-          {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+        <select id="cc-status-filter" class="cc-select" value={scope.status ?? ""} onChange={(e) => setFilter({ status: (e.target as HTMLSelectElement).value })}>
+          <option value="">All statuses</option>
+          {STATUS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <label class="cc-visually-hidden" htmlFor="cc-role-filter">Role</label>
-        <select id="cc-role-filter" class="cc-select" value={roleFilter} onChange={(e) => setRoleFilter((e.target as HTMLSelectElement).value)}>
-          <option value="all">All roles</option>
+        <select id="cc-role-filter" class="cc-select" value={scope.role ?? ""} onChange={(e) => setFilter({ role: (e.target as HTMLSelectElement).value })}>
+          <option value="">All roles</option>
           {roles.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
-        {activeFilters.map((f) => <span key={f} class="cc-chip cc-is-active">{f}</span>)}
-        {activeFilters.length > 0 ? (
-          <button type="button" class="cc-btn cc-btn-small" onClick={clearFilters}>Clear all filters</button>
-        ) : null}
+        {mode === "list" ? (
+          <>
+            <label class="cc-visually-hidden" htmlFor="cc-group-mode">Group by</label>
+            <select id="cc-group-mode" class="cc-select" value={groupMode} onChange={(e) => setGroupMode((e.target as HTMLSelectElement).value as TaskGroupMode)}>
+              <option value="day">Group by day</option>
+              <option value="session">Group by Antigravity session</option>
+              <option value="batch">Group by batch</option>
+            </select>
+          </>
+        ) : (
+          <>
+            <label class="cc-visually-hidden" htmlFor="cc-window">Time window</label>
+            <select id="cc-window" class="cc-select" value={windowKey} onChange={(e) => setWindowKey((e.target as HTMLSelectElement).value as GanttWindowKey)}>
+              {GANTT_WINDOWS.map((w) => <option key={w.key} value={w.key}>{w.label}</option>)}
+            </select>
+          </>
+        )}
+        {activeFilters.map((k) => (
+          <a
+            key={k}
+            class="cc-chip cc-is-active"
+            href={scopeHref("tasks", scope, { [k]: "" })}
+            title="Remove this filter"
+          >
+            {`${k}=${k === "instance" || k === "batch" ? shortId(scope[k]) : scope[k]} ✕`}
+          </a>
+        ))}
+        {hasFilters ? <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, CLEARED)}>Clear all filters</a> : null}
       </div>
 
       {vm.hasLegacyPreG02 ? (
         <Banner tone="info">Legacy rows present: queue/exec split not recorded. Observed wall-clock overlap only — not causal dependency.</Banner>
       ) : null}
 
-      {filtered.length === 0 ? (
+      {vm.rows.length === 0 ? (
         <div class="cc-notice">
           <p style={{ margin: "0 0 8px" }}>No tasks match this filter combination.</p>
-          <div class="cc-filter-bar" style={{ marginBottom: "8px" }}>
-            {activeFilters.map((f) => <span key={f} class="cc-chip cc-is-active">{f}</span>)}
-          </div>
-          <button type="button" class="cc-btn cc-btn-small" onClick={clearFilters}>Clear all filters</button>
+          <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, CLEARED)}>Clear all filters</a>
         </div>
       ) : mode === "gantt" ? (
         <div class="cc-tab-panel">
-          <GanttView items={filteredGantt} onSelect={props.onSelectTask} />
+          <p class="cc-muted" style={{ margin: "0 0 8px" }}>
+            {`Showing ${focused.length} of ${vm.ganttItems.length} tasks · times in your local time zone`}
+          </p>
+          {focused.length === 0
+            ? <Notice>No tasks in this window — widen the time window above.</Notice>
+            : <GanttView items={focused} onSelect={props.onSelectTask} formatTick={localTick} />}
         </div>
       ) : mode === "dag" ? (
         <div class="cc-tab-panel">
-          <DagView nodes={filteredDag} onSelect={props.onSelectTask} />
+          <p class="cc-muted" style={{ margin: "0 0 8px" }}>{`Showing ${focusedDag.length} of ${vm.dagNodes.length} tasks`}</p>
+          {focusedDag.length === 0
+            ? <Notice>No tasks in this window — widen the time window above.</Notice>
+            : <DagView nodes={focusedDag} onSelect={props.onSelectTask} />}
         </div>
       ) : (
         <div class="cc-tab-panel">
           {groups.map((g) => (
-            <div key={g.batchId ?? "no-batch"} class="cc-card">
-              <h2 class="cc-card-title">{g.batchId === null ? `No batch (${g.rows.length})` : `${g.batchId} (${g.rows.length})`}</h2>
+            <div key={g.key || "none"} class="cc-card">
+              <h2 class="cc-card-title cc-group-head">
+                <span>{g.label}</span>
+                <span class="cc-group-span">{`${g.rows.length} task${g.rows.length === 1 ? "" : "s"}${g.span ? ` · ${g.span} (local)` : ""}`}</span>
+                {g.scopePatch !== null ? (
+                  <a class="cc-link" href={scopeHref("tasks", scope, g.scopePatch)}>Show only this</a>
+                ) : null}
+              </h2>
               <div class="cc-scroll-x">
-                <div class="cc-table-wrap">
-                  <table class="cc-table">
-                    <thead><tr><th>Task</th><th>Role</th><th>Status</th><th>Model</th><th>Tier</th><th>Duration</th><th>Cost</th></tr></thead>
+                <div class="cc-table-wrap cc-table-responsive">
+                  <table class="cc-table cc-table-responsive">
+                    <thead>
+                      <tr><th>Started</th><th>Task</th><th>Role</th><th>Status</th><th>Model</th><th>Duration</th><th>Session</th><th>Cost</th></tr>
+                    </thead>
                     <tbody>
                       {g.rows.map((row) => (
-                        <tr key={row.taskId}>
-                          <TaskCells row={row} onSelectTask={props.onSelectTask} />
-                        </tr>
+                        <TaskRowView key={row.taskId} row={row} scope={scope} nowMs={nowMs} onSelectTask={props.onSelectTask} />
                       ))}
                     </tbody>
                   </table>
@@ -206,7 +263,7 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
           ))}
         </div>
       )}
-      {filtered.length > 0 && !vm.rows.some((r) => r.status === "running" || r.status === "queued") ? (
+      {vm.rows.length > 0 && !vm.rows.some((r) => r.status === "running" || r.status === "queued") ? (
         <Notice>Idle — no active workers</Notice>
       ) : null}
     </div>

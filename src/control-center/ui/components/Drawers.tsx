@@ -2,6 +2,7 @@
 // preserve the underlying list URL/filter state, close on backdrop click or
 // Escape, and never mutate server state.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { formatDateTimeSeconds } from "../format.js";
 import type { ComponentChildren, JSX } from "preact";
 import { ApiError, apiFetch } from "../api.js";
 import { EmptyState, ErrorBox, SkeletonRows } from "./States.js";
@@ -92,7 +93,7 @@ export function CollaborationDrawer(props: { groupId: string; onClose: () => voi
                 <li key={`${entry.taskId ?? "entry"}:${index}`} class="cc-notice">
                   <p style={{ margin: "0 0 4px" }}>
                     {entry.author ? <strong>{entry.author}</strong> : <strong>Contributor</strong>}
-                    {entry.at ? <span class="cc-muted">{` · ${new Date(entry.at).toISOString().slice(0, 19)}Z`}</span> : null}
+                    {entry.at ? <span class="cc-muted">{` · ${formatDateTimeSeconds(entry.at)}`}</span> : null}
                     {entry.redacted === true ? <span class="cc-badge cc-badge-neutral">redacted</span> : null}
                   </p>
                   <p style={{ margin: 0 }}>{entry.text ?? "Entry text withheld"}</p>

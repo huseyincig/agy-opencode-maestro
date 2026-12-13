@@ -1,6 +1,7 @@
 // Shared renderers for the 15 operational states (S01-S15) plus G08
 // truthful-value helpers. All visuals use the P04 .cc-* class contract;
 // worker text renders as Preact text nodes (never innerHTML).
+import { formatClock } from "../format.js";
 import type { ComponentChildren, JSX } from "preact";
 
 export function SkeletonRows({ rows = 3, label = "Loading" }: { rows?: number; label?: string }): JSX.Element {
@@ -81,7 +82,7 @@ export function Freshness({ atMs, stale }: { atMs: number | null; stale: boolean
   if (atMs === null) {
     return <span class="cc-freshness">Freshness unknown</span>;
   }
-  const label = `as of ${new Date(atMs).toISOString().slice(11, 19)}`;
+  const label = `as of ${formatClock(atMs)} (local)`;
   return <span class={stale ? "cc-freshness cc-is-stale" : "cc-freshness"}>{stale ? `Stale — ${label}` : label}</span>;
 }
 
@@ -116,7 +117,7 @@ export function MilestoneBadges({
   integrateLabel: string;
 }): JSX.Element {
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+    <div class="cc-milestones">
       <span class="cc-milestone cc-ms-exec">{execLabel}</span>
       <span class="cc-milestone cc-ms-verify">{verifyLabel}</span>
       <span class="cc-milestone cc-ms-integrate">{integrateLabel}</span>

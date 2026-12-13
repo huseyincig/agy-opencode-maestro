@@ -12,6 +12,33 @@ export interface ScopeParams {
   instance?: string;
   range?: string;
   q?: string;
+  role?: string;
+  model?: string;
+  status?: string;
+  batch?: string;
+  skill?: string;
+}
+
+export const SCOPE_KEYS = ["ws", "instance", "range", "q", "role", "model", "status", "batch", "skill"] as const;
+
+/** Merge a patch into a scope, dropping empty/undefined values. */
+export function withScope(scope: ScopeParams, patch: Partial<ScopeParams>): ScopeParams {
+  const next: ScopeParams = { ...scope, ...patch };
+  for (const key of SCOPE_KEYS) {
+    const v = next[key];
+    if (v === undefined || v === "") delete next[key];
+  }
+  return next;
+}
+
+/** Serialize a scope to URLSearchParams (stable key order). */
+export function scopeToParams(scope: ScopeParams): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of SCOPE_KEYS) {
+    const v = scope[key];
+    if (v) params.set(key, v);
+  }
+  return params;
 }
 
 export interface Route {
@@ -35,14 +62,10 @@ function cleanParam(value: string | null): string | undefined {
 
 function readScope(params: URLSearchParams): ScopeParams {
   const scope: ScopeParams = {};
-  const ws = cleanParam(params.get("ws"));
-  const instance = cleanParam(params.get("instance"));
-  const range = cleanParam(params.get("range"));
-  const q = cleanParam(params.get("q"));
-  if (ws !== undefined) scope.ws = ws;
-  if (instance !== undefined) scope.instance = instance;
-  if (range !== undefined) scope.range = range;
-  if (q !== undefined) scope.q = q;
+  for (const key of SCOPE_KEYS) {
+    const value = cleanParam(params.get(key));
+    if (value !== undefined) scope[key] = value;
+  }
   return scope;
 }
 
@@ -75,11 +98,7 @@ export function parseHash(hash: string): Route {
 
 /** Serialize a Route back to a hash string including scope params. */
 export function buildHash(route: Route): string {
-  const params = new URLSearchParams();
-  if (route.scope.ws) params.set("ws", route.scope.ws);
-  if (route.scope.instance) params.set("instance", route.scope.instance);
-  if (route.scope.range) params.set("range", route.scope.range);
-  if (route.scope.q) params.set("q", route.scope.q);
+  const params = scopeToParams(route.scope);
   if (route.taskId !== undefined && route.tab) params.set("tab", route.tab);
   let path = `#/${route.section}`;
   if (route.section === "tasks" && route.taskId) {

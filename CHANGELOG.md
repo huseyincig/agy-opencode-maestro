@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+Control Center usability, responsive layout, cross-screen navigation, and live runtime reliability fixes.
+
+### Changed
+
+- **Control Center: full responsive layout (360px mobile to 1920px+ desktop):** Removed the rigid `1200px` main-content width cap, added proper `box-sizing: border-box` and wrapping topbar/filter controls, introduced compact `.cc-kpi-grid` KPI strips, added 2-line summary clamping and flex-wrapped milestone badges on desktop, converted wide tables to stacked key-value cards (`data-label`) below `900px`, and scaled Gantt charts dynamically to their container width via `ResizeObserver`.
+- **Control Center: readable chronology.** Task lists now show the local start date and time (with "5m ago"), a one-line summary of what each worker did, human durations (`4m 57s`), and the Antigravity session each task came from. All Control Center times use the viewer's own time zone instead of UTC. Lists group by day (default), Antigravity session, or batch, and the workspace selector shows readable folder names with task counts.
+- **Control Center: click-through everywhere.** Overview counters, Performance models/roles/skills, System roles/sessions, and Task Detail role/model/session/batch/OpenCode-session now link to the matching filtered Tasks list (new `role`, `model`, `status`, `batch`, `skill` filters). Active filters appear as removable chips and survive opening a task and going back.
+- **Control Center: Gantt/DAG focus.** Charts default to the latest work burst instead of squeezing all history into one axis; a window selector offers last hour / 6 hours / 24 hours / all history, and bars are labelled with role and local start time.
+
+### Fixed
+
+- **Task Detail showed empty data against the live server.** `/api/tasks/:id` nests the task summary under `task` (with `lineage`, `attempts`, `tokens` etc. beside it) but the screen expected a flat object, so role, model, status, lineage and session fields rendered blank outside unit-test fixtures. The payload is now normalized before rendering and covered by a test with the real response shape.
+- **Control Center auto-start failed after a plugin reinstall.** MCP server processes started before `agy plugin install` keep a working directory that no longer exists, and the detached Control Center inherited it and crashed on startup (`spawn_failed`). The launcher now starts it in the Maestro data directory.
+- Task Detail no longer prints "Subscription / Unknown" twice; Overview no longer says "Idle" under Attention when nothing needs attention; the System "Refresh health" button re-enables after its cooldown without needing another render.
+
 ## [0.4.0] - 2026-12-13
 
 Introduces **Maestro Control Center** — a local, read-only browser interface for live and historical observability of Maestro specialist runs — along with richer execution lineage, attempt history, and honest metric accounting while preserving Maestro's 17 MCP tools and 2 runtime dependencies.

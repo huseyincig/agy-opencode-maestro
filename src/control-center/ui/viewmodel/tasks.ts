@@ -9,6 +9,7 @@ import type {
 import type { GanttInputItem } from "../layout/gantt.js";
 import type { DagInputNode } from "../layout/dag.js";
 import type { ScopeParams } from "../router.js";
+import { dayKey, dayLabel, formatClockShort, formatDateTime, shortId, summaryLine } from "../format.js";
 import {
   buildMilestones,
   scopeCutoffMs,
@@ -18,6 +19,8 @@ import {
 import type { MilestoneView } from "./overview.js";
 
 export interface TaskRow {
+  /** First meaningful line of the worker summary (clipped), for scanning lists. */
+  summary: string | null;
   taskId: string;
   role: string;
   baseRole: string;
@@ -116,6 +119,7 @@ function toRow(task: SnapshotTaskSummary, scope: ScopeParams): TaskRow {
   const legacy = isLegacyPreG02(task);
   const turnGeneration = task.turnGeneration ?? null;
   return {
+    summary: summaryLine(task.summaryExcerpt),
     taskId: task.taskId,
     role: task.role,
     baseRole: task.baseRole,
@@ -171,6 +175,108 @@ function toRow(task: SnapshotTaskSummary, scope: ScopeParams): TaskRow {
   };
 }
 
+/** Row label that identifies a bar at a glance: role, local start time, id tail. */
+export function ganttLabel(role: string, startedAt: number, taskId: string): string {
+  return `${role} ${formatClockShort(startedAt)} · ${taskId.slice(-8)}`;
+}
+
+export type TaskGroupMode = "day" | "session" | "batch";
+
+export interface TaskGroup {
+  key: string;
+  label: string;
+  /** Local time span "HH:MM–HH:MM" (or date-time span across days). */
+  span: string;
+  /** Filter patch that reproduces this group in the Tasks screen (null for "no batch"/"unknown"). */
+  scopePatch: Partial<ScopeParams> | null;
+  rows: TaskRow[];
+}
+
+function spanLabel(rows: TaskRow[]): string {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const r of rows) {
+    start = Math.min(start, r.startedAt);
+    end = Math.max(end, r.finishedAt ?? r.updatedAt ?? r.startedAt);
+  }
+  if (!Number.isFinite(start)) return "";
+  return dayKey(start) === dayKey(end)
+    ? `${formatClockShort(start)}–${formatClockShort(end)}`
+    : `${formatDateTime(start)} → ${formatDateTime(end)}`;
+}
+
+/**
+ * Group rows (already newest-first) by local day, Antigravity session
+ * (Maestro instance) or batch. Groups are ordered newest-first; rows inside a
+ * group keep newest-first order.
+ */
+export function groupTaskRows(rows: TaskRow[], mode: TaskGroupMode, nowMs: number): TaskGroup[] {
+  const map = new Map<string, TaskRow[]>();
+  const keyOf = (r: TaskRow): string =>
+    mode === "day" ? dayKey(r.startedAt) : mode === "session" ? (r.instanceId ?? "") : (r.batchId ?? "");
+  for (const r of rows) {
+    const k = keyOf(r);
+    const list = map.get(k) ?? [];
+    list.push(r);
+    map.set(k, list);
+  }
+  const groups: TaskGroup[] = [...map.entries()].map(([key, list]) => {
+    const first = list[0] as TaskRow;
+    let label: string;
+    let scopePatch: Partial<ScopeParams> | null = null;
+    if (mode === "day") label = dayLabel(first.startedAt, nowMs);
+    else if (mode === "session") {
+      label = key ? `Session ${shortId(key)}` : "Session unknown";
+      scopePatch = key ? { instance: key } : null;
+    } else {
+      label = key ? `Batch ${shortId(key)}` : "No batch (single tasks)";
+      scopePatch = key ? { batch: key } : null;
+    }
+    return { key, label, span: spanLabel(list), scopePatch, rows: list };
+  });
+  const newest = (g: TaskGroup): number => Math.max(...g.rows.map((r) => r.startedAt));
+  // "no batch" / "unknown session" buckets sink to the bottom; the rest newest-first.
+  return groups.sort((a, b) => {
+    if (a.key === "" && b.key !== "") return 1;
+    if (b.key === "" && a.key !== "") return -1;
+    return newest(b) - newest(a);
+  });
+}
+
+export type GanttWindowKey = "auto" | "1h" | "6h" | "24h" | "all";
+export const GANTT_WINDOWS: ReadonlyArray<{ key: GanttWindowKey; label: string }> = [
+  { key: "auto", label: "Latest work burst" },
+  { key: "1h", label: "Last hour" },
+  { key: "6h", label: "Last 6 hours" },
+  { key: "24h", label: "Last 24 hours" },
+  { key: "all", label: "All history" },
+];
+const BURST_GAP_MS = 30 * 60_000;
+
+/**
+ * Narrow Gantt input to a readable window. "auto" walks back from the newest
+ * task while consecutive work stays within 30 minutes of each other, so the
+ * chart shows the latest run instead of squeezing days of history into pixels.
+ */
+export function focusGanttItems(items: GanttInputItem[], key: GanttWindowKey, nowMs: number): GanttInputItem[] {
+  if (key === "all" || items.length === 0) return items;
+  const endOf = (i: GanttInputItem): number => i.finishedAt ?? nowMs;
+  if (key === "auto") {
+    const byStartDesc = [...items].sort((a, b) => b.startedAt - a.startedAt);
+    const keep = new Set<string>();
+    let earliest = byStartDesc[0]!.startedAt;
+    for (const item of byStartDesc) {
+      if (keep.size === 0 || endOf(item) >= earliest - BURST_GAP_MS) {
+        keep.add(item.taskId);
+        earliest = Math.min(earliest, item.startedAt);
+      }
+    }
+    return items.filter((i) => keep.has(i.taskId));
+  }
+  const windowMs = key === "1h" ? 3_600_000 : key === "6h" ? 21_600_000 : 86_400_000;
+  return items.filter((i) => endOf(i) >= nowMs - windowMs);
+}
+
 export function buildTasksViewModel(
   snapshot: ControlCenterSnapshot | null,
   scope: ScopeParams | null = {},
@@ -213,7 +319,7 @@ export function buildTasksViewModel(
 
   const ganttItems: GanttInputItem[] = filtered.map((task) => ({
     taskId: task.taskId,
-    label: task.taskId,
+    label: ganttLabel(task.role, task.startedAt, task.taskId),
     role: task.role,
     status: task.status,
     startedAt: task.startedAt,

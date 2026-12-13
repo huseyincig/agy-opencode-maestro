@@ -272,6 +272,10 @@ export function ControlCenterApp(): JSX.Element {
 
   const snapshot = state.snapshot;
   const workspaces = (snapshot?.workspaces ?? []).map((w) => w.workspaceId).sort();
+  const workspaceLabels: Record<string, string> = {};
+  for (const w of snapshot?.workspaces ?? []) {
+    if (w.label) workspaceLabels[w.workspaceId] = `${w.label} (${w.taskCount})`;
+  }
   const instances = (snapshot?.instances ?? []).map((i) => i.instanceId).sort();
   const attentionCount = snapshot?.attention?.length ?? snapshot?.attentionItems?.length ?? 0;
   const statusNote = snapshot !== null
@@ -296,6 +300,7 @@ export function ControlCenterApp(): JSX.Element {
       connection={state.connectionState === "shutdown" ? "offline" : state.connectionState}
       lastSyncAtMs={lastSyncAtMs}
       workspaces={workspaces}
+      workspaceLabels={workspaceLabels}
       instances={instances}
       ranges={RANGES}
       search={route.scope.q ?? ""}

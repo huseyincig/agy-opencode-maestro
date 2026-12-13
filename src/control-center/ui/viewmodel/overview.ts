@@ -7,7 +7,9 @@ import type {
   SnapshotLiveTask,
   SnapshotTaskSummary,
 } from "../../snapshot/types.js";
+import { scopeToParams } from "../router.js";
 import type { ScopeParams } from "../router.js";
+import { summaryLine } from "../format.js";
 
 export interface MilestoneView {
   key: "execution" | "verification" | "integration" | "acceptance";
@@ -80,12 +82,41 @@ function matchesQuery(task: SnapshotTaskSummary, q: string | undefined): boolean
   return haystack.includes(needle);
 }
 
+const baseModel = (m: string | null | undefined): string => (m ?? "").split("#")[0] ?? "";
+
+/** True when the scope narrows by a task attribute (role/model/status/batch/skill). */
+export function hasTaskAttributeFilter(scope: ScopeParams): boolean {
+  return (
+    scope.role !== undefined || scope.model !== undefined || scope.status !== undefined ||
+    scope.batch !== undefined || scope.skill !== undefined
+  );
+}
+
+export function statusMatches(status: string, want: string): boolean {
+  if (want === "active") return status === "running" || status === "queued";
+  if (want === "failed") return status === "failed" || status === "timed_out";
+  return status === want;
+}
+
+function modelMatches(modelUsed: string, actual: string | null | undefined, want: string): boolean {
+  if (want.includes("#")) return modelUsed === want || actual === want;
+  return baseModel(modelUsed) === want || baseModel(actual) === want;
+}
+
 export function taskMatchesScope(
   task: SnapshotTaskSummary,
   scope: ScopeParams,
   cutoffMs: number | null,
 ): boolean {
   if (scope.ws !== undefined && task.workspaceId !== scope.ws) return false;
+  if (scope.role !== undefined && task.role !== scope.role && task.baseRole !== scope.role) return false;
+  if (scope.model !== undefined && !modelMatches(task.modelUsed, task.actualModelUsed, scope.model)) return false;
+  if (scope.status !== undefined && !statusMatches(String(task.status), scope.status)) return false;
+  if (scope.batch !== undefined && (task.batchId ?? null) !== scope.batch) return false;
+  if (scope.skill !== undefined) {
+    const skills = [...(task.requestedSkills ?? []), ...(task.skillsInjected ?? []), ...(task.skillsUsed ?? [])];
+    if (!skills.includes(scope.skill)) return false;
+  }
   if (
     scope.instance !== undefined &&
     task.instanceId !== scope.instance &&
@@ -107,6 +138,9 @@ export function liveMatchesScope(
 ): boolean {
   if (scope.ws !== undefined && live.workspaceId !== scope.ws) return false;
   if (scope.instance !== undefined && live.instanceId !== scope.instance) return false;
+  if (scope.role !== undefined && live.role !== scope.role && live.baseRole !== scope.role) return false;
+  if (scope.model !== undefined && !modelMatches(live.modelUsed, null, scope.model)) return false;
+  if (scope.status !== undefined && !statusMatches(String(live.status), scope.status)) return false;
   if (cutoffMs !== null && live.startedAt < cutoffMs) return false;
   if (scope.q !== undefined && scope.q.trim() !== "") {
     const needle = scope.q.trim().toLowerCase();
@@ -119,12 +153,7 @@ export function liveMatchesScope(
 }
 
 export function taskHref(taskId: string, scope: ScopeParams): string {
-  const params = new URLSearchParams();
-  if (scope.ws) params.set("ws", scope.ws);
-  if (scope.instance) params.set("instance", scope.instance);
-  if (scope.range) params.set("range", scope.range);
-  if (scope.q) params.set("q", scope.q);
-  const query = params.toString();
+  const query = scopeToParams(scope).toString();
   return `#/tasks/${encodeURIComponent(taskId)}${query.length > 0 ? `?${query}` : ""}`;
 }
 
@@ -148,6 +177,7 @@ export interface OverviewAttentionItem {
 }
 
 export interface OverviewWorkerRow {
+  summary: string | null;
   taskId: string;
   role: string;
   baseRole: string;
@@ -166,6 +196,8 @@ export interface OverviewWorkerRow {
 }
 
 export interface OverviewCompletionRow {
+  summary: string | null;
+  startedAt: number;
   taskId: string;
   role: string;
   baseRole: string;
@@ -236,7 +268,10 @@ export function buildOverviewViewModel(
   const allTasks = snapshot.tasks ?? snapshot.taskSummaries ?? [];
   const tasks = allTasks.filter((t) => taskMatchesScope(t, scope, cutoff));
   const taskById = new Map(tasks.map((t) => [t.taskId, t]));
-  const liveTasks = (snapshot.liveTasks ?? []).filter((l) => liveMatchesScope(l, scope, cutoff));
+  const needsTaskJoin = scope.batch !== undefined || scope.skill !== undefined;
+  const liveTasks = (snapshot.liveTasks ?? []).filter(
+    (l) => liveMatchesScope(l, scope, cutoff) && (!needsTaskJoin || taskById.has(l.taskId)),
+  );
 
   // Deduplicated attention: one item per task (lowest rank wins), <= 4 shown.
   const rawAttention = snapshot.attention ?? snapshot.attentionItems ?? [];
@@ -244,7 +279,7 @@ export function buildOverviewViewModel(
   for (const item of rawAttention) {
     const task = taskById.get(item.taskId);
     if (task === undefined) {
-      if (scope.ws !== undefined || scope.instance !== undefined || scope.q !== undefined) continue;
+      if (scope.ws !== undefined || scope.instance !== undefined || scope.q !== undefined || hasTaskAttributeFilter(scope)) continue;
     }
     const current = bestByTask.get(item.taskId);
     if (
@@ -290,6 +325,7 @@ export function buildOverviewViewModel(
   const workerById = new Map<string, OverviewWorkerRow>();
   for (const live of liveTasks) {
     workerById.set(live.taskId, {
+      summary: summaryLine(taskById.get(live.taskId)?.summaryExcerpt),
       taskId: live.taskId,
       role: live.role,
       baseRole: live.baseRole,
@@ -310,6 +346,7 @@ export function buildOverviewViewModel(
   for (const task of tasks) {
     if (!activeIds.has(task.taskId) || workerById.has(task.taskId)) continue;
     workerById.set(task.taskId, {
+      summary: summaryLine(task.summaryExcerpt),
       taskId: task.taskId,
       role: task.role,
       baseRole: task.baseRole,
@@ -337,6 +374,8 @@ export function buildOverviewViewModel(
       const cost = formatCostDisplay(task.costUsd, task.costProvenance);
       const milestones = buildMilestones(task);
       return {
+        summary: summaryLine(task.summaryExcerpt),
+        startedAt: task.startedAt,
         taskId: task.taskId,
         role: task.role,
         baseRole: task.baseRole,
@@ -356,7 +395,7 @@ export function buildOverviewViewModel(
       };
     });
 
-  const scoped = scope.ws !== undefined || scope.instance !== undefined || scope.range !== undefined || scope.q !== undefined;
+  const scoped = scope.ws !== undefined || scope.instance !== undefined || scope.range !== undefined || scope.q !== undefined || hasTaskAttributeFilter(scope);
   const retention = snapshot.retentionStats;
   const health: OverviewHealth = {
     active: activeIds.size,

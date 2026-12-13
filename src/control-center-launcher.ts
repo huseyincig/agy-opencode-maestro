@@ -83,7 +83,13 @@ export class ControlCenterLauncher {
     const child = spawn(process.execPath, [
       bundlePath, "--data-dir", opts.dataDir, "--port", String(opts.port ?? 0),
       "--idle-timeout", String(opts.idleTimeoutSec ?? 1800), "--no-open", "--json-ready",
-    ], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    ], {
+      detached: true,
+      // Never inherit the MCP server's cwd: after a plugin reinstall it can point at a deleted
+      // directory, which makes the child crash on startup. dataDir always exists (Maestro owns it).
+      cwd: opts.dataDir,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
     child.on("error", () => undefined);
     let ready: Record<string, unknown>;
     try {

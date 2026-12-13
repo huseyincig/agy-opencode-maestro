@@ -15,67 +15,8 @@ import {
   ZeroValue,
 } from "../components/States.js";
 
-export interface DetailAttempt {
-  seq: number;
-  model: string;
-  credentialLabel?: string;
-  status: string;
-  errorCategory?: string;
-  durationMs: number | null;
-  retryOfSeq?: number;
-}
-
-export interface DetailTask {
-  taskId: string;
-  role: string;
-  baseRole: string;
-  status: string;
-  modelUsed: string;
-  actualModelUsed?: string | null;
-  workspaceId: string | null;
-  instanceId?: string | null;
-  startedAt: number;
-  executionStartedAt?: number | null;
-  finishedAt?: number | null;
-  updatedAt?: number | null;
-  durationMs?: number | null;
-  queueMs?: number | null;
-  executionMs?: number | null;
-  dependencyWaitMs?: number | null;
-  toolCount?: number | null;
-  tokens?: { input?: number | null; output?: number | null; reasoning?: number | null; cacheRead?: number | null; cacheWrite?: number | null } | null;
-  tokenPresence?: { reported: string[]; omitted: string[] } | null;
-  costUsd?: number | null;
-  costProvenance?: string;
-  errorCategory?: string | null;
-  error?: string | null;
-  boundaryViolation?: boolean;
-  needsReconciliation?: boolean;
-  pendingQuestion?: string | null;
-  turnGeneration?: number | null;
-  turnGenerationLegacy?: boolean;
-  sessionReused?: boolean;
-  sessionId?: string | null;
-  storageTier?: string | null;
-  batchId?: string | null;
-  batchWave?: number | null;
-  dependsOnTaskIds?: string[];
-  handoffFromTaskIds?: string[];
-  previousSessionIds?: string[];
-  rotationReason?: string | null;
-  attempts?: DetailAttempt[];
-  verification?: { ok: boolean | null; commands?: string[] } | null;
-  integrationState?: string | null;
-  warnings?: string[];
-  summaryExcerpt?: string | null;
-  fallbackUsed?: boolean;
-  fallbackReason?: string | null;
-  collaborationGroupId?: string | null;
-  requestedSkills?: string[];
-  skillsInjected?: string[];
-  skillsRecommended?: string[];
-  skillsUsed?: string[];
-}
+import type { DetailAttempt, DetailTask } from "../detail-types.js";
+export type { DetailAttempt, DetailTask };
 
 function errMsg(e: unknown): { title: string; detail: string; code?: string } {
   if (e instanceof ApiError) return { title: `Request failed (${e.status})`, detail: e.message, code: e.code };
@@ -107,7 +48,7 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
     <div>
       <div class="cc-card">
         <h3 class="cc-card-title">Metadata</h3>
-        <div class="cc-grid">
+        <div class="cc-kpi-grid">
           <div><div class="cc-muted">Role</div><div>{t.role} ({t.baseRole})</div></div>
           <div><div class="cc-muted">Model</div><div class="cc-mono">{t.actualModelUsed ?? t.modelUsed}</div></div>
           <div><div class="cc-muted">Workspace</div><div>{t.workspaceId ?? <ValueMissing label="Not recorded" />}</div></div>
@@ -159,19 +100,19 @@ export function TimelinePanel(props: { task: DetailTask }): JSX.Element {
       {attempts.length === 0 ? (
         <Notice>No attempt ledger recorded for this task.</Notice>
       ) : (
-        <div class="cc-table-wrap">
-          <table class="cc-table">
+        <div class="cc-table-wrap cc-table-responsive">
+          <table class="cc-table cc-table-responsive">
             <thead><tr><th>Seq</th><th>Model</th><th>Credential</th><th>Status</th><th>Error</th><th>Duration</th><th>Retry of</th></tr></thead>
             <tbody>
               {attempts.map((a) => (
                 <tr key={a.seq}>
-                  <td><ZeroValue value={a.seq} /></td>
-                  <td class="cc-mono">{a.model}</td>
-                  <td>{a.credentialLabel ? <span class="cc-mono">{a.credentialLabel}</span> : <ValueMissing label="Not recorded" />}</td>
-                  <td>{a.status}</td>
-                  <td>{a.errorCategory ?? <ValueMissing label="Not reported" />}</td>
-                  <td>{a.durationMs === null ? <ValueMissing /> : <ZeroValue value={`${a.durationMs} ms`} />}</td>
-                  <td>{typeof a.retryOfSeq === "number" ? <ZeroValue value={a.retryOfSeq} /> : <ValueMissing label="—" />}</td>
+                  <td data-label="Seq"><ZeroValue value={a.seq} /></td>
+                  <td class="cc-mono" data-label="Model">{a.model}</td>
+                  <td data-label="Credential">{a.credentialLabel ? <span class="cc-mono">{a.credentialLabel}</span> : <ValueMissing label="Not recorded" />}</td>
+                  <td data-label="Status">{a.status}</td>
+                  <td data-label="Error">{a.errorCategory ?? <ValueMissing label="Not reported" />}</td>
+                  <td data-label="Duration">{a.durationMs === null ? <ValueMissing /> : <ZeroValue value={`${a.durationMs} ms`} />}</td>
+                  <td data-label="Retry of">{typeof a.retryOfSeq === "number" ? <ZeroValue value={a.retryOfSeq} /> : <ValueMissing label="—" />}</td>
                 </tr>
               ))}
             </tbody>

@@ -73,6 +73,8 @@ export interface GanttLayoutOptions {
   width?: number;
   rowHeight?: number;
   nowMs?: number;
+  /** Optional tick formatter (the UI passes a local-time one; default is UTC). */
+  formatTick?: (ms: number, durationMs: number) => string;
 }
 
 const DEFAULT_WIDTH = 800;
@@ -99,7 +101,8 @@ function niceStep(rawStep: number): number {
   return factor * magnitude;
 }
 
-function formatTickLabel(ms: number, durationMs: number): string {
+function formatTickLabel(ms: number, durationMs: number, custom?: GanttLayoutOptions["formatTick"]): string {
+  if (custom) return custom(ms, durationMs);
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return "";
   const iso = date.toISOString();
@@ -247,14 +250,14 @@ export function computeGanttLayout(
   const ticks: GanttTick[] = [];
   const firstTick = Math.ceil(minMs / step) * step;
   for (let ms = firstTick; ms <= maxMs; ms += step) {
-    ticks.push({ ms, x: round2(scale(ms)), label: formatTickLabel(ms, durationMs) });
+    ticks.push({ ms, x: round2(scale(ms)), label: formatTickLabel(ms, durationMs, options?.formatTick) });
   }
   // Always anchor the axis ends so labels bound the chart.
   if (ticks.length === 0 || ticks[0]?.ms !== minMs) {
-    ticks.unshift({ ms: minMs, x: 0, label: formatTickLabel(minMs, durationMs) });
+    ticks.unshift({ ms: minMs, x: 0, label: formatTickLabel(minMs, durationMs, options?.formatTick) });
   }
   if (ticks[ticks.length - 1]?.ms !== maxMs) {
-    ticks.push({ ms: maxMs, x: round2(width), label: formatTickLabel(maxMs, durationMs) });
+    ticks.push({ ms: maxMs, x: round2(width), label: formatTickLabel(maxMs, durationMs, options?.formatTick) });
   }
 
   const rows: GanttRow[] = resolved.map((entry, index) => {
