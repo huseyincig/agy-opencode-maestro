@@ -37,6 +37,10 @@ export function persistTask(
 ): void {
   const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
   managed.lockRoot = lockRoot;
+  // F09: a first turn (turnGeneration <= 1) can never be a session reuse; record
+  // that genuine outcome instead of leaving initial execution to inference.
+  // Later turns keep whatever resume committed (or legacy unknown when unset).
+  if (typeof managed.sessionReused !== "boolean" && managed.turnGeneration <= 1) managed.sessionReused = false;
   const record = buildPersistedRecord(state, managed, result, lockRoot);
   state.runLogs.saveTaskRecord(record, { strict: opts.strict });
   state.liveStatus.sync(state.tasks.values(), { immediate: true });
@@ -106,6 +110,8 @@ function hydratePersistedRecord(state: RunnerState, rec: PersistedTaskRecord): v
 
   const reconstructed = buildReconstructedResult(rec, baseRole, status, error);
   const managed = buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed);
+  // F09: restore the genuine persisted outcome; legacy records stay unknown.
+  if (typeof rec.sessionReused === "boolean") managed.sessionReused = rec.sessionReused;
   state.tasks.set(rec.taskId, managed);
 
   if (wasInFlight) {

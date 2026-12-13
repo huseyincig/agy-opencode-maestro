@@ -3,7 +3,7 @@ import {
   formatReasoningNote, percentile, safePercent, safeRatio,
 } from "./stats.js";
 import type {
-  CostAggregate, ErrorCategoryRow, MetricStats, ModelPerformanceRow,
+  AttemptModelAggregate, CostAggregate, ErrorCategoryRow, MetricStats, ModelPerformanceRow,
   PerformanceFilter, PerformanceReport, RolePerformanceRow, SkillFunnelRow,
   SkillStage, SkillsFunnelReport, SnapshotTaskSummary, TokenCacheReport, TokenFieldReport,
 } from "../snapshot/types.js";
@@ -345,6 +345,45 @@ function filterTasks(tasks: readonly SnapshotTaskSummary[], filter?: Performance
   });
 }
 
+function finalModelOf(t: AnyTask): string {
+  return typeof t.actualModelUsed === "string" && t.actualModelUsed ? t.actualModelUsed
+    : typeof t.modelUsed === "string" && t.modelUsed ? t.modelUsed : "unknown";
+}
+function multiModelTaskCount(tasks: readonly AnyTask[]): number {
+  let count = 0;
+  for (const t of tasks) {
+    const attempts = Array.isArray(t.attempts) ? t.attempts : [];
+    const models = new Set(attempts.map((a: AnyRecord) => a?.model).filter((m: unknown): m is string => typeof m === "string" && m.length > 0));
+    if ([...models].some((m) => m !== finalModelOf(t))) count++;
+  }
+  return count;
+}
+function buildAttemptModels(tasks: readonly AnyTask[]): AttemptModelAggregate[] {
+  interface Bucket { attemptCount: number; taskIds: Set<unknown>; completedCount: number; failedCount: number; timedOutCount: number; skippedCount: number; durations: number[] }
+  const groups = new Map<string, Bucket>();
+  for (const t of tasks) {
+    for (const a of (Array.isArray(t.attempts) ? t.attempts : []) as AnyRecord[]) {
+      const model = typeof a?.model === "string" && a.model ? a.model : "unknown";
+      const b = groups.get(model) ?? { attemptCount: 0, taskIds: new Set(), completedCount: 0, failedCount: 0, timedOutCount: 0, skippedCount: 0, durations: [] };
+      groups.set(model, b);
+      b.attemptCount++; b.taskIds.add(t.taskId ?? t);
+      if (a.status === "completed") b.completedCount++;
+      else if (a.status === "failed") b.failedCount++;
+      else if (a.status === "timed_out" || a.status === "timeout") b.timedOutCount++;
+      else if (a.status === "skipped") b.skippedCount++;
+      const d = finiteNum(a.durationMs); if (d !== null) b.durations.push(d);
+    }
+  }
+  const totalAttempts = [...groups.values()].reduce((s, b) => s + b.attemptCount, 0);
+  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([model, b]) => ({
+    model, attemptCount: b.attemptCount, taskCount: b.taskIds.size,
+    completedCount: b.completedCount, failedCount: b.failedCount, timedOutCount: b.timedOutCount, skippedCount: b.skippedCount,
+    durationMsTotal: b.durations.length > 0 ? b.durations.reduce((s, v) => s + v, 0) : null,
+    durationP50Ms: percentile(b.durations, 50),
+    sampleDenominator: formatSampleDenominator(b.attemptCount, totalAttempts),
+  }));
+}
+
 export function computePerformanceReport(
   tasks: SnapshotTaskSummary[],
   filter?: PerformanceFilter,
@@ -355,9 +394,7 @@ export function computePerformanceReport(
 
   const modelGroups = new Map<string, AnyTask[]>();
   for (const t of filtered) {
-    const model = typeof t.actualModelUsed === "string" && t.actualModelUsed
-      ? t.actualModelUsed
-      : typeof t.modelUsed === "string" && t.modelUsed ? t.modelUsed : "unknown";
+    const model = finalModelOf(t);
     const group = modelGroups.get(model) ?? [];
     group.push(t);
     modelGroups.set(model, group);
@@ -367,6 +404,7 @@ export function computePerformanceReport(
     .map(([model, group]) => ({
       ...groupStats(group),
       model,
+      multiModelTaskCount: multiModelTaskCount(group),
       taskCount: group.length,
       known: group.length,
       total,
@@ -388,6 +426,7 @@ export function computePerformanceReport(
       ...groupStats(group),
       role: baseRole,
       baseRole,
+      multiModelTaskCount: multiModelTaskCount(group),
       taskCount: group.length,
       known: group.length,
       total,
@@ -407,6 +446,7 @@ export function computePerformanceReport(
     totalCount: total,
     models,
     byModel: models,
+    attemptModels: buildAttemptModels(filtered),
     roles,
     byRole: roles,
     skills,

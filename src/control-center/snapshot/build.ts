@@ -185,7 +185,8 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
     pendingQuestion: cleanStr(rec.pendingQuestion, 1000), turnGeneration,
     turnGenerationLegacy: rec.turnGenerationLegacy === true || (turnGeneration !== null && turnGeneration >= 1000),
     sessionId: typeof rec.sessionId === "string" ? rec.sessionId : null,
-    sessionReused: turnGeneration !== null && turnGeneration > 1,
+    // F09: project only the genuine persisted outcome; never guess from turnGeneration.
+    ...(typeof rec.sessionReused === "boolean" ? { sessionReused: rec.sessionReused } : {}),
     storageTier: storageTierFor(rec, hotIds, dataDir),
     requestedSkills: strArray(rec.requestedSkills, 50, 200), skillsInjected: strArray(rec.skillsInjected, 50, 200),
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200), skillsUsed: strArray(rec.skillsUsed, 50, 200),
@@ -270,17 +271,28 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
   const dataDir = opts.dataDir ?? "";
   const auth = opts.authorizer ?? null;
   const restrictToAuthorizer = opts.explicitWorkspace ?? opts.narrowToAuthorizer ?? (auth !== null);
+  // R03: explicit restriction needs positive evidence. `null` here means only
+  // "unrestricted" or "non-enumerable explicit" (rootForWorkspaceId decides);
+  // empty/throwing/malformed enumeration yields an EMPTY set (fail closed).
   let allowedWorkspaceIds: ReadonlySet<string> | null = null;
-  if (restrictToAuthorizer && auth) {
+  if (restrictToAuthorizer && !auth) allowedWorkspaceIds = new Set();
+  else if (restrictToAuthorizer && auth) {
     try {
-      const ids = typeof auth.workspaceIds === "function" ? auth.workspaceIds()
-        : typeof auth.listWorkspaces === "function" ? auth.listWorkspaces().map((w) => w.workspaceId) : [];
-      const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
-      if (clean.length > 0) allowedWorkspaceIds = new Set(clean);
-    } catch { allowedWorkspaceIds = null; }
+      if (typeof auth.workspaceIds === "function" || typeof auth.listWorkspaces === "function") {
+        const useIds = typeof auth.workspaceIds === "function";
+        const raw: unknown = useIds ? auth.workspaceIds!() : auth.listWorkspaces!();
+        const list: unknown[] = Array.isArray(raw) ? raw : [];
+        const ids = useIds ? list : list.map((w: any) => (typeof w === "string" ? w : w?.workspaceId));
+        allowedWorkspaceIds = new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0));
+      } else if (typeof auth.rootForWorkspaceId !== "function") allowedWorkspaceIds = new Set();
+    } catch { allowedWorkspaceIds = new Set(); }
   }
-  const isAllowedWorkspace = (id: string | null): boolean =>
-    !restrictToAuthorizer || (id !== null && (allowedWorkspaceIds === null || allowedWorkspaceIds.has(id)));
+  const isAllowedWorkspace = (id: string | null): boolean => {
+    if (!restrictToAuthorizer) return true;
+    if (typeof id !== "string" || !id) return false;
+    if (allowedWorkspaceIds !== null) return allowedWorkspaceIds.has(id);
+    try { const root = auth?.rootForWorkspaceId?.(id); return typeof root === "string" && root.length > 0; } catch { return false; }
+  };
   const index = resolveIndex(opts);
   const live = resolveLive(opts, nowMs);
   const hotIds = hotIdsFor(index.records);
@@ -354,6 +366,7 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
     const listed = typeof auth?.listWorkspaces === "function" ? auth.listWorkspaces()
       : typeof auth?.workspaceIds === "function" ? auth.workspaceIds().map((workspaceId) => ({ workspaceId })) : [];
     for (const entry of listed) {
+      if (!isAllowedWorkspace(entry.workspaceId)) continue;
       const ws = ensureWorkspace(entry.workspaceId);
       const root = ws && typeof auth?.rootForWorkspaceId === "function" ? auth.rootForWorkspaceId(entry.workspaceId) : null;
       if (ws && root) ws.label = redactText(path.basename(root.replace(/\\/g, "/"))).slice(0, 200) || "workspace";

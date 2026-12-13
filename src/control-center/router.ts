@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunLogStore } from "../run-log.js";
+import { RunLogStore, type PersistedTaskRecord } from "../run-log.js";
 import { buildFeedbackDraft, buildPrefilledIssueUrl } from "../feedback.js";
 import type { ApiRouteHandler } from "./server.js";
 import { ApiError } from "./security/project.js";
@@ -8,13 +8,13 @@ import { createCollabReader } from "./readers/collab.js";
 import { readActiveLeases } from "./readers/locks.js";
 import { createWorktreeInspector, inspectEvidenceFreshness } from "./readers/worktrees.js";
 import { computePerformanceReport } from "./metrics/aggregate.js";
-import { buildJsonExport } from "./export/json.js";
+import { applyExportScopeFilter, buildJsonExport } from "./export/json.js";
 import { buildHtmlExport } from "./export/html.js";
 import {
-  applyUsageLimitGuard, buildTaskDetailPayload, callFirstDefinedFn, callFirstMethod, createRouterContext,
-  decodeSegment, findMethod, isOptIn, isRecord, normalizeNativeResult, parseIntQuery, parseRangeMs,
-  parseTypes, projectedLoose, queryValue, sendApiError, sendProjectedJson, sendText, stripKeysDeep,
-  type AnyRecord,
+  applyUsageLimitGuard, assertCollabGroupAuthorized, assertExportWorkspaceAuthorized, buildTaskDetailPayload,
+  callFirstDefinedFn, callFirstMethod, createRouterContext, decodeSegment, findMethod, isOptIn, isRecord,
+  makeFeedbackRecordFilter, normalizeNativeResult, parseIntQuery, parseRangeMs, parseTypes, projectedLoose,
+  queryValue, sendApiError, sendProjectedJson, sendText, stripKeysDeep, type AnyRecord,
 } from "./router-helpers.js";
 
 // Read-only Control Center HTTP router (P03 §5.1): all /api endpoints, SSE via
@@ -116,7 +116,9 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       const snapshot = await ctx.getSnapshot();
       const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
       const filter: AnyRecord = { nowMs: ctx.now() };
-      const ws = queryValue(url, "ws"); if (ws) filter.workspaceId = ws;
+      const ws = queryValue(url, "ws");
+      if (ws && ctx.isExplicitAuth && !ctx.isAllowedWorkspaceId(ws)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
+      if (ws) filter.workspaceId = ws;
       const inst = queryValue(url, "instance"); if (inst) filter.instanceId = inst;
       const rangeMs = parseRangeMs(queryValue(url, "range") ?? queryValue(url, "rangeMs")); if (rangeMs !== undefined) filter.rangeMs = rangeMs;
       const via = await callFirstDefinedFn([deps.computePerformanceReport, deps.computePerformance, deps.getPerformanceReport, deps.performanceReport], [], [tasks, filter]);
@@ -134,6 +136,7 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       const ws = queryValue(url, "ws");
       let cwd: string | undefined;
       if (ws) {
+        if (ctx.isExplicitAuth && !ctx.isAllowedWorkspaceId(ws)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
         const rootFn = ctx.authorizerFn("rootForWorkspaceId");
         let root: string | null = null;
         try { root = rootFn ? (rootFn(ws) as string | null) : null; } catch { root = null; }
@@ -150,10 +153,25 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       return true;
     }
     if (pathname === "/api/feedback/draft") {
+      // F07: under explicit restrictions (or an explicit ?ws=) every record is
+      // verified against the authorizer BEFORE explicit taskIds matching.
+      const wsQuery = queryValue(url, "ws");
+      if (wsQuery && ctx.isExplicitAuth && !ctx.isAllowedWorkspaceId(wsQuery)) {
+        throw new ApiError("forbidden_workspace", "Workspace is not authorized");
+      }
+      const recordFilter = makeFeedbackRecordFilter(ctx, wsQuery);
+      const taskIds = queryValue(url, "taskId")?.split(",").filter(Boolean);
+      if (recordFilter && taskIds && taskIds.length > 0) {
+        const requested = (await ctx.readIndexRecords()).filter((r) => taskIds.includes(String(r.taskId)));
+        if (requested.length > 0 && requested.every((r) => !recordFilter(r))) {
+          throw new ApiError("forbidden_workspace", "Workspace is not authorized");
+        }
+      }
       const common = {
         runLogs: deps.runLogs ?? (dataDir ? new RunLogStore(dataDir) : undefined), dataDir,
         opencodeVersion: deps.opencodeVersion ?? null,
-        taskIds: queryValue(url, "taskId")?.split(",").filter(Boolean),
+        taskIds,
+        recordFilter: recordFilter as ((record: PersistedTaskRecord) => boolean) | undefined,
         limit: parseIntQuery(url, "limit"), sinceHours: parseIntQuery(url, "sinceHours"),
         title: queryValue(url, "title"), userNotes: queryValue(url, "userNotes"),
       };
@@ -173,7 +191,16 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       if (format !== "json" && format !== "html") throw new ApiError("validation", "Invalid export format");
       const includeT2 = isOptIn(queryValue(url, "includeT2"));
       const scope = queryValue(url, "scope") ?? "filtered";
-      const snapshot = ctx.filterSnapshot(await ctx.getSnapshot());
+      // F06: authorization boundary first (never widen), then selected-scope
+      // filtering unless the user explicitly chose scope=all authorized data.
+      const authorized = ctx.filterSnapshot(await ctx.getSnapshot());
+      assertExportWorkspaceAuthorized(ctx, authorized, queryValue(url, "ws"));
+      const snapshot = scope === "all" ? authorized : applyExportScopeFilter(authorized, {
+        ws: queryValue(url, "ws"), instance: queryValue(url, "instance"), range: queryValue(url, "range"),
+        q: queryValue(url, "q"), role: queryValue(url, "role"), model: queryValue(url, "model"),
+        status: queryValue(url, "status"), batch: queryValue(url, "batch"), skill: queryValue(url, "skill"),
+        attemptModel: queryValue(url, "attemptModel"), attemptStatus: queryValue(url, "attemptStatus"),
+      });
       const built = format === "html" ? buildHtmlExport(snapshot as never, { scope }) : buildJsonExport(snapshot as never, { scope, includeT2 });
       if (!res.headersSent) {
         res.setHeader("Content-Disposition", `attachment; filename="${built.filename}"`);
@@ -249,6 +276,9 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       else if (runsDir) { collabReaderLazy ??= createCollabReader(runsDir); result = collabReaderLazy.readGroup(groupId); }
       else throw new ApiError("source_unavailable", "Collaboration source is unavailable", true);
       if (!isRecord(result)) throw new ApiError("source_unavailable", "Collaboration source is unavailable", true);
+      // F07: fail closed under explicit restrictions when the group's
+      // workspace (entries/members/index records) is not authorized.
+      await assertCollabGroupAuthorized(ctx, groupId, result);
       sendProjectedJson(res, result);
       return true;
     }

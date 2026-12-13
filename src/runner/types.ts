@@ -123,6 +123,8 @@ export interface ManagedTask extends PersistedLineageFields {
   fileFingerprints?: Record<string, string>;
   hydratedFromDisk?: boolean;
   sessionId?: string;
+  /** Genuine outcome: true only when a resume actually reused the existing OpenCode session (F09). */
+  sessionReused?: boolean;
   modelUsed: string;
   permissionHash?: string;
   stallThresholdMs: number;

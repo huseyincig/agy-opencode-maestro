@@ -8,6 +8,7 @@ import {
   formatSampleDenominator,
 } from "../../metrics/stats.js";
 import type {
+  AttemptModelAggregate,
   CostAggregate,
   MetricStats,
   ModelPerformanceRow,
@@ -61,8 +62,25 @@ function costDisplayOf(cost: CostAggregate | undefined): { label: string; kind: 
   return formatCostDisplay(null, undefined);
 }
 
+export interface PerformanceAttemptModelRow {
+  model: string;
+  attemptCount: number;
+  taskCount: number;
+  completedCount: number;
+  failedCount: number;
+  timedOutCount: number;
+  skippedCount: number;
+  durationMsTotal: number | null;
+  durationMsTotalLabel: string;
+  durationP50Ms: number | null;
+  durationP50Label: string;
+  sampleDenominator: string;
+}
+
 export interface PerformanceModelRow {
   model: string;
+  multiModelTaskCount: number;
+  multiModelCaveatLabel: string | null;
   role?: string;
   baseRole?: string;
   taskCount: number;
@@ -100,6 +118,10 @@ function toModelRow(row: ModelPerformanceRow): PerformanceModelRow {
   const cost = costDisplayOf(row.cost);
   return {
     model: row.model,
+    multiModelTaskCount: row.multiModelTaskCount ?? 0,
+    multiModelCaveatLabel: (row.multiModelTaskCount ?? 0) > 0
+      ? `includes cumulative usage from prior fallback attempts on ${row.multiModelTaskCount} task(s)`
+      : null,
     taskCount: row.taskCount,
     sampleDenominator: formatSampleDenominator(row.known, row.total),
     statusCounts: { ...row.statusCounts },
@@ -134,6 +156,23 @@ function toModelRow(row: ModelPerformanceRow): PerformanceModelRow {
 
 function toRoleRow(row: RolePerformanceRow): PerformanceModelRow {
   return { ...toModelRow({ ...row, model: row.baseRole }), role: row.role, baseRole: row.baseRole };
+}
+
+function toAttemptRow(row: AttemptModelAggregate): PerformanceAttemptModelRow {
+  return {
+    model: row.model,
+    attemptCount: row.attemptCount ?? 0,
+    taskCount: row.taskCount ?? 0,
+    completedCount: row.completedCount ?? 0,
+    failedCount: row.failedCount ?? 0,
+    timedOutCount: row.timedOutCount ?? 0,
+    skippedCount: row.skippedCount ?? 0,
+    durationMsTotal: row.durationMsTotal ?? null,
+    durationMsTotalLabel: msLabel(row.durationMsTotal ?? null),
+    durationP50Ms: row.durationP50Ms ?? null,
+    durationP50Label: msLabel(row.durationP50Ms ?? null),
+    sampleDenominator: row.sampleDenominator || formatSampleDenominator(row.attemptCount ?? 0, row.attemptCount ?? 0),
+  };
 }
 
 export interface SkillStageRow {
@@ -230,6 +269,7 @@ export interface PerformanceViewModel {
   totalTasks: number | null;
   totalTasksLabel: string;
   models: PerformanceModelRow[];
+  attemptModels: PerformanceAttemptModelRow[];
   roles: PerformanceModelRow[];
   skillStages: SkillStageRow[];
   skillsStages: SkillStageRow[];
@@ -335,6 +375,7 @@ export function buildPerformanceViewModel(
     totalTasks: report?.totalTasks ?? null,
     totalTasksLabel: numLabel(report?.totalTasks ?? null),
     models: (report?.models ?? report?.byModel ?? []).map(toModelRow),
+    attemptModels: (report?.attemptModels ?? []).map(toAttemptRow),
     roles: (report?.roles ?? report?.byRole ?? []).map(toRoleRow),
     skillStages: stageRows,
     skillsStages: stageRows,

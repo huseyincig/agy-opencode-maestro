@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -9,6 +10,7 @@ import { FileOwnershipLockManager, scopesConflict, validateWriteScope } from "..
 import { ModelCatalogService, ProviderCooldownTracker } from "../src/models.js";
 import { OpenCodeClient, type OpenCodeEvent } from "../src/opencode/client.js";
 import { abortableSleep } from "../src/opencode/events.js";
+import { acquireIndexLock, reclaimIfStale, releaseIndexLock, isOwnerProcessAlive } from "../src/run-log-lock.js";
 import { RunLogStore } from "../src/run-log.js";
 import { TaskRunner } from "../src/runner.js";
 import { isPathInsideDir, resolveSafeCwd, writeFileAtomic } from "../src/security.js";

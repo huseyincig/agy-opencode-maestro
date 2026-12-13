@@ -291,8 +291,22 @@ export interface CostAggregate {
   measuredTotalUsd: number | null;
 }
 
+export interface AttemptModelAggregate {
+  model: string;
+  attemptCount: number;
+  taskCount: number;
+  completedCount: number;
+  failedCount: number;
+  timedOutCount: number;
+  skippedCount: number;
+  durationMsTotal: number | null;
+  durationP50Ms: number | null;
+  sampleDenominator: string;
+}
+
 export interface ModelPerformanceRow {
   model: string;
+  multiModelTaskCount?: number;
   taskCount: number;
   known: number;
   total: number;
@@ -409,6 +423,7 @@ export interface PerformanceReport {
   totalCount: number;
   models: ModelPerformanceRow[];
   byModel: ModelPerformanceRow[];
+  attemptModels?: AttemptModelAggregate[];
   roles: RolePerformanceRow[];
   byRole: RolePerformanceRow[];
   skills: SkillsFunnelReport;

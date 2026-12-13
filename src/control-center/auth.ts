@@ -10,6 +10,10 @@ export const BOOTSTRAP_CODE_RE = /^[A-Z2-7]{26}$/;
 const DEFAULT_BOOTSTRAP_TTL_MS = 300_000;
 const DEFAULT_SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_MAX_FAILED_ATTEMPTS = 5;
+const MAX_BOOTSTRAP_POOL = 8;
+const REISSUE_WINDOW_MS = 30_000;
+const NONCE_TTL_MS = 60_000;
+const MAX_NONCES = 1024;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 function encodeBase32(bytes: Buffer): string {
@@ -40,6 +44,18 @@ function hmacHex(key: Buffer, input: string): string {
   return crypto.createHmac("sha256", key).update(input).digest("hex");
 }
 
+export function generateReissueSecret(): string {
+  return crypto.randomBytes(32).toString("hex");
+}
+
+function normalizeReissueSecret(input: string | Buffer): Buffer {
+  if (Buffer.isBuffer(input)) return Buffer.from(input);
+  const text = String(input).trim();
+  return /^[0-9a-fA-F]+$/.test(text) && text.length >= 32 && text.length % 2 === 0
+    ? Buffer.from(text, "hex")
+    : Buffer.from(text, "utf8");
+}
+
 export function sessionCookieHeader(token: string): string {
   return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
 }
@@ -65,12 +81,14 @@ export function parseCookieHeader(header: string | string[] | undefined): Map<st
 }
 
 export interface AuthSession {
+  sessionId: string;
   csrfToken: string;
   createdAt: number;
   lastSeenAt: number;
 }
 
 interface StoredSession {
+  sessionId: string;
   tokenHash: Buffer;
   csrfHash: Buffer;
   csrfToken: string;
@@ -84,12 +102,14 @@ export interface AuthOptions {
   maxFailedAttempts?: number;
   now?: () => number;
   serverKey?: Buffer | string;
+  reissueSecret?: string | Buffer | null;
 }
 
 export interface ExchangeResult {
   token: string;
   csrfToken: string;
   cookieHeader: string;
+  sessionId: string;
 }
 
 export class ControlCenterAuth {
@@ -98,11 +118,12 @@ export class ControlCenterAuth {
   readonly #bootstrapTtlMs: number;
   readonly #sessionIdleTtlMs: number;
   readonly #maxFailedAttempts: number;
-  #bootstrapHashHex: string | null = null;
-  #bootstrapExpiresAt = 0;
-  #bootstrapConsumed = false;
+  #bootstrapPool: Array<{ hashHex: string; expiresAt: number }> = [];
   #failedAttempts = 0;
   #lockedOut = false;
+  #reissueSecret: Buffer | null = null;
+  readonly #nonces = new Map<string, number>();
+  readonly #sessionListeners = new Map<string, Set<(sessionId: string) => void>>();
   readonly #sessions = new Map<string, StoredSession>();
 
   constructor(opts: AuthOptions = {}) {
@@ -116,15 +137,54 @@ export class ControlCenterAuth {
     this.#bootstrapTtlMs = Math.max(1, opts.bootstrapTtlMs ?? DEFAULT_BOOTSTRAP_TTL_MS);
     this.#sessionIdleTtlMs = Math.max(1, opts.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS);
     this.#maxFailedAttempts = Math.max(1, opts.maxFailedAttempts ?? DEFAULT_MAX_FAILED_ATTEMPTS);
+    this.#reissueSecret = opts.reissueSecret ? normalizeReissueSecret(opts.reissueSecret) : null;
   }
 
-  /** Generates a fresh code; only its HMAC is retained. Lockout is never reset by re-issuing. */
+  hasReissueSecret(): boolean { return this.#reissueSecret !== null && this.#reissueSecret.length > 0; }
+
+  configureReissueSecret(secret: string | Buffer | null): void {
+    this.#reissueSecret = secret ? normalizeReissueSecret(secret) : null;
+    this.#nonces.clear();
+  }
+
+  getBootstrapTtlMs(): number { return this.#bootstrapTtlMs; }
+
+  #pruneBootstrap(): void {
+    const now = this.#now();
+    this.#bootstrapPool = this.#bootstrapPool.filter((e) => now <= e.expiresAt);
+  }
+
+  /** Generates a fresh code into the bounded pool; only its HMAC is retained. Lockout is never reset by re-issuing. */
   issueBootstrapCode(): string {
     const code = generateBootstrapCode();
-    this.#bootstrapHashHex = hmacHex(this.#serverKey, code);
-    this.#bootstrapExpiresAt = this.#now() + this.#bootstrapTtlMs;
-    this.#bootstrapConsumed = false;
+    this.#pruneBootstrap();
+    this.#bootstrapPool.push({ hashHex: hmacHex(this.#serverKey, code), expiresAt: this.#now() + this.#bootstrapTtlMs });
+    while (this.#bootstrapPool.length > MAX_BOOTSTRAP_POOL) this.#bootstrapPool.shift();
     return code;
+  }
+
+  verifyReissueRequest(req: Pick<IncomingMessage, "headers">): boolean {
+    if (!this.hasReissueSecret()) return false;
+    const headers: Record<string, string | string[] | undefined> = {};
+    for (const [k, v] of Object.entries(req.headers)) headers[k.toLowerCase()] = v;
+    if (getHeaderValue(headers, "origin") !== undefined || getHeaderValue(headers, "sec-fetch-site") !== undefined) return false;
+    const tsRaw = getHeaderValue(headers, "x-maestro-reissue-ts");
+    const nonce = getHeaderValue(headers, "x-maestro-reissue-nonce");
+    const hmac = getHeaderValue(headers, "x-maestro-reissue-hmac");
+    if (typeof tsRaw !== "string" || typeof nonce !== "string" || typeof hmac !== "string") return false;
+    const ts = tsRaw.trim(); const nonceText = nonce.trim(); const hmacText = hmac.trim();
+    if (!/^-?\d+$/.test(ts) || !/^[0-9a-fA-F]{4,128}$/.test(nonceText) || !/^[0-9a-fA-F]{64}$/.test(hmacText)) return false;
+    const tsNum = Number(ts); const now = this.#now();
+    if (!Number.isFinite(tsNum) || Math.min(Math.abs(now - tsNum), Math.abs(now - tsNum * 1000)) > REISSUE_WINDOW_MS) return false;
+    const nonceKey = nonceText.toLowerCase();
+    for (const [key, exp] of this.#nonces) if (exp <= now) this.#nonces.delete(key);
+    if (this.#nonces.has(nonceKey)) return false;
+    const expected = crypto.createHmac("sha256", this.#reissueSecret as Buffer).update(`${ts}.${nonceText}`).digest();
+    const candidate = Buffer.from(hmacText, "hex");
+    if (candidate.length !== expected.length || !crypto.timingSafeEqual(candidate, expected)) return false;
+    while (this.#nonces.size >= MAX_NONCES) { const first = this.#nonces.keys().next().value; if (first === undefined) break; this.#nonces.delete(first); }
+    this.#nonces.set(nonceKey, now + NONCE_TTL_MS);
+    return true;
   }
 
   isLockedOut(): boolean {
@@ -139,7 +199,7 @@ export class ControlCenterAuth {
     this.#failedAttempts += 1;
     if (this.#failedAttempts >= this.#maxFailedAttempts) {
       this.#lockedOut = true;
-      this.#bootstrapHashHex = null;
+      this.#bootstrapPool = [];
     }
   }
 
@@ -152,15 +212,15 @@ export class ControlCenterAuth {
     if (typeof code !== "string") return fail("Invalid bootstrap code");
     const normalized = code.trim().toUpperCase();
     if (!BOOTSTRAP_CODE_RE.test(normalized)) return fail("Invalid bootstrap code");
-    if (!this.#bootstrapHashHex || this.#bootstrapConsumed) return fail("Invalid bootstrap code");
-    if (this.#now() > this.#bootstrapExpiresAt) return fail("Bootstrap code expired");
+    this.#pruneBootstrap();
+    if (this.#bootstrapPool.length === 0) return fail("Invalid bootstrap code");
     const candidate = Buffer.from(hmacHex(this.#serverKey, normalized), "hex");
-    const expected = Buffer.from(this.#bootstrapHashHex, "hex");
-    if (candidate.length !== expected.length || !crypto.timingSafeEqual(candidate, expected)) {
-      return fail("Invalid bootstrap code");
-    }
-    this.#bootstrapConsumed = true;
-    this.#bootstrapHashHex = null;
+    const index = this.#bootstrapPool.findIndex((entry) => {
+      const expected = Buffer.from(entry.hashHex, "hex");
+      return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+    });
+    if (index === -1) return fail("Invalid bootstrap code");
+    this.#bootstrapPool.splice(index, 1);
     return this.#createSession();
   }
 
@@ -169,26 +229,66 @@ export class ControlCenterAuth {
     const token = crypto.randomBytes(32).toString("base64url");
     const csrfToken = crypto.randomBytes(32).toString("base64url");
     const tokenHashHex = sha256Hex(token);
+    const sessionId = tokenHashHex.slice(0, 24);
     const now = this.#now();
     this.#sessions.set(tokenHashHex, {
+      sessionId,
       tokenHash: Buffer.from(tokenHashHex, "hex"),
       csrfHash: Buffer.from(sha256Hex(csrfToken), "hex"),
       csrfToken,
       createdAt: now,
       lastSeenAt: now,
     });
-    return { token, csrfToken, cookieHeader: sessionCookieHeader(token) };
+    return { token, csrfToken, cookieHeader: sessionCookieHeader(token), sessionId };
   }
 
   createSession(): ExchangeResult {
     return this.#createSession();
   }
 
+  #fireSessionEnd(sessionId: string): void {
+    const listeners = this.#sessionListeners.get(sessionId);
+    if (!listeners) return;
+    this.#sessionListeners.delete(sessionId);
+    for (const listener of [...listeners]) { try { listener(sessionId); } catch { /* ignore */ } }
+  }
+
+  #deleteSession(key: string): boolean {
+    const stored = this.#sessions.get(key);
+    if (!stored) return false;
+    this.#sessions.delete(key);
+    this.#fireSessionEnd(stored.sessionId);
+    return true;
+  }
+
   #pruneExpiredSessions(): void {
     const now = this.#now();
-    for (const [key, session] of this.#sessions) {
-      if (now - session.lastSeenAt > this.#sessionIdleTtlMs) this.#sessions.delete(key);
+    for (const [key, session] of [...this.#sessions]) {
+      if (now - session.lastSeenAt > this.#sessionIdleTtlMs) this.#deleteSession(key);
     }
+  }
+
+  isSessionActive(sessionId: string, opts: { touch?: boolean } = {}): boolean {
+    if (typeof sessionId !== "string" || !sessionId) return false;
+    this.#pruneExpiredSessions();
+    for (const stored of this.#sessions.values()) {
+      if (stored.sessionId !== sessionId) continue;
+      if (opts.touch === true) stored.lastSeenAt = this.#now();
+      return true;
+    }
+    return false;
+  }
+
+  onSessionEnd(sessionId: string, listener: (sessionId: string) => void): () => void {
+    let set = this.#sessionListeners.get(sessionId);
+    if (!set) { set = new Set(); this.#sessionListeners.set(sessionId, set); }
+    set.add(listener);
+    return () => {
+      const current = this.#sessionListeners.get(sessionId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.#sessionListeners.delete(sessionId);
+    };
   }
 
   sessionCount(): number {
@@ -210,11 +310,11 @@ export class ControlCenterAuth {
     }
     const now = this.#now();
     if (now - stored.lastSeenAt > this.#sessionIdleTtlMs) {
-      this.#sessions.delete(hashHex);
+      this.#deleteSession(hashHex);
       return null;
     }
     stored.lastSeenAt = now;
-    return { csrfToken: stored.csrfToken, createdAt: stored.createdAt, lastSeenAt: now };
+    return { sessionId: stored.sessionId, csrfToken: stored.csrfToken, createdAt: stored.createdAt, lastSeenAt: now };
   }
 
   verifyCsrfHeader(req: Pick<IncomingMessage, "headers">, session?: AuthSession | null): boolean {
@@ -236,11 +336,11 @@ export class ControlCenterAuth {
     const cookies = parseCookieHeader(getHeaderValue(req.headers, "cookie"));
     const token = cookies.get(SESSION_COOKIE_NAME);
     if (!token) return false;
-    return this.#sessions.delete(sha256Hex(token));
+    return this.#deleteSession(sha256Hex(token));
   }
 
   revokeByToken(token: string): boolean {
-    return this.#sessions.delete(sha256Hex(token));
+    return this.#deleteSession(sha256Hex(token));
   }
 }
 

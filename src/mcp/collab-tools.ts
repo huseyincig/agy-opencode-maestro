@@ -17,8 +17,8 @@ const CollaborationKindEnum = z.enum(["evidence", "inform", "question", "answer"
 
 const ReferenceSchema = z.object({
   path: z.string().min(1).describe("Workspace-relative or absolute evidence path."),
-  line: z.number().int().min(1).optional(),
-  endLine: z.number().int().min(1).optional(),
+  line: z.number().int().min(1).max(10_000_000).optional(),
+  endLine: z.number().int().min(1).max(10_000_000).optional(),
   symbol: z.string().min(1).optional(),
   revision: z.string().min(1).optional(),
   artifactScope: z.enum(["shared-workspace", "isolated-worktree", "unknown"]).optional(),
@@ -145,7 +145,7 @@ export function registerCollabTools(deps: CollabToolDeps): void {
       topic: z.string().min(1).optional().describe("Case-insensitive topic filter."),
       entryId: z.string().min(1).optional().describe("Exact entry id filter."),
       fromTaskId: z.string().min(1).optional().describe("Filter entries authored by this enrolled taskId."),
-      afterCursor: z.union([z.number().int().min(0), z.string().min(1)]).optional()
+      afterCursor: z.union([z.number().int().min(0).max(1_000_000), z.string().min(1)]).optional()
         .describe("Resume after a 0-based index or an entry id."),
       limit: z.number().int().min(1).max(20).optional().describe("Max entries to return (server cap 20)."),
     },

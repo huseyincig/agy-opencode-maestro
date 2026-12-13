@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -17,10 +18,13 @@ import {
   type HostValidationOptions,
 } from "./security/headers.js";
 import { ApiError, buildApiErrorEnvelope } from "./security/project.js";
+import { buildIndexHtml } from "./assets.js";
 
 export interface StaticAsset {
   body: string | Buffer;
   contentType: string;
+  immutable?: boolean;
+  etag?: string;
 }
 
 export type StaticAssetManifest = Record<string, StaticAsset> | Map<string, StaticAsset>;
@@ -55,6 +59,7 @@ export interface ControlCenterServerOptions {
   protocolVersion?: string;
   instanceId?: string;
   now?: () => number;
+  reissueSecret?: string | Buffer | null;
 }
 
 export interface ControlCenterServerHandle {
@@ -93,6 +98,8 @@ function sendError(res: ServerResponse, err: ApiError): void {
 
 export function createControlCenterServer(opts: ControlCenterServerOptions = {}): ControlCenterServerHandle {
   const auth = opts.auth ?? new ControlCenterAuth(opts.authOptions ?? {});
+  if (opts.reissueSecret !== undefined) auth.configureReissueSecret(opts.reissueSecret);
+  const reissueConfigured = (): boolean => opts.reissueSecret !== undefined ? opts.reissueSecret !== null : auth.hasReissueSecret();
   const bootstrapCode =
     opts.issueBootstrapOnCreate === false ? null : !opts.auth ? auth.issueBootstrapCode() : null;
   const assets = assetMap(opts.assets);
@@ -138,6 +145,23 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
     }
     const pathname = url.pathname;
 
+    if (method === "POST" && pathname === "/api/auth/reissue") {
+      if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) {
+        sendError(res, new ApiError("forbidden_origin", "Forbidden Origin"));
+        return;
+      }
+      if (!reissueConfigured()) {
+        sendError(res, new ApiError("not_found", "Route not found"));
+        return;
+      }
+      if (!auth.verifyReissueRequest(req)) {
+        sendError(res, new ApiError("unauthorized", "Unauthorized"));
+        return;
+      }
+      sendJson(res, 200, { ok: true, bootstrapCode: auth.issueBootstrapCode(), ttlSec: Math.ceil(auth.getBootstrapTtlMs() / 1000) });
+      return;
+    }
+
     const originResult = validateRequestOrigin(req.headers, method, hostOpts);
     if (!originResult.ok) {
       sendError(res, new ApiError("forbidden_origin", originResult.message));
@@ -150,7 +174,7 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
     }
 
     if (method === "GET" && pathname === "/") {
-      const html = opts.indexHtml ?? assets.get("index.html")?.body ?? DEFAULT_INDEX_HTML;
+      const html = opts.indexHtml ?? assets.get("index.html")?.body ?? (assets.size > 0 ? buildIndexHtml(assets) : DEFAULT_INDEX_HTML);
       const body = Buffer.isBuffer(html) ? html : Buffer.from(String(html), "utf8");
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -179,9 +203,26 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
         return;
       }
       const body = Buffer.isBuffer(asset.body) ? asset.body : Buffer.from(asset.body, "utf8");
-      res.statusCode = 200;
+      const immutable = asset.immutable ?? /^app\.[0-9a-f]{12}\.(js|css)$/.test(key);
+      const etag = asset.etag ?? `"${crypto.createHash("sha256").update(body).digest("hex").slice(0, 12)}"`;
       res.setHeader("Content-Type", asset.contentType);
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("ETag", etag);
+      if (immutable) {
+        res.statusCode = 200;
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        res.setHeader("Content-Length", body.length);
+        res.end(body);
+        return;
+      }
+      res.setHeader("Cache-Control", "no-cache");
+      const ifNoneMatch = req.headers["if-none-match"];
+      const candidate = Array.isArray(ifNoneMatch) ? ifNoneMatch[0] : ifNoneMatch;
+      if (typeof candidate === "string" && [etag, etag.slice(1, -1)].includes(candidate.trim().replace(/^W\//, ""))) {
+        res.statusCode = 304;
+        res.end();
+        return;
+      }
+      res.statusCode = 200;
       res.setHeader("Content-Length", body.length);
       res.end(body);
       return;
@@ -209,6 +250,17 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
       if (!opts.handleApi) {
         sendError(res, new ApiError("not_found", "Route not found"));
         return;
+      }
+      if ((method === "GET" || method === "HEAD") && pathname === "/api/events") {
+        const decorated = req as unknown as Record<string, unknown>;
+        decorated.controlCenterSession = session;
+        decorated.controlCenterSessionId = session.sessionId;
+        decorated.controlCenterAuth = auth;
+        const unsubscribe = auth.onSessionEnd(session.sessionId, () => {
+          try { if (!res.writableEnded) res.end(); } catch { /* ignore */ }
+        });
+        res.on("close", unsubscribe);
+        res.on("finish", unsubscribe);
       }
       try {
         const handled = await opts.handleApi(req, res, { auth, session, url, pathname });

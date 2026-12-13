@@ -25,11 +25,20 @@ export interface SnapshotWatcherOptions {
   sweepMs?: number;
   heartbeatMs?: number;
   backpressureMs?: number;
+  maxQueuedEvents?: number;
+  maxQueuedBytes?: number;
   now?: () => number;
+}
+
+export interface SseAuthBinding {
+  isSessionActive(sessionId: string, opts?: { touch?: boolean }): boolean;
+  onSessionEnd?: (sessionId: string, listener: (sessionId: string) => void) => () => void;
 }
 
 export interface SseConnectOptions {
   lastEventId?: number | string | null;
+  sessionId?: string;
+  auth?: SseAuthBinding | null;
 }
 
 export type SnapshotWatcherListener = (event: { seq: number; delta: SnapshotDelta }) => void;
@@ -42,12 +51,16 @@ interface SseClient {
   blockedSince: number | null;
   backpressureTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
+  waitingForDrain: boolean;
+  sessionId?: string;
+  auth?: SseAuthBinding | null;
+  unsubscribeSessionEnd: (() => void) | null;
 }
 
 export interface SnapshotWatcher {
-  handleSseRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
-  handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
-  connect(a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions): Promise<boolean>;
+  handleSseRequest(req: IncomingMessage, res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
+  handleRequest(req: IncomingMessage, res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
+  connect(a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions, opts?: SseConnectOptions): Promise<boolean>;
   handleConnection(res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
   addClient(res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
   clientCount(): number;
@@ -90,6 +103,8 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
   const sweepMs = Math.max(1, opts.sweepMs ?? WATCHER_SWEEP_MS);
   const heartbeatMs = Math.max(1, opts.heartbeatMs ?? WATCHER_HEARTBEAT_MS);
   const backpressureMs = Math.max(1, opts.backpressureMs ?? WATCHER_BACKPRESSURE_MS);
+  const maxQueuedEvents = Math.max(1, Math.trunc(opts.maxQueuedEvents ?? WATCHER_MAX_QUEUED_EVENTS));
+  const maxQueuedBytes = Math.max(1, Math.trunc(opts.maxQueuedBytes ?? WATCHER_MAX_QUEUED_BYTES));
   const now = opts.now ?? (() => Date.now());
 
   const ring = new DeltaRingBuffer();
@@ -117,11 +132,22 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     try { res.end(); } catch { /* ignore */ }
   };
 
+  const sessionAlive = (client: SseClient): boolean => {
+    if (!client.auth || !client.sessionId) return true;
+    try { return client.auth.isSessionActive(client.sessionId); } catch { return false; }
+  };
+
   const writeClient = (client: SseClient, text: string): void => {
     if (client.closed) return;
-    if (client.queue.length > 0) {
+    if (!sessionAlive(client)) { removeClient(client, true); return; }
+    const incomingBytes = Buffer.byteLength(text, "utf8");
+    if (client.waitingForDrain || client.queue.length > 0) {
+      if (client.queue.length + 1 > maxQueuedEvents || client.queuedBytes + incomingBytes > maxQueuedBytes) {
+        removeClient(client, true);
+        return;
+      }
       client.queue.push(text);
-      client.queuedBytes += Buffer.byteLength(text, "utf8");
+      client.queuedBytes += incomingBytes;
       maybeArmBackpressure(client);
       return;
     }
@@ -134,6 +160,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     }
     client.lastWriteAt = now();
     if (ok === false) {
+      client.waitingForDrain = true;
       client.blockedSince = now();
       maybeArmBackpressure(client);
     }
@@ -153,7 +180,9 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
 
   function flushClient(client: SseClient): void {
     if (client.closed) return;
+    client.waitingForDrain = false;
     while (client.queue.length > 0) {
+      if (!sessionAlive(client)) { removeClient(client, true); return; }
       const text = client.queue[0] as string;
       let ok: boolean | undefined;
       try {
@@ -167,11 +196,13 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
       if (client.queuedBytes < 0) client.queuedBytes = 0;
       client.lastWriteAt = now();
       if (ok === false) {
+        client.waitingForDrain = true;
         client.blockedSince = now();
         maybeArmBackpressure(client);
         return;
       }
     }
+    client.waitingForDrain = false;
     client.blockedSince = null;
     if (client.backpressureTimer) {
       clearTimeout(client.backpressureTimer);
@@ -185,6 +216,12 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
       return;
     }
     client.closed = true;
+    client.waitingForDrain = false;
+    if (client.unsubscribeSessionEnd) {
+      const unsub = client.unsubscribeSessionEnd;
+      client.unsubscribeSessionEnd = null;
+      try { unsub(); } catch { /* ignore */ }
+    }
     if (client.backpressureTimer) clearTimeout(client.backpressureTimer);
     client.backpressureTimer = null;
     client.queue = [];
@@ -202,13 +239,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     const text = seq !== null
       ? `event: ${eventName}\nid: ${seq}\ndata: ${data}\n\n`
       : `event: ${eventName}\ndata: ${data}\n\n`;
-    for (const client of [...clients]) {
-      if (client.queue.length > WATCHER_MAX_QUEUED_EVENTS || client.queuedBytes > WATCHER_MAX_QUEUED_BYTES) {
-        writeClient(client, text);
-      } else {
-        writeClient(client, text);
-      }
-    }
+    for (const client of [...clients]) writeClient(client, text);
   };
 
   const ensureTimers = (): void => {
@@ -351,13 +382,22 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
       blockedSince: null,
       backpressureTimer: null,
       closed: false,
+      waitingForDrain: false,
+      sessionId: o.sessionId,
+      auth: o.auth ?? null,
+      unsubscribeSessionEnd: null,
     };
     clients.add(client);
+    if (o.auth && o.sessionId && typeof o.auth.onSessionEnd === "function") {
+      try { client.unsubscribeSessionEnd = o.auth.onSessionEnd(o.sessionId, () => removeClient(client, true)); }
+      catch { client.unsubscribeSessionEnd = null; }
+    }
     const onClose = (): void => removeClient(client, false);
     try {
       if (typeof res.on === "function") {
         res.on("close", onClose);
         res.on("error", onClose);
+        res.on("drain", () => flushClient(client));
       }
     } catch { /* fake responses may lack emitter APIs */ }
     ensureTimers();
@@ -376,17 +416,16 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     } else {
       writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify(snapshot)}\n\n`);
     }
-    if (typeof (res as ServerResponse & { on?: unknown }).on === "function") {
-      try {
-        res.on("drain", () => flushClient(client));
-      } catch { /* ignore */ }
-    }
     return true;
   };
 
-  const handleSseRequest = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+  const handleSseRequest = async (req: IncomingMessage, res: ServerResponse, opts?: SseConnectOptions): Promise<boolean> => {
     const header = req?.headers?.["last-event-id"];
-    return handleConnection(res, { lastEventId: parseLastEventId(header) });
+    const decorated = req as unknown as Record<string, unknown>;
+    const session = (decorated.controlCenterSession ?? decorated.session) as { sessionId?: string } | undefined;
+    const sessionId = opts?.sessionId ?? (typeof decorated.controlCenterSessionId === "string" ? decorated.controlCenterSessionId : undefined) ?? session?.sessionId;
+    const auth = opts?.auth ?? (decorated.controlCenterAuth as SseAuthBinding | undefined) ?? (decorated.auth as SseAuthBinding | undefined);
+    return handleConnection(res, { lastEventId: opts?.lastEventId ?? parseLastEventId(header), sessionId, auth: auth ?? null });
   };
 
   const close = async (): Promise<void> => {
@@ -412,9 +451,9 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     ring.clear();
   };
 
-  const connect = async (a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions): Promise<boolean> =>
-    a && typeof a === "object" && "headers" in a ? handleSseRequest(a as IncomingMessage, b as ServerResponse)
-      : handleConnection(a as ServerResponse, (b as SseConnectOptions | undefined) ?? {});
+  const connect = async (a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions, opts?: SseConnectOptions): Promise<boolean> =>
+    a && typeof a === "object" && "headers" in a ? handleSseRequest(a as IncomingMessage, b as ServerResponse, opts)
+      : handleConnection(a as ServerResponse, { ...((b as SseConnectOptions | undefined) ?? {}), ...(opts ?? {}) });
   return {
     handleSseRequest,
     handleRequest: handleSseRequest,

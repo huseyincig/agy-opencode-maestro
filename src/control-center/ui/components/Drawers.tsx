@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { formatDateTimeSeconds } from "../format.js";
 import type { ComponentChildren, JSX } from "preact";
 import { ApiError, apiFetch } from "../api.js";
+import { SCOPE_KEYS } from "../router.js";
+import type { ScopeParams } from "../router.js";
 import { EmptyState, ErrorBox, SkeletonRows } from "./States.js";
 
 function DrawerShell(props: {
@@ -170,14 +172,33 @@ export function FeedbackDraftDrawer(props: { onClose: () => void }): JSX.Element
   );
 }
 
-export function ExportDrawer(props: { onClose: () => void }): JSX.Element {
+export function ExportDrawer(props: { onClose: () => void; scope?: ScopeParams }): JSX.Element {
+  // F06: "filtered" downloads carry the active view scope (ws/instance/range/
+  // q/role/model/status/batch/skill/attemptModel/attemptStatus) to the server;
+  // "all" is an explicit, intentional choice of all authorized data with no
+  // view filters applied. attemptModel/attemptStatus are the recorded-attempt
+  // drill-down (R02), forwarded explicitly below alongside SCOPE_KEYS.
   const formats = [
-    { format: "json", includeT2: "0", label: "JSON (T0/T1 only)" },
-    { format: "json", includeT2: "1", label: "JSON with redacted T2" },
-    { format: "html", includeT2: "0", label: "HTML (T0/T1 only)" },
+    { format: "json", includeT2: "0", scopeMode: "filtered", label: "JSON (T0/T1 only) — current view" },
+    { format: "json", includeT2: "1", scopeMode: "filtered", label: "JSON with redacted T2 — current view" },
+    { format: "html", includeT2: "0", scopeMode: "filtered", label: "HTML (T0/T1 only) — current view" },
+    { format: "json", includeT2: "0", scopeMode: "all", label: "All authorized data — JSON (T0/T1 only)" },
+    { format: "json", includeT2: "1", scopeMode: "all", label: "All authorized data — JSON with redacted T2" },
+    { format: "html", includeT2: "0", scopeMode: "all", label: "All authorized data — HTML (T0/T1 only)" },
   ] as const;
-  const hrefFor = (format: string, includeT2: string): string =>
-    `/api/export?format=${encodeURIComponent(format)}&scope=filtered&includeT2=${includeT2}`;
+  const hrefFor = (format: string, includeT2: string, scopeMode: "filtered" | "all"): string => {
+    const params = new URLSearchParams({ format, scope: scopeMode, includeT2 });
+    if (scopeMode === "filtered" && props.scope) {
+      for (const key of SCOPE_KEYS) {
+        const value = props.scope[key];
+        if (value) params.set(key, value);
+      }
+      // R02: forwarded explicitly (also covered by SCOPE_KEYS above).
+      if (props.scope.attemptModel) params.set("attemptModel", props.scope.attemptModel);
+      if (props.scope.attemptStatus) params.set("attemptStatus", props.scope.attemptStatus);
+    }
+    return `/api/export?${params.toString()}`;
+  };
   return (
     <DrawerShell title="Export snapshot" onClose={props.onClose}>
       <p class="cc-muted" style={{ marginTop: 0 }}>
@@ -188,13 +209,13 @@ export function ExportDrawer(props: { onClose: () => void }): JSX.Element {
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "8px" }}>
         {formats.map((option) => (
           <li key={option.label}>
-            <a class="cc-btn" href={hrefFor(option.format, option.includeT2)} download>
+            <a class="cc-btn" href={hrefFor(option.format, option.includeT2, option.scopeMode)} download>
               {`Download ${option.label}`}
             </a>
           </li>
         ))}
       </ul>
-      <p class="cc-token-note">Downloads honor the current workspace/instance filter scope.</p>
+      <p class="cc-token-note">Current-view downloads honor the active workspace/instance/range/query scope server-side. “All authorized data” ignores view filters but never exceeds your authorized workspaces.</p>
     </DrawerShell>
   );
 }

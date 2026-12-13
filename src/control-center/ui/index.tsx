@@ -359,7 +359,7 @@ export function ControlCenterApp(): JSX.Element {
         <CollaborationDrawer groupId={drawer.groupId} onClose={() => setDrawer(null)} />
       ) : null}
       {drawer?.kind === "feedback" ? <FeedbackDraftDrawer onClose={() => setDrawer(null)} /> : null}
-      {drawer?.kind === "export" ? <ExportDrawer onClose={() => setDrawer(null)} /> : null}
+      {drawer?.kind === "export" ? <ExportDrawer onClose={() => setDrawer(null)} scope={route.scope} /> : null}
       <span class="cc-visually-hidden">{buildHash(route)}</span>
     </Shell>
   );

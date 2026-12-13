@@ -41,8 +41,9 @@ const STATUS_OPTIONS: Array<[string, string]> = [
   ["cancelled", "cancelled"],
 ];
 
-const FILTER_KEYS = ["role", "model", "status", "batch", "skill", "instance"] as const;
-const CLEARED: Partial<ScopeParams> = { role: "", model: "", status: "", batch: "", skill: "", instance: "" };
+const FILTER_KEYS = ["role", "model", "status", "batch", "skill", "instance", "attemptModel", "attemptStatus"] as const;
+const CLEARED: Partial<ScopeParams> = { role: "", model: "", status: "", batch: "", skill: "", instance: "", attemptModel: "", attemptStatus: "" };
+const ATTEMPT_CLEARED: Partial<ScopeParams> = { attemptModel: "", attemptStatus: "" };
 
 function statusTone(status: string): string {
   if (status === "completed") return "cc-badge cc-badge-ok";
@@ -150,8 +151,16 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
     <div>
       <div class="cc-section-head">
         <h1 class="cc-page-title">Tasks</h1>
-        <span class="cc-muted">{`${vm.total} shown`}</span>
+        <span class="cc-muted">{vm.hasAttemptFilter ? `${vm.distinctTaskCount} distinct tasks shown` : `${vm.total} shown`}</span>
       </div>
+
+      {vm.hasAttemptFilter ? (
+        <Banner tone="info">
+          <span>{vm.attemptFilterLabel ?? "Attempt filter"}</span>
+          {` — ${vm.distinctTaskCount} distinct task(s) shown (a task appears once even with multiple matching attempts; this is not the final task model/status filter). `}
+          <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, ATTEMPT_CLEARED)}>Clear attempt filter</a>
+        </Banner>
+      ) : null}
 
       <div class="cc-tabs" role="tablist" aria-label="Task view mode">
         {(["list", "gantt", "dag"] as Mode[]).map((m) => (

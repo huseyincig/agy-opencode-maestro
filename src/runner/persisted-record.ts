@@ -57,6 +57,7 @@ function buildPersistedExecution(managed: ManagedTask, result: TaskResult | unde
   const executionStartedAt = managed.executionStartedAt ?? ext?.executionStartedAt;
   return {
     turnGeneration: managed.turnGeneration,
+    ...(typeof managed.sessionReused === "boolean" ? { sessionReused: managed.sessionReused } : {}),
     modelUsed: result?.modelUsed ?? managed.modelUsed,
     ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
     ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
@@ -261,6 +262,7 @@ export function buildManagedTask(
     turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1
       ? Math.trunc(rec.turnGeneration)
       : (rec.sessionId ? 1000 : 0),
+    ...(typeof rec.sessionReused === "boolean" ? { sessionReused: rec.sessionReused } : {}),
     confirmedTouchedPaths: new Set<string>(),
     startedAt: rec.startedAt,
     finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,

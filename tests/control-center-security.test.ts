@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -14,6 +15,7 @@ import { apiFetch, clearCsrfToken, getCsrfToken, parseErrorEnvelope, setCsrfToke
 import { StandaloneRunner, buildSessionMessageRoute, buildSessionUsageRoute, scrubEnv, validateStandaloneRoute, type StandaloneExec } from "../src/control-center/native/standalone.js";
 import { NativeSessionResolver, normalizeContextUsage, safeRatio } from "../src/control-center/native/resolve.js";
 import { createControlCenterServer } from "../src/control-center/server.js";
+import { buildIndexHtml, loadControlCenterAssets } from "../src/control-center/assets.js";
 
 const tmpRoots: string[] = [];
 function tmpDir(): string { const d = fs.mkdtempSync(path.join(os.tmpdir(), "aom-cc-sec-")); tmpRoots.push(d); return d; }
@@ -358,6 +360,74 @@ describe("server shell integration (SEC-05/SEC-06)", () => {
       const del = await rawRequest(port, { method: "DELETE", path: "/api/auth/session", headers: { ...host, Origin: "http://localhost:9999", "X-Maestro-CSRF": csrf, Cookie: sessionCookie } });
       expect(del.status).toBe(200);
       expect((await rawRequest(port, { path: "/api/snapshot", headers: { ...host, Cookie: sessionCookie } })).status).toBe(401);
+    } finally { await handle.close(); }
+  });
+});
+
+describe("F01 reissue endpoint + bootstrap pool", () => {
+  it("pool: exchanging one code consumes only it; sessions survive later exchanges", () => {
+    const auth = new ControlCenterAuth();
+    const c1 = auth.issueBootstrapCode(); const c2 = auth.issueBootstrapCode(); const s1 = auth.exchangeBootstrapCode(c1);
+    expect(() => auth.exchangeBootstrapCode(c1)).toThrow(ApiError);
+    const s2 = auth.exchangeBootstrapCode(c2);
+    expect(auth.authenticateRequest({ headers: { cookie: `aom_cc=${s1.token}` } })?.sessionId).toBe(s1.sessionId); expect(auth.authenticateRequest({ headers: { cookie: `aom_cc=${s2.token}` } })?.sessionId).toBe(s2.sessionId);
+    expect(auth.isSessionActive(s1.sessionId)).toBe(true); expect(auth.isSessionActive("nope")).toBe(false);
+  });
+  it("rejects unauthenticated, wrong-HMAC, replayed nonce, and browser Origin/Sec-Fetch-Site", async () => {
+    const secretHex = crypto.randomBytes(32).toString("hex"); const auth = new ControlCenterAuth({ reissueSecret: secretHex });
+    const first = auth.exchangeBootstrapCode(auth.issueBootstrapCode());
+    const handle = createControlCenterServer({ auth, assets: {}, handleApi: async () => true });
+    const { port } = await handle.listen(); if (!port) throw new Error("no port");
+    const host = { Host: "localhost:9999" };
+    const sign = (over: Record<string, string> = {}) => {
+      const ts = over.ts ?? String(Math.floor(Date.now() / 1000));
+      const nonce = over.nonce ?? crypto.randomBytes(16).toString("hex");
+      const hmac = over.hmac ?? crypto.createHmac("sha256", Buffer.from(secretHex, "hex")).update(`${ts}.${nonce}`).digest("hex");
+      return { "X-Maestro-Reissue-Ts": ts, "X-Maestro-Reissue-Nonce": nonce, "X-Maestro-Reissue-Hmac": hmac, ...(over.extra ? JSON.parse(over.extra) as Record<string, string> : {}) };
+    };
+    const post = (headers: Record<string, string>) => rawRequest(port, { method: "POST", path: "/api/auth/reissue", headers: { ...host, ...headers } });
+    try {
+      expect((await post({})).status).toBe(401);
+      expect((await post(sign({ hmac: "00".repeat(32) }))).status).toBe(401);
+      expect((await post(sign({ extra: JSON.stringify({ Origin: "http://localhost:9999" }) }))).status).toBe(403);
+      expect((await post(sign({ extra: JSON.stringify({ "Sec-Fetch-Site": "same-origin" }) }))).status).toBe(403);
+      const good = sign(); const ok = await post(good);
+      expect(ok.status).toBe(200); expect(ok.headers["cache-control"]).toContain("no-store");
+      const body = JSON.parse(ok.body) as { ok: boolean; bootstrapCode: string; ttlSec: number };
+      expect(body.bootstrapCode).toMatch(/^[A-Z2-7]{26}$/); expect(body.ttlSec).toBe(300); expect((await post(good)).status).toBe(401); // replayed nonce
+      expect(auth.authenticateRequest({ headers: { cookie: `aom_cc=${first.token}` } })).not.toBeNull();
+      expect(auth.exchangeBootstrapCode(body.bootstrapCode).token.length).toBeGreaterThanOrEqual(40);
+    } finally { await handle.close(); }
+    const bare = createControlCenterServer({ assets: {}, handleApi: async () => true });
+    const listen2 = await bare.listen(); const port2 = listen2.port as number;
+    try { expect((await rawRequest(port2, { method: "POST", path: "/api/auth/reissue", headers: { Host: "localhost:9999", ...sign() } })).status).toBe(404); }
+    finally { await bare.close(); }
+  });
+});
+
+describe("F10 content-hashed assets + safe caching", () => {
+  it("hashed immutable URLs, stable no-cache+ETag 304, and HTML shell upgrade URLs", async () => {
+    const dir = tmpDir(); const dist = path.join(dir, "dist"); fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, "control-center-ui.js"), "js-body-v2"); fs.writeFileSync(path.join(dist, "control-center-ui.css"), "css-body-v2");
+    const loaded = loadControlCenterAssets({ dir: dist }) as Record<string, { etag?: string; immutable?: boolean }>;
+    const hashJs = crypto.createHash("sha256").update("js-body-v2").digest("hex").slice(0, 12);
+    const hashCss = crypto.createHash("sha256").update("css-body-v2").digest("hex").slice(0, 12);
+    expect(loaded[`app.${hashJs}.js`]).toMatchObject({ immutable: true, etag: `"${hashJs}"` }); expect(loaded["app.js"]).toMatchObject({ immutable: false, etag: `"${hashJs}"` });
+    expect(loaded["control-center-ui.css"]).toMatchObject({ immutable: false, etag: `"${hashCss}"` });
+    expect(buildIndexHtml(loaded as never)).toContain(`/assets/app.${hashJs}.js`);
+    expect(buildIndexHtml(loaded as never)).toContain(`/assets/app.${hashCss}.css`);
+    expect(buildIndexHtml({ "app.js": { body: "x", contentType: "text/javascript" } })).toContain("/assets/app.js");
+    const handle = createControlCenterServer({ auth: new ControlCenterAuth(), assets: loaded as never, handleApi: async () => true });
+    const { port } = await handle.listen(); if (!port) throw new Error("no port");
+    const host = { Host: "localhost:9999" };
+    try {
+      const shell = await rawRequest(port, { path: "/", headers: host });
+      expect(shell.headers["cache-control"]).toContain("no-store"); expect(shell.body).toContain(`/assets/app.${hashJs}.js`); expect(shell.body).toContain(`/assets/app.${hashCss}.css`);
+      const hashed = await rawRequest(port, { path: `/assets/app.${hashJs}.js`, headers: host });
+      expect(hashed.status).toBe(200); expect(hashed.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+      const stable = await rawRequest(port, { path: "/assets/app.js", headers: host }); expect(stable.status).toBe(200); expect(stable.headers["cache-control"]).toBe("no-cache"); expect(stable.headers.etag).toBe(`"${hashJs}"`);
+      const notModified = await rawRequest(port, { path: "/assets/app.js", headers: { ...host, "If-None-Match": `"${hashJs}"` } });
+      expect(notModified.status).toBe(304); expect(notModified.body).toBe("");
     } finally { await handle.close(); }
   });
 });

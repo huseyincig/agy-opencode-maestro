@@ -113,17 +113,24 @@ export interface BuildFeedbackDraftOptions {
   sinceHours?: number;
   title?: string;
   userNotes?: string;
+  /** Authorization gate applied BEFORE explicit taskId matching and recent-limit slicing (F07). */
+  recordFilter?: (record: PersistedTaskRecord) => boolean;
 }
 
 function selectTasksForFeedback(opts: BuildFeedbackDraftOptions): PersistedTaskRecord[] {
   const all = opts.runLogs.loadIndex();
+  // F07: filter first (fail closed on a throwing filter) so an explicit foreign
+  // taskId can never bypass workspace authorization via the taskIds path.
+  const authorized = opts.recordFilter
+    ? all.filter((r) => { try { return opts.recordFilter!(r); } catch { return false; } })
+    : all;
   if (opts.taskIds && opts.taskIds.length > 0) {
     const wanted = new Set(opts.taskIds.map((id) => id.trim()).filter(Boolean));
-    return all.filter((r) => wanted.has(r.taskId)).slice(0, 50);
+    return authorized.filter((r) => wanted.has(r.taskId)).slice(0, 50);
   }
   const limit = Math.max(1, Math.min(100, Math.trunc(opts.limit ?? 25)));
   const cutoff = opts.sinceHours ? Date.now() - opts.sinceHours * 3_600_000 : 0;
-  return all.filter((r) => !cutoff || (r.startedAt ?? 0) >= cutoff).slice(0, limit);
+  return authorized.filter((r) => !cutoff || (r.startedAt ?? 0) >= cutoff).slice(0, limit);
 }
 
 function countPermissionRejections(runLogs: RunLogStore, taskId: string): number {

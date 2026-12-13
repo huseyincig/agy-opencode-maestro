@@ -84,11 +84,12 @@ function matchesQuery(task: SnapshotTaskSummary, q: string | undefined): boolean
 
 const baseModel = (m: string | null | undefined): string => (m ?? "").split("#")[0] ?? "";
 
-/** True when the scope narrows by a task attribute (role/model/status/batch/skill). */
+/** True when the scope narrows by a task attribute (role/model/status/batch/skill/attempt). */
 export function hasTaskAttributeFilter(scope: ScopeParams): boolean {
   return (
     scope.role !== undefined || scope.model !== undefined || scope.status !== undefined ||
-    scope.batch !== undefined || scope.skill !== undefined
+    scope.batch !== undefined || scope.skill !== undefined ||
+    scope.attemptModel !== undefined || scope.attemptStatus !== undefined
   );
 }
 
@@ -112,6 +113,20 @@ export function taskMatchesScope(
   if (scope.role !== undefined && task.role !== scope.role && task.baseRole !== scope.role) return false;
   if (scope.model !== undefined && !modelMatches(task.modelUsed, task.actualModelUsed, scope.model)) return false;
   if (scope.status !== undefined && !statusMatches(String(task.status), scope.status)) return false;
+  // Attempt drill-down (R02): exact model+variant and exact attempt status must
+  // match the SAME recorded attempt. Never fabricate memberships for legacy
+  // tasks without an attempt ledger; `failed`/`timed_out` stay distinct here
+  // (unlike the final-task `statusMatches` aggregation above).
+  if (scope.attemptModel !== undefined || scope.attemptStatus !== undefined) {
+    const attempts = task.attempts;
+    if (!attempts || attempts.length === 0) return false;
+    const matchesAttempt = attempts.some(
+      (attempt) =>
+        (scope.attemptModel === undefined || attempt.model === scope.attemptModel) &&
+        (scope.attemptStatus === undefined || attempt.status === scope.attemptStatus),
+    );
+    if (!matchesAttempt) return false;
+  }
   if (scope.batch !== undefined && (task.batchId ?? null) !== scope.batch) return false;
   if (scope.skill !== undefined) {
     const skills = [...(task.requestedSkills ?? []), ...(task.skillsInjected ?? []), ...(task.skillsUsed ?? [])];
@@ -268,7 +283,9 @@ export function buildOverviewViewModel(
   const allTasks = snapshot.tasks ?? snapshot.taskSummaries ?? [];
   const tasks = allTasks.filter((t) => taskMatchesScope(t, scope, cutoff));
   const taskById = new Map(tasks.map((t) => [t.taskId, t]));
-  const needsTaskJoin = scope.batch !== undefined || scope.skill !== undefined;
+  const needsTaskJoin =
+    scope.batch !== undefined || scope.skill !== undefined ||
+    scope.attemptModel !== undefined || scope.attemptStatus !== undefined;
   const liveTasks = (snapshot.liveTasks ?? []).filter(
     (l) => liveMatchesScope(l, scope, cutoff) && (!needsTaskJoin || taskById.has(l.taskId)),
   );

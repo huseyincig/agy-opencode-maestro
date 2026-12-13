@@ -185,9 +185,69 @@ export function LogsPanel(props: { taskId: string; storageTier?: string | null }
   );
 }
 
+export interface NativeContextUsageDisplay {
+  windowLimit: number | null;
+  windowUsed: number | null;
+  usageRatio: number | null;
+  percentLabel: string;
+  usedLabel: string;
+  limitLabel: string;
+  windowLabel: string;
+  degraded: boolean;
+  reason: string | null;
+  source: string | null;
+  tier: number | null;
+}
+
+function usageRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+function finiteUsageNum(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Pure display projection of ContextUsageProjection (native/resolve.ts), with nested window.* only as fallback. */
+export function nativeContextUsageDisplay(raw: unknown): NativeContextUsageDisplay {
+  const outer = usageRecord(raw) ?? {};
+  const dataRec = usageRecord(outer.data);
+  const src = dataRec !== null && finiteUsageNum(outer.windowLimit) === null && usageRecord(outer.window) === null ? dataRec : outer;
+  const win = usageRecord(src.window) ?? {};
+  const windowLimit = finiteUsageNum(src.windowLimit) ?? finiteUsageNum(win.limit) ?? finiteUsageNum(src.limit) ?? finiteUsageNum(src.contextLimit) ?? finiteUsageNum(win.contextLimit);
+  const windowUsed = finiteUsageNum(src.windowUsed) ?? finiteUsageNum(win.used) ?? finiteUsageNum(src.used) ?? finiteUsageNum(win.tokens) ?? finiteUsageNum(win.total);
+  const rawRatio = finiteUsageNum(src.usageRatio);
+  const usageRatio = rawRatio !== null && windowLimit !== null && windowLimit > 0 ? rawRatio : null;
+  const percentLabel = usageRatio === null ? "Not reported" : `${Math.round(usageRatio * 1000) / 10}%`;
+  const usedLabel = windowUsed === null ? "Not reported" : String(windowUsed);
+  const limitLabel = windowLimit !== null && windowLimit > 0 ? String(windowLimit) : "Limit unknown";
+  const windowLabel = `${usedLabel} / ${limitLabel}${usageRatio !== null ? ` (${percentLabel})` : ""}`;
+  return {
+    windowLimit, windowUsed, usageRatio, percentLabel, usedLabel, limitLabel, windowLabel,
+    degraded: src.degraded === true,
+    reason: typeof src.reason === "string" && src.reason.length > 0 ? src.reason : null,
+    source: typeof src.source === "string" && src.source.length > 0 ? src.source : null,
+    tier: finiteUsageNum(src.tier),
+  };
+}
+
+export function NativeUsageSummary(props: { usage: unknown }): JSX.Element {
+  const d = nativeContextUsageDisplay(props.usage);
+  return (
+    <div>
+      {d.degraded || d.reason !== null ? (
+        <Banner tone="warn">{`Native context usage unavailable/degraded${d.reason !== null ? `: ${d.reason}` : ""}`}</Banner>
+      ) : null}
+      <p style={{ margin: "0 0 8px" }}><span class="cc-muted">Context window: </span><ZeroValue value={d.windowLabel} /></p>
+      {d.usageRatio === null ? <p style={{ margin: "0 0 8px" }}><span class="cc-muted">Usage percentage: </span><ValueMissing label="Not reported" /></p> : null}
+      {d.source !== null || d.tier !== null ? (
+        <p class="cc-muted" style={{ margin: 0 }}>{`Source: ${d.source ?? "Not reported"}${d.tier !== null ? ` · Tier ${d.tier}` : ""}`}</p>
+      ) : null}
+    </div>
+  );
+}
+
 export function NativePanel(props: { taskId: string; sessionId: string | null }): JSX.Element {
   const [session, setSession] = useState<Record<string, unknown> | null>(null);
-  const [usage, setUsage] = useState<{ limit?: number | null; used?: number | null } | null>(null);
+  const [usage, setUsage] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<{ title: string; detail: string; code?: string } | null>(null);
   const [optIn, setOptIn] = useState(false);
@@ -201,11 +261,10 @@ export function NativePanel(props: { taskId: string; sessionId: string | null })
       setLoading(true);
       try {
         const s = await apiFetch<Record<string, unknown>>(`/api/native/sessions/${encodeURIComponent(props.sessionId as string)}`);
-        const u = await apiFetch<{ window?: { limit?: number | null; used?: number | null } | null }>(`/api/native/sessions/${encodeURIComponent(props.sessionId as string)}/usage`);
+        const u = await apiFetch<unknown>(`/api/native/sessions/${encodeURIComponent(props.sessionId as string)}/usage`);
         if (!cancelled) {
           setSession(s);
-          const w = u.window;
-          setUsage(w && typeof w.limit === "number" && w.limit > 0 ? { limit: w.limit, used: typeof w.used === "number" ? w.used : null } : null);
+          setUsage(u);
         }
       } catch (e) { if (!cancelled) setFailure(errMsg(e)); } finally { if (!cancelled) setLoading(false); }
     })();
@@ -239,7 +298,7 @@ export function NativePanel(props: { taskId: string; sessionId: string | null })
       <div class="cc-card">
         <h3 class="cc-card-title">Session</h3>
         <p class="cc-mono cc-truncate" style={{ margin: "0 0 8px" }}>{JSON.stringify(session)?.slice(0, 500) ?? "Not recorded"}</p>
-        <p style={{ margin: 0 }}><span class="cc-muted">Context window: </span>{usage?.limit == null ? <ValueMissing label="Not reported" /> : <ZeroValue value={`${usage.used ?? "?"} / ${usage.limit}`} />}</p>
+        <NativeUsageSummary usage={usage} />
       </div>
       <div class="cc-card">
         <h3 class="cc-card-title">Privileged reads (explicit opt-in)</h3>

@@ -33,7 +33,7 @@ function perfQuery(scope: ScopeParams): string {
 function firstFailedTask(snapshot: ControlCenterSnapshot | null, model: string): string | null {
   if (snapshot === null) return null;
   const found = (snapshot.tasks ?? snapshot.taskSummaries ?? []).find(
-    (t) => t.modelUsed === model && (t.status === "failed" || t.status === "timed_out"),
+    (t) => (t.actualModelUsed ?? t.modelUsed) === model && (t.status === "failed" || t.status === "timed_out"),
   );
   return found ? found.taskId : null;
 }
@@ -100,7 +100,7 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
       ) : null}
 
       <div class="cc-card">
-        <h2 class="cc-card-title">Models</h2>
+        <h2 class="cc-card-title">Models (by final task model)</h2>
         {vm.models.length === 0 ? <EmptyState title="No models" body="No model rows reported for this scope." /> : (
           <div class="cc-table-wrap cc-table-responsive">
             <table class="cc-table cc-table-responsive">
@@ -110,11 +110,11 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
                   const failed = firstFailedTask(props.snapshot, row.model);
                   return (
                     <tr key={row.model}>
-                      <td class="cc-mono" data-label="Model"><TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model }} title="Show this model's tasks">{row.model}</TasksLink></td>
+                      <td class="cc-mono" data-label="Model"><TasksLink scope={scope} patch={{ model: row.model }} title="Show this model's tasks">{row.model}</TasksLink>{row.multiModelTaskCount > 0 ? <span class="cc-badge cc-badge-warn">{row.multiModelCaveatLabel ?? `includes cumulative usage from prior fallback attempts on ${row.multiModelTaskCount} task(s)`}</span> : null}</td>
                       <td data-label="Tasks (K/N)">{row.sampleDenominator}</td>
-                      <td data-label="Done"><TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model, status: "completed" }}><span class="cc-value-zero">{row.completedCount}</span></TasksLink></td>
+                      <td data-label="Done"><TasksLink scope={scope} patch={{ model: row.model, status: "completed" }}><span class="cc-value-zero">{row.completedCount}</span></TasksLink></td>
                       <td data-label="Failed">{row.failedCount + row.timedOutCount > 0
-                        ? <TasksLink scope={scope} patch={{ model: row.model.split("#")[0] ?? row.model, status: "failed" }} title="Show failed and timed-out tasks"><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></TasksLink>
+                        ? <TasksLink scope={scope} patch={{ model: row.model, status: "failed" }} title="Show failed and timed-out tasks"><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></TasksLink>
                         : <span class="cc-value-zero">0</span>}</td>
                       <td data-label="Cost">{row.costKind === "measured" || row.costKind === "measured_zero"
                         ? <span class="cc-badge cc-badge-cost-measured">{row.costLabel}</span>
@@ -130,6 +130,34 @@ export function PerformanceScreen(props: PerformanceScreenProps): JSX.Element {
           </div>
         )}
       </div>
+
+      {vm.attemptModels.length > 0 ? (
+        <div class="cc-card">
+          <h2 class="cc-card-title">Model attempts (recorded attempt ledger)</h2>
+          <p class="cc-muted">Attempts counts every recorded attempt; Distinct tasks counts each task once, even when a task has multiple attempts on the same model. Drill-down filters match a single recorded attempt (attempt model + attempt status on the same attempt record), not the final task model/status above.</p>
+          <div class="cc-table-wrap cc-table-responsive">
+            <table class="cc-table cc-table-responsive">
+              <caption class="cc-visually-hidden">Recorded attempts by exact model and variant. Attempts is the attempt count; Distinct tasks is the number of distinct tasks with at least one such attempt.</caption>
+              <thead><tr><th>Model</th><th>Attempts</th><th>Distinct tasks</th><th>Done</th><th>Failed</th><th>Timed out</th><th>Skipped</th><th>Duration total</th><th>Duration p50</th></tr></thead>
+              <tbody>
+                {vm.attemptModels.map((row) => (
+                  <tr key={row.model}>
+                    <td class="cc-mono" data-label="Model"><TasksLink scope={scope} patch={{ attemptModel: row.model, attemptStatus: undefined, model: undefined, status: undefined }} title="Show tasks with a recorded attempt on this model (attempt ledger, not final task model)">{row.model}</TasksLink></td>
+                    <td data-label="Attempts" title="Attempt count (every recorded attempt)">{row.sampleDenominator}</td>
+                    <td data-label="Distinct tasks" title="Distinct tasks (each task counted once)"><span class="cc-value-zero">{row.taskCount}</span></td>
+                    <td data-label="Done">{row.completedCount > 0 ? <TasksLink scope={scope} patch={{ attemptModel: row.model, attemptStatus: "completed", model: undefined, status: undefined }} title="Show tasks with a completed attempt on this model"><span class="cc-value-zero">{row.completedCount}</span></TasksLink> : <span class="cc-value-zero">0</span>}</td>
+                    <td data-label="Failed">{row.failedCount > 0 ? <TasksLink scope={scope} patch={{ attemptModel: row.model, attemptStatus: "failed", model: undefined, status: undefined }} title="Show tasks with a failed attempt on this model"><span class="cc-value-zero">{row.failedCount}</span></TasksLink> : <span class="cc-value-zero">0</span>}</td>
+                    <td data-label="Timed out">{row.timedOutCount > 0 ? <TasksLink scope={scope} patch={{ attemptModel: row.model, attemptStatus: "timed_out", model: undefined, status: undefined }} title="Show tasks with a timed-out attempt on this model"><span class="cc-value-zero">{row.timedOutCount}</span></TasksLink> : <span class="cc-value-zero">0</span>}</td>
+                    <td data-label="Skipped">{row.skippedCount > 0 ? <TasksLink scope={scope} patch={{ attemptModel: row.model, attemptStatus: "skipped", model: undefined, status: undefined }} title="Show tasks with a skipped attempt on this model"><span class="cc-value-zero">{row.skippedCount}</span></TasksLink> : <span class="cc-value-zero">0</span>}</td>
+                    <td data-label="Duration total">{row.durationMsTotal === null ? <span class="cc-value-missing">Not reported</span> : <span class="cc-value-zero">{row.durationMsTotalLabel}</span>}</td>
+                    <td data-label="Duration p50">{row.durationP50Ms === null ? <span class="cc-value-missing">Not reported</span> : <span class="cc-value-zero">{row.durationP50Label}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
 
       <div class="cc-card">
         <h2 class="cc-card-title">Roles</h2>

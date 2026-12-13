@@ -1,10 +1,12 @@
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLUGIN_VERSION } from "../version.js";
 import { isPathInsideDir, resolveCanonicalPath, writeFileAtomic } from "../security.js";
-import { acquireIndexLock, releaseIndexLock, isOwnerProcessAlive, CURRENT_PROCESS_START_TIME, type IndexLockHandle } from "../run-log-lock.js";
+import { acquireIndexLock, releaseIndexLock, isOwnerProcessAlive, CURRENT_PROCESS_START_TIME, type IndexLockHandle, type IndexLockOptions } from "../run-log-lock.js";
 import { createControlCenterServer, type ControlCenterServerHandle } from "./server.js";
 import type { ControlCenterAuth } from "./auth.js";
 import { createControlCenterRouter, type ControlCenterRouterDeps } from "./router.js";
@@ -37,9 +39,10 @@ export interface StartControlCenterOptions {
   assets?: any; indexHtml?: string; watcher?: SnapshotWatcher | any;
   nativeResolver?: any; nativeSessionResolver?: any; configReader?: any; doctorReader?: any; configDoctorReader?: any;
   doctorResolver?: any; runLogs?: any; buildSnapshot?: any; getSnapshot?: any; snapshot?: any; indexReader?: any;
-  opencodeVersion?: string | null; now?: () => number;
+  opencodeVersion?: string | null; now?: () => number; reissueSecret?: string | Buffer | null;
   stdout?: { write: (text: string) => unknown }; stdoutWrite?: (text: string) => void;
   printStartup?: boolean; quiet?: boolean; jsonReady?: boolean; installSignalHandlers?: boolean; maxSseClients?: number;
+  lockOptions?: IndexLockOptions;
   [key: string]: any;
 }
 export interface ControlCenterHandle {
@@ -168,6 +171,53 @@ export const discoverDataDir = resolveDataDir;
 function readJsonFile(p: string): Record<string, unknown> | null {
   try { const v = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>; return v && typeof v === "object" ? v : null; } catch { return null; }
 }
+
+export type CmdlineCheckResult = "confirmed" | "different_process" | "unverifiable";
+
+/**
+ * R01: three-state identity check. "unverifiable" (Windows, or /proc+ps both
+ * unavailable) is NOT proof of death/reuse — callers must fail closed on it
+ * and never reclaim or signal the PID on that basis alone.
+ */
+export function checkControlCenterCmdline(pid: number): CmdlineCheckResult {
+  if (process.platform === "win32") return "unverifiable";
+  if (process.platform === "linux") {
+    try {
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+      if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
+    } catch { /* fall through to ps */ }
+  }
+  try {
+    const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1000 });
+    const out = res.stdout ?? "";
+    if (res.status === 0 && out.trim()) return out.includes("control-center.mjs") ? "confirmed" : "different_process";
+  } catch { /* unverifiable */ }
+  return "unverifiable";
+}
+
+export function cmdlineConfirmsControlCenter(pid: number): boolean {
+  return checkControlCenterCmdline(pid) === "confirmed";
+}
+
+/**
+ * R01 reclaim predicate for the singleton lock, evaluated by acquireIndexLock
+ * against the exact lock snapshot it captured. A live foreign PID is reclaimable
+ * only when proven dead / start-time-mismatched, or proven to be a different
+ * process by cmdline (which subsumes the no-start-time case). "confirmed" and
+ * "unverifiable" live owners are NEVER reclaimable.
+ */
+function isReclaimableControlCenterLock(info: { pid: number; pidStartTime?: string }): boolean {
+  if (!info.pid || info.pid <= 0 || info.pid === process.pid) return false;
+  if (!isOwnerProcessAlive(info.pid, { expectedStartTime: info.pidStartTime })) return true;
+  return checkControlCenterCmdline(info.pid) === "different_process";
+}
+
+function writePrivateReissueKey(filePath: string, secret: string): void {
+  try { const st = fs.lstatSync(filePath); if (st.isSymbolicLink() || !st.isFile()) fs.unlinkSync(filePath); } catch { /* absent */ }
+  try { fs.unlinkSync(filePath); } catch { /* absent */ }
+  fs.writeFileSync(filePath, `${secret}\n`, { mode: 0o600 });
+  if (process.platform !== "win32") { try { fs.chmodSync(filePath, 0o600); } catch { /* best effort */ } }
+}
 function createDerivedAuthorizer(getRecords: () => any[]): any {
   const roots = (): string[] => {
     const out: string[] = [];
@@ -242,16 +292,48 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
   ensurePrivateDataDir(dataDir);
   const lockPath = path.join(dataDir, "control-center.lock");
   const discoveryPath = path.join(dataDir, "control-center.json");
-  const existingPid = ((): number | null => { const v = readJsonFile(lockPath)?.pid; return typeof v === "number" && Number.isInteger(v) ? v : null; })();
-  if (existingPid !== null && existingPid > 0 && isOwnerProcessAlive(existingPid)) {
-    const url = readJsonFile(discoveryPath)?.url;
+  const lockRaw = readJsonFile(lockPath); const discRaw = readJsonFile(discoveryPath);
+  const lockPid = typeof lockRaw?.pid === "number" && Number.isInteger(lockRaw.pid) ? lockRaw.pid : null;
+  const discPid = typeof discRaw?.pid === "number" && Number.isInteger(discRaw.pid) ? discRaw.pid : null;
+  const lockStart = typeof lockRaw?.pidStartTime === "string" ? lockRaw.pidStartTime : undefined;
+  const discStart = typeof discRaw?.pidStartTime === "string" ? discRaw.pidStartTime : undefined;
+  const existingPid = lockPid ?? discPid;
+  const expectedStartTime = lockStart ?? discStart;
+  const coherent = !(lockPid !== null && discPid !== null && lockPid !== discPid) && !(lockStart && discStart && lockStart !== discStart);
+  // R01 fast path ONLY (no mutation): a coherent live owner that is not proven
+  // to be a different process — confirmed, self, or unverifiable (Windows) —
+  // is a live singleton. Unverifiable identity is never treated as death.
+  // Incoherence alone (e.g. discovery not yet written during a cold start)
+  // must never authorize deleting a live owner's lock; acquireIndexLock below
+  // re-evaluates the exact lock snapshot atomically instead.
+  const liveSingleton = existingPid !== null && existingPid > 0 && coherent
+    && isOwnerProcessAlive(existingPid, { expectedStartTime })
+    && (existingPid === process.pid || checkControlCenterCmdline(existingPid) !== "different_process");
+  if (liveSingleton) {
+    const url = discRaw?.url;
     throw new ControlCenterAlreadyRunningError(dataDir, typeof url === "string" ? url : null, existingPid);
   }
   let lock: IndexLockHandle;
-  try { lock = acquireIndexLock(lockPath); }
+  try {
+    lock = acquireIndexLock(lockPath, {
+      ...opts.lockOptions,
+      isStaleLock: isReclaimableControlCenterLock,
+    });
+  }
   catch {
     const disc = readJsonFile(discoveryPath); const pid = readJsonFile(lockPath)?.pid;
     throw new ControlCenterAlreadyRunningError(dataDir, typeof disc?.url === "string" ? disc.url : null, typeof pid === "number" ? pid : null);
+  }
+
+  // F01: reissue secret lives only in this 0600 file (never discovery JSON);
+  // written after lock acquisition so a losing starter cannot overwrite it.
+  const reissueKeyPath = path.join(dataDir, "control-center.reissue-key");
+  const requestedSecret = opts.reissueSecret === undefined ? crypto.randomBytes(32).toString("hex") : opts.reissueSecret;
+  const reissueSecretText = requestedSecret === null ? null
+    : Buffer.isBuffer(requestedSecret) ? requestedSecret.toString("hex") : String(requestedSecret).trim();
+  let serverReissueSecret: string | null = reissueSecretText;
+  if (reissueSecretText) {
+    try { writePrivateReissueKey(reissueKeyPath, reissueSecretText); } catch { serverReissueSecret = null; }
   }
 
   const indexReader = opts.indexReader ?? createIndexReader(dataDir);
@@ -291,6 +373,7 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
     ...(socketPath ? { socketPath: path.resolve(socketPath) } : {}),
     idleTimeoutMs: 0, version, protocolVersion,
     ...(opts.instanceId ? { instanceId: opts.instanceId } : {}), ...(opts.now ? { now: opts.now } : {}),
+    reissueSecret: serverReissueSecret,
   });
 
   let idleTimer: ReturnType<typeof setInterval> | null = null;
@@ -303,6 +386,9 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
     try { await watcher.close(); } catch { /* best effort */ }
     try { await serverHandle.close(); } catch { /* best effort */ }
     try { const d = readJsonFile(discoveryPath); if (!d || d.pid === process.pid) fs.unlinkSync(discoveryPath); } catch { /* gone */ }
+    try {
+      if (reissueSecretText && fs.readFileSync(reissueKeyPath, "utf8").trim() === reissueSecretText) fs.unlinkSync(reissueKeyPath);
+    } catch { /* gone */ }
     try { releaseIndexLock(lock); } catch { /* best effort */ }
   }
   const handle: ControlCenterHandle = {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { ScopeParams } from "../router.js";
@@ -55,6 +55,43 @@ function StatusBadge(props: { status: string }): JSX.Element {
   return <span class={cls}>{s}</span>;
 }
 
+/**
+ * Deterministic compact signature of ONLY the selected task in a snapshot.
+ * Combines its persisted summary + live entry; unrelated task updates leave
+ * it byte-identical so they never trigger a detail refetch.
+ */
+export function selectedTaskSignature(
+  snapshot: ControlCenterSnapshot | null | undefined,
+  taskId: string,
+): string | null {
+  if (!snapshot || !taskId) return null;
+  const summaries = [...(snapshot.tasks ?? []), ...(snapshot.taskSummaries ?? [])];
+  const summary = summaries.find((t) => t.taskId === taskId) ?? null;
+  const live = (snapshot.liveTasks ?? []).find((t) => t.taskId === taskId) ?? null;
+  if (summary === null && live === null) return null;
+  const status = summary?.status ?? live?.status ?? null;
+  const livePhase = summary?.livePhase ?? live?.phase ?? null;
+  const updatedAt = summary?.updatedAt ?? live?.lastEventAt ?? null;
+  const finishedAt = summary?.finishedAt ?? null;
+  const toolCount = summary?.toolCount ?? live?.toolCount ?? null;
+  const attemptsLength = Array.isArray(summary?.attempts) ? summary.attempts.length : 0;
+  const sessionId = summary?.sessionId ?? null;
+  const pendingQuestion = summary?.pendingQuestion ?? live?.pendingQuestion ?? null;
+  const error = summary?.error ?? null;
+  const costUsd = summary?.costUsd ?? null;
+  const verificationOk = summary?.verification?.ok ?? null;
+  const integrationState = summary?.integrationState ?? summary?.worktreeStatus?.integrationState ?? null;
+  return JSON.stringify([
+    status, livePhase, updatedAt, finishedAt, toolCount, attemptsLength,
+    sessionId, pendingQuestion, error, costUsd, verificationOk, integrationState,
+    // Live counterparts, kept separate so a live-only change is never masked
+    // by a stale summary value for the same field.
+    live?.status ?? null, live?.phase ?? null, live?.lastEventAt ?? null,
+    live?.toolCount ?? null, live?.pendingQuestion ?? null,
+    summary?.toolCount ?? null, summary?.pendingQuestion ?? null,
+  ]);
+}
+
 export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
   const activeTab = normalizeTab(props.tab);
   const [detail, setDetail] = useState<DetailTask | null>(null);
@@ -62,28 +99,62 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
   const [failure, setFailure] = useState<{ status: number; message: string; code?: string } | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
 
+  const signature = useMemo(
+    () => selectedTaskSignature(props.snapshot, props.taskId),
+    [props.snapshot, props.taskId],
+  );
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
+  const handledSignatureRef = useRef<string | null | undefined>(undefined);
+  const detailRef = useRef<DetailTask | null>(null);
+
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setFailure(null);
-    setDetail(null);
-    (async () => {
+    const taskId = props.taskId;
+    const isTaskChange = activeTaskIdRef.current !== taskId;
+    if (!isTaskChange && handledSignatureRef.current === signature) return;
+    activeTaskIdRef.current = taskId;
+    handledSignatureRef.current = signature;
+    const requestSeq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    if (isTaskChange) {
+      detailRef.current = null;
+      setLoading(true);
+      setFailure(null);
+      setDetail(null);
+    }
+    // Same task + signature changed: coalesced background refresh.
+    // Detail stays visible (no skeleton, no clearing); abort+sequence guard drops stale replies.
+    void (async () => {
       try {
-        const data = await apiFetch<unknown>(`/api/tasks/${encodeURIComponent(props.taskId)}`);
-        if (!cancelled) setDetail(normalizeTaskDetail(data));
+        const data = await apiFetch<unknown>(`/api/tasks/${encodeURIComponent(taskId)}`, { signal: controller.signal });
+        if (requestSeqRef.current !== requestSeq || activeTaskIdRef.current !== taskId || controller.signal.aborted) return;
+        const next = normalizeTaskDetail(data);
+        detailRef.current = next;
+        setDetail(next);
+        setFailure(null);
+        setLoading(false);
       } catch (e) {
-        if (cancelled) return;
-        if (e instanceof ApiError) {
-          setFailure({ status: e.status, message: e.message, code: e.code });
-        } else {
-          setFailure({ status: 0, message: e instanceof Error ? e.message : "Unknown error" });
+        if (requestSeqRef.current !== requestSeq || activeTaskIdRef.current !== taskId || controller.signal.aborted) return;
+        if (detailRef.current === null) {
+          if (e instanceof ApiError) {
+            setFailure({ status: e.status, message: e.message, code: e.code });
+          } else {
+            setFailure({ status: 0, message: e instanceof Error ? e.message : "Unknown error" });
+          }
         }
-      } finally {
-        if (!cancelled) setLoading(false);
+        setLoading(false);
       }
     })();
-    return () => { cancelled = true; };
-  }, [props.taskId]);
+    return () => {
+      controller.abort();
+      if (abortRef.current === controller) abortRef.current = null;
+      if (requestSeqRef.current === requestSeq) requestSeqRef.current++;
+      handledSignatureRef.current = undefined;
+    };
+  }, [props.taskId, signature]);
 
   const copyHint = useCallback(async (command: string, index: number) => {
     try {
@@ -132,7 +203,7 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
             {" · local time · "}
             <TasksLink scope={props.scope} patch={{ role: detail.baseRole }}>{detail.role}</TasksLink>
             {" · "}
-            <TasksLink scope={props.scope} patch={{ model: (detail.actualModelUsed ?? detail.modelUsed).split("#")[0] ?? detail.modelUsed }}>
+            <TasksLink scope={props.scope} patch={{ model: detail.actualModelUsed ?? detail.modelUsed }}>
               <span class="cc-mono">{detail.actualModelUsed ?? detail.modelUsed}</span>
             </TasksLink>
             {" · "}

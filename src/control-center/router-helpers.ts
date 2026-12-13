@@ -142,12 +142,10 @@ export interface RouterContext {
   assertWorkspaceAllowed: (r: AnyRecord | null, s: AnyRecord | null, ws?: string) => string | null;
   derivedWorkspaceId: (c: unknown) => string | null;
   getSnapshot: () => Promise<AnyRecord>; getSnapshotSafe: () => Promise<AnyRecord | null>;
-  getPersistedRecord: (id: string) => Promise<AnyRecord | null>;
-  readIndexRecords: () => Promise<AnyRecord[]>;
+  getPersistedRecord: (id: string) => Promise<AnyRecord | null>; readIndexRecords: () => Promise<AnyRecord[]>;
   resolveTaskContext: (id: string, ws?: string) => Promise<TaskContext>;
   assertSessionAuthorized: (sessionId: string) => Promise<void>;
-  filterSnapshot: (snapshot: AnyRecord) => AnyRecord;
-  allowedWorkspaceIds: () => string[] | null;
+  filterSnapshot: (snapshot: AnyRecord) => AnyRecord; allowedWorkspaceIds: () => string[] | null;
   isAllowedWorkspaceId: (workspaceId: string | null | undefined) => boolean;
   getNativeResolver: () => AnyRecord | null; getConfigReader: () => AnyRecord | null;
   getWatcher: () => any; getCapabilitiesPayload: () => Promise<AnyRecord>;
@@ -161,13 +159,11 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
   const authorizerObj = pickObject(deps, ["authorizer", "workspaceAuthorizer", "workspaceAuth", "authz"]) as AnyRecord | undefined;
   const explicitAuthorizer: AnyRecord | null = explicitRoots ? (new WorkspaceAuthorizer(explicitRoots) as unknown as AnyRecord) : authorizerObj ?? null;
   const isExplicitAuth = explicitAuthorizer !== null || explicitRoots !== undefined;
-
   let indexReaderLazy: ReturnType<typeof createIndexReader> | null = null;
   const getIndexReader = (): AnyRecord | null => {
     if (deps.indexReader) return deps.indexReader as AnyRecord;
     if (!dataDir) return null;
-    indexReaderLazy ??= createIndexReader(dataDir);
-    return indexReaderLazy as unknown as AnyRecord;
+    indexReaderLazy ??= createIndexReader(dataDir); return indexReaderLazy as unknown as AnyRecord;
   };
   const readIndexRecords = async (): Promise<AnyRecord[]> => {
     const reader = getIndexReader();
@@ -175,9 +171,7 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
       const via = await callFirstDefinedFn([reader], ["readRecords", "getRecords", "read", "getIndex"], []);
       if (Array.isArray(via.value)) {
         const first = via.value[0] as AnyRecord | undefined;
-        return first && Array.isArray(first.records) ? first.records : (via.value as AnyRecord[]);
-      }
-    }
+        return first && Array.isArray(first.records) ? first.records : (via.value as AnyRecord[]); } }
     return Array.isArray(deps.records) ? (deps.records as AnyRecord[]) : [];
   };
   const derivedWorkspaceId = (candidate: unknown): string | null => {
@@ -185,15 +179,13 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     try { return buildWorkspaceId(resolveCanonicalPath(candidate)); } catch { return null; }
   };
   const derivedAuthorizer: AnyRecord = {
-    workspaceIdForPath: (c: string) => derivedWorkspaceId(c),
-    workspaceIdForCwd: (c: string) => derivedWorkspaceId(c),
+    workspaceIdForPath: (c: string) => derivedWorkspaceId(c), workspaceIdForCwd: (c: string) => derivedWorkspaceId(c),
     workspaceIds: () => [], listWorkspaces: () => [], rootForWorkspaceId: () => null,
     isAuthorized: (c: string) => derivedWorkspaceId(c) !== null,
     verifyRecordCwd: (record: AnyRecord) => {
       const cand = typeof record.cwd === "string" && record.cwd ? record.cwd : typeof record.lockRoot === "string" ? record.lockRoot : null;
       if (!cand) throw new ApiError("forbidden_workspace", "Record has no workspace cwd");
-      return { workspaceId: derivedWorkspaceId(cand), cwd: resolveCanonicalPath(cand) };
-    },
+      return { workspaceId: derivedWorkspaceId(cand), cwd: resolveCanonicalPath(cand) }; },
   };
   const effectiveAuthorizer: AnyRecord = explicitAuthorizer ?? derivedAuthorizer;
   const authorizerFn = (name: string) => { const fn = effectiveAuthorizer?.[name]; return typeof fn === "function" ? fn.bind(effectiveAuthorizer) : null; };
@@ -203,6 +195,26 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     const fn = authorizerFn("workspaceIdForPath") ?? authorizerFn("workspaceIdForCwd");
     try { return fn ? (fn(cand) as string | null) : derivedWorkspaceId(cand); } catch { return null; }
   };
+  // R03: `null` means unrestricted OR explicit non-enumerable (root decides);
+  // explicit enumerable empty/throwing/malformed yields [] (fail closed).
+  const allowedWorkspaceIds = (): string[] | null => {
+    if (!isExplicitAuth) return null;
+    try {
+      const idsFn = authorizerFn("workspaceIds"); const listFn = authorizerFn("listWorkspaces");
+      if (!idsFn && !listFn) return null;
+      const raw: unknown = idsFn ? idsFn() : listFn!();
+      if (!Array.isArray(raw)) return [];
+      const ids: unknown[] = idsFn ? raw : raw.map((w: any) => (typeof w === "string" ? w : w?.workspaceId));
+      return ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+    } catch { return []; }
+  };
+  const isAllowedWorkspaceId = (workspaceId: string | null | undefined): boolean => {
+    if (!isExplicitAuth) return true;
+    if (typeof workspaceId !== "string" || !workspaceId) return false;
+    const allowed = allowedWorkspaceIds();
+    if (allowed !== null) return allowed.includes(workspaceId);
+    try { const rootFn = authorizerFn("rootForWorkspaceId"); if (!rootFn) return false; const root = rootFn(workspaceId); return typeof root === "string" && root.length > 0; } catch { return false; }
+  };
   const assertWorkspaceAllowed = (record: AnyRecord | null, summary: AnyRecord | null, wsQuery?: string): string | null => {
     const summaryWs = typeof summary?.workspaceId === "string" ? summary.workspaceId : null;
     const recordWs = workspaceIdForRecord(record);
@@ -210,79 +222,46 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     const cand = recordCandidate(record);
     if (cand) {
       const verify = authorizerFn("verifyRecordCwd");
-      if (verify) { try { return (verify(record) as AnyRecord).workspaceId ?? recordWs; } catch (e) { throw errorAsApi(e); } }
-      const idFn = authorizerFn("workspaceIdForPath") ?? authorizerFn("workspaceIdForCwd");
-      if (idFn) { let id: string | null = null; try { id = idFn(cand) as string | null; } catch { id = null; } if (!id) throw new ApiError("forbidden_workspace", "Workspace is not authorized"); return id; }
-      return recordWs;
+      let id: string | null = recordWs;
+      if (verify) { try { id = ((verify(record) as AnyRecord).workspaceId ?? recordWs) as string | null; } catch (e) { throw errorAsApi(e); } }
+      else {
+        const idFn = authorizerFn("workspaceIdForPath") ?? authorizerFn("workspaceIdForCwd");
+        if (idFn) { try { id = idFn(cand) as string | null; } catch { id = null; } if (!id) throw new ApiError("forbidden_workspace", "Workspace is not authorized"); }
+      }
+      if (isExplicitAuth && !isAllowedWorkspaceId(id)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
+      return id;
     }
     const effectiveWs = summaryWs ?? recordWs;
-    if (effectiveWs) {
-      let ids: string[] | null = null;
-      try {
-        const idsFn = authorizerFn("workspaceIds"); const listFn = authorizerFn("listWorkspaces");
-        if (idsFn) ids = idsFn() as string[]; else if (listFn) ids = (listFn() as AnyRecord[]).map((w) => String(w.workspaceId));
-      } catch { ids = null; }
-      if (ids && ids.length > 0 && !ids.includes(effectiveWs)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
-      if (isExplicitAuth && ids && ids.length === 0) {
-        const rootFn = authorizerFn("rootForWorkspaceId");
-        if (rootFn) { let root: string | null = null; try { root = rootFn(effectiveWs) as string | null; } catch { root = null; } if (!root) throw new ApiError("forbidden_workspace", "Workspace is not authorized"); }
-      }
-    }
+    if (isExplicitAuth && !isAllowedWorkspaceId(effectiveWs)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
     return effectiveWs;
-  };
-  const allowedWorkspaceIds = (): string[] | null => {
-    if (!isExplicitAuth) return null;
-    try {
-      const idsFn = authorizerFn("workspaceIds");
-      const listFn = authorizerFn("listWorkspaces");
-      const ids = idsFn ? (idsFn() as unknown) : listFn ? (listFn() as AnyRecord[]).map((w) => String(w.workspaceId)) : null;
-      if (!Array.isArray(ids)) return null;
-      const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
-      return clean.length > 0 ? clean : null;
-    } catch { return null; }
-  };
-  const isAllowedWorkspaceId = (workspaceId: string | null | undefined): boolean => {
-    if (!isExplicitAuth) return true;
-    if (typeof workspaceId !== "string" || !workspaceId) return false;
-    const allowed = allowedWorkspaceIds();
-    return allowed === null || allowed.includes(workspaceId);
   };
   const filterSnapshot = (snapshot: AnyRecord): AnyRecord => {
     if (!isExplicitAuth || !isRecord(snapshot)) return snapshot;
-    const allowed = allowedWorkspaceIds();
-    const keep = (ws: unknown): boolean =>
-      typeof ws === "string" && ws.length > 0 && (allowed === null || allowed.includes(ws));
+    const keep = (ws: unknown): boolean => typeof ws === "string" && isAllowedWorkspaceId(ws);
     const filterByWs = <T extends AnyRecord>(items: unknown): T[] =>
       Array.isArray(items) ? (items.filter((item) => isRecord(item) && keep(item.workspaceId)) as T[]) : [];
     const tasks = Array.isArray(snapshot.tasks) ? filterByWs<AnyRecord>(snapshot.tasks) : snapshot.tasks;
     const taskSummaries = Array.isArray(snapshot.taskSummaries) ? filterByWs<AnyRecord>(snapshot.taskSummaries) : snapshot.taskSummaries;
     const liveTasks = Array.isArray(snapshot.liveTasks) ? filterByWs<AnyRecord>(snapshot.liveTasks) : snapshot.liveTasks;
     const leases = Array.isArray(snapshot.leases) ? filterByWs<AnyRecord>(snapshot.leases) : snapshot.leases;
-    const attentionSrc = Array.isArray(snapshot.attention) ? snapshot.attention
-      : Array.isArray(snapshot.attentionItems) ? snapshot.attentionItems : undefined;
+    const attentionSrc = Array.isArray(snapshot.attention) ? snapshot.attention : Array.isArray(snapshot.attentionItems) ? snapshot.attentionItems : undefined;
     const attention = attentionSrc !== undefined ? filterByWs<AnyRecord>(attentionSrc) : undefined;
-    const instances = Array.isArray(snapshot.instances)
-      ? snapshot.instances.map((inst: AnyRecord) => {
-          const instTasks = Array.isArray(inst.tasks) ? inst.tasks.filter((t: AnyRecord) => isRecord(t) && keep(t.workspaceId)) : inst.tasks;
-          return { ...inst, tasks: instTasks, taskCount: Array.isArray(instTasks) ? instTasks.length : inst.taskCount };
-        })
-      : snapshot.instances;
-    const workspaces = Array.isArray(snapshot.workspaces)
-      ? snapshot.workspaces.filter((w: AnyRecord) => isRecord(w) && keep(w.workspaceId))
-      : snapshot.workspaces;
+    const instances = Array.isArray(snapshot.instances) ? snapshot.instances.map((inst: AnyRecord) => {
+      const instTasks = Array.isArray(inst.tasks) ? inst.tasks.filter((t: AnyRecord) => isRecord(t) && keep(t.workspaceId)) : inst.tasks;
+      return { ...inst, tasks: instTasks, taskCount: Array.isArray(instTasks) ? instTasks.length : inst.taskCount };
+    }) : snapshot.instances;
+    const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces.filter((w: AnyRecord) => isRecord(w) && keep(w.workspaceId)) : snapshot.workspaces;
     const next: AnyRecord = { ...snapshot, tasks, taskSummaries, liveTasks, leases, instances, workspaces };
     if (attention !== undefined) { next.attention = attention; next.attentionItems = attention; }
     if (isRecord(snapshot.counts)) {
       const hotCount = Array.isArray(tasks) ? tasks.filter((t: AnyRecord) => t.storageTier === "hot").length : snapshot.counts.hotCount;
-      next.counts = {
-        ...snapshot.counts,
+      next.counts = { ...snapshot.counts,
         totalTasks: Array.isArray(tasks) ? tasks.length : snapshot.counts.totalTasks,
         liveTasks: Array.isArray(liveTasks) ? liveTasks.length : snapshot.counts.liveTasks,
         leases: Array.isArray(leases) ? leases.length : snapshot.counts.leases,
         workspaces: Array.isArray(workspaces) ? workspaces.length : snapshot.counts.workspaces,
         attention: attention !== undefined ? attention.length : snapshot.counts.attention,
-        ...(typeof hotCount === "number" ? { hotCount, coldCount: (Array.isArray(tasks) ? tasks.length : snapshot.counts.totalTasks ?? 0) - hotCount } : {}),
-      };
+        ...(typeof hotCount === "number" ? { hotCount, coldCount: (Array.isArray(tasks) ? tasks.length : snapshot.counts.totalTasks ?? 0) - hotCount } : {}) };
     }
     return next;
   };
@@ -292,26 +271,22 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     const provided = pickObject(deps, ["nativeResolver", "nativeSessionResolver", "resolver", "native", "serviceResolver"]);
     if (provided) return provided as AnyRecord;
     if (!dataDir) return null;
-    nativeLazy ??= new NativeSessionResolver({ dataDir }) as unknown as AnyRecord;
-    return nativeLazy;
+    nativeLazy ??= new NativeSessionResolver({ dataDir }) as unknown as AnyRecord; return nativeLazy;
   };
   let readerLazy: ReturnType<typeof createConfigAndDoctorReader> | null = null;
   const getConfigReader = (): AnyRecord | null => {
     const provided = pickObject(deps, ["configReader", "doctorReader", "configDoctorReader"]);
     if (provided) return provided as AnyRecord;
     if (!dataDir) return null;
-    readerLazy ??= createConfigAndDoctorReader({
-      dataDir,
-      resolver: deps.doctorResolver ?? (getNativeResolver() ? { getCapabilities: () => callFirstMethod(getNativeResolver(), ["getCapabilities", "capabilities"], []) } : null),
-    } as never);
+    readerLazy ??= createConfigAndDoctorReader({ dataDir,
+      resolver: deps.doctorResolver ?? (getNativeResolver() ? { getCapabilities: () => callFirstMethod(getNativeResolver(), ["getCapabilities", "capabilities"], []) } : null) } as never);
     return readerLazy as unknown as AnyRecord;
   };
   const getWatcher = (): any => pickObject(deps, ["watcher", "snapshotWatcher", "events", "sse"]);
   const leasesForSnapshot = (): unknown[] => {
     if (Array.isArray(deps.leases)) return deps.leases;
     if (!dataDir) return [];
-    try { return readActiveLeases(dataDir) as unknown[]; } catch { return []; }
-  };
+    try { return readActiveLeases(dataDir) as unknown[]; } catch { return []; } };
   const getSnapshot = async (): Promise<AnyRecord> => {
     const via = await callFirstDefinedFn([deps.getSnapshot, deps.currentSnapshot, deps.snapshotFn, deps.getCurrentSnapshot], [], [{ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }]);
     if (via.found && isRecord(via.value)) return filterSnapshot(via.value);
@@ -320,8 +295,7 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
       const current = findMethod(watcher, ["getSnapshot", "currentSnapshot"]);
       if (current) { const v = current(); if (isRecord(v)) return filterSnapshot(v); }
       const refreshed = await callFirstDefinedFn([watcher], ["refresh", "rebuild"], []);
-      if (isRecord(refreshed.value)) return filterSnapshot(refreshed.value);
-    }
+      if (isRecord(refreshed.value)) return filterSnapshot(refreshed.value); }
     const built = await callFirstDefinedFn([deps.buildSnapshot], [], [{ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }]);
     if (built.found && isRecord(built.value)) return filterSnapshot(built.value);
     if (isRecord(deps.snapshot)) return filterSnapshot(deps.snapshot);
@@ -332,12 +306,10 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
   const getPersistedRecord = async (taskId: string): Promise<AnyRecord | null> => {
     const via = await callFirstDefinedFn([deps.getTaskRecord, deps.getRecord, deps.findTaskRecord, deps.taskRecord, deps.runLogs, deps.store, deps.runLogStore], ["getTaskRecord", "getRecord", "loadRecord"], [taskId]);
     if (isRecord(via.value)) return via.value;
-    const records = await readIndexRecords();
-    return records.find((r) => r.taskId === taskId) ?? null;
+    const records = await readIndexRecords(); return records.find((r) => r.taskId === taskId) ?? null;
   };
   const resolveTaskContext = async (taskId: string, wsQuery?: string): Promise<TaskContext> => {
-    const record = await getPersistedRecord(taskId);
-    const snapshot = await getSnapshotSafe();
+    const record = await getPersistedRecord(taskId); const snapshot = await getSnapshotSafe();
     const tasks = snapshot && Array.isArray(snapshot.tasks) ? (snapshot.tasks as AnyRecord[]) : [];
     const summary = tasks.find((t) => t.taskId === taskId)
       ?? (Array.isArray(deps.tasks) ? (deps.tasks as AnyRecord[]).find((t) => t.taskId === taskId) : undefined) ?? null;
@@ -355,11 +327,8 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
         || (Array.isArray(r.attempts) && r.attempts.some((a: AnyRecord) => a?.sessionId === sessionId));
       record = (await readIndexRecords()).find(matches) ?? null;
       if (!record) {
-        const snap = await getSnapshotSafe();
-        const tasks = snap && Array.isArray(snap.tasks) ? (snap.tasks as AnyRecord[]) : [];
-        summary = tasks.find(matches) ?? (Array.isArray(deps.tasks) ? (deps.tasks as AnyRecord[]).find(matches) : undefined) ?? null;
-      }
-    }
+        const snap = await getSnapshotSafe(); const tasks = snap && Array.isArray(snap.tasks) ? (snap.tasks as AnyRecord[]) : [];
+        summary = tasks.find(matches) ?? (Array.isArray(deps.tasks) ? (deps.tasks as AnyRecord[]).find(matches) : undefined) ?? null; } }
     if (record || summary) { assertWorkspaceAllowed(record, summary); return; }
     throw new ApiError("forbidden_workspace", "Session workspace is not authorized");
   };
@@ -376,30 +345,100 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     const tiersRaw = isRecord(raw.tiers) ? raw.tiers : {};
     const registration = isRecord(tiersRaw.tier1) && isRecord(tiersRaw.tier1.registration) ? tiersRaw.tier1.registration : null;
     const opencodeVersion = firstDefined(deps.opencodeVersion, deps.openCodeVersion,
-      typeof raw.opencodeVersion === "string" ? raw.opencodeVersion : undefined,
-      typeof raw.openCodeVersion === "string" ? raw.openCodeVersion : undefined,
+      typeof raw.opencodeVersion === "string" ? raw.opencodeVersion : undefined, typeof raw.openCodeVersion === "string" ? raw.openCodeVersion : undefined,
       registration && typeof registration.version === "string" ? registration.version : undefined) ?? null;
     const experimentalRaw = isRecord(raw.experimental) ? raw.experimental : {};
-    const payload: AnyRecord = {
-      ...raw, version: deps.version ?? PLUGIN_VERSION, pluginVersion: deps.version ?? PLUGIN_VERSION,
+    const payload: AnyRecord = { ...raw, version: deps.version ?? PLUGIN_VERSION, pluginVersion: deps.version ?? PLUGIN_VERSION,
       protocolVersion: deps.protocolVersion ?? (typeof raw.protocolVersion === "string" ? raw.protocolVersion : "1"),
-      opencodeVersion, openCodeVersion: opencodeVersion, readOnly: true,
-      resolvedTier, tier: resolvedTier, nativeTier: resolvedTier,
+      opencodeVersion, openCodeVersion: opencodeVersion, readOnly: true, resolvedTier, tier: resolvedTier, nativeTier: resolvedTier,
       source: typeof raw.source === "string" ? raw.source : resolvedTier === 1 ? "service" : resolvedTier === 2 ? "standalone" : "disk",
       experimental: { ...experimentalRaw, contextUsage: typeof experimentalRaw.contextUsage === "boolean" ? experimentalRaw.contextUsage : resolvedTier !== 3 },
-      tiers: Object.keys(tiersRaw).length > 0 ? tiersRaw : { tier1: { available: resolvedTier === 1 }, tier2: { available: resolvedTier === 2 }, tier3: { available: true } },
-    };
+      tiers: Object.keys(tiersRaw).length > 0 ? tiersRaw : { tier1: { available: resolvedTier === 1 }, tier2: { available: resolvedTier === 2 }, tier3: { available: true } } };
     capCache = { at: t, value: payload };
     return structuredClone(payload);
   };
 
-  return {
-    deps, now, dataDir, runsDir, effectiveAuthorizer, isExplicitAuth, authorizerFn,
+  return { deps, now, dataDir, runsDir, effectiveAuthorizer, isExplicitAuth, authorizerFn,
     workspaceIdForRecord, assertWorkspaceAllowed, derivedWorkspaceId, getSnapshot, getSnapshotSafe,
     getPersistedRecord, readIndexRecords, resolveTaskContext, assertSessionAuthorized,
-    filterSnapshot, allowedWorkspaceIds, isAllowedWorkspaceId,
-    getNativeResolver, getConfigReader, getWatcher, getCapabilitiesPayload,
+    filterSnapshot, allowedWorkspaceIds, isAllowedWorkspaceId, getNativeResolver, getConfigReader, getWatcher, getCapabilitiesPayload };
+}
+
+/** F06/R03: reject an explicit ?ws= without positive authorization (never snapshot presence). */
+export function assertExportWorkspaceAuthorized(ctx: RouterContext, snapshot: AnyRecord, ws: string | undefined): void {
+  void snapshot;
+  if (ws && ctx.isExplicitAuth && !ctx.isAllowedWorkspaceId(ws)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
+}
+
+/** F07 (feedback): record gate verifying cwd/lockRoot against the authorizer, fail-closed. */
+export function makeFeedbackRecordFilter(ctx: RouterContext, wsQuery?: string): ((record: AnyRecord) => boolean) | undefined {
+  if (!ctx.isExplicitAuth && !wsQuery) return undefined;
+  return (record: AnyRecord): boolean => {
+    try {
+      const cand = typeof record?.cwd === "string" && record.cwd ? record.cwd
+        : typeof record?.lockRoot === "string" ? record.lockRoot : null;
+      if (!cand) return false; // workspace cannot be established: fail closed
+      const verify = ctx.authorizerFn("verifyRecordCwd");
+      if (verify) { try { verify(record); } catch { return false; } }
+      const ws = ctx.workspaceIdForRecord(record);
+      return Boolean(ws) && (!wsQuery || ws === wsQuery) && ctx.isAllowedWorkspaceId(ws);
+    } catch { return false; }
   };
+}
+
+/**
+ * F07 (collaboration): under explicit workspace restrictions, prove the group
+ * belongs to authorized workspace(s) from index records (collaborationGroupId),
+ * snapshot summaries, entry/member taskIds, and direct cwd/workspaceId fields.
+ * Fail closed (403) on unauthorized, mixed, or unknown evidence — including
+ * empty groups whose workspace cannot be established.
+ */
+export async function assertCollabGroupAuthorized(ctx: RouterContext, groupId: string, result: AnyRecord): Promise<void> {
+  if (!ctx.isExplicitAuth) return;
+  const records = await ctx.readIndexRecords().catch(() => [] as AnyRecord[]);
+  const byTask = new Map<string, AnyRecord>();
+  for (const r of records) if (isRecord(r) && typeof r.taskId === "string") byTask.set(r.taskId, r);
+  const snap = await ctx.getSnapshotSafe();
+  const summaries = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
+  for (const t of summaries) if (isRecord(t) && typeof t.taskId === "string" && !byTask.has(t.taskId)) byTask.set(t.taskId, t);
+  const evidenced = new Set<string>();
+  let unknown = false; let unauthorized = false;
+  const noteWs = (ws: unknown): void => {
+    if (typeof ws !== "string" || !ws) return;
+    if (ctx.isAllowedWorkspaceId(ws)) evidenced.add(ws); else unauthorized = true;
+  };
+  const noteCwd = (cwd: unknown): void => {
+    if (typeof cwd !== "string" || !cwd) return;
+    const ws = ctx.workspaceIdForRecord({ cwd });
+    if (ws) noteWs(ws); else unknown = true;
+  };
+  const noteTask = (taskId: unknown): void => {
+    if (typeof taskId !== "string" || !taskId) return;
+    const hit = byTask.get(taskId);
+    if (!hit) { unknown = true; return; }
+    if (typeof hit.cwd === "string" || typeof hit.lockRoot === "string") noteCwd(typeof hit.cwd === "string" ? hit.cwd : hit.lockRoot);
+    else noteWs(hit.workspaceId);
+  };
+  const noteEntry = (e: unknown): void => {
+    if (!isRecord(e)) return;
+    noteTask(e.taskId);
+    if (isRecord(e.from)) noteTask(e.from.taskId);
+    noteWs(e.workspaceId); noteCwd(e.cwd);
+  };
+  noteWs(result.workspaceId); noteCwd(result.cwd);
+  if (Array.isArray(result.workspaceIds)) result.workspaceIds.forEach((w) => noteWs(w));
+  for (const key of ["members", "memberTaskIds"] as const) {
+    const list = result[key];
+    if (Array.isArray(list)) for (const m of list) { if (typeof m === "string") noteTask(m); else noteEntry(m); }
+  }
+  for (const r of records) if (isRecord(r) && r.collaborationGroupId === groupId) noteTask(r.taskId);
+  for (const key of ["entries", "unresolvedQuestions", "questions", "unresolvedBlockers", "blockers"] as const) {
+    const list = result[key];
+    if (Array.isArray(list)) list.forEach(noteEntry);
+  }
+  if (unauthorized || unknown || evidenced.size === 0) {
+    throw new ApiError("forbidden_workspace", "Collaboration group workspace is not authorized");
+  }
 }
 
 /** Safe persisted projection (no cwd/logPath/structured secrets) for task detail. */
@@ -427,28 +466,19 @@ export function persistedSafeFields(record: AnyRecord | null, summary: AnyRecord
     filesChangedCount: Array.isArray(rec.filesChanged) ? rec.filesChanged.length : 0, summaryExcerpt: rec.summaryExcerpt,
     collaborationGroupId: rec.collaborationGroupId ?? null, batchId: rec.batchId ?? null, batchItemId: rec.batchItemId ?? null,
     batchWave: finiteOrNull(rec.batchWave), dependsOnTaskIds: rec.dependsOnTaskIds, handoffFromTaskIds: rec.handoffFromTaskIds,
-    previousSessionIds: rec.previousSessionIds, rotationReason: rec.rotationReason ?? null, attempts: rec.attempts, source: "persisted",
-  };
+    previousSessionIds: rec.previousSessionIds, rotationReason: rec.rotationReason ?? null, attempts: rec.attempts, source: "persisted" };
 }
-
 export function buildTaskDetailPayload(ctx: RouterContext, taskId: string, t: TaskContext): AnyRecord {
   const persisted = persistedSafeFields(t.record, t.summary, ctx.workspaceIdForRecord);
-  const src: AnyRecord = t.summary ?? t.record ?? {};
-  const hints = buildTaskHints(taskId);
-  return {
-    taskId, workspaceId: t.workspaceId ?? persisted.workspaceId ?? null,
+  const src: AnyRecord = t.summary ?? t.record ?? {}; const hints = buildTaskHints(taskId);
+  return { taskId, workspaceId: t.workspaceId ?? persisted.workspaceId ?? null,
     task: persisted, summary: persisted, persisted, liveTask: t.live, live: t.live,
-    lineage: {
-      batchId: src.batchId ?? null, batchItemId: src.batchItemId ?? null, batchWave: src.batchWave ?? null,
+    lineage: { batchId: src.batchId ?? null, batchItemId: src.batchItemId ?? null, batchWave: src.batchWave ?? null,
       dependsOnTaskIds: src.dependsOnTaskIds ?? [], handoffFromTaskIds: src.handoffFromTaskIds ?? [],
       dependencyWaitMs: src.dependencyWaitMs ?? null, previousSessionIds: src.previousSessionIds ?? [],
-      rotationReason: src.rotationReason ?? null, collaborationGroupId: src.collaborationGroupId ?? null,
-    },
+      rotationReason: src.rotationReason ?? null, collaborationGroupId: src.collaborationGroupId ?? null },
     attempts: Array.isArray(src.attempts) ? src.attempts : Array.isArray(persisted.attempts) ? persisted.attempts : [],
-    tokenPresence: src.tokenPresence ?? persisted.tokenPresence ?? null,
-    tokens: src.tokens ?? persisted.tokens ?? null,
-    verification: src.verification ?? persisted.verification ?? null,
-    sessionId: src.sessionId ?? persisted.sessionId ?? null,
-    acceptance: "unobservable", hints, cliHints: hints, steerHint: hints.steer, cancelHint: hints.cancel,
-  };
+    tokenPresence: src.tokenPresence ?? persisted.tokenPresence ?? null, tokens: src.tokens ?? persisted.tokens ?? null,
+    verification: src.verification ?? persisted.verification ?? null, sessionId: src.sessionId ?? persisted.sessionId ?? null,
+    acceptance: "unobservable", hints, cliHints: hints, steerHint: hints.steer, cancelHint: hints.cancel };
 }

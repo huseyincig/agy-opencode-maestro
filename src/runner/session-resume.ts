@@ -223,12 +223,19 @@ function commitResumeState(prep: PrepState): void {
     finishedAt: t.finishedAt, pendingQuestion: t.pendingQuestion, result: t.result,
     sourceRevision: t.sourceRevision, fileFingerprints: t.fileFingerprints,
     execStartedAt: t.execStartedAt, turnStartedAt: t.turnStartedAt, hydratedFromDisk: t.hydratedFromDisk,
-    previousSessionIds: t.previousSessionIds, rotationReason: t.rotationReason,
+    previousSessionIds: t.previousSessionIds, rotationReason: t.rotationReason, sessionReused: t.sessionReused,
   };
   t.baseRole = baseRole!;
   t.agent = effectiveAgent;
   t.stallThresholdMs = config!.stallThresholdMs;
-  if (prep.rotatedSession) appendPreviousSession(t, t.sessionId, prep.rotationReason as never);
+  // F09: record the genuine resume outcome before the strict persist below. A
+  // rotated session is fresh (never reused) even though turnGeneration rose.
+  if (prep.rotatedSession) {
+    appendPreviousSession(t, t.sessionId, prep.rotationReason as never);
+    t.sessionReused = false;
+  } else {
+    t.sessionReused = true;
+  }
   t.sessionId = resumedSessionId;
   t.modelUsed = resumedModelUsed!;
   t.permissionHash = currentHash;

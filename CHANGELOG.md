@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-13
+
+Control Center and runtime security, concurrency, authorization, caching, and performance drill-down hardening release.
+
+### Security
+
+- **In-place authenticated singleton bootstrap reissue:** Opening Control Center from another Maestro instance sharing the same data directory now issues a fresh, short-lived, single-use bootstrap code from a bounded pool via a locally authenticated `POST /api/auth/reissue` endpoint (`0600` HMAC/nonce key, rejecting browser `Origin` and `Sec-Fetch-Site` headers, never persisting plaintext bootstrap codes), preserving the running PID, port, and existing authenticated browser sessions.
+- **Fail-closed explicit workspace authorization:** Explicit workspace restrictions now enforce authorization consistently across `/api/collab/:groupId`, `/api/feedback/draft`, `/api/config`, `/api/performance`, `/api/export`, `/api/snapshot`, and live SSE projections (`buildSnapshot`), failing closed whenever an explicit allow-list is empty, unavailable, malformed, or throws, while preserving normal unrestricted multi-repository discovery.
+- **Session-bound SSE revocation and idle expiry:** Revoking a session via `DELETE /api/auth/session` or exceeding its idle TTL now immediately terminates only that session's active `/api/events` SSE streams without passive SSE heartbeats extending idle TTL.
+- **Zero npm audit vulnerabilities:** Upgraded `zod` (`^4.6.7`, runtime), `vitest` (`^5.1.2`, dev), and `esbuild` (`^0.28.2`, dev), tightening unbounded integer MCP schemas in `aom_collab_*` to 32-bit bounds for Zod v4 JSON Schema compatibility (`npm audit` and `npm audit --omit=dev` both report `0 vulnerabilities`, retaining 2 runtime dependencies).
+
+### Fixed
+
+- **Three-process lock reclamation and process-identity safety:** Serialized lock acquisition, stale reclamation, and ownership-scoped release behind a per-lock transaction gate (`${lockPath}.gate`) with exact pre/post-rename `dev + ino + token + raw` verification, preventing a third contender from claiming a temporarily vacant lock path during reclamation or replacement restoration. Added 3-state command-line verification (`confirmed`, `different_process`, `unverifiable`) and recorded `pidStartTime` in lock files so unverifiable live PIDs (including on Windows) fail closed on startup and never receive unsafe stop signals.
+- **Effective SSE backpressure bounds:** `SnapshotWatcher` now tracks `waitingForDrain`, enforces event-count and byte caps before queueing blocked frames, and disconnects only the slow client without affecting healthy subscribers.
+- **Live Task Detail auto-refresh and native context usage contract:** `TaskDetail` now refreshes automatically via `AbortController` + sequence-guarded background fetches whenever the selected task's summary or live signature changes, and `NativePanel` reads normalized flat `ContextUsageProjection` fields directly without `NaN` on missing/zero limits while displaying degraded reasons honestly.
+- **Scoped Control Center exports:** `ExportDrawer` and `GET /api/export` now enforce the active UI scope (`ws`, `instance`, `range`, `q`, `role`, `model`, `status`, `batch`, `skill`, `attemptModel`, `attemptStatus`) with consistent recomputed counts and an explicit `scope=all` authorized-data option.
+- **Attempt-level performance drill-down and genuine `sessionReused`:** `Performance` now separates final-task model tables (with multi-model fallback caveats) from recorded attempt-ledger tables whose drill-down links filter `task.attempts` on the same attempt record with exact `#variant` and distinct `failed` vs `timed_out` semantics, while `sessionReused` is persisted explicitly on genuine same-session reuse rather than inferred from `turnGeneration`.
+- **Same-origin upgrade asset caching:** `GET /` serves `Cache-Control: no-store` referencing content-hashed `immutable` `/assets/app.<hash>.js|css` bundles, while stable `/assets/app.js|css` routes use `Cache-Control: no-cache` with `ETag`/`304` validation.
+
 ## [0.4.1] - 2026-12-13
 
 Control Center usability, responsive layout, cross-screen navigation, and live runtime reliability fixes.

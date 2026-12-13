@@ -1,6 +1,7 @@
 import { sanitizeFeedbackText } from "../../feedback.js";
 import { redactText } from "../../security.js";
 import { assertNoForbiddenSecrets } from "../security/project.js";
+import { parseRangeMs } from "../router-helpers.js";
 
 // Static redacted JSON export (P03 §3.4 / §5.1): T3 and T4 fields are stripped
 // unconditionally, T2 workspace paths are excluded by default and only kept
@@ -251,6 +252,161 @@ export function buildRedactedExportSnapshot(
   const safe = processed === undefined ? null : processed;
   assertNoForbiddenSecrets(safe);
   return safe;
+}
+
+// ---------------------------------------------------------------------------
+// F06: selected-scope filtering for /api/export (server-side mirror of the UI
+// scope semantics in ui/viewmodel/overview.ts). Callers MUST pass an already
+// authorization-filtered snapshot; this narrows it further and recomputes
+// counts/retentionStats so an export can never widen access.
+// ---------------------------------------------------------------------------
+export interface ExportScopeParams {
+  ws?: string; instance?: string; range?: string; q?: string; role?: string;
+  model?: string; status?: string; batch?: string; skill?: string;
+  attemptModel?: string; attemptStatus?: string;
+}
+
+/** Alias matching the R02 naming for the same scope-filter shape. */
+export type ExportScopeFilter = ExportScopeParams;
+
+type ExportRecord = Record<string, any>;
+function isExportRecord(v: unknown): v is ExportRecord {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+function exportModelMatches(modelUsed: unknown, actual: unknown, want: string): boolean {
+  const base = (m: unknown): string => (typeof m === "string" ? m.split("#")[0] ?? "" : "");
+  return want.includes("#") ? modelUsed === want || actual === want : base(modelUsed) === want || base(actual) === want;
+}
+function exportStatusMatches(status: unknown, want: string): boolean {
+  const s = typeof status === "string" ? status : "";
+  return want === "active" ? s === "running" || s === "queued"
+    : want === "failed" ? s === "failed" || s === "timed_out" : s === want;
+}
+function recordTime(t: ExportRecord, keys: readonly string[]): number | null {
+  for (const k of keys) if (typeof t[k] === "number" && Number.isFinite(t[k])) return t[k];
+  return null;
+}
+
+/** Narrow an (already authorized) snapshot to the selected scope; recompute counts. */
+export function applyExportScopeFilter(snapshot: unknown, scope: ExportScopeParams): ExportRecord {
+  const source: ExportRecord = isExportRecord(snapshot) ? snapshot : {};
+  const clean = (v: string | undefined): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
+  const ws = clean(scope.ws); const instance = clean(scope.instance); const range = clean(scope.range);
+  const q = clean(scope.q); const role = clean(scope.role); const model = clean(scope.model);
+  const status = clean(scope.status); const batch = clean(scope.batch); const skill = clean(scope.skill);
+  const attemptModel = clean(scope.attemptModel); const attemptStatus = clean(scope.attemptStatus);
+  if (!ws && !instance && !range && !q && !role && !model && !status && !batch && !skill && !attemptModel && !attemptStatus) return source;
+  const rangeMs = range ? parseRangeMs(range) : undefined;
+  const asOf = typeof source.asOf === "number" && Number.isFinite(source.asOf) ? source.asOf : Date.now();
+  const cutoff = rangeMs !== undefined ? asOf - rangeMs : null;
+  const needle = q?.trim().toLowerCase();
+  const skillsOf = (t: ExportRecord): string[] => [
+    ...(Array.isArray(t.requestedSkills) ? t.requestedSkills : []),
+    ...(Array.isArray(t.skillsInjected) ? t.skillsInjected : []),
+    ...(Array.isArray(t.skillsRecommended) ? t.skillsRecommended : []),
+    ...(Array.isArray(t.skillsUsed) ? t.skillsUsed : []),
+  ].filter((x): x is string => typeof x === "string");
+  const haystackMatches = (parts: readonly unknown[]): boolean =>
+    !needle || parts.map((p) => (typeof p === "string" ? p : "")).join("\n").toLowerCase().includes(needle);
+  const taskMatches = (t: ExportRecord): boolean => {
+    if (ws && t.workspaceId !== ws) return false;
+    if (instance && t.instanceId !== instance && t.ownerInstanceId !== instance) return false;
+    if (role && t.role !== role && t.baseRole !== role) return false;
+    if (model && !exportModelMatches(t.modelUsed, t.actualModelUsed, model)) return false;
+    if (status && !exportStatusMatches(t.status, status)) return false;
+    // R02 attempt drill-down: exact model+variant and exact attempt status on
+    // the SAME recorded attempt; no fabricated memberships for legacy tasks
+    // without an attempt ledger, and failed/timed_out stay distinct.
+    if (attemptModel || attemptStatus) {
+      const attempts = Array.isArray(t.attempts) ? t.attempts : [];
+      const matchesAttempt = attempts.some(
+        (attempt: unknown) =>
+          isExportRecord(attempt) &&
+          (!attemptModel || attempt.model === attemptModel) &&
+          (!attemptStatus || attempt.status === attemptStatus),
+      );
+      if (!matchesAttempt) return false;
+    }
+    if (batch && (t.batchId ?? null) !== batch) return false;
+    if (skill && !skillsOf(t).includes(skill)) return false;
+    if (cutoff !== null) { const at = recordTime(t, ["finishedAt", "updatedAt", "startedAt"]); if (at === null || at < cutoff) return false; }
+    return haystackMatches([t.taskId, t.role, t.baseRole, t.modelUsed, t.actualModelUsed, t.status, t.errorCategory, t.summaryExcerpt]);
+  };
+  const liveMatches = (t: ExportRecord): boolean => {
+    if (ws && t.workspaceId !== ws) return false;
+    if (instance && t.instanceId !== instance) return false;
+    if (role && t.role !== role && t.baseRole !== role) return false;
+    if (model && !exportModelMatches(t.modelUsed, null, model)) return false;
+    if (status && !exportStatusMatches(t.status, status)) return false;
+    if (cutoff !== null) { const at = recordTime(t, ["startedAt", "lastEventAt"]); if (at === null || at < cutoff) return false; }
+    return haystackMatches([t.taskId, t.role, t.baseRole, t.modelUsed, t.status, t.phase]);
+  };
+  const filterList = (v: unknown, ok: (r: ExportRecord) => boolean): ExportRecord[] =>
+    Array.isArray(v) ? v.filter((x): x is ExportRecord => isExportRecord(x) && ok(x)) : [];
+  const tasks = filterList(source.tasks, taskMatches);
+  const taskSummaries = Array.isArray(source.taskSummaries) ? filterList(source.taskSummaries, taskMatches) : tasks;
+  const originalTaskIds = new Set<string>();
+  for (const t of filterList(source.tasks, () => true)) if (typeof t.taskId === "string") originalTaskIds.add(t.taskId);
+  for (const t of filterList(source.taskSummaries, () => true)) if (typeof t.taskId === "string") originalTaskIds.add(t.taskId);
+  const keptTaskIds = new Set<string>();
+  for (const t of [...tasks, ...taskSummaries]) if (typeof t.taskId === "string") keptTaskIds.add(t.taskId);
+  // Live/lease rows have no batch/skill/attempt fields: when those filters are
+  // active a row survives only if its task summary survived (or it has no summary).
+  const joinFiltered = (taskId: unknown): boolean =>
+    (!batch && !skill && !attemptModel && !attemptStatus) || !originalTaskIds.has(String(taskId)) || keptTaskIds.has(String(taskId));
+  const liveTasks = filterList(source.liveTasks, (t) => liveMatches(t) && joinFiltered(t.taskId));
+  const keptLiveIds = new Set(liveTasks.map((t) => String(t.taskId)));
+  const leases = filterList(source.leases, (l) => {
+    if (ws && l.workspaceId !== ws) return false;
+    if (instance && l.ownerInstanceId !== instance && l.instanceId !== instance) return false;
+    if (needle && !(typeof l.taskId === "string" && l.taskId.toLowerCase().includes(needle))) return false;
+    if (cutoff !== null) { const at = recordTime(l, ["acquiredAt"]); if (at !== null && at < cutoff) return false; }
+    return joinFiltered(l.taskId);
+  });
+  const instances: ExportRecord[] = [];
+  if (Array.isArray(source.instances)) {
+    for (const inst of source.instances) {
+      if (!isExportRecord(inst) || (instance && inst.instanceId !== instance)) continue;
+      const nestedRaw = Array.isArray(inst.tasks) ? inst.tasks : [];
+      const nested = nestedRaw.filter((x): x is ExportRecord =>
+        isExportRecord(x) && (keptTaskIds.has(String(x.taskId)) || keptLiveIds.has(String(x.taskId))));
+      if (nested.length === 0 && nestedRaw.length > 0) continue; // selected scope has no rows in this instance
+      instances.push({ ...inst, tasks: nested, taskCount: nested.length });
+    }
+  }
+  const workspaces: ExportRecord[] = [];
+  if (Array.isArray(source.workspaces)) {
+    for (const wsrc of source.workspaces) {
+      if (!isExportRecord(wsrc) || (ws && wsrc.workspaceId !== ws)) continue;
+      const wid = typeof wsrc.workspaceId === "string" ? wsrc.workspaceId : "";
+      const wTasks = tasks.filter((t) => t.workspaceId === wid);
+      const wLive = liveTasks.filter((t) => t.workspaceId === wid);
+      const ids = [...new Set([...wTasks.map((t) => t.instanceId ?? t.ownerInstanceId), ...wLive.map((t) => t.instanceId)]
+        .filter((x): x is string => typeof x === "string" && Boolean(x)))].sort();
+      if (instance && !ids.includes(instance)) continue;
+      workspaces.push({ ...wsrc, taskCount: wTasks.length, liveTaskCount: wLive.length, instanceIds: ids });
+    }
+  }
+  const attentionSrc = Array.isArray(source.attention) ? source.attention
+    : Array.isArray(source.attentionItems) ? source.attentionItems : undefined;
+  const attention = attentionSrc?.filter((x): x is ExportRecord =>
+    isExportRecord(x) && (keptTaskIds.has(String(x.taskId)) || keptLiveIds.has(String(x.taskId))));
+  const hotCount = tasks.filter((t) => t.storageTier === "hot").length;
+  const next: ExportRecord = { ...source, tasks, liveTasks, leases, instances, workspaces };
+  if (Array.isArray(source.taskSummaries)) next.taskSummaries = taskSummaries;
+  if (attention !== undefined) { next.attention = attention; next.attentionItems = attention; }
+  if (isExportRecord(source.counts)) {
+    next.counts = {
+      ...source.counts, totalTasks: tasks.length, liveTasks: liveTasks.length, instances: instances.length,
+      leases: leases.length, workspaces: workspaces.length,
+      attention: attention !== undefined ? attention.length : source.counts.attention,
+      hotCount, coldCount: tasks.length - hotCount,
+    };
+  }
+  if (isExportRecord(source.retentionStats)) {
+    next.retentionStats = { ...source.retentionStats, hotCount, coldCount: tasks.length - hotCount, totalRetained: tasks.length };
+  }
+  return next;
 }
 
 function exportFilename(scope: string | undefined, extension: string): string {

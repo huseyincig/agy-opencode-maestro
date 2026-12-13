@@ -17,9 +17,11 @@ export interface ScopeParams {
   status?: string;
   batch?: string;
   skill?: string;
+  attemptModel?: string;
+  attemptStatus?: string;
 }
 
-export const SCOPE_KEYS = ["ws", "instance", "range", "q", "role", "model", "status", "batch", "skill"] as const;
+export const SCOPE_KEYS = ["ws", "instance", "range", "q", "role", "model", "status", "batch", "skill", "attemptModel", "attemptStatus"] as const;
 
 /** Merge a patch into a scope, dropping empty/undefined values. */
 export function withScope(scope: ScopeParams, patch: Partial<ScopeParams>): ScopeParams {

@@ -89,6 +89,13 @@ export interface TasksViewModel {
   rows: TaskRow[];
   filteredTasks: TaskRow[];
   total: number;
+  /** Distinct taskIds in `rows` (a task with multiple matching attempts appears once). */
+  distinctTaskCount: number;
+  /** Active recorded-attempt drill-down (R02), distinct from final-task model/status. */
+  attemptModel: string | null;
+  attemptStatus: string | null;
+  hasAttemptFilter: boolean;
+  attemptFilterLabel: string | null;
   groups: TaskBatchGroup[];
   batches: TaskBatchGroup[];
   ganttItems: GanttInputItem[];
@@ -282,9 +289,19 @@ export function buildTasksViewModel(
   scope: ScopeParams | null = {},
 ): TasksViewModel {
   scope = scope ?? {};
+  const attemptModel = scope.attemptModel ?? null;
+  const attemptStatus = scope.attemptStatus ?? null;
+  const hasAttemptFilter = attemptModel !== null || attemptStatus !== null;
+  const attemptFilterLabel = hasAttemptFilter
+    ? `Attempt filter: ${[
+        attemptModel !== null ? `attemptModel=${attemptModel}` : null,
+        attemptStatus !== null ? `attemptStatus=${attemptStatus}` : null,
+      ].filter((part): part is string => part !== null).join(", ")} (single recorded attempt, not final task model/status)`
+    : null;
   if (snapshot === null) {
     return {
-      tasks: [], rows: [], filteredTasks: [], total: 0,
+      tasks: [], rows: [], filteredTasks: [], total: 0, distinctTaskCount: 0,
+      attemptModel, attemptStatus, hasAttemptFilter, attemptFilterLabel,
       groups: [], batches: [], ganttItems: [], ganttInputs: [],
       dagNodes: [], dagInputs: [], legacyCount: 0, hasLegacyPreG02: false, isEmpty: true,
     };
@@ -353,6 +370,8 @@ export function buildTasksViewModel(
     rows,
     filteredTasks: rows,
     total: rows.length,
+    distinctTaskCount: new Set(rows.map((r) => r.taskId)).size,
+    attemptModel, attemptStatus, hasAttemptFilter, attemptFilterLabel,
     groups,
     batches: groups,
     ganttItems,

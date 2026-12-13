@@ -109,7 +109,10 @@ async function boot(deps: Record<string, unknown>, opts: { authenticate?: boolea
   const auth = new ControlCenterAuth(); const code = auth.issueBootstrapCode();
   const handle = createControlCenterServer({
     auth, instanceId: "http-it", version: "9.9.9-server", protocolVersion: "1",
-    assets: { "app.js": { body: "console.log(1)", contentType: "text/javascript" } },
+    assets: {
+      "app.js": { body: "console.log(1)", contentType: "text/javascript" },
+      "app.abcdef123456.js": { body: "console.log(1)", contentType: "text/javascript", immutable: true },
+    },
     handleApi: createControlCenterRouter(deps as never),
   });
   closables.push(() => handle.close());
@@ -145,14 +148,20 @@ describe("HTTP shell: health, index, assets, host/origin/auth gates", () => {
     expect(r.headers["cache-control"]).toBe("no-store"); expect(r.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
-  it("serves the index page and immutable assets; traversal and misses are 404", async () => {
+  it("serves no-store index, no-cache+ETag stable assets, immutable hashed assets; traversal and misses are 404", async () => {
     const b = await boot(makeWorld().deps, { authenticate: false });
     const index = await rawRequest(b.port, { path: "/", headers: HOST });
     expect(index.status).toBe(200); expect(index.headers["content-type"]).toContain("text/html");
+    expect(index.headers["cache-control"]).toBe("no-store");
     expect(index.body).toContain("Maestro Control Center");
     const asset = await rawRequest(b.port, { path: "/assets/app.js", headers: HOST });
-    expect(asset.status).toBe(200); expect(asset.headers["cache-control"]).toContain("immutable");
+    expect(asset.status).toBe(200); expect(asset.headers["cache-control"]).toBe("no-cache");
+    expect(asset.headers.etag).toBeTypeOf("string");
     expect(asset.body).toContain("console.log(1)");
+    const notMod = await rawRequest(b.port, { path: "/assets/app.js", headers: { ...HOST, "If-None-Match": String(asset.headers.etag) } });
+    expect(notMod.status).toBe(304);
+    const hashed = await rawRequest(b.port, { path: "/assets/app.abcdef123456.js", headers: HOST });
+    expect(hashed.status).toBe(200); expect(hashed.headers["cache-control"]).toContain("immutable");
     for (const p of ["/assets/..%2fserver.ts", "/assets/nope.js", "/no-such-page"]) {
       expect((await rawRequest(b.port, { path: p, headers: HOST })).status, p).toBe(404);
     }
@@ -440,5 +449,38 @@ describe("SSE over real sockets", () => {
     const b = await boot(makeWorld().deps);
     const r = await b.get("/api/events");
     expect(r.status).toBe(429); expect(errCode(r)).toBe("rate_limited");
+  });
+
+  it("F11: revoking one session over HTTP immediately terminates only its live SSE stream", async () => {
+    const w = makeWorld();
+    let seq = 1;
+    const watcher = createSnapshotWatcher({ dataDir: w.dataDir, maxClients: 4, buildFn: () => ({ ...w.snapshot, seq: seq++ }) as never });
+    closables.push(() => watcher.close());
+    const auth = new ControlCenterAuth();
+    const sA = auth.createSession(); const sB = auth.createSession();
+    const handle = createControlCenterServer({ auth, instanceId: "f11-it", handleApi: createControlCenterRouter({ ...w.deps, watcher } as never) });
+    closables.push(() => handle.close());
+    const { port } = await handle.listen();
+    if (!port) throw new Error("no port");
+    const openSse = (token: string) => new Promise<{ req: http.ClientRequest; res: http.IncomingMessage; ended: Promise<void>; chunks: string[] }>((resolve, reject) => {
+      const chunks: string[] = []; let settled = false;
+      let done!: () => void; const ended = new Promise<void>((r) => { done = r; });
+      const req = http.request({ host: "127.0.0.1", port, method: "GET", path: "/api/events", headers: { ...HOST, Cookie: `aom_cc=${token}` } }, (res) => {
+        res.setEncoding("utf8");
+        res.on("end", done); res.on("close", done);
+        res.on("data", (c: string) => { chunks.push(c); if (!settled && chunks.join("").includes("event: snapshot")) { settled = true; resolve({ req, res, ended, chunks }); } });
+      });
+      req.on("error", (e) => { if (!settled) reject(e); else done(); }); req.end();
+    });
+    const a = await openSse(sA.token); const b = await openSse(sB.token);
+    try {
+      let bEnded = false; void b.ended.then(() => { bEnded = true; });
+      const del = await rawRequest(port, { method: "DELETE", path: "/api/auth/session", headers: { ...HOST, ...ORIGIN, Cookie: `aom_cc=${sA.token}`, "X-Maestro-CSRF": sA.csrfToken } });
+      expect(del.status).toBe(200);
+      await Promise.race([a.ended, new Promise((_, rej) => setTimeout(() => rej(new Error("Session A SSE stayed open")), 2_000))]);
+      expect(bEnded).toBe(false);
+      await watcher.refresh();
+      expect(watcher.clientCount()).toBe(1);
+    } finally { a.req.destroy(); b.req.destroy(); await watcher.close(); }
   });
 });

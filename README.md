@@ -1,7 +1,7 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.4.1](https://img.shields.io/badge/Version-v0.4.1-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.4.2](https://img.shields.io/badge/Version-v0.4.2-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -144,7 +144,7 @@ Flags accept both `--flag value` and `--flag=value` forms.
 
 ### Bootstrap sign-in
 
-The startup banner prints a one-time bootstrap code and, for TCP mode, an `Open:` URL carrying it in the fragment (`#bootstrap=<code>`). Use it promptly: codes are single-use and expire after 5 minutes (300 seconds), and five failed attempts lock bootstrap exchange (restart the Control Center — or call `aom_doctor({ controlCenter: "open" })` — to issue a fresh code). The browser exchanges the fragment code for an `HttpOnly; SameSite=Strict` session cookie; the code is never sent as a query parameter. In `--socket` mode there is no printed URL, so open the forwarded address (below) and paste the code printed in the server console when prompted.
+The startup banner prints a one-time bootstrap code and, for TCP mode, an `Open:` URL carrying it in the fragment (`#bootstrap=<code>`). Use it promptly: codes are single-use and expire after 5 minutes (300 seconds). Calling `aom_doctor({ controlCenter: "open" })` (even from another Maestro instance sharing the same data directory) reissues a fresh code in place without restarting the running Control Center or invalidating existing browser sessions. Five failed attempts lock bootstrap exchange; to clear a lockout, explicitly stop and restart (`aom_doctor({ controlCenter: "stop" })` followed by `"open"`). The browser exchanges the fragment code for an `HttpOnly; SameSite=Strict` session cookie; revoking or expiring a session also terminates its active SSE stream. The code is never sent as a query parameter. In `--socket` mode there is no printed URL, so open the forwarded address (below) and paste the code printed in the server console when prompted.
 
 ### Remote access with `ssh -L`
 

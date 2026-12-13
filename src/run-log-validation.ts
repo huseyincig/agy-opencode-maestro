@@ -107,7 +107,7 @@ const OPTIONAL_STRING_RECORD_KEYS = [
   "batchId", "batchItemId", "rotationReason",
 ] as const;
 const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"] as const;
-const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"] as const;
+const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated", "sessionReused"] as const;
 const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
   "workspaceRoots", "writeScope", "requestedSkills", "skillsInjected", "skillsRecommended", "skillsUsed", "warnings",
   "dependsOnTaskIds", "handoffFromTaskIds", "previousSessionIds",
