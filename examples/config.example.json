@@ -15,6 +15,8 @@
     "autoRouting": true,
     "autoSelectSkills": true,
     "autoRotateGoAccounts": true,
+    "autoStartControlCenter": true,
+    "controlCenterPort": 0,
     "diffExcludePaths": []
   },
   "roles": {

@@ -1,7 +1,30 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readProcessStartTime } from "./run-log-lock.js";
 import { redactText, writeFileAtomicPrivate } from "./security.js";
 import type { RoleId, RoleName, TaskPhase, TaskStatus } from "./types.js";
+
+export interface LiveRuntimeSnapshot {
+  globalSlots: { active: number; limit: number; waiting: number };
+  activeCooldowns: Array<{ scope: "provider" | "model"; key: string; untilMs: number }>;
+}
+
+export type LiveRuntimeProvider = () => LiveRuntimeSnapshot | undefined;
+
+export function sanitizeLiveRuntimeSnapshot(raw: LiveRuntimeSnapshot | undefined): LiveRuntimeSnapshot | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const slots = (raw as LiveRuntimeSnapshot).globalSlots;
+  if (!slots || typeof slots !== "object") return undefined;
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0);
+  const cooldowns = Array.isArray(raw.activeCooldowns) ? raw.activeCooldowns : [];
+  return {
+    globalSlots: { active: num(slots.active), limit: num(slots.limit), waiting: num(slots.waiting) },
+    activeCooldowns: cooldowns
+      .filter((c) => c && (c.scope === "provider" || c.scope === "model") && typeof c.key === "string" && typeof c.untilMs === "number")
+      .slice(0, 20)
+      .map((c) => ({ scope: c.scope, key: c.key.slice(0, 128), untilMs: Math.trunc(c.untilMs) })),
+  };
+}
 
 function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -36,8 +59,10 @@ export interface LiveTaskEntry {
 
 export interface LiveInstanceRecord {
   pid: number;
+  pidStartTime?: string;
   updatedAt: number;
   tasks: LiveTaskEntry[];
+  runtime?: LiveRuntimeSnapshot;
 }
 
 /** Legacy shared-file shape (still read for sweeping and statusline compatibility). */
@@ -167,8 +192,9 @@ function collectActiveTasks(tasks: Iterable<LiveTaskLike>): LiveTaskEntry[] {
   return active;
 }
 
-function computeLiveSignature(active: LiveTaskEntry[]): string {
-  return JSON.stringify(
+function computeLiveSignature(active: LiveTaskEntry[], runtime?: LiveRuntimeSnapshot): string {
+  return JSON.stringify([
+    runtime ?? null,
     active.map((a) => [
       a.taskId,
       a.role,
@@ -182,7 +208,7 @@ function computeLiveSignature(active: LiveTaskEntry[]): string {
       a.lastTool ?? "",
       a.pendingQuestion ?? "",
     ]),
-  );
+  ]);
 }
 
 function shouldThrottleWrite(lastSignature: string, lastWriteAt: number, sig: string, now: number): boolean {
@@ -215,11 +241,34 @@ export class LiveStatusWriter {
   private readonly instanceId: string;
   private lastWriteAt = 0;
   private lastSignature = "";
+  private runtimeProvider?: LiveRuntimeProvider;
+  private pidStartTime?: string;
 
-  constructor(dataDir: string, instanceId: string) {
+  constructor(
+    dataDir: string,
+    instanceId: string,
+    runtimeProviderOrOptions?: LiveRuntimeProvider | { runtimeProvider?: LiveRuntimeProvider; pidStartTime?: string },
+  ) {
     this.instanceId = instanceId;
     // Each instance owns exactly one file, so writes never race other processes.
     this.filePath = getLiveStatusPath(dataDir, instanceId);
+    if (typeof runtimeProviderOrOptions === "function") this.runtimeProvider = runtimeProviderOrOptions;
+    else if (runtimeProviderOrOptions) {
+      this.runtimeProvider = runtimeProviderOrOptions.runtimeProvider;
+      this.pidStartTime = runtimeProviderOrOptions.pidStartTime;
+    }
+    if (!this.pidStartTime) {
+      try { this.pidStartTime = readProcessStartTime(process.pid); } catch { this.pidStartTime = undefined; }
+    }
+  }
+
+  setRuntimeProvider(provider: LiveRuntimeProvider | undefined): void {
+    this.runtimeProvider = provider;
+  }
+
+  getRuntimeSnapshot(): LiveRuntimeSnapshot | undefined {
+    if (!this.runtimeProvider) return undefined;
+    try { return sanitizeLiveRuntimeSnapshot(this.runtimeProvider()); } catch { return undefined; }
   }
 
   getPath(): string {
@@ -237,7 +286,7 @@ export class LiveStatusWriter {
       return;
     }
 
-    const sig = computeLiveSignature(active);
+    const sig = computeLiveSignature(active, this.getRuntimeSnapshot());
     if (!opts.immediate && shouldThrottleWrite(this.lastSignature, this.lastWriteAt, sig, now)) {
       return;
     }
@@ -261,7 +310,17 @@ export class LiveStatusWriter {
   }
 
   private buildSnapshotPayload(active: LiveTaskEntry[], now: number): string {
-    return `${JSON.stringify({ version: 1, instanceId: this.instanceId, pid: process.pid, updatedAt: now, tasks: active })}\n`;
+    const runtime = this.getRuntimeSnapshot();
+    const record: LiveInstanceRecord & { version: number; instanceId: string } = {
+      version: 1,
+      instanceId: this.instanceId,
+      pid: process.pid,
+      ...(this.pidStartTime ? { pidStartTime: this.pidStartTime } : {}),
+      updatedAt: now,
+      tasks: active,
+      ...(runtime ? { runtime } : {}),
+    };
+    return `${JSON.stringify(record)}\n`;
   }
 
   private writeSnapshot(active: LiveTaskEntry[], now: number): void {

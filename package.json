@@ -1,6 +1,6 @@
 {
   "name": "agy-opencode-maestro",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Native Antigravity plugin orchestrating 7 permission-bounded OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision) with built-in skills over MCP.",
   "keywords": [
     "antigravity",
@@ -26,11 +26,15 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "bin": {
+    "aom-control-center": "dist/control-center.mjs"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "validate": "node scripts/validate-plugin.mjs"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "validate": "node scripts/validate-plugin.mjs",
+    "control-center": "node dist/control-center.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
@@ -39,6 +43,8 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.0",
+    "preact": "^11.3.0",
+    "preact-render-to-string": "^6.8.4",
     "typescript": "^5.8.0",
     "vitest": "^3.1.0"
   }

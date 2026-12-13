@@ -3,7 +3,30 @@ import { isCodeWriteRole } from "../roles.js";
 import { redactText } from "../security.js";
 import { classifyErrorCategory, extractStructuredOutput } from "../structured.js";
 import type { RoleName, StructuredTaskOutput, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
+import type { PersistedTokenPresence, TokenField } from "../run-log-lock.js";
 import { parseExitCodeFromUnknown } from "./helpers.js";
+
+export type { PersistedTokenPresence, TokenField } from "../run-log-lock.js";
+export const TOKEN_FIELDS: readonly TokenField[] = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
+
+/** Mutable presence tracker: fields reported as numbers on at least one assistant message. */
+export type TokenPresenceTracker = Set<TokenField> | { reported: Set<TokenField> | TokenField[] };
+
+export function createTokenPresenceTracker(): TokenPresenceTracker { return new Set<TokenField>(); }
+
+export function buildTokenPresence(
+  reported: ReadonlySet<TokenField> | readonly TokenField[] | TokenPresenceTracker,
+): PersistedTokenPresence {
+  const source = reported instanceof Set || Array.isArray(reported) ? reported : (reported as { reported: TokenField[] | Set<TokenField> }).reported;
+  const reportedSet = source instanceof Set ? source : new Set<TokenField>(source);
+  return { reported: TOKEN_FIELDS.filter((f) => reportedSet.has(f)), omitted: TOKEN_FIELDS.filter((f) => !reportedSet.has(f)) };
+}
+
+export function mergeTokenPresence(a: PersistedTokenPresence | undefined, b: PersistedTokenPresence | undefined): PersistedTokenPresence | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return buildTokenPresence(new Set<TokenField>([...a.reported, ...b.reported]));
+}
 
 // ---------------------------------------------------------------------------
 // Event payload helpers shared with the SSE turn tracker.
@@ -73,10 +96,22 @@ export function readCacheCounter(
   return toNumberOrZero(tok[fallbackKey]);
 }
 
-export function accumulateMessageTokens(tokens: TokenUsage, rawTok: unknown): void {
+export function accumulateMessageTokens(tokens: TokenUsage, rawTok: unknown, presence?: TokenPresenceTracker): void {
   if (!rawTok || typeof rawTok !== "object") return;
   const tok = rawTok as Record<string, unknown>;
   const cache = (tok.cache && typeof tok.cache === "object" ? tok.cache : {}) as Record<string, unknown>;
+  if (presence) {
+    const reported: Set<TokenField> | TokenField[] = presence instanceof Set ? presence : presence.reported;
+    const add = (field: TokenField) => {
+      if (reported instanceof Set) reported.add(field);
+      else if (!reported.includes(field)) reported.push(field);
+    };
+    if (typeof tok.input === "number") add("input");
+    if (typeof tok.output === "number") add("output");
+    if (typeof tok.reasoning === "number") add("reasoning");
+    if (typeof cache.read === "number" || typeof tok.cacheRead === "number") add("cacheRead");
+    if (typeof cache.write === "number" || typeof tok.cacheWrite === "number") add("cacheWrite");
+  }
   tokens.input += toNumberOrZero(tok.input);
   tokens.output += toNumberOrZero(tok.output);
   tokens.reasoning += toNumberOrZero(tok.reasoning);
@@ -320,9 +355,9 @@ export function turnSummaryText(
 }
 
 export function combineTurnUsage(
-  prior: { priorTokens?: TokenUsage; priorCostUsd?: number },
-  current: { tokens: TokenUsage; costUsd: number },
-): { tokens: TokenUsage; costUsd: number } {
+  prior: { priorTokens?: TokenUsage; priorCostUsd?: number; priorTokenPresence?: PersistedTokenPresence },
+  current: { tokens: TokenUsage; costUsd: number; tokenPresence?: PersistedTokenPresence },
+): { tokens: TokenUsage; costUsd: number; tokenPresence?: PersistedTokenPresence } {
   const tokens = prior.priorTokens
     ? {
         input: prior.priorTokens.input + current.tokens.input,
@@ -339,7 +374,10 @@ export function combineTurnUsage(
           current.tokens.cacheWrite,
       }
     : current.tokens;
-  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
+  const tokenPresence = prior.priorTokenPresence || current.tokenPresence
+    ? mergeTokenPresence(prior.priorTokenPresence, current.tokenPresence)
+    : undefined;
+  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd, ...(tokenPresence ? { tokenPresence } : {}) };
 }
 
 const INCOMPLETE_FINISH_REASONS: ReadonlySet<string> = new Set([
@@ -414,46 +452,4 @@ export function normalizeToolErrorDetail(baseRole: RoleName, toolName: string, e
 export const AUTO_CONTINUE_PROMPT =
   "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
 
-export function appendTurnTelemetryWarnings(
-  warnings: string[],
-  opts: {
-    recoveredErrors?: string[];
-    reasoningChars?: number;
-    reasoningTokens: number;
-    finalStatus?: TaskStatus;
-    text?: string;
-    toolCalls?: number;
-    currentTurnFileCount?: number;
-    finishReason?: string;
-  },
-): void {
-  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
-    warnings.push(
-      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`,
-    );
-  }
-  if ((opts.reasoningChars ?? 0) >= 1000 && opts.reasoningTokens === 0) {
-    warnings.push(
-      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`,
-    );
-  }
-  const trimmed = opts.text?.trim() ?? "";
-  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
-  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
-  if (
-    opts.finalStatus === "completed" &&
-    (opts.currentTurnFileCount ?? 0) === 0 &&
-    (incompleteFinish ||
-      (isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated)) ||
-      (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)))
-  ) {
-    const cause = incompleteFinish
-      ? ` finish=${opts.finishReason}`
-      : streamTruncated
-        ? " following stream truncation"
-        : "";
-    warnings.push(
-      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`,
-    );
-  }
-}
+export { appendTurnTelemetryWarnings } from "./turn-telemetry.js";

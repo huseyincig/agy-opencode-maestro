@@ -59,6 +59,8 @@ const GLOBAL_PATCH_KEYS = [
   "autoRouting",
   "autoSelectSkills",
   "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort",
   "diffExcludePaths",
 ] as const;
 
@@ -133,8 +135,12 @@ function applyGlobalToggles(global: GlobalConfigOverride, opts: ApplyRoleConfigP
 }
 
 function applyUserGlobalAutoRotate(global: GlobalConfigOverride, opts: ApplyRoleConfigPatchOptions): void {
-  if (opts.scope === "user" && opts.patch.autoRotateGoAccounts !== undefined) {
-    global.autoRotateGoAccounts = opts.patch.autoRotateGoAccounts;
+  if (opts.scope !== "user") return;
+  if (opts.patch.autoRotateGoAccounts !== undefined) global.autoRotateGoAccounts = opts.patch.autoRotateGoAccounts;
+  if (opts.patch.autoStartControlCenter !== undefined) global.autoStartControlCenter = opts.patch.autoStartControlCenter;
+  if (opts.patch.controlCenterPort !== undefined) {
+    const p = Math.trunc(opts.patch.controlCenterPort);
+    global.controlCenterPort = p === 0 || (p >= 1024 && p <= 65_535) ? p : 0;
   }
 }
 

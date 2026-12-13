@@ -31,7 +31,7 @@ interface ManagedSpawn {
   getStderrTail: () => string;
 }
 
-interface DaemonState { pid: number; ownerPid: number; startId?: string; ownerStartId?: string }
+export interface DaemonState { pid: number; ownerPid: number; startId?: string; ownerStartId?: string; url?: string; startedAt?: string }
 
 interface EndpointHealth { ok: boolean; version?: string; timedOut?: boolean }
 
@@ -42,9 +42,7 @@ interface EndpointEvaluation {
 
 const RESERVED_PORTS = new Set([4096, 4097, 44098, 44099]);
 
-function isTimeoutError(err: unknown): boolean {
-  return (err as { name?: string } | null)?.name === "TimeoutError";
-}
+function isTimeoutError(err: unknown): boolean { return (err as { name?: string } | null)?.name === "TimeoutError"; }
 
 async function isEndpointHealthy(
   url: string,
@@ -75,11 +73,7 @@ async function findFreeNonReservedPort(): Promise<number> {
     const port = await new Promise<number>((resolve, reject) => {
       const srv = net.createServer();
       srv.once("error", reject);
-      srv.listen(0, "127.0.0.1", () => {
-        const addr = srv.address();
-        const chosen = typeof addr === "object" && addr ? addr.port : 0;
-        srv.close(() => resolve(chosen));
-      });
+      srv.listen(0, "127.0.0.1", () => { const addr = srv.address(); srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0)); });
     });
     if (port > 1024 && !RESERVED_PORTS.has(port)) return port;
   }
@@ -108,17 +102,17 @@ export class OpenCodeDaemonManager {
   private get daemonStatePath(): string {
     return path.join(this.dataDir, "daemon.json");
   }
-  private assertNotShuttingDown(): void {
-    if (this.shuttingDown) {
-      throw new Error("OpenCode daemon manager is shutting down.");
-    }
-  }
+  private assertNotShuttingDown(): void { if (this.shuttingDown) throw new Error("OpenCode daemon manager is shutting down."); }
   private readDaemonState(): DaemonState | null {
     if (!fs.existsSync(this.daemonStatePath)) return null;
     try {
       const raw = JSON.parse(fs.readFileSync(this.daemonStatePath, "utf8")) as Partial<DaemonState>;
       if (typeof raw.pid !== "number" || typeof raw.ownerPid !== "number") return null;
-      return { pid: raw.pid, ownerPid: raw.ownerPid, startId: raw.startId, ownerStartId: raw.ownerStartId };
+      return {
+        pid: raw.pid, ownerPid: raw.ownerPid, startId: raw.startId, ownerStartId: raw.ownerStartId,
+        ...(typeof raw.url === "string" ? { url: raw.url } : {}),
+        ...(typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}),
+      };
     } catch {
       return null;
     }
@@ -132,13 +126,7 @@ export class OpenCodeDaemonManager {
     }
     return true;
   }
-  private removeDaemonStateFile(): void {
-    try {
-      fs.unlinkSync(this.daemonStatePath);
-    } catch {
-      // ignore
-    }
-  }
+  private removeDaemonStateFile(): void { try { fs.unlinkSync(this.daemonStatePath); } catch { /* ignore */ } }
   /**
    * F12 + F71: Only signal an orphan PID when the recorded start identity AND the exact
    * `opencode serve` command line both match. Legacy records without a start identity are
@@ -154,15 +142,11 @@ export class OpenCodeDaemonManager {
       return;
     }
     if (!state.startId) {
-      this.orphanWarnings.push(
-        `Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`,
-      );
+      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`);
       return;
     }
     if (!verifyOpencodeServeProcess(state.pid, state.startId)) {
-      this.orphanWarnings.push(
-        `Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`,
-      );
+      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`);
       return;
     }
     const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1000 });
@@ -170,9 +154,7 @@ export class OpenCodeDaemonManager {
       this.removeDaemonStateFile();
       return;
     }
-    this.orphanWarnings.push(
-      `Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`,
-    );
+    this.orphanWarnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
   }
   private isManagedChildRunning(): boolean {
     return Boolean(this.managedChild && this.managedChild.exitCode === null && this.managedChild.signalCode === null);
@@ -190,9 +172,7 @@ export class OpenCodeDaemonManager {
       if (check.ok) {
         const major = parseMajorVersion(check.version ?? "").major;
         // F33: revalidate live v2 major compatibility even on a cached endpoint.
-        return isSupportedV2Major(major)
-          ? { endpoint: active, failure: null }
-          : { endpoint: null, failure: "version" };
+        return isSupportedV2Major(major) ? { endpoint: active, failure: null } : { endpoint: null, failure: "version" };
       }
       timedOut = check.timedOut === true;
       if (attempt === 0 && this.shouldRecoverManagedChild(isManaged)) {
@@ -230,9 +210,7 @@ export class OpenCodeDaemonManager {
     if (evaluation.failure === "version") {
       this.activeEndpoint = null;
       if (isManaged && this.managedChild) await this.terminateManagedChild(this.managedChild);
-      throw new Error(
-        `OpenCode endpoint ${active.url} is no longer a supported OpenCode v2.x server; refusing cached endpoint.`,
-      );
+      throw new Error(`OpenCode endpoint ${active.url} is no longer a supported OpenCode v2.x server; refusing cached endpoint.`);
     }
     if (evaluation.failure === "timeout" && isManaged && this.isManagedChildAlive()) {
       const recovered = await this.graceRecoverManagedEndpoint(active);
@@ -253,9 +231,7 @@ export class OpenCodeDaemonManager {
       return this.inflightEnsure;
     }
     // B11 + D037: Single-flight check; NEVER kill a healthy managed daemon on a single transient health timeout.
-    this.inflightEnsure = this.ensureEndpointOnce().finally(() => {
-      this.inflightEnsure = null;
-    });
+    this.inflightEnsure = this.ensureEndpointOnce().finally(() => { this.inflightEnsure = null; });
     return this.inflightEnsure;
   }
   private async ensureEndpointOnce(): Promise<DaemonEndpoint> {
@@ -396,9 +372,7 @@ export class OpenCodeDaemonManager {
           const arr = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
           if (arr.length > 0) break;
         }
-      } catch {
-        // retry until hydrated
-      }
+      } catch { /* retry until hydrated */ }
       await sleep(250);
     }
   }

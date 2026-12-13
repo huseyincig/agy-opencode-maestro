@@ -9,9 +9,12 @@ import {
   type PersistedVerificationSummary,
 } from "./run-log-lock.js";
 import { ensurePrivateDir, redactText, redactValue, writeFileAtomicPrivate } from "./security.js";
+import { compactLedgerRecord, enforceIndexByteBudget, isProtectedRecord, MAX_INDEX_BYTES } from "./run-log-compact.js";
+import { sanitizePersistedExtensions } from "./run-log-validation.js";
 
 export type { PersistedTaskRecord } from "./run-log-lock.js";
 export { CURRENT_PROCESS_START_TIME, isOwnerProcessAlive, isProcessAlive } from "./run-log-lock.js";
+export { compactAttempts, compactLedgerRecord, enforceIndexByteBudget, MAX_INDEX_BYTES } from "./run-log-compact.js";
 
 export interface RunLogEntry {
   ts: string;
@@ -29,7 +32,6 @@ interface LogFile { full: string; taskId: string; mtimeMs: number; }
 
 const SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const MAX_PERSISTED_SUMMARY_EXCERPT = 4_000;
-const COMPACT_LEDGER_SUMMARY_EXCERPT = 300;
 const DEFAULT_HOT_LOG_RUNS = 50;
 const LOG_READ_CHUNK_BYTES = 64 * 1024;
 
@@ -81,26 +83,13 @@ function sanitizeRecord(record: PersistedTaskRecord): PersistedTaskRecord {
   if (record.structured) sanitized.structured = redactValue(record.structured);
   const verification = sanitizeVerification(record.verification);
   if (verification) sanitized.verification = verification;
+  // G02/G03/G08: replace any unbounded extension fields carried via `rest` with bounded forms.
+  const extensions = sanitizePersistedExtensions(record);
+  for (const key of ["batchId", "batchItemId", "batchWave", "dependsOnTaskIds", "handoffFromTaskIds", "dependencyWaitMs", "previousSessionIds", "rotationReason", "executionStartedAt", "tokenPresence", "attempts"] as const) {
+    if (key in extensions) sanitized[key] = extensions[key] as never;
+    else delete sanitized[key];
+  }
   return sanitized;
-}
-
-function isProtectedRecord(item: PersistedTaskRecord, activeIds: Set<string>): boolean {
-  return (
-    activeIds.has(item.taskId) ||
-    item.needsReconciliation === true ||
-    item.status === "needs_input" ||
-    item.status === "queued" ||
-    item.status === "running"
-  );
-}
-
-function compactLedgerRecord(record: PersistedTaskRecord): PersistedTaskRecord {
-  const { structured: _dropStructured, warnings, ...rest } = record;
-  return {
-    ...rest,
-    summaryExcerpt: record.summaryExcerpt.slice(0, COMPACT_LEDGER_SUMMARY_EXCERPT),
-    ...(warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 5).map((w) => w.slice(0, 200)) } : {}),
-  };
 }
 
 function partitionRecords(
@@ -309,7 +298,8 @@ export class RunLogStore {
         const sorted = [sanitized, ...existing].sort(
           (a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0),
         );
-        const { retained, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
+        const { retained: partitioned, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
+        const retained = enforceIndexByteBudget(partitioned, MAX_INDEX_BYTES, activeIds);
 
         writeFileAtomicPrivate(this.getIndexPath(), `${JSON.stringify(retained, null, 2)}\n`);
 

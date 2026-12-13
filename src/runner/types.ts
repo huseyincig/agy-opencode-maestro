@@ -18,7 +18,10 @@ import type {
   TaskStatus,
   WorktreeIntegrationState,
 } from "../types.js";
+import type { PersistedAttemptRecord, PersistedLineageFields, PersistedTokenPresence } from "../run-log-lock.js";
 import type { AsyncSemaphore } from "./admission.js";
+
+export type { PersistedAttemptRecord, PersistedLineageFields, PersistedTokenPresence };
 import type { CollaborationStore } from "./collaboration.js";
 import type { HandoffSource } from "./handoff.js";
 
@@ -48,6 +51,9 @@ export interface TaskInput {
   upstreamContext?: string;
   /** Internal structured evidence from upstream tasks; rendered through the unified handoff budget. */
   upstreamSources?: HandoffSource[];
+  batchId?: string;
+  batchItemId?: string;
+  batchWave?: number;
 }
 
 export interface TaskSnapshot {
@@ -94,7 +100,7 @@ export interface WorktreeInfo {
   integrationState: WorktreeIntegrationState;
 }
 
-export interface ManagedTask {
+export interface ManagedTask extends PersistedLineageFields {
   taskId: string;
   role: RoleId;
   baseRole: RoleName;
@@ -132,6 +138,9 @@ export interface ManagedTask {
   confirmedTouchedPaths: Set<string>;
   confirmedTouchedPathsAt?: Map<string, number>;
   startedAt: number;
+  executionStartedAt?: number;
+  tokenPresence?: PersistedTokenPresence;
+  attempts?: PersistedAttemptRecord[];
   turnStartedAt?: number;
   execStartedAt?: number;
   finishedAt?: number;

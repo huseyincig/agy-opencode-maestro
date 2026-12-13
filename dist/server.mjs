@@ -3260,8 +3260,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path22) {
-      let input = path22;
+    function removeDotSegments(path24) {
+      let input = path24;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3335,11 +3335,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path22) {
-      if (path22 === "" || path22[0] === "/") {
-        return removeDotSegments(path22);
+    function removeDotSegmentsRelative(path24) {
+      if (path24 === "" || path24[0] === "/") {
+        return removeDotSegments(path24);
       }
-      const segments = path22.split("/");
+      const segments = path24.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3702,8 +3702,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path22 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path22 && path22 !== "/" ? path22 : void 0;
+        const path24 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path24 && path24 !== "/" ? path24 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7240,12 +7240,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs26, exportName) {
+    function addFormats(ajv, list, fs27, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs26[f]);
+        ajv.addFormat(f, fs27[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7452,10 +7452,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path22) {
-  if (!path22)
+function getElementAtPath(obj, path24) {
+  if (!path24)
     return obj;
-  return path22.reduce((acc, key) => acc?.[key], obj);
+  return path24.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7775,11 +7775,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path22, issues) {
+function prefixIssues(path24, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path22);
+    iss.path.unshift(path24);
     return iss;
   });
 }
@@ -13394,8 +13394,11 @@ var StdioServerTransport = class {
 
 // src/index.ts
 import os3 from "node:os";
-import path21 from "node:path";
-import { fileURLToPath as fileURLToPath7 } from "node:url";
+import path23 from "node:path";
+import { fileURLToPath as fileURLToPath8 } from "node:url";
+
+// src/config/schema.ts
+import fs2 from "node:fs";
 
 // node_modules/zod/v3/external.js
 var external_exports = {};
@@ -13875,8 +13878,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path22, errorMaps, issueData } = params;
-  const fullPath = [...path22, ...issueData.path || []];
+  const { data, path: path24, errorMaps, issueData } = params;
+  const fullPath = [...path24, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -13992,11 +13995,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path22, key) {
+  constructor(parent, value, path24, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path22;
+    this._path = path24;
     this._key = key;
   }
   get path() {
@@ -17438,6 +17441,3153 @@ var coerce = {
 };
 var NEVER2 = INVALID;
 
+// src/security.ts
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+var MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/#-]{1,128}$/;
+var SECRET_TEXT_PATTERNS = [
+  /(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s"',;]+/gi,
+  /\b(Bearer\s+)(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}/g,
+  /\b(Basic\s+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{12,}/g,
+  /\bsk-(?:ant-api\d+-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /([?&](?:api_?key|access_?token|client_?secret|token|password|secret)=)[^&\s]+/gi
+];
+var SECRET_KEY_RE = /(?:^|[_-]|(?=[A-Z]))(password|passwd|secret(?:[_-]?(?:key|value))?|token|(?:api|private|access|signing|encryption)[_-]?key|authorization|auth|cookie|credential)$|^x-opencode-[a-z-]+$/i;
+function parseModelString(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || !MODEL_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid model identifier: "${raw}"`);
+  }
+  const hashIdx = trimmed.indexOf("#");
+  let base = trimmed;
+  let variant;
+  if (hashIdx !== -1) {
+    base = trimmed.slice(0, hashIdx);
+    variant = trimmed.slice(hashIdx + 1);
+    if (!variant || variant.includes("#") || variant.includes("/")) {
+      throw new Error(`Invalid model variant in: "${raw}"`);
+    }
+  }
+  const slashIdx = base.indexOf("/");
+  if (slashIdx <= 0 || slashIdx === base.length - 1) {
+    throw new Error(`Model must use "provider/model[#variant]" format: "${raw}"`);
+  }
+  const providerID = base.slice(0, slashIdx);
+  const modelID = base.slice(slashIdx + 1);
+  if (!providerID || !modelID) {
+    throw new Error(`Model must use "provider/model[#variant]" format: "${raw}"`);
+  }
+  return variant ? { providerID, modelID, variant } : { providerID, modelID };
+}
+function formatModelRef(ref) {
+  return ref.variant ? `${ref.providerID}/${ref.modelID}#${ref.variant}` : `${ref.providerID}/${ref.modelID}`;
+}
+function redactText(text) {
+  let out = text;
+  for (const pattern of SECRET_TEXT_PATTERNS) {
+    out = out.replace(pattern, (match, prefix) => {
+      if (typeof prefix === "string" && prefix.length > 0 && match.startsWith(prefix)) {
+        return `${prefix}[REDACTED]`;
+      }
+      return "[REDACTED]";
+    });
+  }
+  return out;
+}
+function redactValue(value, seen = /* @__PURE__ */ new WeakSet()) {
+  if (typeof value === "string") {
+    return redactText(value);
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) {
+    return "[Circular]";
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactValue(item, seen));
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SECRET_KEY_RE.test(k)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = redactValue(v, seen);
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+function canonicalIfExists(abs) {
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return null;
+  }
+}
+function lstatOrNull(cursor) {
+  try {
+    return fs.lstatSync(cursor);
+  } catch {
+    return null;
+  }
+}
+function resolveSymlinkTarget(cursor, missingParts, depth) {
+  const linkTarget = fs.readlinkSync(cursor);
+  const resolvedTarget = path.resolve(path.dirname(cursor), linkTarget);
+  const canonicalTarget = resolveCanonicalPath(resolvedTarget, depth + 1);
+  return path.join(canonicalTarget, ...missingParts);
+}
+function resolveMissingTail(abs, depth, missingParts) {
+  let cursor = abs;
+  while (true) {
+    const stat = lstatOrNull(cursor);
+    if (stat) {
+      if (stat.isSymbolicLink()) {
+        return resolveSymlinkTarget(cursor, missingParts, depth);
+      }
+      const realBase = fs.realpathSync(cursor);
+      return path.join(realBase, ...missingParts);
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      return path.join(cursor, ...missingParts);
+    }
+    missingParts.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+}
+function resolveCanonicalPath(p, depth = 0) {
+  if (depth > 20) {
+    throw new Error(`Symlink resolution exceeded max depth for "${p}"`);
+  }
+  const abs = path.resolve(p);
+  const existing = canonicalIfExists(abs);
+  if (existing !== null) {
+    return existing;
+  }
+  return resolveMissingTail(abs, depth, []);
+}
+function isPathInsideDir(targetPath, rootDir) {
+  try {
+    const realRoot = resolveCanonicalPath(rootDir);
+    const realTarget = resolveCanonicalPath(targetPath);
+    const rel = path.relative(realRoot, realTarget);
+    if (rel === "") return true;
+    return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+function normalizeRootUri(raw) {
+  try {
+    if (raw.startsWith("file://")) {
+      return fileURLToPath(raw);
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
+function isDisallowedFallbackDir(candidate, pluginRoot) {
+  const realCandidate = resolveCanonicalPath(candidate);
+  const parsed = path.parse(realCandidate);
+  if (realCandidate === parsed.root) {
+    return true;
+  }
+  if (pluginRoot && isPathInsideDir(realCandidate, pluginRoot)) {
+    return true;
+  }
+  return false;
+}
+function collectValidMcpRoots(mcpRoots, pluginRoot) {
+  const roots = [];
+  for (const raw of mcpRoots ?? []) {
+    const candidate = normalizeRootUri(raw);
+    if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() && !isDisallowedFallbackDir(candidate, pluginRoot)) {
+      roots.push(fs.realpathSync(candidate));
+    }
+  }
+  return roots;
+}
+function collectValidExternalRoots(allowedExternalRoots, pluginRoot) {
+  const roots = [];
+  for (const ext of allowedExternalRoots ?? []) {
+    const cleaned = ext.trim();
+    if (!cleaned) continue;
+    try {
+      if (fs.existsSync(cleaned) && fs.statSync(cleaned).isDirectory() && !isDisallowedFallbackDir(cleaned, pluginRoot)) {
+        roots.push(fs.realpathSync(cleaned));
+      }
+    } catch {
+    }
+  }
+  return roots;
+}
+function resolveExplicitCwdReal(explicitCwd) {
+  const resolved = path.resolve(explicitCwd);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    throw new Error(`Explicit cwd does not exist or is not a directory: ${explicitCwd}`);
+  }
+  return fs.realpathSync(resolved);
+}
+function buildAuthorizedRoots(opts, validMcpRoots, validExternalRoots) {
+  const roots = [...validMcpRoots];
+  let usedFallbackAsBoundary = false;
+  if (roots.length === 0 && opts.fallbackCwd) {
+    const fallback = path.resolve(opts.fallbackCwd);
+    if (fs.existsSync(fallback) && fs.statSync(fallback).isDirectory() && !isDisallowedFallbackDir(fallback, opts.pluginRoot)) {
+      roots.push(fs.realpathSync(fallback));
+      usedFallbackAsBoundary = true;
+    }
+  }
+  roots.push(...validExternalRoots);
+  return { roots, usedFallbackAsBoundary };
+}
+function isBoundaryExpected(opts) {
+  return opts.requireAuthorizedRoot === true || opts.fallbackCwd !== void 0 || opts.mcpRoots !== void 0 && opts.mcpRoots.length > 0;
+}
+function assertExplicitWithinBoundary(realExplicit, explicitCwd, authorizedRoots, usedFallbackAsBoundary, validMcpRoots) {
+  const allowed = authorizedRoots.some((root) => isPathInsideDir(realExplicit, root));
+  if (allowed) return;
+  const scopeLabel = usedFallbackAsBoundary ? `the trusted working directory ([${authorizedRoots.join(", ")}])` : `the active MCP workspace roots ([${validMcpRoots.join(", ")}])`;
+  throw new Error(
+    `Explicit cwd "${explicitCwd}" is outside ${scopeLabel}. Add it to global.allowedExternalRoots or set global.allowExternalCwd=true in config.json.`
+  );
+}
+function enforceExternalCwdBoundary(realExplicit, explicitCwd, opts, validMcpRoots, validExternalRoots) {
+  if (isDisallowedFallbackDir(realExplicit, opts.pluginRoot)) {
+    throw new Error(
+      `Explicit cwd "${explicitCwd}" points to the filesystem root or plugin installation directory, which is forbidden unless global.allowExternalCwd=true.`
+    );
+  }
+  const { roots, usedFallbackAsBoundary } = buildAuthorizedRoots(opts, validMcpRoots, validExternalRoots);
+  if (roots.length === 0 && isBoundaryExpected(opts)) {
+    throw new Error(
+      `Explicit cwd "${explicitCwd}" cannot be verified because no trusted MCP workspace root or valid working directory is available. Add it to global.allowedExternalRoots or set global.allowExternalCwd=true in config.json.`
+    );
+  }
+  if (roots.length > 0) {
+    assertExplicitWithinBoundary(realExplicit, explicitCwd, roots, usedFallbackAsBoundary, validMcpRoots);
+  }
+}
+function resolveFallbackCwd(opts) {
+  if (!opts.fallbackCwd || !fs.existsSync(opts.fallbackCwd) || !fs.statSync(opts.fallbackCwd).isDirectory()) {
+    return null;
+  }
+  if (isDisallowedFallbackDir(opts.fallbackCwd, opts.pluginRoot)) {
+    return null;
+  }
+  return fs.realpathSync(opts.fallbackCwd);
+}
+function resolveSafeCwd(opts) {
+  const validMcpRoots = collectValidMcpRoots(opts.mcpRoots, opts.pluginRoot);
+  const validExternalRoots = collectValidExternalRoots(opts.allowedExternalRoots, opts.pluginRoot);
+  if (opts.explicitCwd && opts.explicitCwd.trim().length > 0) {
+    const explicitCwd = opts.explicitCwd;
+    const realExplicit = resolveExplicitCwdReal(explicitCwd);
+    if (opts.allowExternalCwd !== true) {
+      enforceExternalCwdBoundary(realExplicit, explicitCwd, opts, validMcpRoots, validExternalRoots);
+    }
+    return realExplicit;
+  }
+  if (validMcpRoots.length > 0) {
+    return validMcpRoots[0];
+  }
+  const fallback = resolveFallbackCwd(opts);
+  if (fallback !== null) {
+    return fallback;
+  }
+  throw new Error(
+    "Could not resolve a safe workspace cwd (no explicit cwd, no valid MCP workspace root, and fallback cwd is root or inside plugin directory). Please pass an explicit `cwd`."
+  );
+}
+function validateContextFiles(cwd, files) {
+  const realCwd = fs.realpathSync(path.resolve(cwd));
+  const validated = [];
+  for (const raw of files) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const candidate = path.isAbsolute(trimmed) ? trimmed : path.resolve(realCwd, trimmed);
+    const canonical = resolveCanonicalPath(candidate);
+    if (!isPathInsideDir(canonical, realCwd)) {
+      throw new Error(`contextFile escapes workspace cwd: "${raw}"`);
+    }
+    const rel = path.relative(realCwd, canonical);
+    validated.push(rel.split(path.sep).join("/"));
+  }
+  return validated;
+}
+function fenceUntrustedContent(label, content) {
+  const nonce = crypto.randomBytes(12).toString("hex");
+  const safeLabel = label.replace(/[^A-Za-z0-9 _-]/g, "").trim() || "CONTENT";
+  const fenced = [
+    `===== BEGIN UNTRUSTED ${safeLabel} ${nonce} =====`,
+    content,
+    `===== END UNTRUSTED ${safeLabel} ${nonce} =====`
+  ].join("\n");
+  return { fenced, nonce };
+}
+function ensurePrivateDir(dirPath) {
+  fs.mkdirSync(dirPath, { recursive: true, mode: 448 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(dirPath, 448);
+    } catch {
+    }
+  }
+}
+function writeFileAtomic(filePath, content, opts = {}) {
+  const dir = path.dirname(filePath);
+  if (opts.privateDir) {
+    ensurePrivateDir(dir);
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  let preservedMode;
+  if (opts.fileMode === void 0 && opts.privateDir !== true && process.platform !== "win32") {
+    try {
+      preservedMode = fs.statSync(filePath).mode & 511;
+    } catch {
+      preservedMode = void 0;
+    }
+  }
+  const mode = opts.fileMode ?? preservedMode ?? (opts.privateDir ? 384 : 420);
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
+    if (process.platform !== "win32" && (opts.privateDir || preservedMode !== void 0)) {
+      try {
+        fs.chmodSync(tmpPath, mode);
+      } catch {
+      }
+    }
+    fs.renameSync(tmpPath, filePath);
+    renamed = true;
+  } finally {
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+      }
+    }
+  }
+}
+function writeFileAtomicPrivate(filePath, content) {
+  writeFileAtomic(filePath, content, { privateDir: true, fileMode: 384 });
+}
+
+// src/types.ts
+var ROLE_NAMES = [
+  "explorer",
+  "architect",
+  "sentinel",
+  "coder",
+  "designer",
+  "writer",
+  "vision"
+];
+
+// src/config/update-helpers.ts
+var MAX_ALLOWED_CONCURRENCY = 16;
+function getModelBaseKey(modelStr) {
+  const ref = parseModelString(modelStr);
+  return `${ref.providerID}/${ref.modelID}`;
+}
+function clampConcurrency(value) {
+  return Math.max(1, Math.min(MAX_ALLOWED_CONCURRENCY, Math.trunc(value)));
+}
+function dedupeStrings(items) {
+  return Array.from(new Set(items.map((s) => s.trim()).filter((s) => s.length > 0)));
+}
+function validateModelField(model, label, warnings, strict = false) {
+  if (!model) return void 0;
+  try {
+    parseModelString(model);
+    return model;
+  } catch (err) {
+    if (strict) throw new Error(`Invalid model "${model}" in ${label}: ${err.message}`);
+    warnings.push(`Ignored invalid model "${model}" in ${label}`);
+    return void 0;
+  }
+}
+function validateModelList(models, label, warnings, strict = false) {
+  if (!models) return void 0;
+  const out = [];
+  for (const m of models) {
+    const ok = validateModelField(m, label, warnings, strict);
+    if (ok) out.push(ok);
+  }
+  return out;
+}
+function applyArrayMutation(current, incoming, mode, inheritedDefaults = []) {
+  if (incoming === void 0) return current;
+  if (mode === "replace") return dedupeStrings(incoming);
+  const base = current !== void 0 ? current : inheritedDefaults;
+  if (mode === "add") return dedupeStrings([...base, ...incoming]);
+  const toRemove = new Set(incoming);
+  return base.filter((item) => !toRemove.has(item));
+}
+function canonicalizeModelConcurrencyKeys(existing) {
+  const out = {};
+  for (const [rawKey, value] of Object.entries(existing ?? {})) {
+    let key = rawKey;
+    try {
+      key = getModelBaseKey(rawKey);
+    } catch {
+    }
+    out[key] = clampConcurrency(value);
+  }
+  return out;
+}
+
+// src/config/schema.ts
+var DEFAULT_MAX_CONCURRENCY = 5;
+var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
+var DEFAULT_MAX_RETAINED_RUNS = 200;
+var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
+var DEFAULT_STALL_THRESHOLD_MS = 12e4;
+var DEFAULT_STRICT_MODEL_POLICY = true;
+var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
+var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
+var DEFAULT_ALLOW_AGENT_POLICY_ESCALATION = false;
+var DEFAULT_ALLOW_EXTERNAL_CWD = false;
+var DEFAULT_AUTO_ROUTING = true;
+var DEFAULT_AUTO_SELECT_SKILLS = true;
+var DEFAULT_AUTO_ROTATE_GO_ACCOUNTS = true;
+var DEFAULT_AUTO_START_CONTROL_CENTER = true;
+var DEFAULT_CONTROL_CENTER_PORT = 0;
+var MAX_CUSTOM_INSTRUCTIONS_CHARS = 2e3;
+var PRIVILEGE_KEYS = [
+  "allowedWriteGlobs",
+  "allowedShellPatterns",
+  "extraMcpAllows"
+];
+var USER_ONLY_GLOBAL_KEYS = [
+  "maxRetainedRuns",
+  "strictModelPolicy",
+  "allowAdHocModelOverride",
+  "allowWorkspaceModelExpansion",
+  "allowAgentPolicyEscalation",
+  "allowExternalCwd",
+  "allowedExternalRoots",
+  "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort"
+];
+var CUSTOM_ROLE_NAME_RE = /^[a-z][a-z0-9_-]{1,39}$/;
+var RESERVED_PROTO_NAMES = /* @__PURE__ */ new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+  "isprototypeof",
+  "propertyisenumerable",
+  "tolocalestring"
+]);
+function isBuiltinRole(name) {
+  return ROLE_NAMES.includes(name);
+}
+function isValidCustomRoleName(name) {
+  return CUSTOM_ROLE_NAME_RE.test(name) && name !== "auto" && !isBuiltinRole(name) && !RESERVED_PROTO_NAMES.has(name.toLowerCase()) && !(name in Object.prototype);
+}
+function getEffectiveRoleConfig(config2, roleId) {
+  if (isBuiltinRole(roleId)) {
+    return config2.roles[roleId];
+  }
+  if (Object.prototype.hasOwnProperty.call(config2.customRoles, roleId)) {
+    return config2.customRoles[roleId];
+  }
+  const available = [...ROLE_NAMES, ...Object.keys(config2.customRoles)];
+  throw new Error(`Unknown role "${roleId}". Available roles: [${available.join(", ")}] (or "auto").`);
+}
+function listAllEffectiveRoles(config2) {
+  return [...ROLE_NAMES.map((r) => config2.roles[r]), ...Object.values(config2.customRoles)];
+}
+var KNOWN_TOP_KEYS = /* @__PURE__ */ new Set(["global", "roles", "customRoles"]);
+var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
+  "maxConcurrency",
+  "maxOutputChars",
+  "maxRetainedRuns",
+  "maxFallbackAttempts",
+  "stallThresholdMs",
+  "modelConcurrency",
+  "strictModelPolicy",
+  "allowAdHocModelOverride",
+  "allowWorkspaceModelExpansion",
+  "allowAgentPolicyEscalation",
+  "allowExternalCwd",
+  "allowedExternalRoots",
+  "autoRouting",
+  "autoSelectSkills",
+  "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort",
+  "diffExcludePaths"
+]);
+var KNOWN_ROLE_KEYS = /* @__PURE__ */ new Set([
+  "model",
+  "variant",
+  "variantsByEffort",
+  "fallbacks",
+  "agent",
+  "defaultSkills",
+  "instructions",
+  "routingKeywords",
+  "allowedWriteGlobs",
+  "allowedShellPatterns",
+  "extraMcpAllows",
+  "outputFormat"
+]);
+var KNOWN_CUSTOM_ROLE_KEYS = /* @__PURE__ */ new Set([...KNOWN_ROLE_KEYS, "extends", "description"]);
+var BuiltinRoleEnumSchema = external_exports.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
+var VariantsByEffortSchema = external_exports.object({
+  fast: external_exports.string().nullable().optional(),
+  balanced: external_exports.string().nullable().optional(),
+  deep: external_exports.string().nullable().optional()
+}).optional();
+var RoleOverrideSchema = external_exports.object({
+  model: external_exports.string().min(1).optional(),
+  variant: external_exports.string().nullable().optional(),
+  variantsByEffort: VariantsByEffortSchema,
+  fallbacks: external_exports.array(external_exports.string().min(1)).optional(),
+  agent: external_exports.string().nullable().optional(),
+  defaultSkills: external_exports.array(external_exports.string().min(1)).optional(),
+  instructions: external_exports.string().nullable().optional(),
+  routingKeywords: external_exports.array(external_exports.string().min(1)).optional(),
+  allowedWriteGlobs: external_exports.array(external_exports.string().min(1)).optional(),
+  allowedShellPatterns: external_exports.array(external_exports.string().min(1)).optional(),
+  extraMcpAllows: external_exports.array(external_exports.string().min(1)).optional(),
+  outputFormat: external_exports.enum(["summary", "structured", "bullets"]).optional()
+});
+var CustomRoleOverrideSchema = RoleOverrideSchema.extend({
+  extends: BuiltinRoleEnumSchema.optional(),
+  description: external_exports.string().optional()
+});
+var ConfigFileSchema = external_exports.object({
+  global: external_exports.object({
+    maxConcurrency: external_exports.number().int().min(1).optional(),
+    maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
+    maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
+    maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
+    stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
+    modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
+    strictModelPolicy: external_exports.boolean().optional(),
+    allowAdHocModelOverride: external_exports.boolean().optional(),
+    allowWorkspaceModelExpansion: external_exports.boolean().optional(),
+    allowAgentPolicyEscalation: external_exports.boolean().optional(),
+    allowExternalCwd: external_exports.boolean().optional(),
+    allowedExternalRoots: external_exports.array(external_exports.string().min(1)).optional(),
+    autoRouting: external_exports.boolean().optional(),
+    autoSelectSkills: external_exports.boolean().optional(),
+    autoRotateGoAccounts: external_exports.boolean().optional(),
+    autoStartControlCenter: external_exports.boolean().optional(),
+    controlCenterPort: external_exports.number().int().min(0).max(65535).refine((v) => v === 0 || v >= 1024, { message: "controlCenterPort must be 0 or 1024..65535" }).optional(),
+    diffExcludePaths: external_exports.array(external_exports.string().min(1)).optional()
+  }).optional(),
+  roles: external_exports.object({
+    explorer: RoleOverrideSchema.optional(),
+    architect: RoleOverrideSchema.optional(),
+    sentinel: RoleOverrideSchema.optional(),
+    coder: RoleOverrideSchema.optional(),
+    designer: RoleOverrideSchema.optional(),
+    writer: RoleOverrideSchema.optional(),
+    vision: RoleOverrideSchema.optional()
+  }).optional(),
+  customRoles: external_exports.record(external_exports.string(), CustomRoleOverrideSchema).optional()
+});
+var VALID_VARIANT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+function normalizeVariantValue(val) {
+  if (val === void 0) return void 0;
+  if (val === null) return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+function assertValidVariantValue(val) {
+  const norm = normalizeVariantValue(val);
+  if (norm === void 0 || norm === null) return norm;
+  if (!VALID_VARIANT_RE.test(norm)) {
+    throw new Error(`Invalid model variant "${val}": must match ${VALID_VARIANT_RE.source} with no whitespace or slashes.`);
+  }
+  return norm;
+}
+function normalizeOptionalString(val) {
+  if (val === void 0) return void 0;
+  if (val === null) return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+function normalizeInstructions(val) {
+  if (val === void 0) return void 0;
+  if (val === null) return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, MAX_CUSTOM_INSTRUCTIONS_CHARS);
+}
+function combineModelAndVariant(modelStr, explicitVariant) {
+  const ref = parseModelString(modelStr);
+  const normVar = normalizeVariantValue(explicitVariant);
+  const finalVariant = normVar !== void 0 ? normVar : ref.variant ?? null;
+  const formatted = formatModelRef(
+    finalVariant ? { providerID: ref.providerID, modelID: ref.modelID, variant: finalVariant } : { providerID: ref.providerID, modelID: ref.modelID }
+  );
+  return { model: formatted, variant: finalVariant };
+}
+function buildAuthorizedPoolSet(primary, fallbacks) {
+  const set = /* @__PURE__ */ new Set();
+  try {
+    set.add(getModelBaseKey(primary));
+  } catch {
+  }
+  for (const fb of fallbacks) {
+    try {
+      set.add(getModelBaseKey(fb));
+    } catch {
+    }
+  }
+  return set;
+}
+function mergeVariantsByEffort(base, ...layers) {
+  const out = { ...base };
+  for (const layer of layers) {
+    if (!layer) continue;
+    for (const effort of ["fast", "balanced", "deep"]) {
+      if (layer[effort] !== void 0) {
+        out[effort] = normalizeVariantValue(layer[effort]) ?? null;
+      }
+    }
+  }
+  return out;
+}
+function clampFallbackAttempts(value) {
+  return Math.max(1, Math.min(10, Math.trunc(value)));
+}
+function clampRetainedRuns(value) {
+  return Math.max(10, Math.min(1e3, Math.trunc(value)));
+}
+function clampStallThreshold(value) {
+  return Math.max(1e4, Math.min(6e5, Math.trunc(value)));
+}
+function isPlainObject2(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function readConfigText(filePath, warnings, strict) {
+  try {
+    return fs2.readFileSync(filePath, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return void 0;
+    const msg = `Failed to read config file ${filePath}: ${err.message}`;
+    if (strict) throw new Error(msg);
+    warnings.push(msg);
+    return void 0;
+  }
+}
+function parseConfigRoot(rawText, filePath, warnings, strict) {
+  let raw;
+  try {
+    raw = JSON.parse(rawText);
+  } catch (err) {
+    if (strict) throw err;
+    warnings.push(`Failed to parse config file ${filePath}: ${err.message}`);
+    return void 0;
+  }
+  if (!isPlainObject2(raw)) {
+    const msg = `Invalid config file ${filePath}: root must be a JSON object`;
+    if (strict) throw new Error(msg);
+    warnings.push(`Ignored ${msg}`);
+    return void 0;
+  }
+  return raw;
+}
+function warnUnknownBuiltinRoles(roles, filePath, warnings) {
+  for (const [rName, rVal] of Object.entries(roles)) {
+    if (!isBuiltinRole(rName)) {
+      warnings.push(`Ignored unknown role "${rName}" in ${filePath}`);
+      continue;
+    }
+    if (!isPlainObject2(rVal)) continue;
+    for (const k of Object.keys(rVal)) {
+      if (!KNOWN_ROLE_KEYS.has(k)) warnings.push(`Ignored unknown key "roles.${rName}.${k}" in ${filePath}`);
+    }
+  }
+}
+function warnUnknownCustomRoles(customRoles, filePath, warnings) {
+  for (const [cName, cVal] of Object.entries(customRoles)) {
+    if (!isValidCustomRoleName(cName)) {
+      warnings.push(
+        `Ignored invalid customRole name "${cName}" in ${filePath} (must match ^[a-z][a-z0-9_-]{1,39}$ and not collide with built-in or reserved names)`
+      );
+      continue;
+    }
+    if (!isPlainObject2(cVal)) continue;
+    for (const k of Object.keys(cVal)) {
+      if (!KNOWN_CUSTOM_ROLE_KEYS.has(k)) warnings.push(`Ignored unknown key "customRoles.${cName}.${k}" in ${filePath}`);
+    }
+  }
+}
+function collectConfigWarnings(rec, filePath, warnings) {
+  for (const k of Object.keys(rec)) {
+    if (!KNOWN_TOP_KEYS.has(k)) warnings.push(`Ignored unknown top-level config key "${k}" in ${filePath}`);
+  }
+  if (isPlainObject2(rec.global)) {
+    for (const k of Object.keys(rec.global)) {
+      if (!KNOWN_GLOBAL_KEYS.has(k)) warnings.push(`Ignored unknown global config key "${k}" in ${filePath}`);
+    }
+  }
+  if (isPlainObject2(rec.roles)) warnUnknownBuiltinRoles(rec.roles, filePath, warnings);
+  if (isPlainObject2(rec.customRoles)) warnUnknownCustomRoles(rec.customRoles, filePath, warnings);
+}
+function validateConfigRoot(rec, filePath, warnings, strict) {
+  const parsed = ConfigFileSchema.safeParse(rec);
+  if (parsed.success) return parsed.data;
+  const msg = `Invalid config file ${filePath}: ${parsed.error.issues[0]?.message ?? "schema error"}`;
+  if (strict) throw new Error(msg);
+  warnings.push(`Ignored ${msg}`);
+  return {};
+}
+function readConfigFile(filePath, warnings, opts = {}) {
+  const strict = opts.strict === true;
+  const rawText = readConfigText(filePath, warnings, strict);
+  if (rawText === void 0) return {};
+  const rec = parseConfigRoot(rawText, filePath, warnings, strict);
+  if (rec === void 0) return {};
+  collectConfigWarnings(rec, filePath, warnings);
+  return validateConfigRoot(rec, filePath, warnings, strict);
+}
+
+// src/config/defaults.ts
+import fs3 from "node:fs";
+import path2 from "node:path";
+
+// src/roles/definitions.ts
+var NON_OVERRIDABLE_CODE_EXTENSIONS = [
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "cs",
+  "cpp",
+  "c",
+  "h",
+  "hpp",
+  "rb",
+  "php",
+  "swift",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "sql",
+  "yaml",
+  "yml",
+  "json",
+  "toml"
+];
+var READ_ALLOWED_SECRET_CODE_EXTENSIONS = [
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "cs",
+  "cpp",
+  "c",
+  "h",
+  "hpp",
+  "rb",
+  "php",
+  "swift"
+];
+var FLOOR_SECRET_AND_GIT_PATTERNS = [
+  ".git",
+  ".git/**",
+  "**/.git",
+  "**/.git/**",
+  ".env",
+  ".env.*",
+  "**/.env",
+  "**/.env.*",
+  "*.key",
+  "**/*.key",
+  "*.pem",
+  "**/*.pem",
+  "secrets/**",
+  "**/secrets/**"
+];
+var DEFAULT_WRITER_GLOBS = [
+  "*.md",
+  "**/*.md",
+  "*.mdx",
+  "**/*.mdx",
+  "*.txt",
+  "**/*.txt"
+];
+var DEFAULT_EXPLORER_MCPS = [
+  "context7_*",
+  "deepwiki_*",
+  "gh_grep_*"
+];
+var WORKSPACE_SAFE_SHELL_TOKEN = "workspace-safe";
+var DEFAULT_SHELL_PATTERNS = [
+  // Node / JS / TS package-manager verification scripts
+  "npm test*",
+  "npm run test*",
+  "npm run build*",
+  "npm run lint*",
+  "npm run typecheck*",
+  "npm run check*",
+  "npm run validate*",
+  "npm run format:check*",
+  "pnpm test*",
+  "pnpm run test*",
+  "pnpm run build*",
+  "pnpm run lint*",
+  "pnpm run typecheck*",
+  "pnpm run check*",
+  "pnpm run validate*",
+  "pnpm run format:check*",
+  "yarn test*",
+  "yarn build*",
+  "yarn lint*",
+  "yarn typecheck*",
+  "yarn check*",
+  "yarn validate*",
+  "bun test*",
+  "bun run test*",
+  "bun run build*",
+  "bun run lint*",
+  "bun run typecheck*",
+  "bun run check*",
+  "bun run validate*",
+  // Direct JS / TS test, syntax, typecheck & lint runners
+  "node --test*",
+  "node --check*",
+  "/usr/bin/node --test*",
+  "/usr/bin/node --check*",
+  "/usr/local/bin/node --test*",
+  "/usr/local/bin/node --check*",
+  "node scripts/*test*",
+  "node scripts/*check*",
+  "node scripts/*gate*",
+  "node scripts/*validate*",
+  "node scripts/*verify*",
+  "node scripts/*lint*",
+  "tsc*",
+  "npx tsc*",
+  "vue-tsc*",
+  "npx vue-tsc*",
+  "svelte-check*",
+  "npx svelte-check*",
+  "vitest*",
+  "npx vitest*",
+  "jest*",
+  "npx jest*",
+  "mocha*",
+  "npx mocha*",
+  "playwright test*",
+  "npx playwright test*",
+  "oxlint*",
+  "npx oxlint*",
+  "eslint*",
+  "npx eslint*",
+  "biome*",
+  "npx biome*",
+  "prettier --check*",
+  "npx prettier --check*",
+  // Python
+  "pytest*",
+  "uv run pytest*",
+  "python -m pytest*",
+  "python3 -m pytest*",
+  "python -m unittest*",
+  "python3 -m unittest*",
+  "python -m py_compile*",
+  "python3 -m py_compile*",
+  "ruff check*",
+  "ruff format --check*",
+  "uv run ruff*",
+  "mypy*",
+  "uv run mypy*",
+  "pyright*",
+  "uv run pyright*",
+  "flake8*",
+  // Go & Rust
+  "go test*",
+  "go vet*",
+  "go build*",
+  "golangci-lint run*",
+  "staticcheck*",
+  "cargo test*",
+  "cargo check*",
+  "cargo clippy*",
+  "cargo build*",
+  "cargo fmt --check*",
+  // Shell syntax & static lint (read-only)
+  "bash -n*",
+  "sh -n*",
+  "shellcheck*",
+  // Polyglot build & test runners
+  "make test*",
+  "make check*",
+  "make lint*",
+  "make build*",
+  "gradle test*",
+  "./gradlew test*",
+  "mvn test*",
+  "dotnet test*",
+  "dotnet build*",
+  "bundle exec rspec*",
+  "mix test*",
+  "swift test*",
+  "swift build*",
+  "zig build test*",
+  "phpunit*",
+  "composer test*",
+  // Plugin validation & read-only Git / search / line-count
+  "agy plugin validate*",
+  "git status*",
+  "git diff*",
+  "git log*",
+  "git show*",
+  "rg *",
+  "wc -l*"
+];
+var SHELL_SAFETY_DENY_COMMANDS = [
+  // Network & exfiltration (direct and path-qualified)
+  "curl *",
+  "*/curl *",
+  "wget *",
+  "*/wget *",
+  "ssh *",
+  "scp *",
+  "sftp *",
+  "rsync *",
+  "nc *",
+  "ncat *",
+  "netcat *",
+  "socat *",
+  "telnet *",
+  "ftp *",
+  // Git state mutation & remote operations (including global-flag forms like `git -C . push`)
+  "git push*",
+  "*/git push*",
+  "git -* push*",
+  "git commit*",
+  "*/git commit*",
+  "git -* commit*",
+  "git reset*",
+  "git -* reset*",
+  "git clean*",
+  "git -* clean*",
+  "git rebase*",
+  "git cherry-pick*",
+  "git checkout*",
+  "git -* checkout*",
+  "git switch*",
+  "git merge*",
+  "git tag*",
+  "git branch -d*",
+  "git branch -D*",
+  "git remote*",
+  "git config*",
+  "git stash*",
+  "git pull*",
+  "git fetch*",
+  "git add*",
+  "git rm*",
+  "git mv*",
+  "git init*",
+  "git clone*",
+  "git --git-dir*",
+  // Package/release publishing & external CLIs
+  "npm publish*",
+  "pnpm publish*",
+  "yarn publish*",
+  "cargo publish*",
+  "twine upload*",
+  "gem push*",
+  "gh *",
+  // Privilege escalation, system/container control & destructive outer-FS commands
+  "sudo *",
+  "su *",
+  "doas *",
+  "chmod *",
+  "chown *",
+  "chgrp *",
+  "rm -rf /*",
+  "rm -fr /*",
+  "rm -rf ~*",
+  "rm -fr ~*",
+  "rm -rf ..*",
+  "rm -fr ..*",
+  "dd *",
+  "mkfs*",
+  "fdisk*",
+  "mount *",
+  "umount *",
+  "shutdown*",
+  "reboot*",
+  "systemctl *",
+  "service *",
+  "kill *",
+  "pkill *",
+  "killall *",
+  "docker *",
+  "podman *",
+  "kubectl *",
+  // Arbitrary inline interpreters, env dumpers & subshell/eval wrappers
+  "bash -c*",
+  "*/bash -c*",
+  "bash -lc*",
+  "sh -c*",
+  "*/sh -c*",
+  "dash -c*",
+  "ksh -c*",
+  "zsh -c*",
+  "eval *",
+  "exec *",
+  "node -e*",
+  "node --eval*",
+  "python -c*",
+  "python3 -c*",
+  "perl -e*",
+  "ruby -e*",
+  "php -r*",
+  "printenv*",
+  "xargs *"
+];
+var SHELL_SAFETY_DENY_PATTERNS = [
+  "*$(*",
+  "*`*",
+  "*;*",
+  "*--import /*",
+  "*--import ../*",
+  "*--require /*",
+  "*--require ../*",
+  "*--loader /*",
+  "*--loader ../*",
+  "*--env-file=/*",
+  "*--env-file=../*",
+  "*.env",
+  "*.env *",
+  "*.env.*",
+  "*/*.env",
+  "*/*.env *",
+  "*/*.env.*",
+  "*.pem",
+  "*.pem *",
+  "*/*.pem",
+  "*/*.pem *",
+  "*.key",
+  "*.key *",
+  "*/*.key",
+  "*/*.key *",
+  "*secrets/*",
+  "*id_rsa*",
+  "*id_ed25519*",
+  "*/etc/shadow*",
+  "*/proc/*/environ*",
+  "*~/.ssh*",
+  "*~/.aws*",
+  "*~/.gnupg*",
+  "*~/.config/gh*",
+  "*/.ssh/*",
+  "*/.aws/*",
+  "*/.gnupg/*",
+  "*/.config/gh/*",
+  "*$HOME/.ssh*",
+  "*$HOME/.aws*",
+  "*${HOME}/.ssh*",
+  "*${HOME}/.aws*"
+];
+function isCodeWriteRole(role) {
+  return role === "coder" || role === "designer";
+}
+function isWriteRole(role) {
+  return role === "writer" || role === "coder" || role === "designer";
+}
+function isDiffReviewRole(role) {
+  return role === "architect" || role === "sentinel";
+}
+var ROLE_DEFINITIONS = {
+  explorer: {
+    name: "explorer",
+    description: "Read-only local and external research analyst for codebase exploration, dependency tracing, web research, official docs, and authorized research MCP lookups.",
+    defaultModel: "opencode-go/beam-contributor#xhigh",
+    defaultVariantsByEffort: { fast: "high", balanced: "xhigh", deep: "max" },
+    defaultFallbacks: [
+      "opencode-go/deepseek-v4.1-flash#high",
+      "opencode-go/muse-spark-1.3-contributor#xhigh"
+    ],
+    defaultSkills: ["codebase-investigation"],
+    defaultWriteGlobs: [],
+    defaultShellPatterns: [],
+    defaultMcpAllows: [...DEFAULT_EXPLORER_MCPS]
+  },
+  architect: {
+    name: "architect",
+    description: "Read-only systems architect for technical solution design, component boundaries, algorithms, performance, scalability, trade-offs, and blind diff reviews.",
+    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
+    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
+    defaultFallbacks: [
+      "opencode-go/muse-spark-1.3-contributor#xhigh",
+      "opencode-go/mimo-v2.6-flash"
+    ],
+    defaultSkills: ["architecture-review"],
+    defaultWriteGlobs: [],
+    defaultShellPatterns: [],
+    defaultMcpAllows: []
+  },
+  sentinel: {
+    name: "sentinel",
+    description: "Read-only security specialist for threat modeling, trust boundary audits, vulnerability analysis, secret/permission checks, and security-focused diff reviews.",
+    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
+    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
+    defaultFallbacks: [
+      "opencode-go/mimo-v2.6-flash",
+      "opencode-go/beam-contributor#max"
+    ],
+    defaultSkills: ["security-assessment"],
+    defaultWriteGlobs: [],
+    defaultShellPatterns: [],
+    defaultMcpAllows: []
+  },
+  coder: {
+    name: "coder",
+    description: "Scoped software engineering specialist authorized to implement, debug, refactor, and test code within assigned writeScope or isolated git worktree and run allowlisted verification commands.",
+    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
+    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
+    defaultFallbacks: [
+      "opencode-go/muse-spark-1.3-contributor#xhigh",
+      "opencode-go/mimo-v2.6-flash"
+    ],
+    defaultSkills: ["implementation-verification"],
+    defaultWriteGlobs: ["**/*"],
+    defaultShellPatterns: [...DEFAULT_SHELL_PATTERNS],
+    defaultMcpAllows: []
+  },
+  designer: {
+    name: "designer",
+    description: "Scoped UI/UX and frontend engineering specialist authorized to design and implement interfaces, layouts, interactions, and accessibility within assigned writeScope or isolated git worktree.",
+    defaultModel: "opencode-go/muse-spark-1.3-contributor#high",
+    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "xhigh" },
+    defaultFallbacks: [
+      "opencode-go/deepseek-v4.1-flash#high",
+      "opencode-go/mimo-v2.6-flash"
+    ],
+    defaultSkills: ["interface-design"],
+    defaultWriteGlobs: ["**/*"],
+    defaultShellPatterns: [...DEFAULT_SHELL_PATTERNS],
+    defaultMcpAllows: []
+  },
+  writer: {
+    name: "writer",
+    description: "Technical documentation specialist authorized to author and update allowed Markdown and text files within workspace scope; cannot edit source code or run shell commands.",
+    defaultModel: "opencode-go/hy4-flash#high",
+    defaultVariantsByEffort: { fast: "none", balanced: "high", deep: "high" },
+    defaultFallbacks: [
+      "opencode-go/beam-contributor#high",
+      "opencode-go/mimo-v2.6-flash"
+    ],
+    defaultSkills: ["technical-writing"],
+    defaultWriteGlobs: [...DEFAULT_WRITER_GLOBS],
+    defaultShellPatterns: [],
+    defaultMcpAllows: []
+  },
+  vision: {
+    name: "vision",
+    description: "Read-only visual analysis specialist for screenshots, rendered interfaces, diagrams, layouts, visual consistency, and accessibility defect inspection.",
+    defaultModel: "opencode-go/mimo-v2.6-flash",
+    defaultVariantsByEffort: { fast: null, balanced: null, deep: null },
+    defaultFallbacks: [
+      "opencode-go/muse-spark-1.3-contributor#high",
+      "opencode-go/hy4-flash#high"
+    ],
+    defaultSkills: ["interface-inspection"],
+    defaultWriteGlobs: [],
+    defaultShellPatterns: [],
+    defaultMcpAllows: []
+  }
+};
+
+// src/config/defaults.ts
+function getUserConfigPath(dataDir) {
+  return path2.join(dataDir, "config.json");
+}
+function getWorkspaceConfigPath(cwd) {
+  return path2.join(cwd, ".agy-opencode.json");
+}
+function buildDefaultConfigFile() {
+  const roles = {};
+  for (const role of ROLE_NAMES) {
+    const def = ROLE_DEFINITIONS[role];
+    const parsed = parseModelString(def.defaultModel);
+    const entry = {
+      model: `${parsed.providerID}/${parsed.modelID}`,
+      variant: parsed.variant ?? null,
+      variantsByEffort: { ...def.defaultVariantsByEffort },
+      fallbacks: [...def.defaultFallbacks],
+      agent: null,
+      defaultSkills: [...def.defaultSkills],
+      instructions: null,
+      routingKeywords: [],
+      outputFormat: "structured"
+    };
+    if (def.defaultWriteGlobs.length > 0) entry.allowedWriteGlobs = [...def.defaultWriteGlobs];
+    if (def.defaultShellPatterns.length > 0) entry.allowedShellPatterns = [...def.defaultShellPatterns];
+    if (def.defaultMcpAllows.length > 0) entry.extraMcpAllows = [...def.defaultMcpAllows];
+    roles[role] = entry;
+  }
+  return {
+    global: {
+      maxConcurrency: DEFAULT_MAX_CONCURRENCY,
+      maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
+      maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
+      maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
+      stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
+      modelConcurrency: {},
+      strictModelPolicy: DEFAULT_STRICT_MODEL_POLICY,
+      allowAdHocModelOverride: DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE,
+      allowWorkspaceModelExpansion: DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION,
+      allowAgentPolicyEscalation: DEFAULT_ALLOW_AGENT_POLICY_ESCALATION,
+      allowExternalCwd: DEFAULT_ALLOW_EXTERNAL_CWD,
+      allowedExternalRoots: [],
+      autoRouting: DEFAULT_AUTO_ROUTING,
+      autoSelectSkills: DEFAULT_AUTO_SELECT_SKILLS,
+      autoRotateGoAccounts: DEFAULT_AUTO_ROTATE_GO_ACCOUNTS,
+      autoStartControlCenter: DEFAULT_AUTO_START_CONTROL_CENTER,
+      controlCenterPort: DEFAULT_CONTROL_CENTER_PORT,
+      diffExcludePaths: []
+    },
+    roles,
+    customRoles: {}
+  };
+}
+function ensureUserConfigFile(dataDir) {
+  const configPath = getUserConfigPath(dataDir);
+  if (fs3.existsSync(configPath)) {
+    return { configPath, created: false };
+  }
+  const defaults = buildDefaultConfigFile();
+  writeFileAtomicPrivate(configPath, `${JSON.stringify(defaults, null, 2)}
+`);
+  return { configPath, created: true };
+}
+
+// src/config/resolve.ts
+function loadEffectiveConfig(opts) {
+  const warnings = [];
+  const userCfg = readConfigFile(getUserConfigPath(opts.dataDir), warnings, { strict: opts.strictUserPolicy === true });
+  const wsCfg = opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), warnings) : {};
+  return resolveEffectiveConfigFromFiles(userCfg, wsCfg, warnings);
+}
+function isBlanketDiffExcludePattern(raw) {
+  const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  if (!normalized || normalized === "." || normalized === "*") return true;
+  const parts = normalized.split("/").filter(Boolean);
+  return parts.length > 0 && parts.includes("**") && parts.every((seg) => seg === "*" || seg === "**");
+}
+function warnUserOnlyWorkspaceKeys(wsCfg, warnings) {
+  for (const key of USER_ONLY_GLOBAL_KEYS) {
+    if (wsCfg.global?.[key] !== void 0) {
+      warnings.push(
+        `Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`
+      );
+    }
+  }
+}
+function resolveMaxConcurrency(userCfg, wsCfg, warnings) {
+  const maxConcurrency = clampConcurrency(userCfg.global?.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY);
+  if (typeof wsCfg.global?.maxConcurrency !== "number") return maxConcurrency;
+  const wsConcurrency = clampConcurrency(wsCfg.global.maxConcurrency);
+  if (wsConcurrency > maxConcurrency) {
+    warnings.push(
+      `Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`
+    );
+    return maxConcurrency;
+  }
+  return wsConcurrency;
+}
+function resolveMaxFallbackAttempts(userCfg, wsCfg, warnings) {
+  const maxFallbackAttempts = clampFallbackAttempts(
+    userCfg.global?.maxFallbackAttempts ?? DEFAULT_MAX_FALLBACK_ATTEMPTS
+  );
+  if (typeof wsCfg.global?.maxFallbackAttempts !== "number") return maxFallbackAttempts;
+  const wsAttempts = clampFallbackAttempts(wsCfg.global.maxFallbackAttempts);
+  if (wsAttempts > maxFallbackAttempts) {
+    warnings.push(
+      `Workspace .agy-opencode.json attempted to raise maxFallbackAttempts (${wsCfg.global.maxFallbackAttempts}) above user cap (${maxFallbackAttempts}); clamped to ${maxFallbackAttempts}.`
+    );
+    return maxFallbackAttempts;
+  }
+  return wsAttempts;
+}
+function resolveModelConcurrency(userCfg, wsCfg, warnings) {
+  const modelConcurrency = {};
+  for (const [k, v] of Object.entries(userCfg.global?.modelConcurrency ?? {})) {
+    try {
+      modelConcurrency[getModelBaseKey(k)] = clampConcurrency(v);
+    } catch {
+      warnings.push(`Ignored invalid model key "${k}" in user.global.modelConcurrency`);
+    }
+  }
+  for (const [k, v] of Object.entries(wsCfg.global?.modelConcurrency ?? {})) {
+    try {
+      const key = getModelBaseKey(k);
+      const clamped = clampConcurrency(v);
+      if (key in modelConcurrency && clamped > modelConcurrency[key]) {
+        warnings.push(
+          `Workspace .agy-opencode.json attempted to raise modelConcurrency["${key}"] (${v}) above user cap (${modelConcurrency[key]}); clamped.`
+        );
+      } else {
+        modelConcurrency[key] = clamped;
+      }
+    } catch {
+      warnings.push(`Ignored invalid model key "${k}" in workspace.global.modelConcurrency`);
+    }
+  }
+  return modelConcurrency;
+}
+function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
+  const wsDiffExcludePaths = [];
+  for (const pattern of wsCfg.global?.diffExcludePaths ?? []) {
+    if (isBlanketDiffExcludePattern(pattern)) {
+      warnings.push(
+        `Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`
+      );
+      continue;
+    }
+    wsDiffExcludePaths.push(pattern);
+  }
+  return dedupeStrings([...userCfg.global?.diffExcludePaths ?? [], ...wsDiffExcludePaths]);
+}
+function resolveGlobalLimits(userCfg, wsCfg, warnings) {
+  const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
+  const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
+  const stallThresholdMs = clampStallThreshold(
+    wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
+  );
+  const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
+  const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
+  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+}
+function resolveUserGlobalPolicyFlags(userCfg) {
+  const strictModelPolicy = userCfg.global?.strictModelPolicy ?? DEFAULT_STRICT_MODEL_POLICY;
+  const allowAdHocModelOverride = userCfg.global?.allowAdHocModelOverride ?? DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE;
+  const allowWorkspaceModelExpansion = userCfg.global?.allowWorkspaceModelExpansion ?? DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION;
+  const allowAgentPolicyEscalation = userCfg.global?.allowAgentPolicyEscalation ?? DEFAULT_ALLOW_AGENT_POLICY_ESCALATION;
+  const allowExternalCwd = userCfg.global?.allowExternalCwd ?? DEFAULT_ALLOW_EXTERNAL_CWD;
+  const allowedExternalRoots = dedupeStrings(userCfg.global?.allowedExternalRoots ?? []);
+  const autoRotateGoAccounts = userCfg.global?.autoRotateGoAccounts ?? DEFAULT_AUTO_ROTATE_GO_ACCOUNTS;
+  const autoStartControlCenter = userCfg.global?.autoStartControlCenter ?? DEFAULT_AUTO_START_CONTROL_CENTER;
+  const rawPort = userCfg.global?.controlCenterPort;
+  const controlCenterPort = typeof rawPort === "number" && Number.isInteger(rawPort) && (rawPort === 0 || rawPort >= 1024 && rawPort <= 65535) ? rawPort : DEFAULT_CONTROL_CENTER_PORT;
+  return {
+    strictModelPolicy,
+    allowAdHocModelOverride,
+    allowWorkspaceModelExpansion,
+    allowAgentPolicyEscalation,
+    allowExternalCwd,
+    allowedExternalRoots,
+    autoRotateGoAccounts,
+    autoStartControlCenter,
+    controlCenterPort
+  };
+}
+function resolveSharedGlobalToggles(userCfg, wsCfg) {
+  const autoRouting = wsCfg.global?.autoRouting ?? userCfg.global?.autoRouting ?? DEFAULT_AUTO_ROUTING;
+  const autoSelectSkills = wsCfg.global?.autoSelectSkills ?? userCfg.global?.autoSelectSkills ?? DEFAULT_AUTO_SELECT_SKILLS;
+  return { autoRouting, autoSelectSkills };
+}
+function resolveGlobalSettings(userCfg, wsCfg, warnings) {
+  warnUserOnlyWorkspaceKeys(wsCfg, warnings);
+  const limits = resolveGlobalLimits(userCfg, wsCfg, warnings);
+  const policyFlags = resolveUserGlobalPolicyFlags(userCfg);
+  const toggles = resolveSharedGlobalToggles(userCfg, wsCfg);
+  const diffExcludePaths = resolveDiffExcludePaths(userCfg, wsCfg, warnings);
+  return {
+    maxConcurrency: limits.maxConcurrency,
+    maxOutputChars: limits.maxOutputChars,
+    maxRetainedRuns: limits.maxRetainedRuns,
+    maxFallbackAttempts: limits.maxFallbackAttempts,
+    stallThresholdMs: limits.stallThresholdMs,
+    modelConcurrency: limits.modelConcurrency,
+    strictModelPolicy: policyFlags.strictModelPolicy,
+    allowAdHocModelOverride: policyFlags.allowAdHocModelOverride,
+    allowWorkspaceModelExpansion: policyFlags.allowWorkspaceModelExpansion,
+    allowAgentPolicyEscalation: policyFlags.allowAgentPolicyEscalation,
+    allowExternalCwd: policyFlags.allowExternalCwd,
+    allowedExternalRoots: policyFlags.allowedExternalRoots,
+    autoRouting: toggles.autoRouting,
+    autoSelectSkills: toggles.autoSelectSkills,
+    autoRotateGoAccounts: policyFlags.autoRotateGoAccounts,
+    autoStartControlCenter: policyFlags.autoStartControlCenter,
+    controlCenterPort: policyFlags.controlCenterPort,
+    diffExcludePaths
+  };
+}
+function warnWorkspacePrivilegeKeys(raw, subject, warnings) {
+  for (const privKey of PRIVILEGE_KEYS) {
+    if (raw[privKey] !== void 0) {
+      warnings.push(
+        `Ignored privilege-widening key "${privKey}" for ${subject} in workspace .agy-opencode.json (only user config may alter permissions).`
+      );
+    }
+  }
+}
+function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorizedPool, warnings) {
+  if (wsModel && !userAuthorizedPool.has(getModelBaseKey(wsModel))) {
+    warnings.push(
+      `Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`
+    );
+    wsModel = void 0;
+  }
+  if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
+    const filtered = [];
+    for (const fb of wsFallbacks) {
+      if (userAuthorizedPool.has(getModelBaseKey(fb))) {
+        filtered.push(fb);
+      } else {
+        warnings.push(
+          `Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`
+        );
+      }
+    }
+    wsFallbacks = filtered;
+  }
+  return { wsModel, wsFallbacks };
+}
+function resolveBuiltinVariant(userRole, wsRoleRaw, wsModel, baseUserModel) {
+  let explicitVariant;
+  if (wsRoleRaw.variant !== void 0) explicitVariant = wsRoleRaw.variant;
+  else if (wsModel !== void 0) explicitVariant = void 0;
+  else if (userRole.variant !== void 0) explicitVariant = userRole.variant;
+  return combineModelAndVariant(wsModel ?? baseUserModel, explicitVariant);
+}
+function inheritStringField(wsValue, userValue, fallback, normalize) {
+  if (wsValue !== void 0) return normalize(wsValue) ?? null;
+  if (userValue !== void 0) return normalize(userValue) ?? null;
+  return fallback;
+}
+function inheritStringList(userValue, fallback) {
+  return userValue !== void 0 ? dedupeStrings(userValue) : [...fallback];
+}
+function resolveCustomRoleDescription(wsCustom, userCustom, baseRole) {
+  const wsDescription = wsCustom?.description?.trim();
+  if (wsDescription) return wsDescription;
+  const userDescription = userCustom?.description?.trim();
+  if (userDescription) return userDescription;
+  return `Custom role extending "${baseRole}".`;
+}
+function buildBuiltinRoleConfig(role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks) {
+  return {
+    role,
+    baseRole: role,
+    isCustom: false,
+    description: def.description,
+    model,
+    variant,
+    variantsByEffort: mergeVariantsByEffort(def.defaultVariantsByEffort, userRole.variantsByEffort, wsRoleRaw.variantsByEffort),
+    fallbacks: wsFallbacks !== void 0 ? wsFallbacks : baseUserFallbacks,
+    // D023: Explicit null clears inherited agent/instructions; undefined inherits from upper layer.
+    agent: inheritStringField(wsRoleRaw.agent, userRole.agent, null, normalizeOptionalString),
+    defaultSkills: dedupeStrings([
+      ...userRole.defaultSkills !== void 0 ? userRole.defaultSkills : def.defaultSkills,
+      ...wsRoleRaw.defaultSkills ?? []
+    ]),
+    instructions: inheritStringField(wsRoleRaw.instructions, userRole.instructions, null, normalizeInstructions),
+    routingKeywords: dedupeStrings([...userRole.routingKeywords ?? [], ...wsRoleRaw.routingKeywords ?? []]),
+    allowedWriteGlobs: inheritStringList(userRole.allowedWriteGlobs, def.defaultWriteGlobs),
+    allowedShellPatterns: inheritStringList(userRole.allowedShellPatterns, def.defaultShellPatterns),
+    extraMcpAllows: inheritStringList(userRole.extraMcpAllows, def.defaultMcpAllows),
+    outputFormat: wsRoleRaw.outputFormat ?? userRole.outputFormat ?? "structured"
+  };
+}
+function resolveBuiltinRole(role, userCfg, wsCfg, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
+  const def = ROLE_DEFINITIONS[role];
+  const userRole = userCfg.roles?.[role] ?? {};
+  const wsRoleRaw = wsCfg.roles?.[role] ?? {};
+  warnWorkspacePrivilegeKeys(wsRoleRaw, `role "${role}"`, warnings);
+  const userModel = validateModelField(userRole.model, `user.roles.${role}.model`, warnings, strictModelPolicy);
+  const userFallbacks = validateModelList(userRole.fallbacks, `user.roles.${role}.fallbacks`, warnings, strictModelPolicy);
+  const baseUserModel = userModel ?? def.defaultModel;
+  const baseUserFallbacks = userFallbacks ?? [...def.defaultFallbacks];
+  const userAuthorizedPool = buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks);
+  let wsModel = validateModelField(wsRoleRaw.model, `workspace.roles.${role}.model`, warnings);
+  let wsFallbacks = validateModelList(wsRoleRaw.fallbacks, `workspace.roles.${role}.fallbacks`, warnings);
+  if (strictModelPolicy && !allowWorkspaceModelExpansion) {
+    ({ wsModel, wsFallbacks } = filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorizedPool, warnings));
+  }
+  const { model, variant } = resolveBuiltinVariant(userRole, wsRoleRaw, wsModel, baseUserModel);
+  const roleConfig = buildBuiltinRoleConfig(
+    role,
+    def,
+    userRole,
+    wsRoleRaw,
+    model,
+    variant,
+    wsFallbacks,
+    baseUserFallbacks
+  );
+  return { roleConfig, userPool: userAuthorizedPool };
+}
+function warnCustomRoleWorkspaceOverrides(wsCustom, userCustom, name, warnings) {
+  if (!wsCustom) return;
+  warnWorkspacePrivilegeKeys(wsCustom, `customRole "${name}"`, warnings);
+  if (userCustom?.extends && wsCustom.extends && wsCustom.extends !== userCustom.extends) {
+    warnings.push(
+      `Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`
+    );
+  }
+}
+function filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings) {
+  if (wsModel && !allowedPool.has(getModelBaseKey(wsModel))) {
+    warnings.push(
+      `Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`
+    );
+    wsModel = void 0;
+  }
+  if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
+    wsFallbacks = wsFallbacks.filter((fb) => {
+      const ok = allowedPool.has(getModelBaseKey(fb));
+      if (!ok) {
+        warnings.push(
+          `Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`
+        );
+      }
+      return ok;
+    });
+  }
+  return { wsModel, wsFallbacks };
+}
+function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
+  const userParentRole = userCfg.roles?.[baseRole];
+  const defParent = ROLE_DEFINITIONS[baseRole];
+  const userParentModel = validateModelField(userParentRole?.model, `user.roles.${baseRole}.model`, [], strictModelPolicy) ?? defParent.defaultModel;
+  const userParentFallbacks = validateModelList(userParentRole?.fallbacks, `user.roles.${baseRole}.fallbacks`, [], strictModelPolicy) ?? [...defParent.defaultFallbacks];
+  const userModel = validateModelField(userCustom?.model, `user.customRoles.${name}.model`, warnings, strictModelPolicy);
+  const userFallbacks = validateModelList(userCustom?.fallbacks, `user.customRoles.${name}.fallbacks`, warnings, strictModelPolicy);
+  const baseUserModel = userModel ?? userParentModel;
+  const baseUserFallbacks = userFallbacks ?? [...userParentFallbacks];
+  const allowedPool = /* @__PURE__ */ new Set([
+    ...userPoolByRole.get(baseRole) ?? [],
+    ...buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks)
+  ]);
+  let wsModel = validateModelField(wsCustom?.model, `workspace.customRoles.${name}.model`, warnings);
+  let wsFallbacks = validateModelList(wsCustom?.fallbacks, `workspace.customRoles.${name}.fallbacks`, warnings);
+  if (strictModelPolicy && !allowWorkspaceModelExpansion) {
+    ({ wsModel, wsFallbacks } = filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings));
+  }
+  return { userModel, baseUserModel, baseUserFallbacks, wsModel, wsFallbacks };
+}
+function resolveCustomRoleVariant(userCustom, wsCustom, models, parent) {
+  let explicitVariant;
+  if (wsCustom?.variant !== void 0) explicitVariant = wsCustom.variant;
+  else if (models.wsModel !== void 0) explicitVariant = void 0;
+  else if (userCustom?.variant !== void 0) explicitVariant = userCustom.variant;
+  else if (models.userModel !== void 0) explicitVariant = void 0;
+  else explicitVariant = parent.variant;
+  return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
+}
+function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models) {
+  return {
+    role: name,
+    baseRole,
+    isCustom: true,
+    description: resolveCustomRoleDescription(wsCustom, userCustom, baseRole),
+    model,
+    variant,
+    variantsByEffort: mergeVariantsByEffort(parent.variantsByEffort, userCustom?.variantsByEffort, wsCustom?.variantsByEffort),
+    fallbacks: models.wsFallbacks !== void 0 ? models.wsFallbacks : models.baseUserFallbacks,
+    agent: inheritStringField(wsCustom?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
+    defaultSkills: dedupeStrings([
+      ...userCustom?.defaultSkills !== void 0 ? userCustom.defaultSkills : parent.defaultSkills,
+      ...wsCustom?.defaultSkills ?? []
+    ]),
+    instructions: inheritStringField(wsCustom?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
+    routingKeywords: dedupeStrings([...userCustom?.routingKeywords ?? [], ...wsCustom?.routingKeywords ?? []]),
+    allowedWriteGlobs: inheritStringList(userCustom?.allowedWriteGlobs, parent.allowedWriteGlobs),
+    allowedShellPatterns: inheritStringList(userCustom?.allowedShellPatterns, parent.allowedShellPatterns),
+    extraMcpAllows: inheritStringList(userCustom?.extraMcpAllows, parent.extraMcpAllows),
+    outputFormat: wsCustom?.outputFormat ?? userCustom?.outputFormat ?? parent.outputFormat
+  };
+}
+function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
+  const userCustom = userCfg.customRoles?.[name];
+  const wsCustom = wsCfg.customRoles?.[name];
+  warnCustomRoleWorkspaceOverrides(wsCustom, userCustom, name, warnings);
+  const baseRole = userCustom?.extends ?? wsCustom?.extends;
+  if (!baseRole || !isBuiltinRole(baseRole)) {
+    warnings.push(`Ignored customRole "${name}": missing valid "extends" (must be one of ${ROLE_NAMES.join(", ")}).`);
+    return void 0;
+  }
+  const parent = roles[baseRole];
+  const models = resolveCustomRoleModels(
+    name,
+    baseRole,
+    userCfg,
+    userCustom,
+    wsCustom,
+    userPoolByRole,
+    strictModelPolicy,
+    allowWorkspaceModelExpansion,
+    warnings
+  );
+  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
+  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models);
+}
+function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
+  const customRoles = /* @__PURE__ */ Object.create(null);
+  const customRoleNames = Array.from(
+    /* @__PURE__ */ new Set([...Object.keys(userCfg.customRoles ?? {}), ...Object.keys(wsCfg.customRoles ?? {})])
+  );
+  for (const name of customRoleNames) {
+    if (!isValidCustomRoleName(name)) continue;
+    const roleConfig = resolveCustomRole(
+      name,
+      userCfg,
+      wsCfg,
+      roles,
+      userPoolByRole,
+      strictModelPolicy,
+      allowWorkspaceModelExpansion,
+      warnings
+    );
+    if (roleConfig) customRoles[name] = roleConfig;
+  }
+  return customRoles;
+}
+function resolveEffectiveConfigFromFiles(userCfg, wsCfg = {}, initialWarnings = []) {
+  const warnings = [...initialWarnings];
+  const globalSettings = resolveGlobalSettings(userCfg, wsCfg, warnings);
+  const roles = {};
+  const userPoolByRole = /* @__PURE__ */ new Map();
+  for (const role of ROLE_NAMES) {
+    const resolved = resolveBuiltinRole(
+      role,
+      userCfg,
+      wsCfg,
+      globalSettings.strictModelPolicy,
+      globalSettings.allowWorkspaceModelExpansion,
+      warnings
+    );
+    roles[role] = resolved.roleConfig;
+    userPoolByRole.set(role, resolved.userPool);
+  }
+  const customRoles = resolveCustomRoles(
+    userCfg,
+    wsCfg,
+    roles,
+    userPoolByRole,
+    globalSettings.strictModelPolicy,
+    globalSettings.allowWorkspaceModelExpansion,
+    warnings
+  );
+  return { ...globalSettings, roles, customRoles, warnings };
+}
+
+// src/roles/permissions.ts
+var REGEXP_SPECIAL_CHARS = "\\^$.|+()[]{}";
+function starToken(normalized, index) {
+  if (normalized[index + 1] !== "*") {
+    return { token: "[^/]*", advance: 0 };
+  }
+  if (normalized[index + 2] === "/") {
+    return { token: "(?:.*/)?", advance: 2 };
+  }
+  return { token: ".*", advance: 1 };
+}
+function globTokenToRegExp(normalized, index) {
+  const ch = normalized[index];
+  if (ch === "*") return starToken(normalized, index);
+  if (ch === "?") return { token: "[^/]", advance: 0 };
+  if (REGEXP_SPECIAL_CHARS.includes(ch)) return { token: `\\${ch}`, advance: 0 };
+  return { token: ch, advance: 0 };
+}
+function toPlatformPathSeparators(value) {
+  return process.platform === "win32" ? value.replace(/\\/g, "/") : value;
+}
+function globToRegExp(pattern) {
+  const normalized = toPlatformPathSeparators(pattern);
+  let re = "^";
+  for (let i = 0; i < normalized.length; i++) {
+    const { token, advance } = globTokenToRegExp(normalized, i);
+    re += token;
+    i += advance;
+  }
+  re += "$";
+  return new RegExp(re);
+}
+function matchesGlobPattern(relPath, pattern) {
+  const normalized = toPlatformPathSeparators(relPath).replace(/^\.\//, "");
+  return globToRegExp(pattern).test(normalized);
+}
+function normalizeGlob(value) {
+  return toPlatformPathSeparators(value).replace(/^\.\//, "");
+}
+function isSimpleStarExtension(pattern) {
+  return !pattern.includes("/") && pattern.startsWith("*") && !pattern.slice(1).includes("*") && !pattern.slice(1).includes("?");
+}
+function matchDoubleStarDirSuffix(allow, clean) {
+  const prefix = allow.slice(0, -3);
+  if (prefix.includes("*") || prefix.includes("?")) return false;
+  return clean === prefix || clean.startsWith(`${prefix}/`);
+}
+function matchSingleStarDirSuffix(allow, clean) {
+  const prefix = allow.slice(0, -2);
+  if (prefix.includes("*") || prefix.includes("?")) return false;
+  if (!clean.startsWith(`${prefix}/`)) return false;
+  const rest = clean.slice(prefix.length + 1);
+  return !rest.includes("/") && !rest.includes("**");
+}
+function matchTrailingSegmentPattern(allow, clean) {
+  const suffix = allow.slice(3);
+  const lastSeg = clean.split("/").pop() ?? "";
+  if (!suffix.includes("*") && !suffix.includes("?")) {
+    return lastSeg === suffix;
+  }
+  if (isSimpleStarExtension(suffix)) {
+    return !lastSeg.includes("**") && lastSeg.endsWith(suffix.slice(1));
+  }
+  return false;
+}
+function matchAllowPattern(allow, clean) {
+  if (allow === clean) return true;
+  if (allow === "*") {
+    return !clean.includes("/") && !clean.includes("**");
+  }
+  if (isSimpleStarExtension(allow)) {
+    const extSuffix = allow.slice(1);
+    return !clean.includes("/") && !clean.includes("**") && clean.endsWith(extSuffix);
+  }
+  if (allow.endsWith("/**")) {
+    return matchDoubleStarDirSuffix(allow, clean);
+  }
+  if (allow.endsWith("/*")) {
+    return matchSingleStarDirSuffix(allow, clean);
+  }
+  if (allow.startsWith("**/") && !allow.slice(3).includes("/")) {
+    return matchTrailingSegmentPattern(allow, clean);
+  }
+  return false;
+}
+function isPatternAllowedByGlobs(pattern, allowedWriteGlobs) {
+  const clean = normalizeGlob(pattern);
+  if (!clean) return false;
+  if (allowedWriteGlobs.some((g) => g === "**" || g === "**/*")) return true;
+  if (!clean.includes("*") && !clean.includes("?")) {
+    return allowedWriteGlobs.some((g) => matchesGlobPattern(clean, g));
+  }
+  return allowedWriteGlobs.some((rawAllow) => matchAllowPattern(normalizeGlob(rawAllow), clean));
+}
+function intersectWriteScopes(allowedWriteGlobs, taskWriteScope) {
+  if (!taskWriteScope || taskWriteScope.length === 0) {
+    return allowedWriteGlobs;
+  }
+  const permitted = [];
+  const rejected = [];
+  for (const s of taskWriteScope) {
+    if (isPatternAllowedByGlobs(s, allowedWriteGlobs)) {
+      permitted.push(s);
+    } else {
+      rejected.push(s);
+    }
+  }
+  if (rejected.length > 0) {
+    throw new Error(
+      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.`
+    );
+  }
+  return permitted;
+}
+var RESERVED_NON_MCP_ACTIONS = /* @__PURE__ */ new Set([
+  "*",
+  "write",
+  "edit",
+  "patch",
+  "apply_patch",
+  "shell",
+  "bash",
+  "subagent",
+  "task",
+  "external_directory"
+]);
+function buildBaseRules() {
+  return [
+    { action: "*", resource: "*", effect: "deny" },
+    { action: "read", resource: "*", effect: "allow" },
+    { action: "glob", resource: "*", effect: "allow" },
+    { action: "grep", resource: "*", effect: "allow" },
+    { action: "list", resource: "*", effect: "allow" },
+    { action: "skill", resource: "*", effect: "allow" }
+  ];
+}
+function canUseLsp(role) {
+  return role === "explorer" || role === "architect" || role === "sentinel" || isCodeWriteRole(role);
+}
+function resolveUserGlobs(options, def) {
+  return options.allowedWriteGlobs !== void 0 ? options.allowedWriteGlobs : def.defaultWriteGlobs;
+}
+function resolveMcpAllows(options, def) {
+  return Array.from(
+    new Set(options.extraMcpAllows !== void 0 ? options.extraMcpAllows : def.defaultMcpAllows)
+  );
+}
+function pushMcpAllowRules(rules, mcpAllows) {
+  for (const rawAction of mcpAllows) {
+    const mcpAction = rawAction.trim();
+    if (!mcpAction || RESERVED_NON_MCP_ACTIONS.has(mcpAction.toLowerCase())) continue;
+    rules.push({ action: mcpAction, resource: "*", effect: "allow" });
+  }
+}
+function expandWriteGlobVariants(glob, disallowWildcardAll) {
+  const out = /* @__PURE__ */ new Set();
+  const add = (g) => {
+    if (!g) return;
+    if (disallowWildcardAll && (g === "*" || g === "**" || g === "**/*")) return;
+    out.add(g);
+  };
+  add(glob);
+  if (glob.includes("/**/")) add(glob.replace(/\/\*\*\//g, "/"));
+  if (glob.startsWith("**/") && glob.length > 3) add(glob.slice(3));
+  return Array.from(out);
+}
+function pushWriterWriteRules(rules, options, def) {
+  const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
+  for (const glob of globs) {
+    if (!glob || glob === "*" || glob === "**/*") continue;
+    for (const expanded of expandWriteGlobVariants(glob, true)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
+  }
+}
+var DANGEROUS_SHELL_ENV_VARS = [
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "BASH_ENV",
+  "ENV",
+  "NODE_OPTIONS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "RUBYOPT",
+  "PERL5OPT",
+  "PERL5LIB",
+  "IFS",
+  "PATH",
+  "GIT_SSH_COMMAND",
+  "GIT_EXEC_PATH",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM"
+];
+var LOCAL_JS_BIN_TOOL_RE = /^(?:tsc|vue-tsc|svelte-check|vitest|jest|mocha|playwright|oxlint|eslint|biome|prettier)(?:\b|\*)/;
+var NODE_VERIFY_PAT_RE = /^((?:\/usr(?:\/local)?\/bin\/)?node)\s+(--test|--check)(\*?)$/;
+var NODE_PRE_VERIFY_FLAGS = [
+  "--import *",
+  "--require *",
+  "--loader *",
+  "--env-file=*",
+  "--experimental-*"
+];
+function expandShellPatternVariants(rawPattern) {
+  const pat = rawPattern.trim();
+  if (!pat || pat === "*") return [];
+  const base = /* @__PURE__ */ new Set([pat]);
+  const nodeMatch = pat.match(NODE_VERIFY_PAT_RE);
+  if (nodeMatch) {
+    const [, bin, flag, star] = nodeMatch;
+    const suffix = star || "*";
+    for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
+      base.add(`${bin} ${preFlag} ${flag}${suffix}`);
+    }
+  }
+  if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
+    base.add(`./node_modules/.bin/${pat}`);
+    base.add(`node_modules/.bin/${pat}`);
+  }
+  const out = /* @__PURE__ */ new Set();
+  for (const item of base) {
+    out.add(item);
+    if (!item.includes("=") && !item.startsWith("env ")) {
+      out.add(`*=* ${item}`);
+      out.add(`env *=* ${item}`);
+    }
+  }
+  return Array.from(out);
+}
+function pushCodeWriteRules(rules, options, def) {
+  const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
+  for (const glob of globs) {
+    if (!glob) continue;
+    for (const expanded of expandWriteGlobVariants(glob, false)) {
+      rules.push({ action: "write", resource: expanded, effect: "allow" });
+      rules.push({ action: "edit", resource: expanded, effect: "allow" });
+    }
+  }
+  const patterns = options.allowedShellPatterns !== void 0 ? options.allowedShellPatterns : def.defaultShellPatterns;
+  if (patterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
+    rules.push({ action: "shell", resource: "*", effect: "allow" });
+    rules.push({ action: "bash", resource: "*", effect: "allow" });
+    return;
+  }
+  const emitted = /* @__PURE__ */ new Set();
+  for (const pat of patterns) {
+    for (const variant of expandShellPatternVariants(pat)) {
+      if (emitted.has(variant)) continue;
+      emitted.add(variant);
+      rules.push({ action: "shell", resource: variant, effect: "allow" });
+      rules.push({ action: "bash", resource: variant, effect: "allow" });
+    }
+  }
+}
+function pushWriterCodeExtensionFloor(rules) {
+  for (const ext of NON_OVERRIDABLE_CODE_EXTENSIONS) {
+    rules.push({ action: "write", resource: `*.${ext}`, effect: "deny" });
+    rules.push({ action: "write", resource: `**/*.${ext}`, effect: "deny" });
+    rules.push({ action: "edit", resource: `*.${ext}`, effect: "deny" });
+    rules.push({ action: "edit", resource: `**/*.${ext}`, effect: "deny" });
+  }
+}
+function pushFloorAndDenyRules(rules) {
+  const secretDirPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => p.startsWith("secrets/") || p.startsWith("**/secrets/"));
+  const strictFloorPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => !secretDirPats.includes(p));
+  for (const pat of secretDirPats) {
+    rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const ext of READ_ALLOWED_SECRET_CODE_EXTENSIONS) {
+    for (const action of ["read", "grep", "glob"]) {
+      rules.push({ action, resource: `secrets/**/*.${ext}`, effect: "allow" });
+      rules.push({ action, resource: `**/secrets/**/*.${ext}`, effect: "allow" });
+    }
+  }
+  for (const pat of strictFloorPats) {
+    rules.push({ action: "*", resource: pat, effect: "deny" });
+  }
+  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
+    for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
+      rules.push({ action: "shell", resource: form, effect: "deny" });
+      rules.push({ action: "bash", resource: form, effect: "deny" });
+    }
+  }
+  for (const secretPat of SHELL_SAFETY_DENY_PATTERNS) {
+    rules.push({ action: "shell", resource: secretPat, effect: "deny" });
+    rules.push({ action: "bash", resource: secretPat, effect: "deny" });
+  }
+  for (const envVar of DANGEROUS_SHELL_ENV_VARS) {
+    rules.push({ action: "shell", resource: `*${envVar}=*`, effect: "deny" });
+    rules.push({ action: "bash", resource: `*${envVar}=*`, effect: "deny" });
+  }
+  rules.push(
+    { action: "subagent", resource: "*", effect: "deny" },
+    { action: "task", resource: "*", effect: "deny" },
+    { action: "external_directory", resource: "*", effect: "deny" }
+  );
+}
+function compileRolePermissions(role, options = {}) {
+  const def = ROLE_DEFINITIONS[role];
+  const rules = buildBaseRules();
+  if (canUseLsp(role)) {
+    rules.push({ action: "lsp", resource: "*", effect: "allow" });
+  }
+  if (role === "explorer") {
+    rules.push({ action: "websearch", resource: "*", effect: "allow" });
+    rules.push({ action: "webfetch", resource: "*", effect: "allow" });
+  }
+  pushMcpAllowRules(rules, resolveMcpAllows(options, def));
+  if (role === "writer") {
+    pushWriterWriteRules(rules, options, def);
+  }
+  if (isCodeWriteRole(role)) {
+    pushCodeWriteRules(rules, options, def);
+  }
+  if (role === "writer") {
+    pushWriterCodeExtensionFloor(rules);
+  }
+  pushFloorAndDenyRules(rules);
+  return rules;
+}
+
+// src/config/policy.ts
+function collectAuthorizedModelPool(cfg) {
+  const pool = /* @__PURE__ */ new Set();
+  for (const rc of listAllEffectiveRoles(cfg)) {
+    for (const baseKey2 of buildAuthorizedPoolSet(rc.model, rc.fallbacks)) {
+      pool.add(baseKey2);
+    }
+  }
+  return pool;
+}
+function collectModelPolicyFlagViolations(before, after, violations) {
+  if (before.strictModelPolicy && !after.strictModelPolicy) violations.push("strictModelPolicy=false");
+  if (!before.allowAdHocModelOverride && after.allowAdHocModelOverride) violations.push("allowAdHocModelOverride=true");
+  if (!before.allowWorkspaceModelExpansion && after.allowWorkspaceModelExpansion) {
+    violations.push("allowWorkspaceModelExpansion=true");
+  }
+  if (!before.autoRotateGoAccounts && after.autoRotateGoAccounts) violations.push("autoRotateGoAccounts=true");
+}
+function collectAccessPolicyFlagViolations(before, after, violations) {
+  if (!before.allowAgentPolicyEscalation && after.allowAgentPolicyEscalation) {
+    violations.push("allowAgentPolicyEscalation=true");
+  }
+  if (!before.allowExternalCwd && after.allowExternalCwd) violations.push("allowExternalCwd=true");
+}
+function collectExternalRootViolations(before, after, violations) {
+  const beforeRoots = new Set(before.allowedExternalRoots);
+  for (const root of after.allowedExternalRoots) {
+    if (!beforeRoots.has(root)) violations.push(`allowedExternalRoots+=${root}`);
+  }
+}
+function collectModelPoolViolations(before, after, violations) {
+  const beforePool = collectAuthorizedModelPool(before);
+  for (const modelKey of collectAuthorizedModelPool(after)) {
+    if (!beforePool.has(modelKey)) {
+      violations.push(`modelPool+=${modelKey} (outside authorized model pool)`);
+    }
+  }
+}
+function collectModelConcurrencyViolations(before, after, violations) {
+  for (const [modelKey, beforeCap] of Object.entries(before.modelConcurrency)) {
+    const afterCap = after.modelConcurrency[modelKey];
+    if (afterCap === void 0 || afterCap > beforeCap) {
+      violations.push(`modelConcurrency["${modelKey}"]=${afterCap ?? "unlimited"} (> ${beforeCap})`);
+    }
+  }
+}
+function collectCapacityViolations(before, after, violations) {
+  if (after.maxConcurrency > before.maxConcurrency) {
+    violations.push(`maxConcurrency=${after.maxConcurrency} (> ${before.maxConcurrency})`);
+  }
+  if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
+    violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
+  }
+  if (after.maxRetainedRuns !== before.maxRetainedRuns) {
+    violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
+  }
+  collectModelConcurrencyViolations(before, after, violations);
+}
+function collectBaseRoleChangeViolation(existingBaseline, afterRole, violations) {
+  const beforeActions = new Set(
+    compileRolePermissions(existingBaseline.baseRole, {
+      allowedWriteGlobs: existingBaseline.allowedWriteGlobs,
+      allowedShellPatterns: existingBaseline.allowedShellPatterns,
+      extraMcpAllows: existingBaseline.extraMcpAllows
+    }).filter((r) => r.effect === "allow").map((r) => r.action)
+  );
+  const afterActions = compileRolePermissions(afterRole.baseRole, {
+    allowedWriteGlobs: afterRole.allowedWriteGlobs,
+    allowedShellPatterns: afterRole.allowedShellPatterns,
+    extraMcpAllows: afterRole.extraMcpAllows
+  }).filter((r) => r.effect === "allow").map((r) => r.action);
+  for (const act of afterActions) {
+    if (!beforeActions.has(act)) {
+      violations.push(`${afterRole.role}.extends=${afterRole.baseRole} (adds capability "${act}")`);
+    }
+  }
+}
+function collectWriteGlobViolations(afterRole, baseline, violations) {
+  for (const glob of afterRole.allowedWriteGlobs) {
+    if (!isPatternAllowedByGlobs(glob, baseline.allowedWriteGlobs)) {
+      violations.push(`${afterRole.role}.allowedWriteGlobs+=${glob}`);
+    }
+  }
+}
+function collectListAdditions(role, label, after, baseline, violations) {
+  const base = new Set(baseline);
+  for (const item of after) {
+    if (!base.has(item)) violations.push(`${role}.${label}+=${item}`);
+  }
+}
+function collectShellPatternViolations(afterRole, baseline, violations) {
+  const baseHasWorkspaceSafe = baseline.allowedShellPatterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN);
+  if (baseHasWorkspaceSafe) {
+    for (const item of afterRole.allowedShellPatterns) {
+      if (item.trim() === "*") violations.push(`${afterRole.role}.allowedShellPatterns+=${item}`);
+    }
+    return;
+  }
+  collectListAdditions(
+    afterRole.role,
+    "allowedShellPatterns",
+    afterRole.allowedShellPatterns,
+    baseline.allowedShellPatterns,
+    violations
+  );
+}
+function collectRoleViolation(afterRole, baseline, existingBaseline, violations) {
+  if (existingBaseline && existingBaseline.baseRole !== afterRole.baseRole) {
+    collectBaseRoleChangeViolation(existingBaseline, afterRole, violations);
+  }
+  collectWriteGlobViolations(afterRole, baseline, violations);
+  collectShellPatternViolations(afterRole, baseline, violations);
+  collectListAdditions(afterRole.role, "extraMcpAllows", afterRole.extraMcpAllows, baseline.extraMcpAllows, violations);
+}
+function collectRolePolicyViolations(before, after, violations) {
+  const beforeRolesByName = new Map(
+    listAllEffectiveRoles(before).map((r) => [r.role, r])
+  );
+  for (const afterRole of listAllEffectiveRoles(after)) {
+    const existingBaseline = beforeRolesByName.get(afterRole.role);
+    const baseline = existingBaseline ?? before.roles[afterRole.baseRole];
+    if (!baseline) continue;
+    collectRoleViolation(afterRole, baseline, existingBaseline, violations);
+  }
+}
+function assertEffectivePolicyNotWidened(opts) {
+  if (opts.caller !== "mcp" || opts.allowAgentPolicyEscalation === true) return;
+  const { before, after, userConfigPath } = opts;
+  const violations = [];
+  collectModelPolicyFlagViolations(before, after, violations);
+  collectAccessPolicyFlagViolations(before, after, violations);
+  collectExternalRootViolations(before, after, violations);
+  collectModelPoolViolations(before, after, violations);
+  collectCapacityViolations(before, after, violations);
+  collectRolePolicyViolations(before, after, violations);
+  if (violations.length > 0) {
+    throw new Error(
+      `Security policy field(s) [${violations.join(", ")}] cannot be widened or relaxed via aom_configure_role while global.allowAgentPolicyEscalation is false. Edit ${userConfigPath} directly (or set global.allowAgentPolicyEscalation=true in that file).`
+    );
+  }
+}
+function assertWorkspaceScopePatchAllowed(opts) {
+  if (opts.mode === "init") {
+    throw new Error('Cannot use mode="init" in workspace scope. Use scope="user" to initialize config.json.');
+  }
+  for (const privKey of PRIVILEGE_KEYS) {
+    if (opts.patch[privKey] !== void 0) {
+      throw new Error(
+        `Cannot modify privilege-widening field "${privKey}" in workspace scope (.agy-opencode.json). Use scope="user" instead.`
+      );
+    }
+  }
+  for (const secKey of USER_ONLY_GLOBAL_KEYS) {
+    if (opts.patch[secKey] !== void 0) {
+      throw new Error(
+        `Cannot modify security/model policy field "${secKey}" in workspace scope (.agy-opencode.json). Use scope="user" instead.`
+      );
+    }
+  }
+}
+function assertEscalationFieldNotPatched(opts, userConfigPath) {
+  if (opts.patch.allowAgentPolicyEscalation !== void 0) {
+    throw new Error(
+      `Field "allowAgentPolicyEscalation" cannot be modified via aom_configure_role. Edit ${userConfigPath} directly.`
+    );
+  }
+}
+function collectFlagBlockedReasons(opts, blockedReasons) {
+  const patch = opts.patch;
+  if (patch.strictModelPolicy === false) blockedReasons.push("strictModelPolicy=false");
+  if (patch.allowAdHocModelOverride === true) blockedReasons.push("allowAdHocModelOverride=true");
+  if (patch.allowWorkspaceModelExpansion === true) blockedReasons.push("allowWorkspaceModelExpansion=true");
+  if (patch.allowExternalCwd === true) blockedReasons.push("allowExternalCwd=true");
+  if (patch.autoRotateGoAccounts !== void 0) blockedReasons.push("autoRotateGoAccounts");
+  if (patch.maxRetainedRuns !== void 0) blockedReasons.push("maxRetainedRuns");
+  if (opts.mode !== "remove" && patch.allowedExternalRoots !== void 0) {
+    blockedReasons.push("allowedExternalRoots");
+  }
+}
+function collectModelBlockedReasons(opts, blockedReasons) {
+  if (opts.patch.model === void 0) return;
+  const currentUserEffective = loadEffectiveConfig({ dataDir: opts.dataDir });
+  const authorizedUserModels = collectAuthorizedModelPool(currentUserEffective);
+  const parsedModel = parseModelString(opts.patch.model);
+  const baseKey2 = `${parsedModel.providerID}/${parsedModel.modelID}`;
+  if (!authorizedUserModels.has(baseKey2)) {
+    blockedReasons.push(`model=${baseKey2} (outside authorized model pool)`);
+  }
+}
+function collectFallbackBlockedReasons(opts, fallbacks, blockedReasons) {
+  const currentUserEffective = loadEffectiveConfig({ dataDir: opts.dataDir });
+  const authorizedUserModels = collectAuthorizedModelPool(currentUserEffective);
+  for (const fb of fallbacks) {
+    const parsedFb = parseModelString(fb);
+    const baseKey2 = `${parsedFb.providerID}/${parsedFb.modelID}`;
+    if (!authorizedUserModels.has(baseKey2)) {
+      blockedReasons.push(`fallbacks+=${baseKey2} (outside authorized model pool)`);
+    }
+  }
+}
+function collectNonRemoveBlockedReasons(opts, blockedReasons) {
+  for (const privKey of PRIVILEGE_KEYS) {
+    if (opts.patch[privKey] !== void 0) blockedReasons.push(privKey);
+  }
+  if (opts.patch.diffExcludePaths?.some((p) => isBlanketDiffExcludePattern(p))) {
+    blockedReasons.push("diffExcludePaths (blanket pattern hides all files from diff review)");
+  }
+  if (opts.patch.fallbacks !== void 0) {
+    collectFallbackBlockedReasons(opts, opts.patch.fallbacks, blockedReasons);
+  }
+}
+function collectPatchBlockedReasons(opts, blockedReasons) {
+  collectFlagBlockedReasons(opts, blockedReasons);
+  collectModelBlockedReasons(opts, blockedReasons);
+  if (opts.mode !== "remove") collectNonRemoveBlockedReasons(opts, blockedReasons);
+}
+function assertPatchAllowedByPolicy(opts) {
+  if (opts.scope === "workspace") {
+    assertWorkspaceScopePatchAllowed(opts);
+  }
+  if (opts.caller !== "mcp" || opts.mode === "init") return;
+  const userConfigPath = getUserConfigPath(opts.dataDir);
+  assertEscalationFieldNotPatched(opts, userConfigPath);
+  const existingUserCfg = readConfigFile(userConfigPath, [], { strict: true });
+  if (existingUserCfg.global?.allowAgentPolicyEscalation === true) return;
+  const blockedReasons = [];
+  collectPatchBlockedReasons(opts, blockedReasons);
+  if (blockedReasons.length > 0) {
+    throw new Error(
+      `Security policy field(s) [${blockedReasons.join(", ")}] cannot be relaxed via aom_configure_role while global.allowAgentPolicyEscalation is false. Edit ${userConfigPath} directly (or set global.allowAgentPolicyEscalation=true in that file).`
+    );
+  }
+}
+
+// src/config/update.ts
+var GLOBAL_PATCH_KEYS = [
+  "maxConcurrency",
+  "maxOutputChars",
+  "maxRetainedRuns",
+  "maxFallbackAttempts",
+  "stallThresholdMs",
+  "modelConcurrency",
+  "strictModelPolicy",
+  "allowAdHocModelOverride",
+  "allowWorkspaceModelExpansion",
+  "allowAgentPolicyEscalation",
+  "allowExternalCwd",
+  "allowedExternalRoots",
+  "autoRouting",
+  "autoSelectSkills",
+  "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort",
+  "diffExcludePaths"
+];
+function hasGlobalPatch(patch) {
+  return GLOBAL_PATCH_KEYS.some((key) => patch[key] !== void 0);
+}
+function applyGlobalNumericFields(global, opts) {
+  const patch = opts.patch;
+  if (patch.maxConcurrency !== void 0) global.maxConcurrency = clampConcurrency(patch.maxConcurrency);
+  if (patch.maxOutputChars !== void 0) {
+    global.maxOutputChars = Math.max(500, Math.min(2e5, Math.trunc(patch.maxOutputChars)));
+  }
+  if (opts.scope === "user" && patch.maxRetainedRuns !== void 0) {
+    global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);
+  }
+  if (patch.maxFallbackAttempts !== void 0) {
+    global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);
+  }
+  if (patch.stallThresholdMs !== void 0) {
+    global.stallThresholdMs = clampStallThreshold(patch.stallThresholdMs);
+  }
+}
+function applyGlobalModelConcurrency(global, opts, mode) {
+  const modelConcurrency = opts.patch.modelConcurrency;
+  if (modelConcurrency === void 0) return;
+  if (mode === "reset") return;
+  const normalized = mode === "replace" ? {} : canonicalizeModelConcurrencyKeys(global.modelConcurrency);
+  for (const [k, v] of Object.entries(modelConcurrency)) {
+    const key = getModelBaseKey(k);
+    if (mode === "remove") delete normalized[key];
+    else normalized[key] = clampConcurrency(v);
+  }
+  global.modelConcurrency = normalized;
+}
+function applyUserGlobalSecurityFields(global, opts) {
+  if (opts.scope !== "user") return;
+  const { patch, caller } = opts;
+  if (patch.strictModelPolicy !== void 0) global.strictModelPolicy = patch.strictModelPolicy;
+  if (patch.allowAdHocModelOverride !== void 0) global.allowAdHocModelOverride = patch.allowAdHocModelOverride;
+  if (patch.allowWorkspaceModelExpansion !== void 0) {
+    global.allowWorkspaceModelExpansion = patch.allowWorkspaceModelExpansion;
+  }
+  if (caller !== "mcp" && patch.allowAgentPolicyEscalation !== void 0) {
+    global.allowAgentPolicyEscalation = patch.allowAgentPolicyEscalation;
+  }
+  if (patch.allowExternalCwd !== void 0) global.allowExternalCwd = patch.allowExternalCwd;
+}
+function applyUserGlobalAllowedExternalRoots(global, opts, mode) {
+  if (mode === "reset") return;
+  if (opts.scope !== "user") return;
+  const roots = opts.patch.allowedExternalRoots;
+  if (roots === void 0) return;
+  global.allowedExternalRoots = applyArrayMutation(global.allowedExternalRoots, roots, mode, []);
+}
+function applyGlobalToggles(global, opts) {
+  if (opts.patch.autoRouting !== void 0) global.autoRouting = opts.patch.autoRouting;
+  if (opts.patch.autoSelectSkills !== void 0) global.autoSelectSkills = opts.patch.autoSelectSkills;
+}
+function applyUserGlobalAutoRotate(global, opts) {
+  if (opts.scope !== "user") return;
+  if (opts.patch.autoRotateGoAccounts !== void 0) global.autoRotateGoAccounts = opts.patch.autoRotateGoAccounts;
+  if (opts.patch.autoStartControlCenter !== void 0) global.autoStartControlCenter = opts.patch.autoStartControlCenter;
+  if (opts.patch.controlCenterPort !== void 0) {
+    const p = Math.trunc(opts.patch.controlCenterPort);
+    global.controlCenterPort = p === 0 || p >= 1024 && p <= 65535 ? p : 0;
+  }
+}
+function applyGlobalDiffExcludePaths(global, opts, mode) {
+  if (mode === "reset") return;
+  const patterns = opts.patch.diffExcludePaths;
+  if (patterns === void 0) return;
+  global.diffExcludePaths = applyArrayMutation(global.diffExcludePaths, patterns, mode, []);
+}
+function applyGlobalPatchFields(cfg, opts, mode) {
+  if (!hasGlobalPatch(opts.patch)) return;
+  const global = cfg.global = cfg.global ?? {};
+  applyGlobalNumericFields(global, opts);
+  applyGlobalModelConcurrency(global, opts, mode);
+  applyUserGlobalSecurityFields(global, opts);
+  applyUserGlobalAllowedExternalRoots(global, opts, mode);
+  applyGlobalToggles(global, opts);
+  applyUserGlobalAutoRotate(global, opts);
+  applyGlobalDiffExcludePaths(global, opts, mode);
+}
+function applyRoleModelField(cur, patch, mode) {
+  if (patch.model === void 0) return;
+  if (mode === "remove") {
+    throw new Error('Cannot modify scalar field "model" in mode="remove"; use mode="replace" or remove entries from "fallbacks".');
+  }
+  const parsed = parseModelString(patch.model);
+  cur.model = `${parsed.providerID}/${parsed.modelID}`;
+  if (patch.variant === void 0 && parsed.variant !== void 0) {
+    cur.variant = assertValidVariantValue(parsed.variant) ?? null;
+  } else if (patch.variant === void 0 && parsed.variant === void 0) {
+    delete cur.variant;
+  }
+}
+function applyRoleScalarFields(cur, patch) {
+  if (patch.variant !== void 0) cur.variant = assertValidVariantValue(patch.variant) ?? null;
+  if (patch.agent !== void 0) cur.agent = normalizeOptionalString(patch.agent) ?? null;
+  if (patch.variantsByEffort !== void 0) {
+    const next = { ...cur.variantsByEffort ?? {} };
+    for (const effort of ["fast", "balanced", "deep"]) {
+      if (patch.variantsByEffort[effort] !== void 0) {
+        next[effort] = assertValidVariantValue(patch.variantsByEffort[effort]) ?? null;
+      }
+    }
+    cur.variantsByEffort = next;
+  }
+  if (patch.instructions !== void 0) cur.instructions = normalizeInstructions(patch.instructions) ?? null;
+  if (patch.outputFormat !== void 0) cur.outputFormat = patch.outputFormat;
+}
+function applyArrayField(cur, key, inherited, mode, incoming) {
+  const updated = applyArrayMutation(cur[key], incoming, mode, inherited);
+  if (updated !== void 0) cur[key] = updated;
+}
+function applyRoleArrayFields(cur, baseDef, baseline, mode, opts) {
+  applyArrayField(cur, "fallbacks", baseline?.fallbacks ?? baseDef.defaultFallbacks, mode, opts.patch.fallbacks);
+  const skillsBaseline = opts.scope === "workspace" ? [] : baseline?.defaultSkills ?? baseDef.defaultSkills;
+  const keywordsBaseline = opts.scope === "workspace" ? [] : baseline?.routingKeywords ?? [];
+  applyArrayField(cur, "defaultSkills", skillsBaseline, mode, opts.patch.defaultSkills);
+  applyArrayField(cur, "routingKeywords", keywordsBaseline, mode, opts.patch.routingKeywords);
+  if (opts.scope !== "user") return;
+  applyArrayField(cur, "allowedWriteGlobs", baseline?.allowedWriteGlobs ?? baseDef.defaultWriteGlobs, mode, opts.patch.allowedWriteGlobs);
+  applyArrayField(cur, "allowedShellPatterns", baseline?.allowedShellPatterns ?? baseDef.defaultShellPatterns, mode, opts.patch.allowedShellPatterns);
+  applyArrayField(cur, "extraMcpAllows", baseline?.extraMcpAllows ?? baseDef.defaultMcpAllows, mode, opts.patch.extraMcpAllows);
+}
+function applyCommonRoleFields(cur, baseDef, baseline, mode, opts) {
+  applyRoleModelField(cur, opts.patch, mode);
+  applyRoleScalarFields(cur, opts.patch);
+  applyRoleArrayFields(cur, baseDef, baseline, mode, opts);
+}
+function applyBuiltinRolePatch(cfg, opts, role, mode, beforeEffective) {
+  cfg.roles = cfg.roles ?? {};
+  if (mode === "reset") {
+    delete cfg.roles[role];
+    return;
+  }
+  const cur = { ...cfg.roles[role] ?? {} };
+  applyCommonRoleFields(cur, ROLE_DEFINITIONS[role], beforeEffective.roles[role], mode, opts);
+  cfg.roles[role] = cur;
+}
+function resolveCustomRoleBaseRole(opts, existingCur, userCfgExisting, role) {
+  const resolvedBaseRole = opts.patch.extends ?? existingCur?.extends ?? userCfgExisting?.extends;
+  if (!resolvedBaseRole || !isBuiltinRole(resolvedBaseRole)) {
+    throw new Error(`Custom role "${role}" requires "extends" to be one of [${ROLE_NAMES.join(", ")}].`);
+  }
+  return resolvedBaseRole;
+}
+function applyCustomRolePatch(cfg, opts, role, mode, beforeEffective) {
+  cfg.customRoles = cfg.customRoles ?? {};
+  if (mode === "reset") {
+    delete cfg.customRoles[role];
+    return;
+  }
+  const existingCur = cfg.customRoles[role];
+  const userCfgExisting = opts.scope === "workspace" ? readConfigFile(getUserConfigPath(opts.dataDir), []).customRoles?.[role] : void 0;
+  const resolvedBaseRole = resolveCustomRoleBaseRole(opts, existingCur, userCfgExisting, role);
+  const cur = { ...existingCur ?? {} };
+  if (opts.scope === "user" || !userCfgExisting?.extends) cur.extends = resolvedBaseRole;
+  if (opts.patch.description !== void 0) cur.description = opts.patch.description.trim();
+  const baseline = beforeEffective.customRoles[role] ?? beforeEffective.roles[resolvedBaseRole];
+  applyCommonRoleFields(cur, ROLE_DEFINITIONS[resolvedBaseRole], baseline, mode, opts);
+  cfg.customRoles[role] = cur;
+}
+function applyRolePatchFields(cfg, opts, role, mode, beforeEffective) {
+  if (isBuiltinRole(role)) applyBuiltinRolePatch(cfg, opts, role, mode, beforeEffective);
+  else applyCustomRolePatch(cfg, opts, role, mode, beforeEffective);
+}
+function initializeConfigDefaults(cfg) {
+  const defaults = buildDefaultConfigFile();
+  cfg.global = { ...defaults.global, ...cfg.global ?? {} };
+  cfg.roles = cfg.roles ?? {};
+  for (const r of ROLE_NAMES) {
+    const defRole = defaults.roles[r];
+    const curRole = cfg.roles[r];
+    if (!curRole) {
+      cfg.roles[r] = { ...defRole };
+      continue;
+    }
+    let baseModel = curRole.model ?? defRole.model;
+    let resolvedVariant = curRole.variant;
+    if (curRole.model && curRole.variant === void 0) {
+      try {
+        const parsed = parseModelString(curRole.model);
+        baseModel = `${parsed.providerID}/${parsed.modelID}`;
+        resolvedVariant = parsed.variant ?? null;
+      } catch {
+      }
+    }
+    if (resolvedVariant !== void 0) resolvedVariant = assertValidVariantValue(resolvedVariant) ?? null;
+    if (curRole.variantsByEffort) {
+      for (const effort of ["fast", "balanced", "deep"]) {
+        if (curRole.variantsByEffort[effort] !== void 0) assertValidVariantValue(curRole.variantsByEffort[effort]);
+      }
+    }
+    cfg.roles[r] = {
+      ...defRole,
+      ...curRole,
+      model: baseModel,
+      variant: resolvedVariant !== void 0 ? resolvedVariant : defRole.variant,
+      variantsByEffort: mergeVariantsByEffort(
+        ROLE_DEFINITIONS[r].defaultVariantsByEffort,
+        curRole.variantsByEffort
+      )
+    };
+  }
+  cfg.customRoles = cfg.customRoles ?? {};
+}
+function handleInitMode(opts, cfg, configPath, beforeEffective, userConfigPath, allowAgentPolicyEscalation) {
+  initializeConfigDefaults(cfg);
+  const afterInitEffective = resolveEffectiveConfigFromFiles(cfg, {});
+  assertEffectivePolicyNotWidened({
+    before: beforeEffective,
+    after: afterInitEffective,
+    userConfigPath,
+    caller: opts.caller,
+    allowAgentPolicyEscalation
+  });
+  writeFileAtomicPrivate(configPath, `${JSON.stringify(cfg, null, 2)}
+`);
+  return { configPath, effective: loadEffectiveConfig({ dataDir: opts.dataDir, cwd: opts.cwd }) };
+}
+function finalizePatch(opts, cfg, configPath, beforeEffective, userConfigPath, existingUserCfg) {
+  const candidateUserCfg = opts.scope === "user" ? cfg : existingUserCfg;
+  const candidateWsCfg = opts.scope === "workspace" ? cfg : {};
+  const afterEffective = resolveEffectiveConfigFromFiles(candidateUserCfg, candidateWsCfg);
+  assertEffectivePolicyNotWidened({
+    before: beforeEffective,
+    after: afterEffective,
+    userConfigPath,
+    caller: opts.caller,
+    allowAgentPolicyEscalation: existingUserCfg.global?.allowAgentPolicyEscalation === true
+  });
+  const serialized = `${JSON.stringify(cfg, null, 2)}
+`;
+  if (opts.scope === "user") {
+    writeFileAtomicPrivate(configPath, serialized);
+  } else {
+    writeFileAtomic(configPath, serialized, { privateDir: false });
+  }
+  return {
+    configPath,
+    effective: loadEffectiveConfig({
+      dataDir: opts.dataDir,
+      ...opts.scope === "workspace" ? { cwd: opts.cwd } : {}
+    })
+  };
+}
+function validateRoleTarget(role) {
+  if (role && !isBuiltinRole(role) && !isValidCustomRoleName(role)) {
+    throw new Error(
+      `Invalid role name "${role}". Built-in roles are [${ROLE_NAMES.join(", ")}]; custom role names must match ^[a-z][a-z0-9_-]{1,39}$ and cannot be "auto".`
+    );
+  }
+}
+function validatePatchModelValues(patch) {
+  if (patch.model !== void 0) parseModelString(patch.model);
+  if (patch.fallbacks !== void 0) {
+    for (const fb of patch.fallbacks) parseModelString(fb);
+  }
+  if (patch.modelConcurrency !== void 0) {
+    for (const key of Object.keys(patch.modelConcurrency)) parseModelString(key);
+  }
+}
+function applyRoleConfigPatch(opts) {
+  if (opts.scope === "workspace" && !opts.cwd) {
+    throw new Error("Workspace scope requires a resolved workspace cwd.");
+  }
+  assertPatchAllowedByPolicy(opts);
+  validateRoleTarget(opts.role);
+  validatePatchModelValues(opts.patch);
+  const userConfigPath = getUserConfigPath(opts.dataDir);
+  const existingUserCfg = readConfigFile(userConfigPath, [], { strict: true });
+  const existingWsCfg = opts.scope === "workspace" && opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), []) : {};
+  const beforeEffective = resolveEffectiveConfigFromFiles(existingUserCfg, existingWsCfg);
+  const configPath = opts.scope === "user" ? userConfigPath : getWorkspaceConfigPath(opts.cwd);
+  const cfg = readConfigFile(configPath, [], { strict: true });
+  if (opts.mode === "init") {
+    return handleInitMode(
+      opts,
+      cfg,
+      configPath,
+      beforeEffective,
+      userConfigPath,
+      existingUserCfg.global?.allowAgentPolicyEscalation === true
+    );
+  }
+  const mode = opts.mode;
+  applyGlobalPatchFields(cfg, opts, mode);
+  if (opts.role) applyRolePatchFields(cfg, opts, opts.role, mode, beforeEffective);
+  else if (mode === "reset") delete cfg.global;
+  return finalizePatch(opts, cfg, configPath, beforeEffective, userConfigPath, existingUserCfg);
+}
+
+// src/control-center-launcher.ts
+import { spawn, spawnSync } from "node:child_process";
+import fs5 from "node:fs";
+import path3 from "node:path";
+
+// src/run-log-lock.ts
+import crypto2 from "node:crypto";
+import fs4 from "node:fs";
+
+// src/run-log-validation.ts
+var TOKEN_FIELDS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
+var ROTATION_REASONS = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+var ATTEMPT_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_out", "cancelled", "needs_input", "empty", "skipped"]);
+var ERROR_CATEGORIES = /* @__PURE__ */ new Set(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
+var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
+var TASK_STATUSES = /* @__PURE__ */ new Set(["queued", "running", "needs_input", "completed", "empty", "failed", "timed_out", "cancelled"]);
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function isStringArray(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+function isTokenUsage(value) {
+  if (!value || typeof value !== "object") return false;
+  const tokens = value;
+  return ["input", "output", "reasoning", "cacheRead", "cacheWrite", "total"].every((key) => isFiniteNumber(tokens[key]));
+}
+function isVerificationSummary(value) {
+  if (!value || typeof value !== "object") return false;
+  const summary = value;
+  if (typeof summary.ok !== "boolean") return false;
+  if (summary.commands !== void 0 && !isStringArray(summary.commands)) return false;
+  if (summary.failedTests !== void 0 && !isStringArray(summary.failedTests)) return false;
+  if (summary.verifiedByToolEvents !== void 0 && typeof summary.verifiedByToolEvents !== "boolean") return false;
+  return true;
+}
+function isStructuredFinding(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value;
+  if (typeof item.severity !== "string" || typeof item.message !== "string") return false;
+  if (item.file !== void 0 && typeof item.file !== "string") return false;
+  if (item.line !== void 0 && !isFiniteNumber(item.line)) return false;
+  return true;
+}
+function isStructuredVerification(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value;
+  if (v.ok !== void 0 && typeof v.ok !== "boolean") return false;
+  if (v.passed !== void 0 && !isFiniteNumber(v.passed)) return false;
+  if (v.failed !== void 0 && !isFiniteNumber(v.failed)) return false;
+  if (v.skipped !== void 0 && !isFiniteNumber(v.skipped)) return false;
+  if (v.failingTests !== void 0 && !isStringArray(v.failingTests)) return false;
+  if (v.verifiedByToolEvents !== void 0 && typeof v.verifiedByToolEvents !== "boolean") return false;
+  if (v.verificationEvidence !== void 0 && !["complete", "partial", "none"].includes(String(v.verificationEvidence))) return false;
+  if (v.verifiedCommands !== void 0) {
+    if (!Array.isArray(v.verifiedCommands)) return false;
+    for (const cmd of v.verifiedCommands) {
+      if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) return false;
+      const rec = cmd;
+      if (typeof rec.command !== "string") return false;
+      if (rec.exitCode !== void 0 && !isFiniteNumber(rec.exitCode)) return false;
+    }
+  }
+  return true;
+}
+function isStructuredTaskOutput(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const out = value;
+  if (out.findings !== void 0 && (!Array.isArray(out.findings) || !out.findings.every(isStructuredFinding))) return false;
+  if (out.verification !== void 0 && !isStructuredVerification(out.verification)) return false;
+  return true;
+}
+function isTokenPresence(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const presence = value;
+  const valid = (field) => typeof field === "string" && TOKEN_FIELDS.includes(field);
+  return Array.isArray(presence.reported) && presence.reported.every(valid) && Array.isArray(presence.omitted) && presence.omitted.every(valid);
+}
+function isPersistedAttemptRecord(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const attempt = value;
+  if (!isFiniteNumber(attempt.seq) || attempt.seq < 0) return false;
+  if (typeof attempt.model !== "string" || attempt.model.length === 0) return false;
+  if (typeof attempt.status !== "string" || !ATTEMPT_STATUSES.has(attempt.status)) return false;
+  if (!isFiniteNumber(attempt.durationMs) || attempt.durationMs < 0) return false;
+  if (attempt.credentialLabel !== void 0 && typeof attempt.credentialLabel !== "string") return false;
+  if (attempt.errorCategory !== void 0 && !ERROR_CATEGORIES.has(attempt.errorCategory)) return false;
+  if (attempt.queueMs !== void 0 && !isFiniteNumber(attempt.queueMs)) return false;
+  if (attempt.startedAt !== void 0 && !isFiniteNumber(attempt.startedAt)) return false;
+  if (attempt.endedAt !== void 0 && !isFiniteNumber(attempt.endedAt)) return false;
+  if (attempt.sessionId !== void 0 && typeof attempt.sessionId !== "string") return false;
+  if (attempt.retryOfSeq !== void 0 && !isFiniteNumber(attempt.retryOfSeq)) return false;
+  return true;
+}
+var OPTIONAL_STRING_RECORD_KEYS = [
+  "sessionId",
+  "lockRoot",
+  "worktreePath",
+  "worktreeExecDir",
+  "worktreeBase",
+  "worktreeBaseRevision",
+  "collaborationGroupId",
+  "agent",
+  "explicitAgent",
+  "ownerInstanceId",
+  "ownerPidStartTime",
+  "writeLeaseId",
+  "actualModelUsed",
+  "permissionHash",
+  "costProvenance",
+  "pendingQuestion",
+  "error",
+  "errorCategory",
+  "fallbackReason",
+  "sourceRevision",
+  "batchId",
+  "batchItemId",
+  "rotationReason"
+];
+var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"];
+var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"];
+var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
+  "workspaceRoots",
+  "writeScope",
+  "requestedSkills",
+  "skillsInjected",
+  "skillsRecommended",
+  "skillsUsed",
+  "warnings",
+  "dependsOnTaskIds",
+  "handoffFromTaskIds",
+  "previousSessionIds"
+];
+function hasRequiredTaskFields(record2) {
+  return typeof record2.taskId === "string" && SAFE_TASK_ID_RE.test(record2.taskId) && typeof record2.role === "string" && record2.role.length > 0 && typeof record2.baseRole === "string" && record2.baseRole.length > 0 && typeof record2.cwd === "string" && typeof record2.modelUsed === "string" && typeof record2.status === "string" && TASK_STATUSES.has(record2.status) && isFiniteNumber(record2.startedAt) && isFiniteNumber(record2.durationMs) && isFiniteNumber(record2.toolCount) && isTokenUsage(record2.tokens) && isFiniteNumber(record2.costUsd) && isStringArray(record2.filesChanged) && typeof record2.summaryExcerpt === "string" && typeof record2.logPath === "string";
+}
+function hasValidOptionalTaskFields(record2) {
+  if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k) => record2[k] === void 0 || isFiniteNumber(record2[k]))) return false;
+  if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "string")) return false;
+  if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "boolean")) return false;
+  if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k) => record2[k] === void 0 || isStringArray(record2[k]))) return false;
+  if (record2.rotationReason !== void 0 && !ROTATION_REASONS.has(String(record2.rotationReason))) return false;
+  if (record2.routing !== void 0 && (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing))) return false;
+  if (record2.structured !== void 0 && !isStructuredTaskOutput(record2.structured)) return false;
+  if (record2.verification !== void 0 && !isVerificationSummary(record2.verification)) return false;
+  if (record2.tokenPresence !== void 0 && !isTokenPresence(record2.tokenPresence)) return false;
+  if (record2.attempts !== void 0 && (!Array.isArray(record2.attempts) || !record2.attempts.every(isPersistedAttemptRecord))) return false;
+  if (record2.fileFingerprints !== void 0) {
+    if (!record2.fileFingerprints || typeof record2.fileFingerprints !== "object" || Array.isArray(record2.fileFingerprints)) return false;
+    for (const v of Object.values(record2.fileFingerprints)) if (typeof v !== "string") return false;
+  }
+  return true;
+}
+function isPersistedTaskRecord(value) {
+  if (!value || typeof value !== "object") return false;
+  const record2 = value;
+  return hasRequiredTaskFields(record2) && hasValidOptionalTaskFields(record2);
+}
+function sanitizePersistedExtensions(record2) {
+  const out = {};
+  const boundIds2 = (values, max) => {
+    if (!values || values.length === 0) return void 0;
+    const seen = /* @__PURE__ */ new Set();
+    const ids = [];
+    for (const raw of values) {
+      const id = String(raw).trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id.slice(0, 128));
+      }
+      if (ids.length >= max) break;
+    }
+    return ids.length > 0 ? ids : void 0;
+  };
+  const dependsOnTaskIds = boundIds2(record2.dependsOnTaskIds, 20);
+  const handoffFromTaskIds = boundIds2(record2.handoffFromTaskIds, 20);
+  const previousSessionIds = boundIds2(record2.previousSessionIds, 10);
+  if (record2.batchId) out.batchId = record2.batchId.slice(0, 64);
+  if (record2.batchItemId) out.batchItemId = record2.batchItemId.slice(0, 64);
+  if (isFiniteNumber(record2.batchWave) && record2.batchWave >= 0) out.batchWave = Math.trunc(record2.batchWave);
+  if (dependsOnTaskIds) out.dependsOnTaskIds = dependsOnTaskIds;
+  if (handoffFromTaskIds) out.handoffFromTaskIds = handoffFromTaskIds;
+  if (isFiniteNumber(record2.dependencyWaitMs) && record2.dependencyWaitMs >= 0) out.dependencyWaitMs = Math.trunc(record2.dependencyWaitMs);
+  if (previousSessionIds) out.previousSessionIds = previousSessionIds;
+  if (record2.rotationReason && ROTATION_REASONS.has(record2.rotationReason)) out.rotationReason = record2.rotationReason;
+  if (isFiniteNumber(record2.executionStartedAt)) out.executionStartedAt = Math.trunc(record2.executionStartedAt);
+  if (record2.tokenPresence && isTokenPresence(record2.tokenPresence)) {
+    const reported = TOKEN_FIELDS.filter((f) => record2.tokenPresence.reported.includes(f));
+    const omitted = TOKEN_FIELDS.filter((f) => record2.tokenPresence.omitted.includes(f) && !reported.includes(f));
+    out.tokenPresence = { reported: [...reported], omitted: [...omitted] };
+  }
+  if (record2.attempts && record2.attempts.length > 0) {
+    out.attempts = record2.attempts.slice(0, 10).flatMap((attempt) => {
+      if (!isPersistedAttemptRecord(attempt)) return [];
+      const label = attempt.credentialLabel && !/^cred_[A-Za-z0-9]/.test(attempt.credentialLabel) ? attempt.credentialLabel.slice(0, 64) : void 0;
+      return [{
+        seq: Math.trunc(attempt.seq),
+        model: attempt.model.slice(0, 120),
+        ...label ? { credentialLabel: label } : {},
+        status: attempt.status,
+        ...attempt.errorCategory ? { errorCategory: attempt.errorCategory } : {},
+        durationMs: Math.max(0, Math.trunc(attempt.durationMs)),
+        ...isFiniteNumber(attempt.queueMs) ? { queueMs: Math.max(0, Math.trunc(attempt.queueMs)) } : {},
+        ...isFiniteNumber(attempt.startedAt) ? { startedAt: Math.trunc(attempt.startedAt) } : {},
+        ...isFiniteNumber(attempt.endedAt) ? { endedAt: Math.trunc(attempt.endedAt) } : {},
+        ...attempt.sessionId ? { sessionId: attempt.sessionId.slice(0, 128) } : {},
+        ...isFiniteNumber(attempt.retryOfSeq) ? { retryOfSeq: Math.trunc(attempt.retryOfSeq) } : {}
+      }];
+    });
+  }
+  return out;
+}
+
+// src/run-log-lock.ts
+var INDEX_LOCK_STALE_MS = 15e3;
+var INDEX_LOCK_TIMEOUT_MS = 1500;
+var SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+function sleepSyncMs(ms) {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+}
+var PROCESS_BOOT_MS = Date.now() - Math.floor(process.uptime() * 1e3);
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+function readProcessStartTime(pid) {
+  if (process.platform !== "linux" || !Number.isInteger(pid) || pid <= 0) return void 0;
+  try {
+    const stat = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) return void 0;
+    const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
+    return fields[19] || void 0;
+  } catch {
+    return void 0;
+  }
+}
+var CURRENT_PROCESS_START_TIME = readProcessStartTime(process.pid);
+function isOwnerProcessAlive(pid, opts = {}) {
+  if (!isProcessAlive(pid)) return false;
+  if (opts.expectedStartTime) {
+    const liveStart = readProcessStartTime(pid);
+    if (liveStart && liveStart !== opts.expectedStartTime) return false;
+  }
+  if (opts.sameProcessForeignInstance && pid === process.pid && typeof opts.recordStartedAt === "number" && opts.recordStartedAt > 1e12 && opts.recordStartedAt < PROCESS_BOOT_MS - 1e3) {
+    return false;
+  }
+  return true;
+}
+function makeNonce() {
+  return crypto2.randomBytes(8).toString("hex");
+}
+function makeOwnerToken() {
+  return `${process.pid}:${makeNonce()}:${Date.now()}`;
+}
+function readLockSnapshot(lockPath) {
+  let fd = null;
+  try {
+    fd = fs4.openSync(lockPath, fs4.constants.O_RDONLY | (fs4.constants.O_NONBLOCK ?? 0));
+    const st = fs4.fstatSync(fd);
+    if (!st.isFile()) return null;
+    const parsed = JSON.parse(fs4.readFileSync(fd, "utf8"));
+    return {
+      token: typeof parsed.token === "string" ? parsed.token : "",
+      ...typeof parsed.pid === "number" ? { pid: parsed.pid } : {},
+      ...typeof parsed.ts === "number" ? { ts: parsed.ts } : {},
+      ino: st.ino,
+      dev: st.dev,
+      mtimeMs: st.mtimeMs
+    };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs4.closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function isStaleLockSnapshot(snapshot) {
+  if (typeof snapshot.pid === "number") {
+    if (snapshot.pid === process.pid || isProcessAlive(snapshot.pid)) return false;
+    return true;
+  }
+  return Date.now() - snapshot.mtimeMs > INDEX_LOCK_STALE_MS;
+}
+function tryCreateLockFile(lockPath, token) {
+  let fd;
+  try {
+    fd = fs4.openSync(lockPath, fs4.constants.O_CREAT | fs4.constants.O_EXCL | fs4.constants.O_WRONLY, 384);
+  } catch (err) {
+    if (err?.code === "EEXIST") return null;
+    throw err;
+  }
+  try {
+    fs4.writeFileSync(fd, JSON.stringify({ token, pid: process.pid, ts: Date.now() }), "utf8");
+    const st = fs4.fstatSync(fd);
+    return { fd, path: lockPath, token, ino: st.ino, dev: st.dev };
+  } catch (writeErr) {
+    try {
+      fs4.closeSync(fd);
+    } catch {
+    }
+    try {
+      fs4.unlinkSync(lockPath);
+    } catch {
+    }
+    throw writeErr;
+  }
+}
+function reclaimIfStale(lockPath) {
+  const before = readLockSnapshot(lockPath);
+  if (!before || !isStaleLockSnapshot(before)) return;
+  const reclaimPath = `${lockPath}.reclaim.${process.pid}.${makeNonce()}`;
+  try {
+    fs4.renameSync(lockPath, reclaimPath);
+  } catch {
+    return;
+  }
+  const moved = readLockSnapshot(reclaimPath);
+  if (!moved || moved.ino !== before.ino || moved.dev !== before.dev) {
+    try {
+      fs4.linkSync(reclaimPath, lockPath);
+      fs4.unlinkSync(reclaimPath);
+    } catch {
+    }
+    return;
+  }
+  try {
+    fs4.unlinkSync(reclaimPath);
+  } catch {
+  }
+}
+function acquireIndexLock(lockPath) {
+  const deadline = Date.now() + INDEX_LOCK_TIMEOUT_MS;
+  const token = makeOwnerToken();
+  while (true) {
+    const handle = tryCreateLockFile(lockPath, token);
+    if (handle) return handle;
+    reclaimIfStale(lockPath);
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out acquiring run-log index lock "${lockPath}".`);
+    }
+    sleepSyncMs(15);
+  }
+}
+function releaseIndexLock(handle) {
+  try {
+    fs4.closeSync(handle.fd);
+  } catch {
+  }
+  const current = readLockSnapshot(handle.path);
+  if (!current) return;
+  if (current.ino !== handle.ino || current.dev !== handle.dev) return;
+  if (current.token !== handle.token) return;
+  try {
+    fs4.unlinkSync(handle.path);
+  } catch {
+  }
+}
+function parseIndexRecords(rawText, strict, indexPath) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    if (strict) throw new Error(`Run-log index "${indexPath}" contains invalid JSON: ${err.message}`);
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    if (strict) throw new Error(`Run-log index "${indexPath}" root must be a JSON array.`);
+    return [];
+  }
+  const records = [];
+  const seen = /* @__PURE__ */ new Set();
+  let malformed = 0;
+  let duplicates = 0;
+  for (const item of parsed) {
+    if (!isPersistedTaskRecord(item)) {
+      malformed++;
+      continue;
+    }
+    if (seen.has(item.taskId)) {
+      duplicates++;
+      continue;
+    }
+    seen.add(item.taskId);
+    records.push(item);
+  }
+  if (strict && malformed > 0) {
+    throw new Error(
+      `Run-log index "${indexPath}" contains ${malformed} malformed record(s); refusing to treat it as authoritative.`
+    );
+  }
+  if (strict && duplicates > 0) {
+    throw new Error(`Run-log index "${indexPath}" contains ${duplicates} duplicate taskId record(s).`);
+  }
+  return records.sort((a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0));
+}
+
+// src/control-center-launcher.ts
+function controlCenterSshForwardHint(port) {
+  return typeof port === "number" && port > 0 ? `ssh -L ${port}:127.0.0.1:${port} <host>` : void 0;
+}
+function readJsonFile(filePath) {
+  try {
+    const parsed = JSON.parse(fs5.readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function cmdlineConfirmsControlCenter(pid) {
+  if (process.platform === "win32") return true;
+  if (process.platform === "linux") {
+    try {
+      return fs5.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").includes("control-center.mjs");
+    } catch {
+    }
+  }
+  try {
+    const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1e3 });
+    return res.status === 0 && (res.stdout ?? "").includes("control-center.mjs");
+  } catch {
+    return false;
+  }
+}
+var ControlCenterLauncher = class {
+  #now;
+  #cache = null;
+  #starting = null;
+  constructor(opts = {}) {
+    this.#now = opts.now ?? (() => Date.now());
+  }
+  /** Lock-free read of lock/discovery files plus PID liveness. Never exposes secrets. */
+  getStatus(opts) {
+    const autoStart = opts.autoStart ?? true;
+    const configuredPort = opts.configuredPort ?? 0;
+    const discovery = readJsonFile(path3.join(opts.dataDir, "control-center.json"));
+    const lock = readJsonFile(path3.join(opts.dataDir, "control-center.lock"));
+    const pid = typeof lock?.pid === "number" ? lock.pid : typeof discovery?.pid === "number" ? discovery.pid : null;
+    const expectedStartTime = typeof discovery?.pidStartTime === "string" ? discovery.pidStartTime : void 0;
+    if (pid === null || pid <= 0 || !isOwnerProcessAlive(pid, { expectedStartTime })) return { running: false, autoStart, configuredPort };
+    const port = typeof discovery?.port === "number" ? discovery.port : void 0;
+    return {
+      running: true,
+      pid,
+      ...typeof discovery?.url === "string" ? { url: discovery.url } : {},
+      ...port !== void 0 ? { port, sshForwardHint: controlCenterSshForwardHint(port) } : {},
+      ...typeof discovery?.version === "string" ? { version: discovery.version } : {},
+      autoStart,
+      configuredPort
+    };
+  }
+  async ensureStarted(opts) {
+    const statusOpts = { autoStart: opts.autoStart ?? true, configuredPort: opts.configuredPort ?? opts.port ?? 0 };
+    const existing = this.getStatus({ dataDir: opts.dataDir, ...statusOpts });
+    if (existing.running) return existing;
+    if (this.#starting) return this.#starting;
+    const bundlePath = path3.join(opts.pluginRoot, "dist", "control-center.mjs");
+    if (!fs5.existsSync(bundlePath)) return { running: false, reason: "bundle_missing", ...statusOpts };
+    this.#starting = this.#spawnFresh(bundlePath, opts, statusOpts).finally(() => {
+      this.#starting = null;
+    });
+    return this.#starting;
+  }
+  async #spawnFresh(bundlePath, opts, statusOpts) {
+    const child = spawn(process.execPath, [
+      bundlePath,
+      "--data-dir",
+      opts.dataDir,
+      "--port",
+      String(opts.port ?? 0),
+      "--idle-timeout",
+      String(opts.idleTimeoutSec ?? 1800),
+      "--no-open",
+      "--json-ready"
+    ], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    child.on("error", () => void 0);
+    let ready;
+    try {
+      ready = await new Promise((resolve, reject) => {
+        let buffer = "";
+        const timer = setTimeout(() => reject(new Error("ready_timeout")), 5e3);
+        const fail = (err) => {
+          clearTimeout(timer);
+          reject(err);
+        };
+        child.stdout?.on("data", (chunk) => {
+          buffer += chunk.toString("utf8");
+          const newline = buffer.indexOf("\n");
+          if (newline === -1) return;
+          try {
+            const parsed = JSON.parse(buffer.slice(0, newline));
+            clearTimeout(timer);
+            resolve(parsed);
+          } catch {
+            fail(new Error("ready_invalid_json"));
+          }
+        });
+        child.stdout?.on("end", () => fail(new Error("ready_eof")));
+        child.on("exit", () => fail(new Error("ready_eof")));
+      });
+    } catch {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+      }
+      try {
+        child.stdout?.destroy();
+      } catch {
+      }
+      try {
+        child.unref();
+      } catch {
+      }
+      return { running: false, reason: "spawn_failed", ...statusOpts };
+    }
+    try {
+      child.stdout?.destroy();
+    } catch {
+    }
+    try {
+      child.unref();
+    } catch {
+    }
+    const ttlSec = typeof ready.ttlSec === "number" && ready.ttlSec > 0 ? ready.ttlSec : 300;
+    this.#cache = {
+      pid: typeof ready.pid === "number" ? ready.pid : child.pid ?? 0,
+      url: typeof ready.url === "string" ? ready.url : null,
+      port: typeof ready.port === "number" ? ready.port : null,
+      bootstrapCode: typeof ready.bootstrapCode === "string" ? ready.bootstrapCode : "",
+      bootstrapUrl: typeof ready.bootstrapUrl === "string" ? ready.bootstrapUrl : null,
+      issuedAtMs: this.#now(),
+      ttlMs: ttlSec * 1e3,
+      returnedOnce: false
+    };
+    const status = this.getStatus({ dataDir: opts.dataDir, ...statusOpts });
+    if (status.running) return status;
+    return {
+      running: true,
+      ...this.#cache.url ? { url: this.#cache.url } : {},
+      ...this.#cache.port !== null ? { port: this.#cache.port, sshForwardHint: controlCenterSshForwardHint(this.#cache.port) } : {},
+      ...this.#cache.pid > 0 ? { pid: this.#cache.pid } : {},
+      ...statusOpts
+    };
+  }
+  #credentials(statusOpts) {
+    const cache = this.#cache;
+    if (!cache || !cache.bootstrapCode) return { running: false, reason: "bundle_missing", ...statusOpts };
+    cache.returnedOnce = true;
+    return {
+      running: true,
+      ...cache.url ? { url: cache.url } : {},
+      ...cache.port !== null ? { port: cache.port } : {},
+      ...cache.pid > 0 ? { pid: cache.pid } : {},
+      bootstrapUrl: cache.bootstrapUrl ?? void 0,
+      bootstrapCode: cache.bootstrapCode,
+      expiresInSec: Math.max(0, Math.ceil((cache.issuedAtMs + cache.ttlMs - this.#now()) / 1e3)),
+      sshForwardHint: controlCenterSshForwardHint(cache.port),
+      ...statusOpts
+    };
+  }
+  async open(opts) {
+    const statusOpts = { autoStart: opts.autoStart ?? true, configuredPort: opts.configuredPort ?? opts.port ?? 0 };
+    const status = this.getStatus({ dataDir: opts.dataDir, ...statusOpts });
+    const cache = this.#cache;
+    if (status.running && cache && status.pid === cache.pid && !cache.returnedOnce && cache.issuedAtMs + cache.ttlMs - this.#now() >= 3e4) return this.#credentials(statusOpts);
+    if (status.running) await this.stop(opts.dataDir);
+    const started = await this.ensureStarted({ ...opts, ...statusOpts });
+    return started.running ? this.#credentials(statusOpts) : { ...started };
+  }
+  async stop(dataDir) {
+    const discovery = readJsonFile(path3.join(dataDir, "control-center.json"));
+    const lock = readJsonFile(path3.join(dataDir, "control-center.lock"));
+    const pid = typeof lock?.pid === "number" ? lock.pid : typeof discovery?.pid === "number" ? discovery.pid : null;
+    if (pid === null || pid <= 0 || !isOwnerProcessAlive(pid)) {
+      if (!pid || this.#cache?.pid === pid) this.#cache = null;
+      return { running: false, stopped: false };
+    }
+    if (!cmdlineConfirmsControlCenter(pid)) return { running: false, stopped: false };
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      return { running: false, stopped: !isOwnerProcessAlive(pid) };
+    }
+    const deadline = Date.now() + 1500;
+    while (isOwnerProcessAlive(pid) && Date.now() < deadline) await sleep(50);
+    const stopped = !isOwnerProcessAlive(pid);
+    if (stopped) this.#cache = null;
+    return { running: false, stopped };
+  }
+};
+var controlCenterLauncher = new ControlCenterLauncher();
+
 // node_modules/zod/v4/mini/schemas.js
 var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
   if (!inst._zod)
@@ -17568,11 +20718,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path22) {
-  if (path22.length === 0) {
+function getDotPath(path24) {
+  if (path24.length === 0) {
     return "object root";
   }
-  return path22.reduce((acc, seg, index) => {
+  return path24.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -19932,7 +23082,7 @@ var Protocol = class {
     };
   }
 };
-function isPlainObject2(value) {
+function isPlainObject3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function mergeCapabilities(base, additional) {
@@ -19943,7 +23093,7 @@ function mergeCapabilities(base, additional) {
     if (addValue === void 0)
       continue;
     const baseValue = result[k];
-    if (isPlainObject2(baseValue) && isPlainObject2(addValue)) {
+    if (isPlainObject3(baseValue) && isPlainObject3(addValue)) {
       result[k] = { ...baseValue, ...addValue };
     } else {
       result[k] = addValue;
@@ -21567,2529 +24717,6 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
-// src/config/schema.ts
-import fs2 from "node:fs";
-
-// src/security.ts
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-var MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/#-]{1,128}$/;
-var SECRET_TEXT_PATTERNS = [
-  /(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s"',;]+/gi,
-  /\b(Bearer\s+)(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}/g,
-  /\b(Basic\s+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{12,}/g,
-  /\bsk-(?:ant-api\d+-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}\b/g,
-  /\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /([?&](?:api_?key|access_?token|client_?secret|token|password|secret)=)[^&\s]+/gi
-];
-var SECRET_KEY_RE = /(?:^|[_-]|(?=[A-Z]))(password|passwd|secret(?:[_-]?(?:key|value))?|token|(?:api|private|access|signing|encryption)[_-]?key|authorization|auth|cookie|credential)$|^x-opencode-[a-z-]+$/i;
-function parseModelString(raw) {
-  const trimmed = raw.trim();
-  if (!trimmed || !MODEL_ID_RE.test(trimmed)) {
-    throw new Error(`Invalid model identifier: "${raw}"`);
-  }
-  const hashIdx = trimmed.indexOf("#");
-  let base = trimmed;
-  let variant;
-  if (hashIdx !== -1) {
-    base = trimmed.slice(0, hashIdx);
-    variant = trimmed.slice(hashIdx + 1);
-    if (!variant || variant.includes("#") || variant.includes("/")) {
-      throw new Error(`Invalid model variant in: "${raw}"`);
-    }
-  }
-  const slashIdx = base.indexOf("/");
-  if (slashIdx <= 0 || slashIdx === base.length - 1) {
-    throw new Error(`Model must use "provider/model[#variant]" format: "${raw}"`);
-  }
-  const providerID = base.slice(0, slashIdx);
-  const modelID = base.slice(slashIdx + 1);
-  if (!providerID || !modelID) {
-    throw new Error(`Model must use "provider/model[#variant]" format: "${raw}"`);
-  }
-  return variant ? { providerID, modelID, variant } : { providerID, modelID };
-}
-function formatModelRef(ref) {
-  return ref.variant ? `${ref.providerID}/${ref.modelID}#${ref.variant}` : `${ref.providerID}/${ref.modelID}`;
-}
-function redactText(text) {
-  let out = text;
-  for (const pattern of SECRET_TEXT_PATTERNS) {
-    out = out.replace(pattern, (match, prefix) => {
-      if (typeof prefix === "string" && prefix.length > 0 && match.startsWith(prefix)) {
-        return `${prefix}[REDACTED]`;
-      }
-      return "[REDACTED]";
-    });
-  }
-  return out;
-}
-function redactValue(value, seen = /* @__PURE__ */ new WeakSet()) {
-  if (typeof value === "string") {
-    return redactText(value);
-  }
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-  if (seen.has(value)) {
-    return "[Circular]";
-  }
-  seen.add(value);
-  try {
-    if (Array.isArray(value)) {
-      return value.map((item) => redactValue(item, seen));
-    }
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (SECRET_KEY_RE.test(k)) {
-        out[k] = "[REDACTED]";
-      } else {
-        out[k] = redactValue(v, seen);
-      }
-    }
-    return out;
-  } finally {
-    seen.delete(value);
-  }
-}
-function canonicalIfExists(abs) {
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    return null;
-  }
-}
-function lstatOrNull(cursor) {
-  try {
-    return fs.lstatSync(cursor);
-  } catch {
-    return null;
-  }
-}
-function resolveSymlinkTarget(cursor, missingParts, depth) {
-  const linkTarget = fs.readlinkSync(cursor);
-  const resolvedTarget = path.resolve(path.dirname(cursor), linkTarget);
-  const canonicalTarget = resolveCanonicalPath(resolvedTarget, depth + 1);
-  return path.join(canonicalTarget, ...missingParts);
-}
-function resolveMissingTail(abs, depth, missingParts) {
-  let cursor = abs;
-  while (true) {
-    const stat = lstatOrNull(cursor);
-    if (stat) {
-      if (stat.isSymbolicLink()) {
-        return resolveSymlinkTarget(cursor, missingParts, depth);
-      }
-      const realBase = fs.realpathSync(cursor);
-      return path.join(realBase, ...missingParts);
-    }
-    const parent = path.dirname(cursor);
-    if (parent === cursor) {
-      return path.join(cursor, ...missingParts);
-    }
-    missingParts.unshift(path.basename(cursor));
-    cursor = parent;
-  }
-}
-function resolveCanonicalPath(p, depth = 0) {
-  if (depth > 20) {
-    throw new Error(`Symlink resolution exceeded max depth for "${p}"`);
-  }
-  const abs = path.resolve(p);
-  const existing = canonicalIfExists(abs);
-  if (existing !== null) {
-    return existing;
-  }
-  return resolveMissingTail(abs, depth, []);
-}
-function isPathInsideDir(targetPath, rootDir) {
-  try {
-    const realRoot = resolveCanonicalPath(rootDir);
-    const realTarget = resolveCanonicalPath(targetPath);
-    const rel = path.relative(realRoot, realTarget);
-    if (rel === "") return true;
-    return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-  } catch {
-    return false;
-  }
-}
-function normalizeRootUri(raw) {
-  try {
-    if (raw.startsWith("file://")) {
-      return fileURLToPath(raw);
-    }
-    return raw;
-  } catch {
-    return null;
-  }
-}
-function isDisallowedFallbackDir(candidate, pluginRoot) {
-  const realCandidate = resolveCanonicalPath(candidate);
-  const parsed = path.parse(realCandidate);
-  if (realCandidate === parsed.root) {
-    return true;
-  }
-  if (pluginRoot && isPathInsideDir(realCandidate, pluginRoot)) {
-    return true;
-  }
-  return false;
-}
-function collectValidMcpRoots(mcpRoots, pluginRoot) {
-  const roots = [];
-  for (const raw of mcpRoots ?? []) {
-    const candidate = normalizeRootUri(raw);
-    if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() && !isDisallowedFallbackDir(candidate, pluginRoot)) {
-      roots.push(fs.realpathSync(candidate));
-    }
-  }
-  return roots;
-}
-function collectValidExternalRoots(allowedExternalRoots, pluginRoot) {
-  const roots = [];
-  for (const ext of allowedExternalRoots ?? []) {
-    const cleaned = ext.trim();
-    if (!cleaned) continue;
-    try {
-      if (fs.existsSync(cleaned) && fs.statSync(cleaned).isDirectory() && !isDisallowedFallbackDir(cleaned, pluginRoot)) {
-        roots.push(fs.realpathSync(cleaned));
-      }
-    } catch {
-    }
-  }
-  return roots;
-}
-function resolveExplicitCwdReal(explicitCwd) {
-  const resolved = path.resolve(explicitCwd);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    throw new Error(`Explicit cwd does not exist or is not a directory: ${explicitCwd}`);
-  }
-  return fs.realpathSync(resolved);
-}
-function buildAuthorizedRoots(opts, validMcpRoots, validExternalRoots) {
-  const roots = [...validMcpRoots];
-  let usedFallbackAsBoundary = false;
-  if (roots.length === 0 && opts.fallbackCwd) {
-    const fallback = path.resolve(opts.fallbackCwd);
-    if (fs.existsSync(fallback) && fs.statSync(fallback).isDirectory() && !isDisallowedFallbackDir(fallback, opts.pluginRoot)) {
-      roots.push(fs.realpathSync(fallback));
-      usedFallbackAsBoundary = true;
-    }
-  }
-  roots.push(...validExternalRoots);
-  return { roots, usedFallbackAsBoundary };
-}
-function isBoundaryExpected(opts) {
-  return opts.requireAuthorizedRoot === true || opts.fallbackCwd !== void 0 || opts.mcpRoots !== void 0 && opts.mcpRoots.length > 0;
-}
-function assertExplicitWithinBoundary(realExplicit, explicitCwd, authorizedRoots, usedFallbackAsBoundary, validMcpRoots) {
-  const allowed = authorizedRoots.some((root) => isPathInsideDir(realExplicit, root));
-  if (allowed) return;
-  const scopeLabel = usedFallbackAsBoundary ? `the trusted working directory ([${authorizedRoots.join(", ")}])` : `the active MCP workspace roots ([${validMcpRoots.join(", ")}])`;
-  throw new Error(
-    `Explicit cwd "${explicitCwd}" is outside ${scopeLabel}. Add it to global.allowedExternalRoots or set global.allowExternalCwd=true in config.json.`
-  );
-}
-function enforceExternalCwdBoundary(realExplicit, explicitCwd, opts, validMcpRoots, validExternalRoots) {
-  if (isDisallowedFallbackDir(realExplicit, opts.pluginRoot)) {
-    throw new Error(
-      `Explicit cwd "${explicitCwd}" points to the filesystem root or plugin installation directory, which is forbidden unless global.allowExternalCwd=true.`
-    );
-  }
-  const { roots, usedFallbackAsBoundary } = buildAuthorizedRoots(opts, validMcpRoots, validExternalRoots);
-  if (roots.length === 0 && isBoundaryExpected(opts)) {
-    throw new Error(
-      `Explicit cwd "${explicitCwd}" cannot be verified because no trusted MCP workspace root or valid working directory is available. Add it to global.allowedExternalRoots or set global.allowExternalCwd=true in config.json.`
-    );
-  }
-  if (roots.length > 0) {
-    assertExplicitWithinBoundary(realExplicit, explicitCwd, roots, usedFallbackAsBoundary, validMcpRoots);
-  }
-}
-function resolveFallbackCwd(opts) {
-  if (!opts.fallbackCwd || !fs.existsSync(opts.fallbackCwd) || !fs.statSync(opts.fallbackCwd).isDirectory()) {
-    return null;
-  }
-  if (isDisallowedFallbackDir(opts.fallbackCwd, opts.pluginRoot)) {
-    return null;
-  }
-  return fs.realpathSync(opts.fallbackCwd);
-}
-function resolveSafeCwd(opts) {
-  const validMcpRoots = collectValidMcpRoots(opts.mcpRoots, opts.pluginRoot);
-  const validExternalRoots = collectValidExternalRoots(opts.allowedExternalRoots, opts.pluginRoot);
-  if (opts.explicitCwd && opts.explicitCwd.trim().length > 0) {
-    const explicitCwd = opts.explicitCwd;
-    const realExplicit = resolveExplicitCwdReal(explicitCwd);
-    if (opts.allowExternalCwd !== true) {
-      enforceExternalCwdBoundary(realExplicit, explicitCwd, opts, validMcpRoots, validExternalRoots);
-    }
-    return realExplicit;
-  }
-  if (validMcpRoots.length > 0) {
-    return validMcpRoots[0];
-  }
-  const fallback = resolveFallbackCwd(opts);
-  if (fallback !== null) {
-    return fallback;
-  }
-  throw new Error(
-    "Could not resolve a safe workspace cwd (no explicit cwd, no valid MCP workspace root, and fallback cwd is root or inside plugin directory). Please pass an explicit `cwd`."
-  );
-}
-function validateContextFiles(cwd, files) {
-  const realCwd = fs.realpathSync(path.resolve(cwd));
-  const validated = [];
-  for (const raw of files) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const candidate = path.isAbsolute(trimmed) ? trimmed : path.resolve(realCwd, trimmed);
-    const canonical = resolveCanonicalPath(candidate);
-    if (!isPathInsideDir(canonical, realCwd)) {
-      throw new Error(`contextFile escapes workspace cwd: "${raw}"`);
-    }
-    const rel = path.relative(realCwd, canonical);
-    validated.push(rel.split(path.sep).join("/"));
-  }
-  return validated;
-}
-function fenceUntrustedContent(label, content) {
-  const nonce = crypto.randomBytes(12).toString("hex");
-  const safeLabel = label.replace(/[^A-Za-z0-9 _-]/g, "").trim() || "CONTENT";
-  const fenced = [
-    `===== BEGIN UNTRUSTED ${safeLabel} ${nonce} =====`,
-    content,
-    `===== END UNTRUSTED ${safeLabel} ${nonce} =====`
-  ].join("\n");
-  return { fenced, nonce };
-}
-function ensurePrivateDir(dirPath) {
-  fs.mkdirSync(dirPath, { recursive: true, mode: 448 });
-  if (process.platform !== "win32") {
-    try {
-      fs.chmodSync(dirPath, 448);
-    } catch {
-    }
-  }
-}
-function writeFileAtomic(filePath, content, opts = {}) {
-  const dir = path.dirname(filePath);
-  if (opts.privateDir) {
-    ensurePrivateDir(dir);
-  } else {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  let preservedMode;
-  if (opts.fileMode === void 0 && opts.privateDir !== true && process.platform !== "win32") {
-    try {
-      preservedMode = fs.statSync(filePath).mode & 511;
-    } catch {
-      preservedMode = void 0;
-    }
-  }
-  const mode = opts.fileMode ?? preservedMode ?? (opts.privateDir ? 384 : 420);
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  let renamed = false;
-  try {
-    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
-    if (process.platform !== "win32" && (opts.privateDir || preservedMode !== void 0)) {
-      try {
-        fs.chmodSync(tmpPath, mode);
-      } catch {
-      }
-    }
-    fs.renameSync(tmpPath, filePath);
-    renamed = true;
-  } finally {
-    if (!renamed) {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-      }
-    }
-  }
-}
-function writeFileAtomicPrivate(filePath, content) {
-  writeFileAtomic(filePath, content, { privateDir: true, fileMode: 384 });
-}
-
-// src/types.ts
-var ROLE_NAMES = [
-  "explorer",
-  "architect",
-  "sentinel",
-  "coder",
-  "designer",
-  "writer",
-  "vision"
-];
-
-// src/config/update-helpers.ts
-var MAX_ALLOWED_CONCURRENCY = 16;
-function getModelBaseKey(modelStr) {
-  const ref = parseModelString(modelStr);
-  return `${ref.providerID}/${ref.modelID}`;
-}
-function clampConcurrency(value) {
-  return Math.max(1, Math.min(MAX_ALLOWED_CONCURRENCY, Math.trunc(value)));
-}
-function dedupeStrings(items) {
-  return Array.from(new Set(items.map((s) => s.trim()).filter((s) => s.length > 0)));
-}
-function validateModelField(model, label, warnings, strict = false) {
-  if (!model) return void 0;
-  try {
-    parseModelString(model);
-    return model;
-  } catch (err) {
-    if (strict) throw new Error(`Invalid model "${model}" in ${label}: ${err.message}`);
-    warnings.push(`Ignored invalid model "${model}" in ${label}`);
-    return void 0;
-  }
-}
-function validateModelList(models, label, warnings, strict = false) {
-  if (!models) return void 0;
-  const out = [];
-  for (const m of models) {
-    const ok = validateModelField(m, label, warnings, strict);
-    if (ok) out.push(ok);
-  }
-  return out;
-}
-function applyArrayMutation(current, incoming, mode, inheritedDefaults = []) {
-  if (incoming === void 0) return current;
-  if (mode === "replace") return dedupeStrings(incoming);
-  const base = current !== void 0 ? current : inheritedDefaults;
-  if (mode === "add") return dedupeStrings([...base, ...incoming]);
-  const toRemove = new Set(incoming);
-  return base.filter((item) => !toRemove.has(item));
-}
-function canonicalizeModelConcurrencyKeys(existing) {
-  const out = {};
-  for (const [rawKey, value] of Object.entries(existing ?? {})) {
-    let key = rawKey;
-    try {
-      key = getModelBaseKey(rawKey);
-    } catch {
-    }
-    out[key] = clampConcurrency(value);
-  }
-  return out;
-}
-
-// src/config/schema.ts
-var DEFAULT_MAX_CONCURRENCY = 5;
-var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
-var DEFAULT_MAX_RETAINED_RUNS = 200;
-var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
-var DEFAULT_STALL_THRESHOLD_MS = 12e4;
-var DEFAULT_STRICT_MODEL_POLICY = true;
-var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
-var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
-var DEFAULT_ALLOW_AGENT_POLICY_ESCALATION = false;
-var DEFAULT_ALLOW_EXTERNAL_CWD = false;
-var DEFAULT_AUTO_ROUTING = true;
-var DEFAULT_AUTO_SELECT_SKILLS = true;
-var DEFAULT_AUTO_ROTATE_GO_ACCOUNTS = true;
-var MAX_CUSTOM_INSTRUCTIONS_CHARS = 2e3;
-var PRIVILEGE_KEYS = [
-  "allowedWriteGlobs",
-  "allowedShellPatterns",
-  "extraMcpAllows"
-];
-var USER_ONLY_GLOBAL_KEYS = [
-  "maxRetainedRuns",
-  "strictModelPolicy",
-  "allowAdHocModelOverride",
-  "allowWorkspaceModelExpansion",
-  "allowAgentPolicyEscalation",
-  "allowExternalCwd",
-  "allowedExternalRoots",
-  "autoRotateGoAccounts"
-];
-var CUSTOM_ROLE_NAME_RE = /^[a-z][a-z0-9_-]{1,39}$/;
-var RESERVED_PROTO_NAMES = /* @__PURE__ */ new Set([
-  "constructor",
-  "prototype",
-  "__proto__",
-  "tostring",
-  "valueof",
-  "hasownproperty",
-  "isprototypeof",
-  "propertyisenumerable",
-  "tolocalestring"
-]);
-function isBuiltinRole(name) {
-  return ROLE_NAMES.includes(name);
-}
-function isValidCustomRoleName(name) {
-  return CUSTOM_ROLE_NAME_RE.test(name) && name !== "auto" && !isBuiltinRole(name) && !RESERVED_PROTO_NAMES.has(name.toLowerCase()) && !(name in Object.prototype);
-}
-function getEffectiveRoleConfig(config2, roleId) {
-  if (isBuiltinRole(roleId)) {
-    return config2.roles[roleId];
-  }
-  if (Object.prototype.hasOwnProperty.call(config2.customRoles, roleId)) {
-    return config2.customRoles[roleId];
-  }
-  const available = [...ROLE_NAMES, ...Object.keys(config2.customRoles)];
-  throw new Error(`Unknown role "${roleId}". Available roles: [${available.join(", ")}] (or "auto").`);
-}
-function listAllEffectiveRoles(config2) {
-  return [...ROLE_NAMES.map((r) => config2.roles[r]), ...Object.values(config2.customRoles)];
-}
-var KNOWN_TOP_KEYS = /* @__PURE__ */ new Set(["global", "roles", "customRoles"]);
-var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
-  "maxConcurrency",
-  "maxOutputChars",
-  "maxRetainedRuns",
-  "maxFallbackAttempts",
-  "stallThresholdMs",
-  "modelConcurrency",
-  "strictModelPolicy",
-  "allowAdHocModelOverride",
-  "allowWorkspaceModelExpansion",
-  "allowAgentPolicyEscalation",
-  "allowExternalCwd",
-  "allowedExternalRoots",
-  "autoRouting",
-  "autoSelectSkills",
-  "autoRotateGoAccounts",
-  "diffExcludePaths"
-]);
-var KNOWN_ROLE_KEYS = /* @__PURE__ */ new Set([
-  "model",
-  "variant",
-  "variantsByEffort",
-  "fallbacks",
-  "agent",
-  "defaultSkills",
-  "instructions",
-  "routingKeywords",
-  "allowedWriteGlobs",
-  "allowedShellPatterns",
-  "extraMcpAllows",
-  "outputFormat"
-]);
-var KNOWN_CUSTOM_ROLE_KEYS = /* @__PURE__ */ new Set([...KNOWN_ROLE_KEYS, "extends", "description"]);
-var BuiltinRoleEnumSchema = external_exports.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
-var VariantsByEffortSchema = external_exports.object({
-  fast: external_exports.string().nullable().optional(),
-  balanced: external_exports.string().nullable().optional(),
-  deep: external_exports.string().nullable().optional()
-}).optional();
-var RoleOverrideSchema = external_exports.object({
-  model: external_exports.string().min(1).optional(),
-  variant: external_exports.string().nullable().optional(),
-  variantsByEffort: VariantsByEffortSchema,
-  fallbacks: external_exports.array(external_exports.string().min(1)).optional(),
-  agent: external_exports.string().nullable().optional(),
-  defaultSkills: external_exports.array(external_exports.string().min(1)).optional(),
-  instructions: external_exports.string().nullable().optional(),
-  routingKeywords: external_exports.array(external_exports.string().min(1)).optional(),
-  allowedWriteGlobs: external_exports.array(external_exports.string().min(1)).optional(),
-  allowedShellPatterns: external_exports.array(external_exports.string().min(1)).optional(),
-  extraMcpAllows: external_exports.array(external_exports.string().min(1)).optional(),
-  outputFormat: external_exports.enum(["summary", "structured", "bullets"]).optional()
-});
-var CustomRoleOverrideSchema = RoleOverrideSchema.extend({
-  extends: BuiltinRoleEnumSchema.optional(),
-  description: external_exports.string().optional()
-});
-var ConfigFileSchema = external_exports.object({
-  global: external_exports.object({
-    maxConcurrency: external_exports.number().int().min(1).optional(),
-    maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
-    maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
-    maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
-    stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
-    modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
-    strictModelPolicy: external_exports.boolean().optional(),
-    allowAdHocModelOverride: external_exports.boolean().optional(),
-    allowWorkspaceModelExpansion: external_exports.boolean().optional(),
-    allowAgentPolicyEscalation: external_exports.boolean().optional(),
-    allowExternalCwd: external_exports.boolean().optional(),
-    allowedExternalRoots: external_exports.array(external_exports.string().min(1)).optional(),
-    autoRouting: external_exports.boolean().optional(),
-    autoSelectSkills: external_exports.boolean().optional(),
-    autoRotateGoAccounts: external_exports.boolean().optional(),
-    diffExcludePaths: external_exports.array(external_exports.string().min(1)).optional()
-  }).optional(),
-  roles: external_exports.object({
-    explorer: RoleOverrideSchema.optional(),
-    architect: RoleOverrideSchema.optional(),
-    sentinel: RoleOverrideSchema.optional(),
-    coder: RoleOverrideSchema.optional(),
-    designer: RoleOverrideSchema.optional(),
-    writer: RoleOverrideSchema.optional(),
-    vision: RoleOverrideSchema.optional()
-  }).optional(),
-  customRoles: external_exports.record(external_exports.string(), CustomRoleOverrideSchema).optional()
-});
-var VALID_VARIANT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-function normalizeVariantValue(val) {
-  if (val === void 0) return void 0;
-  if (val === null) return null;
-  const trimmed = val.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-function assertValidVariantValue(val) {
-  const norm = normalizeVariantValue(val);
-  if (norm === void 0 || norm === null) return norm;
-  if (!VALID_VARIANT_RE.test(norm)) {
-    throw new Error(`Invalid model variant "${val}": must match ${VALID_VARIANT_RE.source} with no whitespace or slashes.`);
-  }
-  return norm;
-}
-function normalizeOptionalString(val) {
-  if (val === void 0) return void 0;
-  if (val === null) return null;
-  const trimmed = val.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-function normalizeInstructions(val) {
-  if (val === void 0) return void 0;
-  if (val === null) return null;
-  const trimmed = val.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, MAX_CUSTOM_INSTRUCTIONS_CHARS);
-}
-function combineModelAndVariant(modelStr, explicitVariant) {
-  const ref = parseModelString(modelStr);
-  const normVar = normalizeVariantValue(explicitVariant);
-  const finalVariant = normVar !== void 0 ? normVar : ref.variant ?? null;
-  const formatted = formatModelRef(
-    finalVariant ? { providerID: ref.providerID, modelID: ref.modelID, variant: finalVariant } : { providerID: ref.providerID, modelID: ref.modelID }
-  );
-  return { model: formatted, variant: finalVariant };
-}
-function buildAuthorizedPoolSet(primary, fallbacks) {
-  const set = /* @__PURE__ */ new Set();
-  try {
-    set.add(getModelBaseKey(primary));
-  } catch {
-  }
-  for (const fb of fallbacks) {
-    try {
-      set.add(getModelBaseKey(fb));
-    } catch {
-    }
-  }
-  return set;
-}
-function mergeVariantsByEffort(base, ...layers) {
-  const out = { ...base };
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const effort of ["fast", "balanced", "deep"]) {
-      if (layer[effort] !== void 0) {
-        out[effort] = normalizeVariantValue(layer[effort]) ?? null;
-      }
-    }
-  }
-  return out;
-}
-function clampFallbackAttempts(value) {
-  return Math.max(1, Math.min(10, Math.trunc(value)));
-}
-function clampRetainedRuns(value) {
-  return Math.max(10, Math.min(1e3, Math.trunc(value)));
-}
-function clampStallThreshold(value) {
-  return Math.max(1e4, Math.min(6e5, Math.trunc(value)));
-}
-function isPlainObject3(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-function readConfigText(filePath, warnings, strict) {
-  try {
-    return fs2.readFileSync(filePath, "utf8");
-  } catch (err) {
-    if (err?.code === "ENOENT") return void 0;
-    const msg = `Failed to read config file ${filePath}: ${err.message}`;
-    if (strict) throw new Error(msg);
-    warnings.push(msg);
-    return void 0;
-  }
-}
-function parseConfigRoot(rawText, filePath, warnings, strict) {
-  let raw;
-  try {
-    raw = JSON.parse(rawText);
-  } catch (err) {
-    if (strict) throw err;
-    warnings.push(`Failed to parse config file ${filePath}: ${err.message}`);
-    return void 0;
-  }
-  if (!isPlainObject3(raw)) {
-    const msg = `Invalid config file ${filePath}: root must be a JSON object`;
-    if (strict) throw new Error(msg);
-    warnings.push(`Ignored ${msg}`);
-    return void 0;
-  }
-  return raw;
-}
-function warnUnknownBuiltinRoles(roles, filePath, warnings) {
-  for (const [rName, rVal] of Object.entries(roles)) {
-    if (!isBuiltinRole(rName)) {
-      warnings.push(`Ignored unknown role "${rName}" in ${filePath}`);
-      continue;
-    }
-    if (!isPlainObject3(rVal)) continue;
-    for (const k of Object.keys(rVal)) {
-      if (!KNOWN_ROLE_KEYS.has(k)) warnings.push(`Ignored unknown key "roles.${rName}.${k}" in ${filePath}`);
-    }
-  }
-}
-function warnUnknownCustomRoles(customRoles, filePath, warnings) {
-  for (const [cName, cVal] of Object.entries(customRoles)) {
-    if (!isValidCustomRoleName(cName)) {
-      warnings.push(
-        `Ignored invalid customRole name "${cName}" in ${filePath} (must match ^[a-z][a-z0-9_-]{1,39}$ and not collide with built-in or reserved names)`
-      );
-      continue;
-    }
-    if (!isPlainObject3(cVal)) continue;
-    for (const k of Object.keys(cVal)) {
-      if (!KNOWN_CUSTOM_ROLE_KEYS.has(k)) warnings.push(`Ignored unknown key "customRoles.${cName}.${k}" in ${filePath}`);
-    }
-  }
-}
-function collectConfigWarnings(rec, filePath, warnings) {
-  for (const k of Object.keys(rec)) {
-    if (!KNOWN_TOP_KEYS.has(k)) warnings.push(`Ignored unknown top-level config key "${k}" in ${filePath}`);
-  }
-  if (isPlainObject3(rec.global)) {
-    for (const k of Object.keys(rec.global)) {
-      if (!KNOWN_GLOBAL_KEYS.has(k)) warnings.push(`Ignored unknown global config key "${k}" in ${filePath}`);
-    }
-  }
-  if (isPlainObject3(rec.roles)) warnUnknownBuiltinRoles(rec.roles, filePath, warnings);
-  if (isPlainObject3(rec.customRoles)) warnUnknownCustomRoles(rec.customRoles, filePath, warnings);
-}
-function validateConfigRoot(rec, filePath, warnings, strict) {
-  const parsed = ConfigFileSchema.safeParse(rec);
-  if (parsed.success) return parsed.data;
-  const msg = `Invalid config file ${filePath}: ${parsed.error.issues[0]?.message ?? "schema error"}`;
-  if (strict) throw new Error(msg);
-  warnings.push(`Ignored ${msg}`);
-  return {};
-}
-function readConfigFile(filePath, warnings, opts = {}) {
-  const strict = opts.strict === true;
-  const rawText = readConfigText(filePath, warnings, strict);
-  if (rawText === void 0) return {};
-  const rec = parseConfigRoot(rawText, filePath, warnings, strict);
-  if (rec === void 0) return {};
-  collectConfigWarnings(rec, filePath, warnings);
-  return validateConfigRoot(rec, filePath, warnings, strict);
-}
-
-// src/config/defaults.ts
-import fs3 from "node:fs";
-import path2 from "node:path";
-
-// src/roles/definitions.ts
-var NON_OVERRIDABLE_CODE_EXTENSIONS = [
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "py",
-  "go",
-  "rs",
-  "java",
-  "kt",
-  "cs",
-  "cpp",
-  "c",
-  "h",
-  "hpp",
-  "rb",
-  "php",
-  "swift",
-  "sh",
-  "bash",
-  "zsh",
-  "ps1",
-  "sql",
-  "yaml",
-  "yml",
-  "json",
-  "toml"
-];
-var READ_ALLOWED_SECRET_CODE_EXTENSIONS = [
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "py",
-  "go",
-  "rs",
-  "java",
-  "kt",
-  "cs",
-  "cpp",
-  "c",
-  "h",
-  "hpp",
-  "rb",
-  "php",
-  "swift"
-];
-var FLOOR_SECRET_AND_GIT_PATTERNS = [
-  ".git",
-  ".git/**",
-  "**/.git",
-  "**/.git/**",
-  ".env",
-  ".env.*",
-  "**/.env",
-  "**/.env.*",
-  "*.key",
-  "**/*.key",
-  "*.pem",
-  "**/*.pem",
-  "secrets/**",
-  "**/secrets/**"
-];
-var DEFAULT_WRITER_GLOBS = [
-  "*.md",
-  "**/*.md",
-  "*.mdx",
-  "**/*.mdx",
-  "*.txt",
-  "**/*.txt"
-];
-var DEFAULT_EXPLORER_MCPS = [
-  "context7_*",
-  "deepwiki_*",
-  "gh_grep_*"
-];
-var WORKSPACE_SAFE_SHELL_TOKEN = "workspace-safe";
-var DEFAULT_SHELL_PATTERNS = [
-  // Node / JS / TS package-manager verification scripts
-  "npm test*",
-  "npm run test*",
-  "npm run build*",
-  "npm run lint*",
-  "npm run typecheck*",
-  "npm run check*",
-  "npm run validate*",
-  "npm run format:check*",
-  "pnpm test*",
-  "pnpm run test*",
-  "pnpm run build*",
-  "pnpm run lint*",
-  "pnpm run typecheck*",
-  "pnpm run check*",
-  "pnpm run validate*",
-  "pnpm run format:check*",
-  "yarn test*",
-  "yarn build*",
-  "yarn lint*",
-  "yarn typecheck*",
-  "yarn check*",
-  "yarn validate*",
-  "bun test*",
-  "bun run test*",
-  "bun run build*",
-  "bun run lint*",
-  "bun run typecheck*",
-  "bun run check*",
-  "bun run validate*",
-  // Direct JS / TS test, syntax, typecheck & lint runners
-  "node --test*",
-  "node --check*",
-  "/usr/bin/node --test*",
-  "/usr/bin/node --check*",
-  "/usr/local/bin/node --test*",
-  "/usr/local/bin/node --check*",
-  "node scripts/*test*",
-  "node scripts/*check*",
-  "node scripts/*gate*",
-  "node scripts/*validate*",
-  "node scripts/*verify*",
-  "node scripts/*lint*",
-  "tsc*",
-  "npx tsc*",
-  "vue-tsc*",
-  "npx vue-tsc*",
-  "svelte-check*",
-  "npx svelte-check*",
-  "vitest*",
-  "npx vitest*",
-  "jest*",
-  "npx jest*",
-  "mocha*",
-  "npx mocha*",
-  "playwright test*",
-  "npx playwright test*",
-  "oxlint*",
-  "npx oxlint*",
-  "eslint*",
-  "npx eslint*",
-  "biome*",
-  "npx biome*",
-  "prettier --check*",
-  "npx prettier --check*",
-  // Python
-  "pytest*",
-  "uv run pytest*",
-  "python -m pytest*",
-  "python3 -m pytest*",
-  "python -m unittest*",
-  "python3 -m unittest*",
-  "python -m py_compile*",
-  "python3 -m py_compile*",
-  "ruff check*",
-  "ruff format --check*",
-  "uv run ruff*",
-  "mypy*",
-  "uv run mypy*",
-  "pyright*",
-  "uv run pyright*",
-  "flake8*",
-  // Go & Rust
-  "go test*",
-  "go vet*",
-  "go build*",
-  "golangci-lint run*",
-  "staticcheck*",
-  "cargo test*",
-  "cargo check*",
-  "cargo clippy*",
-  "cargo build*",
-  "cargo fmt --check*",
-  // Shell syntax & static lint (read-only)
-  "bash -n*",
-  "sh -n*",
-  "shellcheck*",
-  // Polyglot build & test runners
-  "make test*",
-  "make check*",
-  "make lint*",
-  "make build*",
-  "gradle test*",
-  "./gradlew test*",
-  "mvn test*",
-  "dotnet test*",
-  "dotnet build*",
-  "bundle exec rspec*",
-  "mix test*",
-  "swift test*",
-  "swift build*",
-  "zig build test*",
-  "phpunit*",
-  "composer test*",
-  // Plugin validation & read-only Git / search / line-count
-  "agy plugin validate*",
-  "git status*",
-  "git diff*",
-  "git log*",
-  "git show*",
-  "rg *",
-  "wc -l*"
-];
-var SHELL_SAFETY_DENY_COMMANDS = [
-  // Network & exfiltration (direct and path-qualified)
-  "curl *",
-  "*/curl *",
-  "wget *",
-  "*/wget *",
-  "ssh *",
-  "scp *",
-  "sftp *",
-  "rsync *",
-  "nc *",
-  "ncat *",
-  "netcat *",
-  "socat *",
-  "telnet *",
-  "ftp *",
-  // Git state mutation & remote operations (including global-flag forms like `git -C . push`)
-  "git push*",
-  "*/git push*",
-  "git -* push*",
-  "git commit*",
-  "*/git commit*",
-  "git -* commit*",
-  "git reset*",
-  "git -* reset*",
-  "git clean*",
-  "git -* clean*",
-  "git rebase*",
-  "git cherry-pick*",
-  "git checkout*",
-  "git -* checkout*",
-  "git switch*",
-  "git merge*",
-  "git tag*",
-  "git branch -d*",
-  "git branch -D*",
-  "git remote*",
-  "git config*",
-  "git stash*",
-  "git pull*",
-  "git fetch*",
-  "git add*",
-  "git rm*",
-  "git mv*",
-  "git init*",
-  "git clone*",
-  "git --git-dir*",
-  // Package/release publishing & external CLIs
-  "npm publish*",
-  "pnpm publish*",
-  "yarn publish*",
-  "cargo publish*",
-  "twine upload*",
-  "gem push*",
-  "gh *",
-  // Privilege escalation, system/container control & destructive outer-FS commands
-  "sudo *",
-  "su *",
-  "doas *",
-  "chmod *",
-  "chown *",
-  "chgrp *",
-  "rm -rf /*",
-  "rm -fr /*",
-  "rm -rf ~*",
-  "rm -fr ~*",
-  "rm -rf ..*",
-  "rm -fr ..*",
-  "dd *",
-  "mkfs*",
-  "fdisk*",
-  "mount *",
-  "umount *",
-  "shutdown*",
-  "reboot*",
-  "systemctl *",
-  "service *",
-  "kill *",
-  "pkill *",
-  "killall *",
-  "docker *",
-  "podman *",
-  "kubectl *",
-  // Arbitrary inline interpreters, env dumpers & subshell/eval wrappers
-  "bash -c*",
-  "*/bash -c*",
-  "bash -lc*",
-  "sh -c*",
-  "*/sh -c*",
-  "dash -c*",
-  "ksh -c*",
-  "zsh -c*",
-  "eval *",
-  "exec *",
-  "node -e*",
-  "node --eval*",
-  "python -c*",
-  "python3 -c*",
-  "perl -e*",
-  "ruby -e*",
-  "php -r*",
-  "printenv*",
-  "xargs *"
-];
-var SHELL_SAFETY_DENY_PATTERNS = [
-  "*$(*",
-  "*`*",
-  "*;*",
-  "*--import /*",
-  "*--import ../*",
-  "*--require /*",
-  "*--require ../*",
-  "*--loader /*",
-  "*--loader ../*",
-  "*--env-file=/*",
-  "*--env-file=../*",
-  "*.env",
-  "*.env *",
-  "*.env.*",
-  "*/*.env",
-  "*/*.env *",
-  "*/*.env.*",
-  "*.pem",
-  "*.pem *",
-  "*/*.pem",
-  "*/*.pem *",
-  "*.key",
-  "*.key *",
-  "*/*.key",
-  "*/*.key *",
-  "*secrets/*",
-  "*id_rsa*",
-  "*id_ed25519*",
-  "*/etc/shadow*",
-  "*/proc/*/environ*",
-  "*~/.ssh*",
-  "*~/.aws*",
-  "*~/.gnupg*",
-  "*~/.config/gh*",
-  "*/.ssh/*",
-  "*/.aws/*",
-  "*/.gnupg/*",
-  "*/.config/gh/*",
-  "*$HOME/.ssh*",
-  "*$HOME/.aws*",
-  "*${HOME}/.ssh*",
-  "*${HOME}/.aws*"
-];
-function isCodeWriteRole(role) {
-  return role === "coder" || role === "designer";
-}
-function isWriteRole(role) {
-  return role === "writer" || role === "coder" || role === "designer";
-}
-function isDiffReviewRole(role) {
-  return role === "architect" || role === "sentinel";
-}
-var ROLE_DEFINITIONS = {
-  explorer: {
-    name: "explorer",
-    description: "Read-only local and external research analyst for codebase exploration, dependency tracing, web research, official docs, and authorized research MCP lookups.",
-    defaultModel: "opencode-go/beam-contributor#xhigh",
-    defaultVariantsByEffort: { fast: "high", balanced: "xhigh", deep: "max" },
-    defaultFallbacks: [
-      "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/muse-spark-1.3-contributor#xhigh"
-    ],
-    defaultSkills: ["codebase-investigation"],
-    defaultWriteGlobs: [],
-    defaultShellPatterns: [],
-    defaultMcpAllows: [...DEFAULT_EXPLORER_MCPS]
-  },
-  architect: {
-    name: "architect",
-    description: "Read-only systems architect for technical solution design, component boundaries, algorithms, performance, scalability, trade-offs, and blind diff reviews.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
-    defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#xhigh",
-      "opencode-go/mimo-v2.6-flash"
-    ],
-    defaultSkills: ["architecture-review"],
-    defaultWriteGlobs: [],
-    defaultShellPatterns: [],
-    defaultMcpAllows: []
-  },
-  sentinel: {
-    name: "sentinel",
-    description: "Read-only security specialist for threat modeling, trust boundary audits, vulnerability analysis, secret/permission checks, and security-focused diff reviews.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
-    defaultFallbacks: [
-      "opencode-go/mimo-v2.6-flash",
-      "opencode-go/beam-contributor#max"
-    ],
-    defaultSkills: ["security-assessment"],
-    defaultWriteGlobs: [],
-    defaultShellPatterns: [],
-    defaultMcpAllows: []
-  },
-  coder: {
-    name: "coder",
-    description: "Scoped software engineering specialist authorized to implement, debug, refactor, and test code within assigned writeScope or isolated git worktree and run allowlisted verification commands.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
-    defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#xhigh",
-      "opencode-go/mimo-v2.6-flash"
-    ],
-    defaultSkills: ["implementation-verification"],
-    defaultWriteGlobs: ["**/*"],
-    defaultShellPatterns: [...DEFAULT_SHELL_PATTERNS],
-    defaultMcpAllows: []
-  },
-  designer: {
-    name: "designer",
-    description: "Scoped UI/UX and frontend engineering specialist authorized to design and implement interfaces, layouts, interactions, and accessibility within assigned writeScope or isolated git worktree.",
-    defaultModel: "opencode-go/muse-spark-1.3-contributor#high",
-    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "xhigh" },
-    defaultFallbacks: [
-      "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/mimo-v2.6-flash"
-    ],
-    defaultSkills: ["interface-design"],
-    defaultWriteGlobs: ["**/*"],
-    defaultShellPatterns: [...DEFAULT_SHELL_PATTERNS],
-    defaultMcpAllows: []
-  },
-  writer: {
-    name: "writer",
-    description: "Technical documentation specialist authorized to author and update allowed Markdown and text files within workspace scope; cannot edit source code or run shell commands.",
-    defaultModel: "opencode-go/hy4-flash#high",
-    defaultVariantsByEffort: { fast: "none", balanced: "high", deep: "high" },
-    defaultFallbacks: [
-      "opencode-go/beam-contributor#high",
-      "opencode-go/mimo-v2.6-flash"
-    ],
-    defaultSkills: ["technical-writing"],
-    defaultWriteGlobs: [...DEFAULT_WRITER_GLOBS],
-    defaultShellPatterns: [],
-    defaultMcpAllows: []
-  },
-  vision: {
-    name: "vision",
-    description: "Read-only visual analysis specialist for screenshots, rendered interfaces, diagrams, layouts, visual consistency, and accessibility defect inspection.",
-    defaultModel: "opencode-go/mimo-v2.6-flash",
-    defaultVariantsByEffort: { fast: null, balanced: null, deep: null },
-    defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#high",
-      "opencode-go/hy4-flash#high"
-    ],
-    defaultSkills: ["interface-inspection"],
-    defaultWriteGlobs: [],
-    defaultShellPatterns: [],
-    defaultMcpAllows: []
-  }
-};
-
-// src/config/defaults.ts
-function getUserConfigPath(dataDir) {
-  return path2.join(dataDir, "config.json");
-}
-function getWorkspaceConfigPath(cwd) {
-  return path2.join(cwd, ".agy-opencode.json");
-}
-function buildDefaultConfigFile() {
-  const roles = {};
-  for (const role of ROLE_NAMES) {
-    const def = ROLE_DEFINITIONS[role];
-    const parsed = parseModelString(def.defaultModel);
-    const entry = {
-      model: `${parsed.providerID}/${parsed.modelID}`,
-      variant: parsed.variant ?? null,
-      variantsByEffort: { ...def.defaultVariantsByEffort },
-      fallbacks: [...def.defaultFallbacks],
-      agent: null,
-      defaultSkills: [...def.defaultSkills],
-      instructions: null,
-      routingKeywords: [],
-      outputFormat: "structured"
-    };
-    if (def.defaultWriteGlobs.length > 0) entry.allowedWriteGlobs = [...def.defaultWriteGlobs];
-    if (def.defaultShellPatterns.length > 0) entry.allowedShellPatterns = [...def.defaultShellPatterns];
-    if (def.defaultMcpAllows.length > 0) entry.extraMcpAllows = [...def.defaultMcpAllows];
-    roles[role] = entry;
-  }
-  return {
-    global: {
-      maxConcurrency: DEFAULT_MAX_CONCURRENCY,
-      maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
-      maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
-      maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
-      stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
-      modelConcurrency: {},
-      strictModelPolicy: DEFAULT_STRICT_MODEL_POLICY,
-      allowAdHocModelOverride: DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE,
-      allowWorkspaceModelExpansion: DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION,
-      allowAgentPolicyEscalation: DEFAULT_ALLOW_AGENT_POLICY_ESCALATION,
-      allowExternalCwd: DEFAULT_ALLOW_EXTERNAL_CWD,
-      allowedExternalRoots: [],
-      autoRouting: DEFAULT_AUTO_ROUTING,
-      autoSelectSkills: DEFAULT_AUTO_SELECT_SKILLS,
-      autoRotateGoAccounts: DEFAULT_AUTO_ROTATE_GO_ACCOUNTS,
-      diffExcludePaths: []
-    },
-    roles,
-    customRoles: {}
-  };
-}
-function ensureUserConfigFile(dataDir) {
-  const configPath = getUserConfigPath(dataDir);
-  if (fs3.existsSync(configPath)) {
-    return { configPath, created: false };
-  }
-  const defaults = buildDefaultConfigFile();
-  writeFileAtomicPrivate(configPath, `${JSON.stringify(defaults, null, 2)}
-`);
-  return { configPath, created: true };
-}
-
-// src/config/resolve.ts
-function loadEffectiveConfig(opts) {
-  const warnings = [];
-  const userCfg = readConfigFile(getUserConfigPath(opts.dataDir), warnings, { strict: opts.strictUserPolicy === true });
-  const wsCfg = opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), warnings) : {};
-  return resolveEffectiveConfigFromFiles(userCfg, wsCfg, warnings);
-}
-function isBlanketDiffExcludePattern(raw) {
-  const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-  if (!normalized || normalized === "." || normalized === "*") return true;
-  const parts = normalized.split("/").filter(Boolean);
-  return parts.length > 0 && parts.includes("**") && parts.every((seg) => seg === "*" || seg === "**");
-}
-function warnUserOnlyWorkspaceKeys(wsCfg, warnings) {
-  for (const key of USER_ONLY_GLOBAL_KEYS) {
-    if (wsCfg.global?.[key] !== void 0) {
-      warnings.push(
-        `Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`
-      );
-    }
-  }
-}
-function resolveMaxConcurrency(userCfg, wsCfg, warnings) {
-  const maxConcurrency = clampConcurrency(userCfg.global?.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY);
-  if (typeof wsCfg.global?.maxConcurrency !== "number") return maxConcurrency;
-  const wsConcurrency = clampConcurrency(wsCfg.global.maxConcurrency);
-  if (wsConcurrency > maxConcurrency) {
-    warnings.push(
-      `Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`
-    );
-    return maxConcurrency;
-  }
-  return wsConcurrency;
-}
-function resolveMaxFallbackAttempts(userCfg, wsCfg, warnings) {
-  const maxFallbackAttempts = clampFallbackAttempts(
-    userCfg.global?.maxFallbackAttempts ?? DEFAULT_MAX_FALLBACK_ATTEMPTS
-  );
-  if (typeof wsCfg.global?.maxFallbackAttempts !== "number") return maxFallbackAttempts;
-  const wsAttempts = clampFallbackAttempts(wsCfg.global.maxFallbackAttempts);
-  if (wsAttempts > maxFallbackAttempts) {
-    warnings.push(
-      `Workspace .agy-opencode.json attempted to raise maxFallbackAttempts (${wsCfg.global.maxFallbackAttempts}) above user cap (${maxFallbackAttempts}); clamped to ${maxFallbackAttempts}.`
-    );
-    return maxFallbackAttempts;
-  }
-  return wsAttempts;
-}
-function resolveModelConcurrency(userCfg, wsCfg, warnings) {
-  const modelConcurrency = {};
-  for (const [k, v] of Object.entries(userCfg.global?.modelConcurrency ?? {})) {
-    try {
-      modelConcurrency[getModelBaseKey(k)] = clampConcurrency(v);
-    } catch {
-      warnings.push(`Ignored invalid model key "${k}" in user.global.modelConcurrency`);
-    }
-  }
-  for (const [k, v] of Object.entries(wsCfg.global?.modelConcurrency ?? {})) {
-    try {
-      const key = getModelBaseKey(k);
-      const clamped = clampConcurrency(v);
-      if (key in modelConcurrency && clamped > modelConcurrency[key]) {
-        warnings.push(
-          `Workspace .agy-opencode.json attempted to raise modelConcurrency["${key}"] (${v}) above user cap (${modelConcurrency[key]}); clamped.`
-        );
-      } else {
-        modelConcurrency[key] = clamped;
-      }
-    } catch {
-      warnings.push(`Ignored invalid model key "${k}" in workspace.global.modelConcurrency`);
-    }
-  }
-  return modelConcurrency;
-}
-function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
-  const wsDiffExcludePaths = [];
-  for (const pattern of wsCfg.global?.diffExcludePaths ?? []) {
-    if (isBlanketDiffExcludePattern(pattern)) {
-      warnings.push(
-        `Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`
-      );
-      continue;
-    }
-    wsDiffExcludePaths.push(pattern);
-  }
-  return dedupeStrings([...userCfg.global?.diffExcludePaths ?? [], ...wsDiffExcludePaths]);
-}
-function resolveGlobalLimits(userCfg, wsCfg, warnings) {
-  const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
-  const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
-  const stallThresholdMs = clampStallThreshold(
-    wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
-  );
-  const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
-  const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
-  const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
-}
-function resolveUserGlobalPolicyFlags(userCfg) {
-  const strictModelPolicy = userCfg.global?.strictModelPolicy ?? DEFAULT_STRICT_MODEL_POLICY;
-  const allowAdHocModelOverride = userCfg.global?.allowAdHocModelOverride ?? DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE;
-  const allowWorkspaceModelExpansion = userCfg.global?.allowWorkspaceModelExpansion ?? DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION;
-  const allowAgentPolicyEscalation = userCfg.global?.allowAgentPolicyEscalation ?? DEFAULT_ALLOW_AGENT_POLICY_ESCALATION;
-  const allowExternalCwd = userCfg.global?.allowExternalCwd ?? DEFAULT_ALLOW_EXTERNAL_CWD;
-  const allowedExternalRoots = dedupeStrings(userCfg.global?.allowedExternalRoots ?? []);
-  const autoRotateGoAccounts = userCfg.global?.autoRotateGoAccounts ?? DEFAULT_AUTO_ROTATE_GO_ACCOUNTS;
-  return {
-    strictModelPolicy,
-    allowAdHocModelOverride,
-    allowWorkspaceModelExpansion,
-    allowAgentPolicyEscalation,
-    allowExternalCwd,
-    allowedExternalRoots,
-    autoRotateGoAccounts
-  };
-}
-function resolveSharedGlobalToggles(userCfg, wsCfg) {
-  const autoRouting = wsCfg.global?.autoRouting ?? userCfg.global?.autoRouting ?? DEFAULT_AUTO_ROUTING;
-  const autoSelectSkills = wsCfg.global?.autoSelectSkills ?? userCfg.global?.autoSelectSkills ?? DEFAULT_AUTO_SELECT_SKILLS;
-  return { autoRouting, autoSelectSkills };
-}
-function resolveGlobalSettings(userCfg, wsCfg, warnings) {
-  warnUserOnlyWorkspaceKeys(wsCfg, warnings);
-  const limits = resolveGlobalLimits(userCfg, wsCfg, warnings);
-  const policyFlags = resolveUserGlobalPolicyFlags(userCfg);
-  const toggles = resolveSharedGlobalToggles(userCfg, wsCfg);
-  const diffExcludePaths = resolveDiffExcludePaths(userCfg, wsCfg, warnings);
-  return {
-    maxConcurrency: limits.maxConcurrency,
-    maxOutputChars: limits.maxOutputChars,
-    maxRetainedRuns: limits.maxRetainedRuns,
-    maxFallbackAttempts: limits.maxFallbackAttempts,
-    stallThresholdMs: limits.stallThresholdMs,
-    modelConcurrency: limits.modelConcurrency,
-    strictModelPolicy: policyFlags.strictModelPolicy,
-    allowAdHocModelOverride: policyFlags.allowAdHocModelOverride,
-    allowWorkspaceModelExpansion: policyFlags.allowWorkspaceModelExpansion,
-    allowAgentPolicyEscalation: policyFlags.allowAgentPolicyEscalation,
-    allowExternalCwd: policyFlags.allowExternalCwd,
-    allowedExternalRoots: policyFlags.allowedExternalRoots,
-    autoRouting: toggles.autoRouting,
-    autoSelectSkills: toggles.autoSelectSkills,
-    autoRotateGoAccounts: policyFlags.autoRotateGoAccounts,
-    diffExcludePaths
-  };
-}
-function warnWorkspacePrivilegeKeys(raw, subject, warnings) {
-  for (const privKey of PRIVILEGE_KEYS) {
-    if (raw[privKey] !== void 0) {
-      warnings.push(
-        `Ignored privilege-widening key "${privKey}" for ${subject} in workspace .agy-opencode.json (only user config may alter permissions).`
-      );
-    }
-  }
-}
-function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorizedPool, warnings) {
-  if (wsModel && !userAuthorizedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`
-    );
-    wsModel = void 0;
-  }
-  if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    const filtered = [];
-    for (const fb of wsFallbacks) {
-      if (userAuthorizedPool.has(getModelBaseKey(fb))) {
-        filtered.push(fb);
-      } else {
-        warnings.push(
-          `Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`
-        );
-      }
-    }
-    wsFallbacks = filtered;
-  }
-  return { wsModel, wsFallbacks };
-}
-function resolveBuiltinVariant(userRole, wsRoleRaw, wsModel, baseUserModel) {
-  let explicitVariant;
-  if (wsRoleRaw.variant !== void 0) explicitVariant = wsRoleRaw.variant;
-  else if (wsModel !== void 0) explicitVariant = void 0;
-  else if (userRole.variant !== void 0) explicitVariant = userRole.variant;
-  return combineModelAndVariant(wsModel ?? baseUserModel, explicitVariant);
-}
-function inheritStringField(wsValue, userValue, fallback, normalize) {
-  if (wsValue !== void 0) return normalize(wsValue) ?? null;
-  if (userValue !== void 0) return normalize(userValue) ?? null;
-  return fallback;
-}
-function inheritStringList(userValue, fallback) {
-  return userValue !== void 0 ? dedupeStrings(userValue) : [...fallback];
-}
-function resolveCustomRoleDescription(wsCustom, userCustom, baseRole) {
-  const wsDescription = wsCustom?.description?.trim();
-  if (wsDescription) return wsDescription;
-  const userDescription = userCustom?.description?.trim();
-  if (userDescription) return userDescription;
-  return `Custom role extending "${baseRole}".`;
-}
-function buildBuiltinRoleConfig(role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks) {
-  return {
-    role,
-    baseRole: role,
-    isCustom: false,
-    description: def.description,
-    model,
-    variant,
-    variantsByEffort: mergeVariantsByEffort(def.defaultVariantsByEffort, userRole.variantsByEffort, wsRoleRaw.variantsByEffort),
-    fallbacks: wsFallbacks !== void 0 ? wsFallbacks : baseUserFallbacks,
-    // D023: Explicit null clears inherited agent/instructions; undefined inherits from upper layer.
-    agent: inheritStringField(wsRoleRaw.agent, userRole.agent, null, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...userRole.defaultSkills !== void 0 ? userRole.defaultSkills : def.defaultSkills,
-      ...wsRoleRaw.defaultSkills ?? []
-    ]),
-    instructions: inheritStringField(wsRoleRaw.instructions, userRole.instructions, null, normalizeInstructions),
-    routingKeywords: dedupeStrings([...userRole.routingKeywords ?? [], ...wsRoleRaw.routingKeywords ?? []]),
-    allowedWriteGlobs: inheritStringList(userRole.allowedWriteGlobs, def.defaultWriteGlobs),
-    allowedShellPatterns: inheritStringList(userRole.allowedShellPatterns, def.defaultShellPatterns),
-    extraMcpAllows: inheritStringList(userRole.extraMcpAllows, def.defaultMcpAllows),
-    outputFormat: wsRoleRaw.outputFormat ?? userRole.outputFormat ?? "structured"
-  };
-}
-function resolveBuiltinRole(role, userCfg, wsCfg, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
-  const def = ROLE_DEFINITIONS[role];
-  const userRole = userCfg.roles?.[role] ?? {};
-  const wsRoleRaw = wsCfg.roles?.[role] ?? {};
-  warnWorkspacePrivilegeKeys(wsRoleRaw, `role "${role}"`, warnings);
-  const userModel = validateModelField(userRole.model, `user.roles.${role}.model`, warnings, strictModelPolicy);
-  const userFallbacks = validateModelList(userRole.fallbacks, `user.roles.${role}.fallbacks`, warnings, strictModelPolicy);
-  const baseUserModel = userModel ?? def.defaultModel;
-  const baseUserFallbacks = userFallbacks ?? [...def.defaultFallbacks];
-  const userAuthorizedPool = buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks);
-  let wsModel = validateModelField(wsRoleRaw.model, `workspace.roles.${role}.model`, warnings);
-  let wsFallbacks = validateModelList(wsRoleRaw.fallbacks, `workspace.roles.${role}.fallbacks`, warnings);
-  if (strictModelPolicy && !allowWorkspaceModelExpansion) {
-    ({ wsModel, wsFallbacks } = filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorizedPool, warnings));
-  }
-  const { model, variant } = resolveBuiltinVariant(userRole, wsRoleRaw, wsModel, baseUserModel);
-  const roleConfig = buildBuiltinRoleConfig(
-    role,
-    def,
-    userRole,
-    wsRoleRaw,
-    model,
-    variant,
-    wsFallbacks,
-    baseUserFallbacks
-  );
-  return { roleConfig, userPool: userAuthorizedPool };
-}
-function warnCustomRoleWorkspaceOverrides(wsCustom, userCustom, name, warnings) {
-  if (!wsCustom) return;
-  warnWorkspacePrivilegeKeys(wsCustom, `customRole "${name}"`, warnings);
-  if (userCustom?.extends && wsCustom.extends && wsCustom.extends !== userCustom.extends) {
-    warnings.push(
-      `Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`
-    );
-  }
-}
-function filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings) {
-  if (wsModel && !allowedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`
-    );
-    wsModel = void 0;
-  }
-  if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    wsFallbacks = wsFallbacks.filter((fb) => {
-      const ok = allowedPool.has(getModelBaseKey(fb));
-      if (!ok) {
-        warnings.push(
-          `Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`
-        );
-      }
-      return ok;
-    });
-  }
-  return { wsModel, wsFallbacks };
-}
-function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
-  const userParentRole = userCfg.roles?.[baseRole];
-  const defParent = ROLE_DEFINITIONS[baseRole];
-  const userParentModel = validateModelField(userParentRole?.model, `user.roles.${baseRole}.model`, [], strictModelPolicy) ?? defParent.defaultModel;
-  const userParentFallbacks = validateModelList(userParentRole?.fallbacks, `user.roles.${baseRole}.fallbacks`, [], strictModelPolicy) ?? [...defParent.defaultFallbacks];
-  const userModel = validateModelField(userCustom?.model, `user.customRoles.${name}.model`, warnings, strictModelPolicy);
-  const userFallbacks = validateModelList(userCustom?.fallbacks, `user.customRoles.${name}.fallbacks`, warnings, strictModelPolicy);
-  const baseUserModel = userModel ?? userParentModel;
-  const baseUserFallbacks = userFallbacks ?? [...userParentFallbacks];
-  const allowedPool = /* @__PURE__ */ new Set([
-    ...userPoolByRole.get(baseRole) ?? [],
-    ...buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks)
-  ]);
-  let wsModel = validateModelField(wsCustom?.model, `workspace.customRoles.${name}.model`, warnings);
-  let wsFallbacks = validateModelList(wsCustom?.fallbacks, `workspace.customRoles.${name}.fallbacks`, warnings);
-  if (strictModelPolicy && !allowWorkspaceModelExpansion) {
-    ({ wsModel, wsFallbacks } = filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings));
-  }
-  return { userModel, baseUserModel, baseUserFallbacks, wsModel, wsFallbacks };
-}
-function resolveCustomRoleVariant(userCustom, wsCustom, models, parent) {
-  let explicitVariant;
-  if (wsCustom?.variant !== void 0) explicitVariant = wsCustom.variant;
-  else if (models.wsModel !== void 0) explicitVariant = void 0;
-  else if (userCustom?.variant !== void 0) explicitVariant = userCustom.variant;
-  else if (models.userModel !== void 0) explicitVariant = void 0;
-  else explicitVariant = parent.variant;
-  return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
-}
-function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models) {
-  return {
-    role: name,
-    baseRole,
-    isCustom: true,
-    description: resolveCustomRoleDescription(wsCustom, userCustom, baseRole),
-    model,
-    variant,
-    variantsByEffort: mergeVariantsByEffort(parent.variantsByEffort, userCustom?.variantsByEffort, wsCustom?.variantsByEffort),
-    fallbacks: models.wsFallbacks !== void 0 ? models.wsFallbacks : models.baseUserFallbacks,
-    agent: inheritStringField(wsCustom?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...userCustom?.defaultSkills !== void 0 ? userCustom.defaultSkills : parent.defaultSkills,
-      ...wsCustom?.defaultSkills ?? []
-    ]),
-    instructions: inheritStringField(wsCustom?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
-    routingKeywords: dedupeStrings([...userCustom?.routingKeywords ?? [], ...wsCustom?.routingKeywords ?? []]),
-    allowedWriteGlobs: inheritStringList(userCustom?.allowedWriteGlobs, parent.allowedWriteGlobs),
-    allowedShellPatterns: inheritStringList(userCustom?.allowedShellPatterns, parent.allowedShellPatterns),
-    extraMcpAllows: inheritStringList(userCustom?.extraMcpAllows, parent.extraMcpAllows),
-    outputFormat: wsCustom?.outputFormat ?? userCustom?.outputFormat ?? parent.outputFormat
-  };
-}
-function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
-  const userCustom = userCfg.customRoles?.[name];
-  const wsCustom = wsCfg.customRoles?.[name];
-  warnCustomRoleWorkspaceOverrides(wsCustom, userCustom, name, warnings);
-  const baseRole = userCustom?.extends ?? wsCustom?.extends;
-  if (!baseRole || !isBuiltinRole(baseRole)) {
-    warnings.push(`Ignored customRole "${name}": missing valid "extends" (must be one of ${ROLE_NAMES.join(", ")}).`);
-    return void 0;
-  }
-  const parent = roles[baseRole];
-  const models = resolveCustomRoleModels(
-    name,
-    baseRole,
-    userCfg,
-    userCustom,
-    wsCustom,
-    userPoolByRole,
-    strictModelPolicy,
-    allowWorkspaceModelExpansion,
-    warnings
-  );
-  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
-  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models);
-}
-function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
-  const customRoles = /* @__PURE__ */ Object.create(null);
-  const customRoleNames = Array.from(
-    /* @__PURE__ */ new Set([...Object.keys(userCfg.customRoles ?? {}), ...Object.keys(wsCfg.customRoles ?? {})])
-  );
-  for (const name of customRoleNames) {
-    if (!isValidCustomRoleName(name)) continue;
-    const roleConfig = resolveCustomRole(
-      name,
-      userCfg,
-      wsCfg,
-      roles,
-      userPoolByRole,
-      strictModelPolicy,
-      allowWorkspaceModelExpansion,
-      warnings
-    );
-    if (roleConfig) customRoles[name] = roleConfig;
-  }
-  return customRoles;
-}
-function resolveEffectiveConfigFromFiles(userCfg, wsCfg = {}, initialWarnings = []) {
-  const warnings = [...initialWarnings];
-  const globalSettings = resolveGlobalSettings(userCfg, wsCfg, warnings);
-  const roles = {};
-  const userPoolByRole = /* @__PURE__ */ new Map();
-  for (const role of ROLE_NAMES) {
-    const resolved = resolveBuiltinRole(
-      role,
-      userCfg,
-      wsCfg,
-      globalSettings.strictModelPolicy,
-      globalSettings.allowWorkspaceModelExpansion,
-      warnings
-    );
-    roles[role] = resolved.roleConfig;
-    userPoolByRole.set(role, resolved.userPool);
-  }
-  const customRoles = resolveCustomRoles(
-    userCfg,
-    wsCfg,
-    roles,
-    userPoolByRole,
-    globalSettings.strictModelPolicy,
-    globalSettings.allowWorkspaceModelExpansion,
-    warnings
-  );
-  return { ...globalSettings, roles, customRoles, warnings };
-}
-
-// src/roles/permissions.ts
-var REGEXP_SPECIAL_CHARS = "\\^$.|+()[]{}";
-function starToken(normalized, index) {
-  if (normalized[index + 1] !== "*") {
-    return { token: "[^/]*", advance: 0 };
-  }
-  if (normalized[index + 2] === "/") {
-    return { token: "(?:.*/)?", advance: 2 };
-  }
-  return { token: ".*", advance: 1 };
-}
-function globTokenToRegExp(normalized, index) {
-  const ch = normalized[index];
-  if (ch === "*") return starToken(normalized, index);
-  if (ch === "?") return { token: "[^/]", advance: 0 };
-  if (REGEXP_SPECIAL_CHARS.includes(ch)) return { token: `\\${ch}`, advance: 0 };
-  return { token: ch, advance: 0 };
-}
-function toPlatformPathSeparators(value) {
-  return process.platform === "win32" ? value.replace(/\\/g, "/") : value;
-}
-function globToRegExp(pattern) {
-  const normalized = toPlatformPathSeparators(pattern);
-  let re = "^";
-  for (let i = 0; i < normalized.length; i++) {
-    const { token, advance } = globTokenToRegExp(normalized, i);
-    re += token;
-    i += advance;
-  }
-  re += "$";
-  return new RegExp(re);
-}
-function matchesGlobPattern(relPath, pattern) {
-  const normalized = toPlatformPathSeparators(relPath).replace(/^\.\//, "");
-  return globToRegExp(pattern).test(normalized);
-}
-function normalizeGlob(value) {
-  return toPlatformPathSeparators(value).replace(/^\.\//, "");
-}
-function isSimpleStarExtension(pattern) {
-  return !pattern.includes("/") && pattern.startsWith("*") && !pattern.slice(1).includes("*") && !pattern.slice(1).includes("?");
-}
-function matchDoubleStarDirSuffix(allow, clean) {
-  const prefix = allow.slice(0, -3);
-  if (prefix.includes("*") || prefix.includes("?")) return false;
-  return clean === prefix || clean.startsWith(`${prefix}/`);
-}
-function matchSingleStarDirSuffix(allow, clean) {
-  const prefix = allow.slice(0, -2);
-  if (prefix.includes("*") || prefix.includes("?")) return false;
-  if (!clean.startsWith(`${prefix}/`)) return false;
-  const rest = clean.slice(prefix.length + 1);
-  return !rest.includes("/") && !rest.includes("**");
-}
-function matchTrailingSegmentPattern(allow, clean) {
-  const suffix = allow.slice(3);
-  const lastSeg = clean.split("/").pop() ?? "";
-  if (!suffix.includes("*") && !suffix.includes("?")) {
-    return lastSeg === suffix;
-  }
-  if (isSimpleStarExtension(suffix)) {
-    return !lastSeg.includes("**") && lastSeg.endsWith(suffix.slice(1));
-  }
-  return false;
-}
-function matchAllowPattern(allow, clean) {
-  if (allow === clean) return true;
-  if (allow === "*") {
-    return !clean.includes("/") && !clean.includes("**");
-  }
-  if (isSimpleStarExtension(allow)) {
-    const extSuffix = allow.slice(1);
-    return !clean.includes("/") && !clean.includes("**") && clean.endsWith(extSuffix);
-  }
-  if (allow.endsWith("/**")) {
-    return matchDoubleStarDirSuffix(allow, clean);
-  }
-  if (allow.endsWith("/*")) {
-    return matchSingleStarDirSuffix(allow, clean);
-  }
-  if (allow.startsWith("**/") && !allow.slice(3).includes("/")) {
-    return matchTrailingSegmentPattern(allow, clean);
-  }
-  return false;
-}
-function isPatternAllowedByGlobs(pattern, allowedWriteGlobs) {
-  const clean = normalizeGlob(pattern);
-  if (!clean) return false;
-  if (allowedWriteGlobs.some((g) => g === "**" || g === "**/*")) return true;
-  if (!clean.includes("*") && !clean.includes("?")) {
-    return allowedWriteGlobs.some((g) => matchesGlobPattern(clean, g));
-  }
-  return allowedWriteGlobs.some((rawAllow) => matchAllowPattern(normalizeGlob(rawAllow), clean));
-}
-function intersectWriteScopes(allowedWriteGlobs, taskWriteScope) {
-  if (!taskWriteScope || taskWriteScope.length === 0) {
-    return allowedWriteGlobs;
-  }
-  const permitted = [];
-  const rejected = [];
-  for (const s of taskWriteScope) {
-    if (isPatternAllowedByGlobs(s, allowedWriteGlobs)) {
-      permitted.push(s);
-    } else {
-      rejected.push(s);
-    }
-  }
-  if (rejected.length > 0) {
-    throw new Error(
-      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.`
-    );
-  }
-  return permitted;
-}
-var RESERVED_NON_MCP_ACTIONS = /* @__PURE__ */ new Set([
-  "*",
-  "write",
-  "edit",
-  "patch",
-  "apply_patch",
-  "shell",
-  "bash",
-  "subagent",
-  "task",
-  "external_directory"
-]);
-function buildBaseRules() {
-  return [
-    { action: "*", resource: "*", effect: "deny" },
-    { action: "read", resource: "*", effect: "allow" },
-    { action: "glob", resource: "*", effect: "allow" },
-    { action: "grep", resource: "*", effect: "allow" },
-    { action: "list", resource: "*", effect: "allow" },
-    { action: "skill", resource: "*", effect: "allow" }
-  ];
-}
-function canUseLsp(role) {
-  return role === "explorer" || role === "architect" || role === "sentinel" || isCodeWriteRole(role);
-}
-function resolveUserGlobs(options, def) {
-  return options.allowedWriteGlobs !== void 0 ? options.allowedWriteGlobs : def.defaultWriteGlobs;
-}
-function resolveMcpAllows(options, def) {
-  return Array.from(
-    new Set(options.extraMcpAllows !== void 0 ? options.extraMcpAllows : def.defaultMcpAllows)
-  );
-}
-function pushMcpAllowRules(rules, mcpAllows) {
-  for (const rawAction of mcpAllows) {
-    const mcpAction = rawAction.trim();
-    if (!mcpAction || RESERVED_NON_MCP_ACTIONS.has(mcpAction.toLowerCase())) continue;
-    rules.push({ action: mcpAction, resource: "*", effect: "allow" });
-  }
-}
-function expandWriteGlobVariants(glob, disallowWildcardAll) {
-  const out = /* @__PURE__ */ new Set();
-  const add = (g) => {
-    if (!g) return;
-    if (disallowWildcardAll && (g === "*" || g === "**" || g === "**/*")) return;
-    out.add(g);
-  };
-  add(glob);
-  if (glob.includes("/**/")) add(glob.replace(/\/\*\*\//g, "/"));
-  if (glob.startsWith("**/") && glob.length > 3) add(glob.slice(3));
-  return Array.from(out);
-}
-function pushWriterWriteRules(rules, options, def) {
-  const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
-  for (const glob of globs) {
-    if (!glob || glob === "*" || glob === "**/*") continue;
-    for (const expanded of expandWriteGlobVariants(glob, true)) {
-      rules.push({ action: "write", resource: expanded, effect: "allow" });
-      rules.push({ action: "edit", resource: expanded, effect: "allow" });
-    }
-  }
-}
-var DANGEROUS_SHELL_ENV_VARS = [
-  "LD_PRELOAD",
-  "LD_LIBRARY_PATH",
-  "DYLD_INSERT_LIBRARIES",
-  "DYLD_LIBRARY_PATH",
-  "DYLD_FRAMEWORK_PATH",
-  "BASH_ENV",
-  "ENV",
-  "NODE_OPTIONS",
-  "PYTHONSTARTUP",
-  "PYTHONPATH",
-  "RUBYOPT",
-  "PERL5OPT",
-  "PERL5LIB",
-  "IFS",
-  "PATH",
-  "GIT_SSH_COMMAND",
-  "GIT_EXEC_PATH",
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM"
-];
-var LOCAL_JS_BIN_TOOL_RE = /^(?:tsc|vue-tsc|svelte-check|vitest|jest|mocha|playwright|oxlint|eslint|biome|prettier)(?:\b|\*)/;
-var NODE_VERIFY_PAT_RE = /^((?:\/usr(?:\/local)?\/bin\/)?node)\s+(--test|--check)(\*?)$/;
-var NODE_PRE_VERIFY_FLAGS = [
-  "--import *",
-  "--require *",
-  "--loader *",
-  "--env-file=*",
-  "--experimental-*"
-];
-function expandShellPatternVariants(rawPattern) {
-  const pat = rawPattern.trim();
-  if (!pat || pat === "*") return [];
-  const base = /* @__PURE__ */ new Set([pat]);
-  const nodeMatch = pat.match(NODE_VERIFY_PAT_RE);
-  if (nodeMatch) {
-    const [, bin, flag, star] = nodeMatch;
-    const suffix = star || "*";
-    for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
-      base.add(`${bin} ${preFlag} ${flag}${suffix}`);
-    }
-  }
-  if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
-    base.add(`./node_modules/.bin/${pat}`);
-    base.add(`node_modules/.bin/${pat}`);
-  }
-  const out = /* @__PURE__ */ new Set();
-  for (const item of base) {
-    out.add(item);
-    if (!item.includes("=") && !item.startsWith("env ")) {
-      out.add(`*=* ${item}`);
-      out.add(`env *=* ${item}`);
-    }
-  }
-  return Array.from(out);
-}
-function pushCodeWriteRules(rules, options, def) {
-  const globs = intersectWriteScopes(resolveUserGlobs(options, def), options.writeScope);
-  for (const glob of globs) {
-    if (!glob) continue;
-    for (const expanded of expandWriteGlobVariants(glob, false)) {
-      rules.push({ action: "write", resource: expanded, effect: "allow" });
-      rules.push({ action: "edit", resource: expanded, effect: "allow" });
-    }
-  }
-  const patterns = options.allowedShellPatterns !== void 0 ? options.allowedShellPatterns : def.defaultShellPatterns;
-  if (patterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
-    rules.push({ action: "shell", resource: "*", effect: "allow" });
-    rules.push({ action: "bash", resource: "*", effect: "allow" });
-    return;
-  }
-  const emitted = /* @__PURE__ */ new Set();
-  for (const pat of patterns) {
-    for (const variant of expandShellPatternVariants(pat)) {
-      if (emitted.has(variant)) continue;
-      emitted.add(variant);
-      rules.push({ action: "shell", resource: variant, effect: "allow" });
-      rules.push({ action: "bash", resource: variant, effect: "allow" });
-    }
-  }
-}
-function pushWriterCodeExtensionFloor(rules) {
-  for (const ext of NON_OVERRIDABLE_CODE_EXTENSIONS) {
-    rules.push({ action: "write", resource: `*.${ext}`, effect: "deny" });
-    rules.push({ action: "write", resource: `**/*.${ext}`, effect: "deny" });
-    rules.push({ action: "edit", resource: `*.${ext}`, effect: "deny" });
-    rules.push({ action: "edit", resource: `**/*.${ext}`, effect: "deny" });
-  }
-}
-function pushFloorAndDenyRules(rules) {
-  const secretDirPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => p.startsWith("secrets/") || p.startsWith("**/secrets/"));
-  const strictFloorPats = FLOOR_SECRET_AND_GIT_PATTERNS.filter((p) => !secretDirPats.includes(p));
-  for (const pat of secretDirPats) {
-    rules.push({ action: "*", resource: pat, effect: "deny" });
-  }
-  for (const ext of READ_ALLOWED_SECRET_CODE_EXTENSIONS) {
-    for (const action of ["read", "grep", "glob"]) {
-      rules.push({ action, resource: `secrets/**/*.${ext}`, effect: "allow" });
-      rules.push({ action, resource: `**/secrets/**/*.${ext}`, effect: "allow" });
-    }
-  }
-  for (const pat of strictFloorPats) {
-    rules.push({ action: "*", resource: pat, effect: "deny" });
-  }
-  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
-    for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
-      rules.push({ action: "shell", resource: form, effect: "deny" });
-      rules.push({ action: "bash", resource: form, effect: "deny" });
-    }
-  }
-  for (const secretPat of SHELL_SAFETY_DENY_PATTERNS) {
-    rules.push({ action: "shell", resource: secretPat, effect: "deny" });
-    rules.push({ action: "bash", resource: secretPat, effect: "deny" });
-  }
-  for (const envVar of DANGEROUS_SHELL_ENV_VARS) {
-    rules.push({ action: "shell", resource: `*${envVar}=*`, effect: "deny" });
-    rules.push({ action: "bash", resource: `*${envVar}=*`, effect: "deny" });
-  }
-  rules.push(
-    { action: "subagent", resource: "*", effect: "deny" },
-    { action: "task", resource: "*", effect: "deny" },
-    { action: "external_directory", resource: "*", effect: "deny" }
-  );
-}
-function compileRolePermissions(role, options = {}) {
-  const def = ROLE_DEFINITIONS[role];
-  const rules = buildBaseRules();
-  if (canUseLsp(role)) {
-    rules.push({ action: "lsp", resource: "*", effect: "allow" });
-  }
-  if (role === "explorer") {
-    rules.push({ action: "websearch", resource: "*", effect: "allow" });
-    rules.push({ action: "webfetch", resource: "*", effect: "allow" });
-  }
-  pushMcpAllowRules(rules, resolveMcpAllows(options, def));
-  if (role === "writer") {
-    pushWriterWriteRules(rules, options, def);
-  }
-  if (isCodeWriteRole(role)) {
-    pushCodeWriteRules(rules, options, def);
-  }
-  if (role === "writer") {
-    pushWriterCodeExtensionFloor(rules);
-  }
-  pushFloorAndDenyRules(rules);
-  return rules;
-}
-
-// src/config/policy.ts
-function collectAuthorizedModelPool(cfg) {
-  const pool = /* @__PURE__ */ new Set();
-  for (const rc of listAllEffectiveRoles(cfg)) {
-    for (const baseKey2 of buildAuthorizedPoolSet(rc.model, rc.fallbacks)) {
-      pool.add(baseKey2);
-    }
-  }
-  return pool;
-}
-function collectModelPolicyFlagViolations(before, after, violations) {
-  if (before.strictModelPolicy && !after.strictModelPolicy) violations.push("strictModelPolicy=false");
-  if (!before.allowAdHocModelOverride && after.allowAdHocModelOverride) violations.push("allowAdHocModelOverride=true");
-  if (!before.allowWorkspaceModelExpansion && after.allowWorkspaceModelExpansion) {
-    violations.push("allowWorkspaceModelExpansion=true");
-  }
-  if (!before.autoRotateGoAccounts && after.autoRotateGoAccounts) violations.push("autoRotateGoAccounts=true");
-}
-function collectAccessPolicyFlagViolations(before, after, violations) {
-  if (!before.allowAgentPolicyEscalation && after.allowAgentPolicyEscalation) {
-    violations.push("allowAgentPolicyEscalation=true");
-  }
-  if (!before.allowExternalCwd && after.allowExternalCwd) violations.push("allowExternalCwd=true");
-}
-function collectExternalRootViolations(before, after, violations) {
-  const beforeRoots = new Set(before.allowedExternalRoots);
-  for (const root of after.allowedExternalRoots) {
-    if (!beforeRoots.has(root)) violations.push(`allowedExternalRoots+=${root}`);
-  }
-}
-function collectModelPoolViolations(before, after, violations) {
-  const beforePool = collectAuthorizedModelPool(before);
-  for (const modelKey of collectAuthorizedModelPool(after)) {
-    if (!beforePool.has(modelKey)) {
-      violations.push(`modelPool+=${modelKey} (outside authorized model pool)`);
-    }
-  }
-}
-function collectModelConcurrencyViolations(before, after, violations) {
-  for (const [modelKey, beforeCap] of Object.entries(before.modelConcurrency)) {
-    const afterCap = after.modelConcurrency[modelKey];
-    if (afterCap === void 0 || afterCap > beforeCap) {
-      violations.push(`modelConcurrency["${modelKey}"]=${afterCap ?? "unlimited"} (> ${beforeCap})`);
-    }
-  }
-}
-function collectCapacityViolations(before, after, violations) {
-  if (after.maxConcurrency > before.maxConcurrency) {
-    violations.push(`maxConcurrency=${after.maxConcurrency} (> ${before.maxConcurrency})`);
-  }
-  if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
-    violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
-  }
-  if (after.maxRetainedRuns !== before.maxRetainedRuns) {
-    violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
-  }
-  collectModelConcurrencyViolations(before, after, violations);
-}
-function collectBaseRoleChangeViolation(existingBaseline, afterRole, violations) {
-  const beforeActions = new Set(
-    compileRolePermissions(existingBaseline.baseRole, {
-      allowedWriteGlobs: existingBaseline.allowedWriteGlobs,
-      allowedShellPatterns: existingBaseline.allowedShellPatterns,
-      extraMcpAllows: existingBaseline.extraMcpAllows
-    }).filter((r) => r.effect === "allow").map((r) => r.action)
-  );
-  const afterActions = compileRolePermissions(afterRole.baseRole, {
-    allowedWriteGlobs: afterRole.allowedWriteGlobs,
-    allowedShellPatterns: afterRole.allowedShellPatterns,
-    extraMcpAllows: afterRole.extraMcpAllows
-  }).filter((r) => r.effect === "allow").map((r) => r.action);
-  for (const act of afterActions) {
-    if (!beforeActions.has(act)) {
-      violations.push(`${afterRole.role}.extends=${afterRole.baseRole} (adds capability "${act}")`);
-    }
-  }
-}
-function collectWriteGlobViolations(afterRole, baseline, violations) {
-  for (const glob of afterRole.allowedWriteGlobs) {
-    if (!isPatternAllowedByGlobs(glob, baseline.allowedWriteGlobs)) {
-      violations.push(`${afterRole.role}.allowedWriteGlobs+=${glob}`);
-    }
-  }
-}
-function collectListAdditions(role, label, after, baseline, violations) {
-  const base = new Set(baseline);
-  for (const item of after) {
-    if (!base.has(item)) violations.push(`${role}.${label}+=${item}`);
-  }
-}
-function collectShellPatternViolations(afterRole, baseline, violations) {
-  const baseHasWorkspaceSafe = baseline.allowedShellPatterns.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN);
-  if (baseHasWorkspaceSafe) {
-    for (const item of afterRole.allowedShellPatterns) {
-      if (item.trim() === "*") violations.push(`${afterRole.role}.allowedShellPatterns+=${item}`);
-    }
-    return;
-  }
-  collectListAdditions(
-    afterRole.role,
-    "allowedShellPatterns",
-    afterRole.allowedShellPatterns,
-    baseline.allowedShellPatterns,
-    violations
-  );
-}
-function collectRoleViolation(afterRole, baseline, existingBaseline, violations) {
-  if (existingBaseline && existingBaseline.baseRole !== afterRole.baseRole) {
-    collectBaseRoleChangeViolation(existingBaseline, afterRole, violations);
-  }
-  collectWriteGlobViolations(afterRole, baseline, violations);
-  collectShellPatternViolations(afterRole, baseline, violations);
-  collectListAdditions(afterRole.role, "extraMcpAllows", afterRole.extraMcpAllows, baseline.extraMcpAllows, violations);
-}
-function collectRolePolicyViolations(before, after, violations) {
-  const beforeRolesByName = new Map(
-    listAllEffectiveRoles(before).map((r) => [r.role, r])
-  );
-  for (const afterRole of listAllEffectiveRoles(after)) {
-    const existingBaseline = beforeRolesByName.get(afterRole.role);
-    const baseline = existingBaseline ?? before.roles[afterRole.baseRole];
-    if (!baseline) continue;
-    collectRoleViolation(afterRole, baseline, existingBaseline, violations);
-  }
-}
-function assertEffectivePolicyNotWidened(opts) {
-  if (opts.caller !== "mcp" || opts.allowAgentPolicyEscalation === true) return;
-  const { before, after, userConfigPath } = opts;
-  const violations = [];
-  collectModelPolicyFlagViolations(before, after, violations);
-  collectAccessPolicyFlagViolations(before, after, violations);
-  collectExternalRootViolations(before, after, violations);
-  collectModelPoolViolations(before, after, violations);
-  collectCapacityViolations(before, after, violations);
-  collectRolePolicyViolations(before, after, violations);
-  if (violations.length > 0) {
-    throw new Error(
-      `Security policy field(s) [${violations.join(", ")}] cannot be widened or relaxed via aom_configure_role while global.allowAgentPolicyEscalation is false. Edit ${userConfigPath} directly (or set global.allowAgentPolicyEscalation=true in that file).`
-    );
-  }
-}
-function assertWorkspaceScopePatchAllowed(opts) {
-  if (opts.mode === "init") {
-    throw new Error('Cannot use mode="init" in workspace scope. Use scope="user" to initialize config.json.');
-  }
-  for (const privKey of PRIVILEGE_KEYS) {
-    if (opts.patch[privKey] !== void 0) {
-      throw new Error(
-        `Cannot modify privilege-widening field "${privKey}" in workspace scope (.agy-opencode.json). Use scope="user" instead.`
-      );
-    }
-  }
-  for (const secKey of USER_ONLY_GLOBAL_KEYS) {
-    if (opts.patch[secKey] !== void 0) {
-      throw new Error(
-        `Cannot modify security/model policy field "${secKey}" in workspace scope (.agy-opencode.json). Use scope="user" instead.`
-      );
-    }
-  }
-}
-function assertEscalationFieldNotPatched(opts, userConfigPath) {
-  if (opts.patch.allowAgentPolicyEscalation !== void 0) {
-    throw new Error(
-      `Field "allowAgentPolicyEscalation" cannot be modified via aom_configure_role. Edit ${userConfigPath} directly.`
-    );
-  }
-}
-function collectFlagBlockedReasons(opts, blockedReasons) {
-  const patch = opts.patch;
-  if (patch.strictModelPolicy === false) blockedReasons.push("strictModelPolicy=false");
-  if (patch.allowAdHocModelOverride === true) blockedReasons.push("allowAdHocModelOverride=true");
-  if (patch.allowWorkspaceModelExpansion === true) blockedReasons.push("allowWorkspaceModelExpansion=true");
-  if (patch.allowExternalCwd === true) blockedReasons.push("allowExternalCwd=true");
-  if (patch.autoRotateGoAccounts !== void 0) blockedReasons.push("autoRotateGoAccounts");
-  if (patch.maxRetainedRuns !== void 0) blockedReasons.push("maxRetainedRuns");
-  if (opts.mode !== "remove" && patch.allowedExternalRoots !== void 0) {
-    blockedReasons.push("allowedExternalRoots");
-  }
-}
-function collectModelBlockedReasons(opts, blockedReasons) {
-  if (opts.patch.model === void 0) return;
-  const currentUserEffective = loadEffectiveConfig({ dataDir: opts.dataDir });
-  const authorizedUserModels = collectAuthorizedModelPool(currentUserEffective);
-  const parsedModel = parseModelString(opts.patch.model);
-  const baseKey2 = `${parsedModel.providerID}/${parsedModel.modelID}`;
-  if (!authorizedUserModels.has(baseKey2)) {
-    blockedReasons.push(`model=${baseKey2} (outside authorized model pool)`);
-  }
-}
-function collectFallbackBlockedReasons(opts, fallbacks, blockedReasons) {
-  const currentUserEffective = loadEffectiveConfig({ dataDir: opts.dataDir });
-  const authorizedUserModels = collectAuthorizedModelPool(currentUserEffective);
-  for (const fb of fallbacks) {
-    const parsedFb = parseModelString(fb);
-    const baseKey2 = `${parsedFb.providerID}/${parsedFb.modelID}`;
-    if (!authorizedUserModels.has(baseKey2)) {
-      blockedReasons.push(`fallbacks+=${baseKey2} (outside authorized model pool)`);
-    }
-  }
-}
-function collectNonRemoveBlockedReasons(opts, blockedReasons) {
-  for (const privKey of PRIVILEGE_KEYS) {
-    if (opts.patch[privKey] !== void 0) blockedReasons.push(privKey);
-  }
-  if (opts.patch.diffExcludePaths?.some((p) => isBlanketDiffExcludePattern(p))) {
-    blockedReasons.push("diffExcludePaths (blanket pattern hides all files from diff review)");
-  }
-  if (opts.patch.fallbacks !== void 0) {
-    collectFallbackBlockedReasons(opts, opts.patch.fallbacks, blockedReasons);
-  }
-}
-function collectPatchBlockedReasons(opts, blockedReasons) {
-  collectFlagBlockedReasons(opts, blockedReasons);
-  collectModelBlockedReasons(opts, blockedReasons);
-  if (opts.mode !== "remove") collectNonRemoveBlockedReasons(opts, blockedReasons);
-}
-function assertPatchAllowedByPolicy(opts) {
-  if (opts.scope === "workspace") {
-    assertWorkspaceScopePatchAllowed(opts);
-  }
-  if (opts.caller !== "mcp" || opts.mode === "init") return;
-  const userConfigPath = getUserConfigPath(opts.dataDir);
-  assertEscalationFieldNotPatched(opts, userConfigPath);
-  const existingUserCfg = readConfigFile(userConfigPath, [], { strict: true });
-  if (existingUserCfg.global?.allowAgentPolicyEscalation === true) return;
-  const blockedReasons = [];
-  collectPatchBlockedReasons(opts, blockedReasons);
-  if (blockedReasons.length > 0) {
-    throw new Error(
-      `Security policy field(s) [${blockedReasons.join(", ")}] cannot be relaxed via aom_configure_role while global.allowAgentPolicyEscalation is false. Edit ${userConfigPath} directly (or set global.allowAgentPolicyEscalation=true in that file).`
-    );
-  }
-}
-
-// src/config/update.ts
-var GLOBAL_PATCH_KEYS = [
-  "maxConcurrency",
-  "maxOutputChars",
-  "maxRetainedRuns",
-  "maxFallbackAttempts",
-  "stallThresholdMs",
-  "modelConcurrency",
-  "strictModelPolicy",
-  "allowAdHocModelOverride",
-  "allowWorkspaceModelExpansion",
-  "allowAgentPolicyEscalation",
-  "allowExternalCwd",
-  "allowedExternalRoots",
-  "autoRouting",
-  "autoSelectSkills",
-  "autoRotateGoAccounts",
-  "diffExcludePaths"
-];
-function hasGlobalPatch(patch) {
-  return GLOBAL_PATCH_KEYS.some((key) => patch[key] !== void 0);
-}
-function applyGlobalNumericFields(global, opts) {
-  const patch = opts.patch;
-  if (patch.maxConcurrency !== void 0) global.maxConcurrency = clampConcurrency(patch.maxConcurrency);
-  if (patch.maxOutputChars !== void 0) {
-    global.maxOutputChars = Math.max(500, Math.min(2e5, Math.trunc(patch.maxOutputChars)));
-  }
-  if (opts.scope === "user" && patch.maxRetainedRuns !== void 0) {
-    global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);
-  }
-  if (patch.maxFallbackAttempts !== void 0) {
-    global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);
-  }
-  if (patch.stallThresholdMs !== void 0) {
-    global.stallThresholdMs = clampStallThreshold(patch.stallThresholdMs);
-  }
-}
-function applyGlobalModelConcurrency(global, opts, mode) {
-  const modelConcurrency = opts.patch.modelConcurrency;
-  if (modelConcurrency === void 0) return;
-  if (mode === "reset") return;
-  const normalized = mode === "replace" ? {} : canonicalizeModelConcurrencyKeys(global.modelConcurrency);
-  for (const [k, v] of Object.entries(modelConcurrency)) {
-    const key = getModelBaseKey(k);
-    if (mode === "remove") delete normalized[key];
-    else normalized[key] = clampConcurrency(v);
-  }
-  global.modelConcurrency = normalized;
-}
-function applyUserGlobalSecurityFields(global, opts) {
-  if (opts.scope !== "user") return;
-  const { patch, caller } = opts;
-  if (patch.strictModelPolicy !== void 0) global.strictModelPolicy = patch.strictModelPolicy;
-  if (patch.allowAdHocModelOverride !== void 0) global.allowAdHocModelOverride = patch.allowAdHocModelOverride;
-  if (patch.allowWorkspaceModelExpansion !== void 0) {
-    global.allowWorkspaceModelExpansion = patch.allowWorkspaceModelExpansion;
-  }
-  if (caller !== "mcp" && patch.allowAgentPolicyEscalation !== void 0) {
-    global.allowAgentPolicyEscalation = patch.allowAgentPolicyEscalation;
-  }
-  if (patch.allowExternalCwd !== void 0) global.allowExternalCwd = patch.allowExternalCwd;
-}
-function applyUserGlobalAllowedExternalRoots(global, opts, mode) {
-  if (mode === "reset") return;
-  if (opts.scope !== "user") return;
-  const roots = opts.patch.allowedExternalRoots;
-  if (roots === void 0) return;
-  global.allowedExternalRoots = applyArrayMutation(global.allowedExternalRoots, roots, mode, []);
-}
-function applyGlobalToggles(global, opts) {
-  if (opts.patch.autoRouting !== void 0) global.autoRouting = opts.patch.autoRouting;
-  if (opts.patch.autoSelectSkills !== void 0) global.autoSelectSkills = opts.patch.autoSelectSkills;
-}
-function applyUserGlobalAutoRotate(global, opts) {
-  if (opts.scope === "user" && opts.patch.autoRotateGoAccounts !== void 0) {
-    global.autoRotateGoAccounts = opts.patch.autoRotateGoAccounts;
-  }
-}
-function applyGlobalDiffExcludePaths(global, opts, mode) {
-  if (mode === "reset") return;
-  const patterns = opts.patch.diffExcludePaths;
-  if (patterns === void 0) return;
-  global.diffExcludePaths = applyArrayMutation(global.diffExcludePaths, patterns, mode, []);
-}
-function applyGlobalPatchFields(cfg, opts, mode) {
-  if (!hasGlobalPatch(opts.patch)) return;
-  const global = cfg.global = cfg.global ?? {};
-  applyGlobalNumericFields(global, opts);
-  applyGlobalModelConcurrency(global, opts, mode);
-  applyUserGlobalSecurityFields(global, opts);
-  applyUserGlobalAllowedExternalRoots(global, opts, mode);
-  applyGlobalToggles(global, opts);
-  applyUserGlobalAutoRotate(global, opts);
-  applyGlobalDiffExcludePaths(global, opts, mode);
-}
-function applyRoleModelField(cur, patch, mode) {
-  if (patch.model === void 0) return;
-  if (mode === "remove") {
-    throw new Error('Cannot modify scalar field "model" in mode="remove"; use mode="replace" or remove entries from "fallbacks".');
-  }
-  const parsed = parseModelString(patch.model);
-  cur.model = `${parsed.providerID}/${parsed.modelID}`;
-  if (patch.variant === void 0 && parsed.variant !== void 0) {
-    cur.variant = assertValidVariantValue(parsed.variant) ?? null;
-  } else if (patch.variant === void 0 && parsed.variant === void 0) {
-    delete cur.variant;
-  }
-}
-function applyRoleScalarFields(cur, patch) {
-  if (patch.variant !== void 0) cur.variant = assertValidVariantValue(patch.variant) ?? null;
-  if (patch.agent !== void 0) cur.agent = normalizeOptionalString(patch.agent) ?? null;
-  if (patch.variantsByEffort !== void 0) {
-    const next = { ...cur.variantsByEffort ?? {} };
-    for (const effort of ["fast", "balanced", "deep"]) {
-      if (patch.variantsByEffort[effort] !== void 0) {
-        next[effort] = assertValidVariantValue(patch.variantsByEffort[effort]) ?? null;
-      }
-    }
-    cur.variantsByEffort = next;
-  }
-  if (patch.instructions !== void 0) cur.instructions = normalizeInstructions(patch.instructions) ?? null;
-  if (patch.outputFormat !== void 0) cur.outputFormat = patch.outputFormat;
-}
-function applyArrayField(cur, key, inherited, mode, incoming) {
-  const updated = applyArrayMutation(cur[key], incoming, mode, inherited);
-  if (updated !== void 0) cur[key] = updated;
-}
-function applyRoleArrayFields(cur, baseDef, baseline, mode, opts) {
-  applyArrayField(cur, "fallbacks", baseline?.fallbacks ?? baseDef.defaultFallbacks, mode, opts.patch.fallbacks);
-  const skillsBaseline = opts.scope === "workspace" ? [] : baseline?.defaultSkills ?? baseDef.defaultSkills;
-  const keywordsBaseline = opts.scope === "workspace" ? [] : baseline?.routingKeywords ?? [];
-  applyArrayField(cur, "defaultSkills", skillsBaseline, mode, opts.patch.defaultSkills);
-  applyArrayField(cur, "routingKeywords", keywordsBaseline, mode, opts.patch.routingKeywords);
-  if (opts.scope !== "user") return;
-  applyArrayField(cur, "allowedWriteGlobs", baseline?.allowedWriteGlobs ?? baseDef.defaultWriteGlobs, mode, opts.patch.allowedWriteGlobs);
-  applyArrayField(cur, "allowedShellPatterns", baseline?.allowedShellPatterns ?? baseDef.defaultShellPatterns, mode, opts.patch.allowedShellPatterns);
-  applyArrayField(cur, "extraMcpAllows", baseline?.extraMcpAllows ?? baseDef.defaultMcpAllows, mode, opts.patch.extraMcpAllows);
-}
-function applyCommonRoleFields(cur, baseDef, baseline, mode, opts) {
-  applyRoleModelField(cur, opts.patch, mode);
-  applyRoleScalarFields(cur, opts.patch);
-  applyRoleArrayFields(cur, baseDef, baseline, mode, opts);
-}
-function applyBuiltinRolePatch(cfg, opts, role, mode, beforeEffective) {
-  cfg.roles = cfg.roles ?? {};
-  if (mode === "reset") {
-    delete cfg.roles[role];
-    return;
-  }
-  const cur = { ...cfg.roles[role] ?? {} };
-  applyCommonRoleFields(cur, ROLE_DEFINITIONS[role], beforeEffective.roles[role], mode, opts);
-  cfg.roles[role] = cur;
-}
-function resolveCustomRoleBaseRole(opts, existingCur, userCfgExisting, role) {
-  const resolvedBaseRole = opts.patch.extends ?? existingCur?.extends ?? userCfgExisting?.extends;
-  if (!resolvedBaseRole || !isBuiltinRole(resolvedBaseRole)) {
-    throw new Error(`Custom role "${role}" requires "extends" to be one of [${ROLE_NAMES.join(", ")}].`);
-  }
-  return resolvedBaseRole;
-}
-function applyCustomRolePatch(cfg, opts, role, mode, beforeEffective) {
-  cfg.customRoles = cfg.customRoles ?? {};
-  if (mode === "reset") {
-    delete cfg.customRoles[role];
-    return;
-  }
-  const existingCur = cfg.customRoles[role];
-  const userCfgExisting = opts.scope === "workspace" ? readConfigFile(getUserConfigPath(opts.dataDir), []).customRoles?.[role] : void 0;
-  const resolvedBaseRole = resolveCustomRoleBaseRole(opts, existingCur, userCfgExisting, role);
-  const cur = { ...existingCur ?? {} };
-  if (opts.scope === "user" || !userCfgExisting?.extends) cur.extends = resolvedBaseRole;
-  if (opts.patch.description !== void 0) cur.description = opts.patch.description.trim();
-  const baseline = beforeEffective.customRoles[role] ?? beforeEffective.roles[resolvedBaseRole];
-  applyCommonRoleFields(cur, ROLE_DEFINITIONS[resolvedBaseRole], baseline, mode, opts);
-  cfg.customRoles[role] = cur;
-}
-function applyRolePatchFields(cfg, opts, role, mode, beforeEffective) {
-  if (isBuiltinRole(role)) applyBuiltinRolePatch(cfg, opts, role, mode, beforeEffective);
-  else applyCustomRolePatch(cfg, opts, role, mode, beforeEffective);
-}
-function initializeConfigDefaults(cfg) {
-  const defaults = buildDefaultConfigFile();
-  cfg.global = { ...defaults.global, ...cfg.global ?? {} };
-  cfg.roles = cfg.roles ?? {};
-  for (const r of ROLE_NAMES) {
-    const defRole = defaults.roles[r];
-    const curRole = cfg.roles[r];
-    if (!curRole) {
-      cfg.roles[r] = { ...defRole };
-      continue;
-    }
-    let baseModel = curRole.model ?? defRole.model;
-    let resolvedVariant = curRole.variant;
-    if (curRole.model && curRole.variant === void 0) {
-      try {
-        const parsed = parseModelString(curRole.model);
-        baseModel = `${parsed.providerID}/${parsed.modelID}`;
-        resolvedVariant = parsed.variant ?? null;
-      } catch {
-      }
-    }
-    if (resolvedVariant !== void 0) resolvedVariant = assertValidVariantValue(resolvedVariant) ?? null;
-    if (curRole.variantsByEffort) {
-      for (const effort of ["fast", "balanced", "deep"]) {
-        if (curRole.variantsByEffort[effort] !== void 0) assertValidVariantValue(curRole.variantsByEffort[effort]);
-      }
-    }
-    cfg.roles[r] = {
-      ...defRole,
-      ...curRole,
-      model: baseModel,
-      variant: resolvedVariant !== void 0 ? resolvedVariant : defRole.variant,
-      variantsByEffort: mergeVariantsByEffort(
-        ROLE_DEFINITIONS[r].defaultVariantsByEffort,
-        curRole.variantsByEffort
-      )
-    };
-  }
-  cfg.customRoles = cfg.customRoles ?? {};
-}
-function handleInitMode(opts, cfg, configPath, beforeEffective, userConfigPath, allowAgentPolicyEscalation) {
-  initializeConfigDefaults(cfg);
-  const afterInitEffective = resolveEffectiveConfigFromFiles(cfg, {});
-  assertEffectivePolicyNotWidened({
-    before: beforeEffective,
-    after: afterInitEffective,
-    userConfigPath,
-    caller: opts.caller,
-    allowAgentPolicyEscalation
-  });
-  writeFileAtomicPrivate(configPath, `${JSON.stringify(cfg, null, 2)}
-`);
-  return { configPath, effective: loadEffectiveConfig({ dataDir: opts.dataDir, cwd: opts.cwd }) };
-}
-function finalizePatch(opts, cfg, configPath, beforeEffective, userConfigPath, existingUserCfg) {
-  const candidateUserCfg = opts.scope === "user" ? cfg : existingUserCfg;
-  const candidateWsCfg = opts.scope === "workspace" ? cfg : {};
-  const afterEffective = resolveEffectiveConfigFromFiles(candidateUserCfg, candidateWsCfg);
-  assertEffectivePolicyNotWidened({
-    before: beforeEffective,
-    after: afterEffective,
-    userConfigPath,
-    caller: opts.caller,
-    allowAgentPolicyEscalation: existingUserCfg.global?.allowAgentPolicyEscalation === true
-  });
-  const serialized = `${JSON.stringify(cfg, null, 2)}
-`;
-  if (opts.scope === "user") {
-    writeFileAtomicPrivate(configPath, serialized);
-  } else {
-    writeFileAtomic(configPath, serialized, { privateDir: false });
-  }
-  return {
-    configPath,
-    effective: loadEffectiveConfig({
-      dataDir: opts.dataDir,
-      ...opts.scope === "workspace" ? { cwd: opts.cwd } : {}
-    })
-  };
-}
-function validateRoleTarget(role) {
-  if (role && !isBuiltinRole(role) && !isValidCustomRoleName(role)) {
-    throw new Error(
-      `Invalid role name "${role}". Built-in roles are [${ROLE_NAMES.join(", ")}]; custom role names must match ^[a-z][a-z0-9_-]{1,39}$ and cannot be "auto".`
-    );
-  }
-}
-function validatePatchModelValues(patch) {
-  if (patch.model !== void 0) parseModelString(patch.model);
-  if (patch.fallbacks !== void 0) {
-    for (const fb of patch.fallbacks) parseModelString(fb);
-  }
-  if (patch.modelConcurrency !== void 0) {
-    for (const key of Object.keys(patch.modelConcurrency)) parseModelString(key);
-  }
-}
-function applyRoleConfigPatch(opts) {
-  if (opts.scope === "workspace" && !opts.cwd) {
-    throw new Error("Workspace scope requires a resolved workspace cwd.");
-  }
-  assertPatchAllowedByPolicy(opts);
-  validateRoleTarget(opts.role);
-  validatePatchModelValues(opts.patch);
-  const userConfigPath = getUserConfigPath(opts.dataDir);
-  const existingUserCfg = readConfigFile(userConfigPath, [], { strict: true });
-  const existingWsCfg = opts.scope === "workspace" && opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), []) : {};
-  const beforeEffective = resolveEffectiveConfigFromFiles(existingUserCfg, existingWsCfg);
-  const configPath = opts.scope === "user" ? userConfigPath : getWorkspaceConfigPath(opts.cwd);
-  const cfg = readConfigFile(configPath, [], { strict: true });
-  if (opts.mode === "init") {
-    return handleInitMode(
-      opts,
-      cfg,
-      configPath,
-      beforeEffective,
-      userConfigPath,
-      existingUserCfg.global?.allowAgentPolicyEscalation === true
-    );
-  }
-  const mode = opts.mode;
-  applyGlobalPatchFields(cfg, opts, mode);
-  if (opts.role) applyRolePatchFields(cfg, opts, opts.role, mode, beforeEffective);
-  else if (mode === "reset") delete cfg.global;
-  return finalizePatch(opts, cfg, configPath, beforeEffective, userConfigPath, existingUserCfg);
-}
-
 // src/model-health.ts
 var ProviderCooldownTracker = class {
   providerUntil = /* @__PURE__ */ new Map();
@@ -24156,6 +24783,20 @@ var ProviderCooldownTracker = class {
    */
   clearProviderOnly(providerID) {
     this.providerUntil.delete(providerID);
+  }
+  /** Bounded G06 snapshot of active cooldowns (expired entries purged, earliest first, cap 20). */
+  snapshot(nowMs = Date.now(), maxEntries = 20) {
+    const entries = [];
+    for (const [key, untilMs] of Array.from(this.providerUntil.entries())) {
+      if (nowMs >= untilMs) this.providerUntil.delete(key);
+      else entries.push({ scope: "provider", key, untilMs });
+    }
+    for (const [key, untilMs] of Array.from(this.modelUntil.entries())) {
+      if (nowMs >= untilMs) this.modelUntil.delete(key);
+      else entries.push({ scope: "model", key, untilMs });
+    }
+    entries.sort((a, b) => a.untilMs - b.untilMs);
+    return entries.slice(0, Math.max(0, Math.trunc(maxEntries)));
   }
 };
 function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
@@ -24800,15 +25441,15 @@ var SseEventHub = class {
 
 // src/opencode/process-helpers.ts
 import { execFileSync } from "node:child_process";
-import fs4 from "node:fs";
+import fs6 from "node:fs";
 import os from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 function readProcessArgv(pid) {
   try {
     if (process.platform === "linux") {
       const cmdlinePath = `/proc/${pid}/cmdline`;
-      if (!fs4.existsSync(cmdlinePath)) return null;
-      const tokens = fs4.readFileSync(cmdlinePath, "utf8").split("\0").filter((t) => t.length > 0);
+      if (!fs6.existsSync(cmdlinePath)) return null;
+      const tokens = fs6.readFileSync(cmdlinePath, "utf8").split("\0").filter((t) => t.length > 0);
       return tokens.length > 0 ? tokens : null;
     }
     if (process.platform === "darwin" || process.platform === "freebsd") {
@@ -24827,7 +25468,7 @@ function readProcessArgv(pid) {
 function getProcessGroupId(pid) {
   try {
     if (process.platform === "linux") {
-      const raw = fs4.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const raw = fs6.readFileSync(`/proc/${pid}/stat`, "utf8");
       const rparen = raw.lastIndexOf(")");
       if (rparen === -1) return null;
       const fields = raw.slice(rparen + 2).trim().split(/\s+/);
@@ -24870,29 +25511,29 @@ function isOpencodeServeArgv(argv) {
 }
 var SHIM_EXTENSIONS = /* @__PURE__ */ new Set([".cmd", ".bat", ".ps1"]);
 function isWindowsShim(filePath) {
-  return process.platform === "win32" && SHIM_EXTENSIONS.has(path3.extname(filePath).toLowerCase());
+  return process.platform === "win32" && SHIM_EXTENSIONS.has(path4.extname(filePath).toLowerCase());
 }
 function windowsOpencodeCandidates(env, home) {
-  const appData = env.APPDATA || path3.join(home, "AppData", "Roaming");
-  const localAppData = env.LOCALAPPDATA || path3.join(home, "AppData", "Local");
+  const appData = env.APPDATA || path4.join(home, "AppData", "Roaming");
+  const localAppData = env.LOCALAPPDATA || path4.join(home, "AppData", "Local");
   return [
-    path3.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
-    path3.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
-    path3.join(home, ".opencode", "bin", "opencode.exe")
+    path4.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
+    path4.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
+    path4.join(home, ".opencode", "bin", "opencode.exe")
   ];
 }
 function defaultOpencodeCandidates(env, home) {
   if (process.platform === "win32") return windowsOpencodeCandidates(env, home);
-  return [path3.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
+  return [path4.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
 }
 function pathOpencodeCandidates(env) {
-  return (env.PATH || "").split(path3.delimiter).filter(Boolean).map((dir) => path3.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
+  return (env.PATH || "").split(path4.delimiter).filter(Boolean).map((dir) => path4.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
 }
 function isRunnableOpencodeFile(candidate) {
   if (!candidate || isWindowsShim(candidate)) return false;
   try {
-    if (!fs4.statSync(candidate).isFile()) return false;
-    if (process.platform !== "win32") fs4.accessSync(candidate, fs4.constants.X_OK);
+    if (!fs6.statSync(candidate).isFile()) return false;
+    if (process.platform !== "win32") fs6.accessSync(candidate, fs6.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -24918,17 +25559,17 @@ function resolveServiceHome(env) {
   return env.HOME || os.homedir();
 }
 function resolveXdgStateHome(env, home) {
-  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0 ? env.XDG_STATE_HOME.trim() : path3.join(home, ".local", "state");
+  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0 ? env.XDG_STATE_HOME.trim() : path4.join(home, ".local", "state");
 }
 function serviceRegistrationCandidates(env) {
   const home = resolveServiceHome(env);
   const xdgState = resolveXdgStateHome(env, home);
-  return [path3.join(xdgState, "opencode", "service.json"), path3.join(home, ".local", "state", "opencode", "service.json")];
+  return [path4.join(xdgState, "opencode", "service.json"), path4.join(home, ".local", "state", "opencode", "service.json")];
 }
 function parseServiceRegistration(filePath) {
-  if (!fs4.existsSync(filePath)) return null;
+  if (!fs6.existsSync(filePath)) return null;
   try {
-    const parsed = JSON.parse(fs4.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(fs6.readFileSync(filePath, "utf8"));
     if (typeof parsed.url !== "string" || !parsed.url.startsWith("http")) return null;
     return {
       url: parsed.url.replace(/\/+$/, ""),
@@ -25097,6 +25738,209 @@ function extractQuotaMeta(body) {
 }
 function formatQuotaMeta(meta) {
   return ` [quota ${JSON.stringify(meta)}]`;
+}
+
+// src/opencode/go-quota-helpers.ts
+import crypto3 from "node:crypto";
+import fs7 from "node:fs";
+import path5 from "node:path";
+var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+function extractApiKey(cred) {
+  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
+  }
+  return null;
+}
+function hashCredentialKey(apiKey) {
+  return crypto3.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+async function defaultFetchGoUsage(apiKey, signal) {
+  const timeout = AbortSignal.timeout(5e3);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const res = await fetch(OPENCODE_GO_USAGE_URL, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error",
+    signal: combined
+  });
+  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
+  const parsed = parseGoUsagePayload(await res.json());
+  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
+  return parsed;
+}
+var RECOGNIZED_WINDOW_STATUSES = /* @__PURE__ */ new Set(["ok", "rate-limited"]);
+function parseWindow(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
+  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
+  const percent = r.percent;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  const resetsAt = typeof r.resetsAt === "string" && r.resetsAt.trim() ? r.resetsAt.trim() : null;
+  return { status, percent, resetsAt };
+}
+function parseGoUsagePayload(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw;
+  const u = root.usage && typeof root.usage === "object" ? root.usage : root;
+  const rolling = parseWindow(u.rolling);
+  const weekly = parseWindow(u.weekly);
+  const monthly = parseWindow(u.monthly);
+  if (!rolling || !weekly || !monthly) return null;
+  return { rolling, weekly, monthly };
+}
+function isWindowDepleted(win) {
+  return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
+}
+function isAccountHealthy(usage) {
+  return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
+}
+function getDepletedResetTimestamp(usage, nowMs) {
+  const candidates = [];
+  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
+    if (!isWindowDepleted(win) || !win.resetsAt) continue;
+    const ts = Date.parse(win.resetsAt);
+    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
+  }
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+function computeBottleneckPercent(usage) {
+  return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
+}
+function compareResetTs(a, b) {
+  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.NaN;
+  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.NaN;
+  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
+  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
+  return va === vb ? 0 : va < vb ? -1 : 1;
+}
+function selectBestHealthyAccount(candidates) {
+  const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
+  if (healthy.length === 0) return null;
+  healthy.sort(
+    (a, b) => compareResetTs(a.usage.monthly, b.usage.monthly) || compareResetTs(a.usage.weekly, b.usage.weekly) || computeBottleneckPercent(a.usage) - computeBottleneckPercent(b.usage) || a.usage.monthly.percent - b.usage.monthly.percent || a.usage.weekly.percent - b.usage.weekly.percent || a.usage.rolling.percent - b.usage.rolling.percent
+  );
+  return healthy[0];
+}
+function positiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
+}
+function quotaMetadata(meta) {
+  if (typeof meta === "string") return { text: meta };
+  if (!meta || typeof meta !== "object") return { text: "" };
+  const m = meta;
+  const text = [m.type, m.code, m.message, m.reason, m.name].filter((v) => typeof v === "string").join(" ");
+  return { text, retryAfterMs: positiveNumber(m.retryAfterMs) };
+}
+function isExplicitGoQuotaError(err) {
+  const msg = String(err?.message ?? err ?? "");
+  const meta = quotaMetadata(err?.quotaMeta);
+  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
+  const retryAfterMs = meta.retryAfterMs ?? positiveNumber(err?.retryAfterMs) ?? (messageRetry ? positiveNumber(Number(messageRetry[1])) : void 0);
+  const lower = `${msg} ${meta.text}`.toLowerCase();
+  const rawMeta = err?.quotaMeta;
+  const metaObj = rawMeta && typeof rawMeta === "object" ? rawMeta : null;
+  const hasGoMarker = lower.includes("provider.go-limit") || lower.includes("gousagelimiterror") || lower.includes("opencode go") && lower.includes("usage limit reached");
+  const hasNonGoLabel = Boolean(
+    typeof metaObj?.type === "string" && metaObj.type.trim() || typeof metaObj?.code === "string" && metaObj.code.trim()
+  );
+  const isGenericUpstream = lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
+  const explicit = hasGoMarker || Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== void 0;
+  if (!explicit) return { explicit: false };
+  return { explicit: true, ...retryAfterMs ? { retryAfterMs } : {} };
+}
+function awaitWithCallerSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+async function withGoRotationLock(dataDir, fn) {
+  if (!dataDir) return { locked: true, value: await fn() };
+  const dir = path5.join(dataDir, "locks");
+  fs7.mkdirSync(dir, { recursive: true, mode: 448 });
+  const lockPath = path5.join(dir, "go-rotation.lock");
+  let handle;
+  try {
+    handle = acquireIndexLock(lockPath);
+  } catch (err) {
+    return {
+      locked: false,
+      reason: `Could not acquire cross-process OpenCode Go rotation lock (${err.message}); deferring credential activation.`
+    };
+  }
+  try {
+    return { locked: true, value: await fn() };
+  } finally {
+    releaseIndexLock(handle);
+  }
+}
+async function collectCandidateAccounts(opts) {
+  const candidates = [];
+  let unverifiedCount = 0;
+  for (const cred of opts.creds) {
+    if (cred.id === opts.activeId) continue;
+    const lockedTs = opts.lockedUntil(cred.id, opts.nowMs);
+    if (lockedTs) {
+      opts.resetTimestamps.push(lockedTs);
+      continue;
+    }
+    try {
+      const usage = await opts.getUsage(cred, false, opts.signal);
+      if (!usage) {
+        unverifiedCount++;
+        continue;
+      }
+      if (isAccountHealthy(usage)) candidates.push({ id: cred.id, label: cred.label, usage });
+      else {
+        const resetTs = getDepletedResetTimestamp(usage, opts.nowMs);
+        if (resetTs) opts.resetTimestamps.push(resetTs);
+      }
+    } catch {
+      unverifiedCount++;
+    }
+  }
+  return { candidates, unverifiedCount };
+}
+async function verifyAndActivateGoCredential(opts) {
+  const locked = await withGoRotationLock(opts.dataDir, async () => {
+    let liveCreds;
+    try {
+      liveCreds = await opts.listGoCredentials();
+    } catch (err) {
+      return {
+        status: "deferred",
+        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${err.message}); preserving active credential.`
+      };
+    }
+    const liveActive = liveCreds.filter((c) => c.active);
+    if (liveActive.length !== 1) {
+      return {
+        status: "deferred",
+        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`
+      };
+    }
+    if (liveActive[0].id !== opts.expectedActiveId) {
+      return { status: "already_changed", current: liveActive[0] };
+    }
+    await opts.activateCredential(opts.bestId);
+    return { status: "activated" };
+  });
+  if (!locked.locked) return { status: "deferred", reason: locked.reason };
+  return locked.value;
 }
 
 // src/opencode/client.ts
@@ -25421,6 +26265,10 @@ var OpenCodeClient = class {
       body: message ? { decision, message } : { decision }
     });
   }
+  /**
+   * @internal T4 — raw credential entries include secret `value` material.
+   * Maestro-internal rotation code only; Control Center must use `toSafeCredentialSummary()` instead.
+   */
   async listCredentials(signal) {
     const raw = await this.requestJson("GET", "/api/credential", { signal });
     const list = unwrapData(raw);
@@ -25443,15 +26291,15 @@ var OpenCodeClient = class {
 };
 
 // src/opencode/daemon.ts
-import { spawn, execFileSync as execFileSync3 } from "node:child_process";
-import crypto2 from "node:crypto";
-import fs6 from "node:fs";
+import { spawn as spawn2, execFileSync as execFileSync3 } from "node:child_process";
+import crypto4 from "node:crypto";
+import fs9 from "node:fs";
 import net from "node:net";
-import path4 from "node:path";
+import path6 from "node:path";
 
 // src/opencode/process.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import fs5 from "node:fs";
+import fs8 from "node:fs";
 function isPidRunning(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -25463,8 +26311,8 @@ function isPidRunning(pid) {
 }
 function readLinuxStartIdentity(pid) {
   const statPath = `/proc/${pid}/stat`;
-  if (!fs5.existsSync(statPath)) return null;
-  const raw = fs5.readFileSync(statPath, "utf8");
+  if (!fs8.existsSync(statPath)) return null;
+  const raw = fs8.readFileSync(statPath, "utf8");
   const rparen = raw.lastIndexOf(")");
   if (rparen === -1) return null;
   const fields = raw.slice(rparen + 2).trim().split(/\s+/);
@@ -25617,15 +26465,14 @@ async function findFreeNonReservedPort() {
       srv.once("error", reject);
       srv.listen(0, "127.0.0.1", () => {
         const addr = srv.address();
-        const chosen = typeof addr === "object" && addr ? addr.port : 0;
-        srv.close(() => resolve(chosen));
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
       });
     });
     if (port > 1024 && !RESERVED_PORTS.has(port)) return port;
   }
   throw new Error("Could not allocate a free loopback port for OpenCode server.");
 }
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 var OpenCodeDaemonManager = class {
   dataDir;
   env;
@@ -25644,19 +26491,24 @@ var OpenCodeDaemonManager = class {
     });
   }
   get daemonStatePath() {
-    return path4.join(this.dataDir, "daemon.json");
+    return path6.join(this.dataDir, "daemon.json");
   }
   assertNotShuttingDown() {
-    if (this.shuttingDown) {
-      throw new Error("OpenCode daemon manager is shutting down.");
-    }
+    if (this.shuttingDown) throw new Error("OpenCode daemon manager is shutting down.");
   }
   readDaemonState() {
-    if (!fs6.existsSync(this.daemonStatePath)) return null;
+    if (!fs9.existsSync(this.daemonStatePath)) return null;
     try {
-      const raw = JSON.parse(fs6.readFileSync(this.daemonStatePath, "utf8"));
+      const raw = JSON.parse(fs9.readFileSync(this.daemonStatePath, "utf8"));
       if (typeof raw.pid !== "number" || typeof raw.ownerPid !== "number") return null;
-      return { pid: raw.pid, ownerPid: raw.ownerPid, startId: raw.startId, ownerStartId: raw.ownerStartId };
+      return {
+        pid: raw.pid,
+        ownerPid: raw.ownerPid,
+        startId: raw.startId,
+        ownerStartId: raw.ownerStartId,
+        ...typeof raw.url === "string" ? { url: raw.url } : {},
+        ...typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}
+      };
     } catch {
       return null;
     }
@@ -25672,7 +26524,7 @@ var OpenCodeDaemonManager = class {
   }
   removeDaemonStateFile() {
     try {
-      fs6.unlinkSync(this.daemonStatePath);
+      fs9.unlinkSync(this.daemonStatePath);
     } catch {
     }
   }
@@ -25691,15 +26543,11 @@ var OpenCodeDaemonManager = class {
       return;
     }
     if (!state.startId) {
-      this.orphanWarnings.push(
-        `Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`
-      );
+      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`);
       return;
     }
     if (!verifyOpencodeServeProcess(state.pid, state.startId)) {
-      this.orphanWarnings.push(
-        `Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`
-      );
+      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`);
       return;
     }
     const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1e3 });
@@ -25707,9 +26555,7 @@ var OpenCodeDaemonManager = class {
       this.removeDaemonStateFile();
       return;
     }
-    this.orphanWarnings.push(
-      `Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`
-    );
+    this.orphanWarnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
   }
   isManagedChildRunning() {
     return Boolean(this.managedChild && this.managedChild.exitCode === null && this.managedChild.signalCode === null);
@@ -25730,7 +26576,7 @@ var OpenCodeDaemonManager = class {
       }
       timedOut = check2.timedOut === true;
       if (attempt === 0 && this.shouldRecoverManagedChild(isManaged)) {
-        await sleep(300);
+        await sleep2(300);
         continue;
       }
       break;
@@ -25744,7 +26590,7 @@ var OpenCodeDaemonManager = class {
   async graceRecoverManagedEndpoint(active) {
     const deadline = Date.now() + 2e3;
     while (Date.now() < deadline && !this.shuttingDown) {
-      await sleep(400);
+      await sleep2(400);
       if (!this.isManagedChildRunning()) return null;
       const check2 = await isEndpointHealthy(active.url, active.headers, 1500);
       if (check2.ok) {
@@ -25763,9 +26609,7 @@ var OpenCodeDaemonManager = class {
     if (evaluation.failure === "version") {
       this.activeEndpoint = null;
       if (isManaged && this.managedChild) await this.terminateManagedChild(this.managedChild);
-      throw new Error(
-        `OpenCode endpoint ${active.url} is no longer a supported OpenCode v2.x server; refusing cached endpoint.`
-      );
+      throw new Error(`OpenCode endpoint ${active.url} is no longer a supported OpenCode v2.x server; refusing cached endpoint.`);
     }
     if (evaluation.failure === "timeout" && isManaged && this.isManagedChildAlive()) {
       const recovered = await this.graceRecoverManagedEndpoint(active);
@@ -25851,14 +26695,14 @@ var OpenCodeDaemonManager = class {
       }
     }
     const port = await findFreeNonReservedPort();
-    const password = crypto2.randomBytes(24).toString("hex");
+    const password = crypto4.randomBytes(24).toString("hex");
     const url = `http://127.0.0.1:${port}`;
     const headers = buildAuthHeaders(password);
     const spawned = this.spawnManagedServer(binary, port, password);
     return this.waitForManagedEndpoint(spawned, binary, url, headers);
   }
   spawnManagedServer(binary, port, password) {
-    const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+    const child = spawn2(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
       detached: process.platform !== "win32",
@@ -25895,7 +26739,7 @@ var OpenCodeDaemonManager = class {
         throw new Error(`Private OpenCode server exited early (${exitDesc}): ${redactText(getStderrTail().trim())}`);
       }
       if (await this.tryFinishManagedStartup(child, url, headers)) return this.activeEndpoint;
-      await sleep(250);
+      await sleep2(250);
     }
     await this.terminateManagedChild(child);
     throw new Error(`Timed out waiting for private OpenCode server on ${url}.`);
@@ -25929,7 +26773,7 @@ var OpenCodeDaemonManager = class {
         }
       } catch {
       }
-      await sleep(250);
+      await sleep2(250);
     }
   }
   writeManagedDaemonState(child, url) {
@@ -25982,10 +26826,10 @@ var OpenCodeDaemonManager = class {
     }
   }
   removeOwnedDaemonState(childPid) {
-    if (!childPid || !fs6.existsSync(this.daemonStatePath)) return;
+    if (!childPid || !fs9.existsSync(this.daemonStatePath)) return;
     try {
-      const parsed = JSON.parse(fs6.readFileSync(this.daemonStatePath, "utf8"));
-      if (parsed.pid === childPid) fs6.unlinkSync(this.daemonStatePath);
+      const parsed = JSON.parse(fs9.readFileSync(this.daemonStatePath, "utf8"));
+      if (parsed.pid === childPid) fs9.unlinkSync(this.daemonStatePath);
     } catch {
     }
   }
@@ -26013,343 +26857,92 @@ var OpenCodeDaemonManager = class {
 };
 
 // src/run-log.ts
-import fs8 from "node:fs";
-import path5 from "node:path";
+import fs10 from "node:fs";
+import path7 from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-// src/run-log-lock.ts
-import crypto3 from "node:crypto";
-import fs7 from "node:fs";
-var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
-var TASK_STATUSES = /* @__PURE__ */ new Set([
-  "queued",
-  "running",
-  "needs_input",
-  "completed",
-  "empty",
-  "failed",
-  "timed_out",
-  "cancelled"
-]);
-var INDEX_LOCK_STALE_MS = 15e3;
-var INDEX_LOCK_TIMEOUT_MS = 1500;
-var SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
-function sleepSyncMs(ms) {
-  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+// src/run-log-compact.ts
+var MAX_INDEX_BYTES = 8 * 1024 * 1024;
+var COMPACT_LEDGER_SUMMARY_EXCERPT = 300;
+function isProtectedRecord(item, activeIds) {
+  return activeIds.has(item.taskId) || item.needsReconciliation === true || item.status === "needs_input" || item.status === "queued" || item.status === "running";
 }
-var PROCESS_BOOT_MS = Date.now() - Math.floor(process.uptime() * 1e3);
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === "EPERM";
+function boundIds(values, max) {
+  if (!values || values.length === 0) return void 0;
+  const ids = values.filter((v) => typeof v === "string" && v.length > 0).slice(0, max);
+  return ids.length > 0 ? ids : void 0;
+}
+function compactAttempts(record2, maxAttempts = 10) {
+  if (!record2.attempts || record2.attempts.length === 0) return void 0;
+  return record2.attempts.slice(0, maxAttempts).map((attempt) => ({
+    seq: attempt.seq,
+    model: attempt.model.slice(0, 120),
+    ...attempt.credentialLabel ? { credentialLabel: attempt.credentialLabel.slice(0, 64) } : {},
+    status: attempt.status,
+    ...attempt.errorCategory ? { errorCategory: attempt.errorCategory } : {},
+    durationMs: attempt.durationMs,
+    ...attempt.retryOfSeq !== void 0 ? { retryOfSeq: attempt.retryOfSeq } : {}
+  }));
+}
+function compactLedgerRecord(record2) {
+  const { structured: _dropStructured, warnings, fileFingerprints: _dropFingerprints, ...rest } = record2;
+  const attempts = compactAttempts(record2);
+  const dependsOnTaskIds = boundIds(record2.dependsOnTaskIds, 10);
+  const handoffFromTaskIds = boundIds(record2.handoffFromTaskIds, 10);
+  const previousSessionIds = boundIds(record2.previousSessionIds, 10);
+  return {
+    ...rest,
+    ...dependsOnTaskIds ? { dependsOnTaskIds } : {},
+    ...handoffFromTaskIds ? { handoffFromTaskIds } : {},
+    ...previousSessionIds ? { previousSessionIds } : {},
+    ...attempts ? { attempts } : {},
+    ...record2.tokenPresence ? { tokenPresence: record2.tokenPresence } : {},
+    ...record2.executionStartedAt !== void 0 ? { executionStartedAt: record2.executionStartedAt } : {},
+    ...record2.fileFingerprints && Object.keys(record2.fileFingerprints).length > 0 ? { fileFingerprints: record2.fileFingerprints } : {},
+    summaryExcerpt: record2.summaryExcerpt.slice(0, COMPACT_LEDGER_SUMMARY_EXCERPT),
+    ...warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 5).map((w) => w.slice(0, 200)) } : {}
+  };
+}
+function serializedBytes(records) {
+  return Buffer.byteLength(`${JSON.stringify(records, null, 2)}
+`, "utf8");
+}
+function trimOldestColdRecord(record2) {
+  const { fileFingerprints: _dropped, attempts, warnings, ...rest } = record2;
+  return {
+    ...rest,
+    ...attempts && attempts.length > 0 ? { attempts: attempts.slice(0, 5) } : {},
+    ...warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 3) } : {}
+  };
+}
+function enforceIndexByteBudget(records, maxBytes = MAX_INDEX_BYTES, activeIds = /* @__PURE__ */ new Set()) {
+  const budget = Math.max(0, Math.trunc(maxBytes));
+  const protectedIds = new Set(activeIds);
+  let retained = records.map((record2) => ({ ...record2 }));
+  if (serializedBytes(retained) <= budget) return retained;
+  for (let i = retained.length - 1; i >= 0 && serializedBytes(retained) > budget; i--) {
+    const item = retained[i];
+    if (isProtectedRecord(item, protectedIds)) continue;
+    const alreadyTrimmed = !item.fileFingerprints && (!item.attempts || item.attempts.length <= 5) && (!item.warnings || item.warnings.length <= 3);
+    if (!alreadyTrimmed) retained[i] = trimOldestColdRecord(item);
   }
-}
-function readProcessStartTime(pid) {
-  if (process.platform !== "linux" || !Number.isInteger(pid) || pid <= 0) return void 0;
-  try {
-    const stat = fs7.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const closeParen = stat.lastIndexOf(")");
-    if (closeParen === -1) return void 0;
-    const fields = stat.slice(closeParen + 2).trim().split(/\s+/);
-    return fields[19] || void 0;
-  } catch {
-    return void 0;
-  }
-}
-var CURRENT_PROCESS_START_TIME = readProcessStartTime(process.pid);
-function isOwnerProcessAlive(pid, opts = {}) {
-  if (!isProcessAlive(pid)) return false;
-  if (opts.expectedStartTime) {
-    const liveStart = readProcessStartTime(pid);
-    if (liveStart && liveStart !== opts.expectedStartTime) return false;
-  }
-  if (opts.sameProcessForeignInstance && pid === process.pid && typeof opts.recordStartedAt === "number" && opts.recordStartedAt > 1e12 && opts.recordStartedAt < PROCESS_BOOT_MS - 1e3) {
-    return false;
-  }
-  return true;
-}
-function makeNonce() {
-  return crypto3.randomBytes(8).toString("hex");
-}
-function makeOwnerToken() {
-  return `${process.pid}:${makeNonce()}:${Date.now()}`;
-}
-function readLockSnapshot(lockPath) {
-  let fd = null;
-  try {
-    fd = fs7.openSync(lockPath, fs7.constants.O_RDONLY | (fs7.constants.O_NONBLOCK ?? 0));
-    const st = fs7.fstatSync(fd);
-    if (!st.isFile()) return null;
-    const parsed = JSON.parse(fs7.readFileSync(fd, "utf8"));
-    return {
-      token: typeof parsed.token === "string" ? parsed.token : "",
-      ...typeof parsed.pid === "number" ? { pid: parsed.pid } : {},
-      ...typeof parsed.ts === "number" ? { ts: parsed.ts } : {},
-      ino: st.ino,
-      dev: st.dev,
-      mtimeMs: st.mtimeMs
-    };
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs7.closeSync(fd);
-      } catch {
+  while (retained.length > 0 && serializedBytes(retained) > budget) {
+    let evictIndex = -1;
+    for (let i = retained.length - 1; i >= 0; i--) {
+      if (!isProtectedRecord(retained[i], protectedIds)) {
+        evictIndex = i;
+        break;
       }
     }
+    if (evictIndex === -1) break;
+    retained.splice(evictIndex, 1);
   }
-}
-function isStaleLockSnapshot(snapshot) {
-  if (typeof snapshot.pid === "number") {
-    if (snapshot.pid === process.pid || isProcessAlive(snapshot.pid)) return false;
-    return true;
-  }
-  return Date.now() - snapshot.mtimeMs > INDEX_LOCK_STALE_MS;
-}
-function tryCreateLockFile(lockPath, token) {
-  let fd;
-  try {
-    fd = fs7.openSync(lockPath, fs7.constants.O_CREAT | fs7.constants.O_EXCL | fs7.constants.O_WRONLY, 384);
-  } catch (err) {
-    if (err?.code === "EEXIST") return null;
-    throw err;
-  }
-  try {
-    fs7.writeFileSync(fd, JSON.stringify({ token, pid: process.pid, ts: Date.now() }), "utf8");
-    const st = fs7.fstatSync(fd);
-    return { fd, path: lockPath, token, ino: st.ino, dev: st.dev };
-  } catch (writeErr) {
-    try {
-      fs7.closeSync(fd);
-    } catch {
-    }
-    try {
-      fs7.unlinkSync(lockPath);
-    } catch {
-    }
-    throw writeErr;
-  }
-}
-function reclaimIfStale(lockPath) {
-  const before = readLockSnapshot(lockPath);
-  if (!before || !isStaleLockSnapshot(before)) return;
-  const reclaimPath = `${lockPath}.reclaim.${process.pid}.${makeNonce()}`;
-  try {
-    fs7.renameSync(lockPath, reclaimPath);
-  } catch {
-    return;
-  }
-  const moved = readLockSnapshot(reclaimPath);
-  if (!moved || moved.ino !== before.ino || moved.dev !== before.dev) {
-    try {
-      fs7.linkSync(reclaimPath, lockPath);
-      fs7.unlinkSync(reclaimPath);
-    } catch {
-    }
-    return;
-  }
-  try {
-    fs7.unlinkSync(reclaimPath);
-  } catch {
-  }
-}
-function acquireIndexLock(lockPath) {
-  const deadline = Date.now() + INDEX_LOCK_TIMEOUT_MS;
-  const token = makeOwnerToken();
-  while (true) {
-    const handle = tryCreateLockFile(lockPath, token);
-    if (handle) return handle;
-    reclaimIfStale(lockPath);
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out acquiring run-log index lock "${lockPath}".`);
-    }
-    sleepSyncMs(15);
-  }
-}
-function releaseIndexLock(handle) {
-  try {
-    fs7.closeSync(handle.fd);
-  } catch {
-  }
-  const current = readLockSnapshot(handle.path);
-  if (!current) return;
-  if (current.ino !== handle.ino || current.dev !== handle.dev) return;
-  if (current.token !== handle.token) return;
-  try {
-    fs7.unlinkSync(handle.path);
-  } catch {
-  }
-}
-function isFiniteNumber(value) {
-  return typeof value === "number" && Number.isFinite(value);
-}
-function isStringArray(value) {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-function isTokenUsage(value) {
-  if (!value || typeof value !== "object") return false;
-  const tokens = value;
-  return ["input", "output", "reasoning", "cacheRead", "cacheWrite", "total"].every(
-    (key) => isFiniteNumber(tokens[key])
-  );
-}
-function isVerificationSummary(value) {
-  if (!value || typeof value !== "object") return false;
-  const summary = value;
-  if (typeof summary.ok !== "boolean") return false;
-  if (summary.commands !== void 0 && !isStringArray(summary.commands)) return false;
-  if (summary.failedTests !== void 0 && !isStringArray(summary.failedTests)) return false;
-  if (summary.verifiedByToolEvents !== void 0 && typeof summary.verifiedByToolEvents !== "boolean") return false;
-  return true;
-}
-function isStructuredFinding(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const item = value;
-  if (typeof item.severity !== "string" || typeof item.message !== "string") return false;
-  if (item.file !== void 0 && typeof item.file !== "string") return false;
-  if (item.line !== void 0 && !isFiniteNumber(item.line)) return false;
-  return true;
-}
-function isStructuredVerification(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const v = value;
-  if (v.ok !== void 0 && typeof v.ok !== "boolean") return false;
-  if (v.passed !== void 0 && !isFiniteNumber(v.passed)) return false;
-  if (v.failed !== void 0 && !isFiniteNumber(v.failed)) return false;
-  if (v.skipped !== void 0 && !isFiniteNumber(v.skipped)) return false;
-  if (v.failingTests !== void 0 && !isStringArray(v.failingTests)) return false;
-  if (v.verifiedByToolEvents !== void 0 && typeof v.verifiedByToolEvents !== "boolean") return false;
-  if (v.verificationEvidence !== void 0 && !["complete", "partial", "none"].includes(String(v.verificationEvidence))) {
-    return false;
-  }
-  if (v.verifiedCommands !== void 0) {
-    if (!Array.isArray(v.verifiedCommands)) return false;
-    for (const cmd of v.verifiedCommands) {
-      if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) return false;
-      const rec = cmd;
-      if (typeof rec.command !== "string") return false;
-      if (rec.exitCode !== void 0 && !isFiniteNumber(rec.exitCode)) return false;
-    }
-  }
-  return true;
-}
-function isStructuredTaskOutput(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const out = value;
-  if (out.findings !== void 0 && (!Array.isArray(out.findings) || !out.findings.every(isStructuredFinding))) {
-    return false;
-  }
-  if (out.verification !== void 0 && !isStructuredVerification(out.verification)) return false;
-  return true;
-}
-var OPTIONAL_STRING_RECORD_KEYS = [
-  "sessionId",
-  "lockRoot",
-  "worktreePath",
-  "worktreeExecDir",
-  "worktreeBase",
-  "worktreeBaseRevision",
-  "collaborationGroupId",
-  "agent",
-  "explicitAgent",
-  "ownerInstanceId",
-  "ownerPidStartTime",
-  "writeLeaseId",
-  "actualModelUsed",
-  "permissionHash",
-  "costProvenance",
-  "pendingQuestion",
-  "error",
-  "errorCategory",
-  "fallbackReason",
-  "sourceRevision"
-];
-var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"];
-var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"];
-var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
-  "workspaceRoots",
-  "writeScope",
-  "requestedSkills",
-  "skillsInjected",
-  "skillsRecommended",
-  "skillsUsed",
-  "warnings"
-];
-function hasRequiredTaskFields(record2) {
-  return typeof record2.taskId === "string" && SAFE_TASK_ID_RE.test(record2.taskId) && typeof record2.role === "string" && record2.role.length > 0 && typeof record2.baseRole === "string" && record2.baseRole.length > 0 && typeof record2.cwd === "string" && typeof record2.modelUsed === "string" && typeof record2.status === "string" && TASK_STATUSES.has(record2.status) && isFiniteNumber(record2.startedAt) && isFiniteNumber(record2.durationMs) && isFiniteNumber(record2.toolCount) && isTokenUsage(record2.tokens) && isFiniteNumber(record2.costUsd) && isStringArray(record2.filesChanged) && typeof record2.summaryExcerpt === "string" && typeof record2.logPath === "string";
-}
-function hasValidOptionalTaskFields(record2) {
-  if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k) => record2[k] === void 0 || isFiniteNumber(record2[k]))) return false;
-  if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "string")) return false;
-  if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "boolean")) return false;
-  if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k) => record2[k] === void 0 || isStringArray(record2[k]))) return false;
-  if (record2.routing !== void 0 && (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing))) {
-    return false;
-  }
-  if (record2.structured !== void 0 && !isStructuredTaskOutput(record2.structured)) return false;
-  if (record2.verification !== void 0 && !isVerificationSummary(record2.verification)) return false;
-  if (record2.fileFingerprints !== void 0) {
-    if (!record2.fileFingerprints || typeof record2.fileFingerprints !== "object" || Array.isArray(record2.fileFingerprints)) {
-      return false;
-    }
-    for (const v of Object.values(record2.fileFingerprints)) {
-      if (typeof v !== "string") return false;
-    }
-  }
-  return true;
-}
-function isPersistedTaskRecord(value) {
-  if (!value || typeof value !== "object") return false;
-  const record2 = value;
-  return hasRequiredTaskFields(record2) && hasValidOptionalTaskFields(record2);
-}
-function parseIndexRecords(rawText, strict, indexPath) {
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (err) {
-    if (strict) throw new Error(`Run-log index "${indexPath}" contains invalid JSON: ${err.message}`);
-    return [];
-  }
-  if (!Array.isArray(parsed)) {
-    if (strict) throw new Error(`Run-log index "${indexPath}" root must be a JSON array.`);
-    return [];
-  }
-  const records = [];
-  const seen = /* @__PURE__ */ new Set();
-  let malformed = 0;
-  let duplicates = 0;
-  for (const item of parsed) {
-    if (!isPersistedTaskRecord(item)) {
-      malformed++;
-      continue;
-    }
-    if (seen.has(item.taskId)) {
-      duplicates++;
-      continue;
-    }
-    seen.add(item.taskId);
-    records.push(item);
-  }
-  if (strict && malformed > 0) {
-    throw new Error(
-      `Run-log index "${indexPath}" contains ${malformed} malformed record(s); refusing to treat it as authoritative.`
-    );
-  }
-  if (strict && duplicates > 0) {
-    throw new Error(`Run-log index "${indexPath}" contains ${duplicates} duplicate taskId record(s).`);
-  }
-  return records.sort((a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0));
+  return retained;
 }
 
 // src/run-log.ts
 var SAFE_TASK_ID_RE2 = /^[A-Za-z0-9._-]{1,100}$/;
 var MAX_PERSISTED_SUMMARY_EXCERPT = 4e3;
-var COMPACT_LEDGER_SUMMARY_EXCERPT = 300;
 var DEFAULT_HOT_LOG_RUNS = 50;
 var LOG_READ_CHUNK_BYTES = 64 * 1024;
 function parseLogLine(raw, line) {
@@ -26390,18 +26983,12 @@ function sanitizeRecord(record2) {
   if (record2.structured) sanitized.structured = redactValue(record2.structured);
   const verification = sanitizeVerification(record2.verification);
   if (verification) sanitized.verification = verification;
+  const extensions = sanitizePersistedExtensions(record2);
+  for (const key of ["batchId", "batchItemId", "batchWave", "dependsOnTaskIds", "handoffFromTaskIds", "dependencyWaitMs", "previousSessionIds", "rotationReason", "executionStartedAt", "tokenPresence", "attempts"]) {
+    if (key in extensions) sanitized[key] = extensions[key];
+    else delete sanitized[key];
+  }
   return sanitized;
-}
-function isProtectedRecord(item, activeIds) {
-  return activeIds.has(item.taskId) || item.needsReconciliation === true || item.status === "needs_input" || item.status === "queued" || item.status === "running";
-}
-function compactLedgerRecord(record2) {
-  const { structured: _dropStructured, warnings, ...rest } = record2;
-  return {
-    ...rest,
-    summaryExcerpt: record2.summaryExcerpt.slice(0, COMPACT_LEDGER_SUMMARY_EXCERPT),
-    ...warnings && warnings.length > 0 ? { warnings: warnings.slice(0, 5).map((w) => w.slice(0, 200)) } : {}
-  };
 }
 function partitionRecords(sorted, activeIds, maxRetainedRuns, hotLogLimit) {
   const retained = [];
@@ -26442,7 +27029,7 @@ function pruneUnindexedLogs(files, opts) {
       continue;
     }
     try {
-      fs8.unlinkSync(file.full);
+      fs10.unlinkSync(file.full);
     } catch {
     }
   }
@@ -26455,13 +27042,13 @@ function readLogsParams(opts) {
   return { limit, isTail, tailCount, startCursor };
 }
 function streamLogLines(logPath, onLine) {
-  const fd = fs8.openSync(logPath, "r");
+  const fd = fs10.openSync(logPath, "r");
   try {
     const buf = Buffer.allocUnsafe(LOG_READ_CHUNK_BYTES);
     const decoder = new StringDecoder("utf8");
     let leftover = "";
     while (true) {
-      const bytesRead = fs8.readSync(fd, buf, 0, LOG_READ_CHUNK_BYTES, null);
+      const bytesRead = fs10.readSync(fd, buf, 0, LOG_READ_CHUNK_BYTES, null);
       if (bytesRead <= 0) break;
       const chunk = leftover + decoder.write(buf.subarray(0, bytesRead));
       const parts = chunk.split("\n");
@@ -26472,7 +27059,7 @@ function streamLogLines(logPath, onLine) {
     }
     decoder.end();
   } finally {
-    fs8.closeSync(fd);
+    fs10.closeSync(fd);
   }
 }
 function collectLogLine(rawLine, state, params) {
@@ -26507,7 +27094,7 @@ var RunLogStore = class {
   hotLogLimit;
   getActiveTaskIds;
   constructor(dataDir, maxRetainedRuns = 200, hotLogLimit = DEFAULT_HOT_LOG_RUNS) {
-    this.runsDir = path5.join(dataDir, "runs");
+    this.runsDir = path7.join(dataDir, "runs");
     this.maxRetainedRuns = Math.max(1, maxRetainedRuns);
     this.hotLogLimit = Math.max(1, Math.trunc(hotLogLimit));
   }
@@ -26521,10 +27108,10 @@ var RunLogStore = class {
     if (!SAFE_TASK_ID_RE2.test(taskId)) {
       throw new Error(`Invalid taskId for run log: "${taskId}"`);
     }
-    return path5.join(this.runsDir, `${taskId}.jsonl`);
+    return path7.join(this.runsDir, `${taskId}.jsonl`);
   }
   getIndexPath() {
-    return path5.join(this.runsDir, "index.json");
+    return path7.join(this.runsDir, "index.json");
   }
   // F31: Delegate lock acquisition (owner token + stale reclamation) and token/inode-checked
   // release to run-log-lock so a contender can never delete a lock it does not own.
@@ -26541,7 +27128,7 @@ var RunLogStore = class {
     const indexPath = this.getIndexPath();
     let rawText;
     try {
-      rawText = fs8.readFileSync(indexPath, "utf8");
+      rawText = fs10.readFileSync(indexPath, "utf8");
     } catch (err) {
       if (err?.code === "ENOENT") return [];
       if (opts.strict) {
@@ -26560,7 +27147,7 @@ var RunLogStore = class {
       if (isProtectedRecord(item, activeIds)) continue;
       try {
         const p = this.getLogPath(item.taskId);
-        if (fs8.existsSync(p)) fs8.unlinkSync(p);
+        if (fs10.existsSync(p)) fs10.unlinkSync(p);
       } catch {
       }
     }
@@ -26575,7 +27162,8 @@ var RunLogStore = class {
         const sorted = [sanitized, ...existing].sort(
           (a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0)
         );
-        const { retained, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
+        const { retained: partitioned, logPruned } = partitionRecords(sorted, activeIds, this.maxRetainedRuns, this.hotLogLimit);
+        const retained = enforceIndexByteBudget(partitioned, MAX_INDEX_BYTES, activeIds);
         writeFileAtomicPrivate(this.getIndexPath(), `${JSON.stringify(retained, null, 2)}
 `);
         this.removeEvictedLogs(logPruned, activeIds);
@@ -26590,7 +27178,7 @@ var RunLogStore = class {
   append(taskId, entry) {
     ensurePrivateDir(this.runsDir);
     const filePath = this.getLogPath(taskId);
-    const isNewFile = !fs8.existsSync(filePath);
+    const isNewFile = !fs10.existsSync(filePath);
     const sanitized = {
       ts: entry.ts,
       type: entry.type,
@@ -26599,11 +27187,11 @@ var RunLogStore = class {
     };
     const line = `${JSON.stringify(sanitized)}
 `;
-    fs8.appendFileSync(filePath, line, { encoding: "utf8", mode: 384 });
+    fs10.appendFileSync(filePath, line, { encoding: "utf8", mode: 384 });
     if (isNewFile) {
       if (process.platform !== "win32") {
         try {
-          fs8.chmodSync(filePath, 384);
+          fs10.chmodSync(filePath, 384);
         } catch {
         }
       }
@@ -26612,10 +27200,10 @@ var RunLogStore = class {
     return filePath;
   }
   listLogFiles(protectTaskId) {
-    return fs8.readdirSync(this.runsDir).filter((f) => f.endsWith(".jsonl") && !f.startsWith("collab-")).map((f) => {
-      const full = path5.join(this.runsDir, f);
+    return fs10.readdirSync(this.runsDir).filter((f) => f.endsWith(".jsonl") && !f.startsWith("collab-")).map((f) => {
+      const full = path7.join(this.runsDir, f);
       const taskId = f.slice(0, -".jsonl".length);
-      return { full, taskId, mtimeMs: fs8.statSync(full).mtimeMs };
+      return { full, taskId, mtimeMs: fs10.statSync(full).mtimeMs };
     }).sort((a, b) => {
       if (protectTaskId && a.taskId === protectTaskId) return -1;
       if (protectTaskId && b.taskId === protectTaskId) return 1;
@@ -26624,7 +27212,7 @@ var RunLogStore = class {
   }
   pruneOldRuns(protectTaskId) {
     try {
-      if (!fs8.existsSync(this.runsDir)) return;
+      if (!fs10.existsSync(this.runsDir)) return;
       const activeIds = this.getActiveTaskIds?.() ?? /* @__PURE__ */ new Set();
       const indexed = this.loadIndex({ strict: true });
       const effectiveHot = Math.max(1, Math.min(this.hotLogLimit, this.maxRetainedRuns));
@@ -26653,7 +27241,7 @@ var RunLogStore = class {
       throw new Error(`Invalid taskId "${taskId}": collaboration group logs must be read through aom_collab_read.`);
     }
     const logPath = this.getLogPath(taskId);
-    if (!fs8.existsSync(logPath)) {
+    if (!fs10.existsSync(logPath)) {
       return { entries: [], nextCursor: 0, totalLines: 0, logPath };
     }
     const params = readLogsParams(opts);
@@ -26682,11 +27270,80 @@ function truncateSummary(text, maxChars, logPath) {
 }
 
 // src/runner/index.ts
-import crypto12 from "node:crypto";
+import crypto14 from "node:crypto";
+
+// src/runner/lineage.ts
+import crypto5 from "node:crypto";
+var MAX_LINEAGE_IDS = 20;
+var MAX_PREVIOUS_SESSION_IDS = 10;
+var ROTATION_REASONS2 = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+function generateBatchId(startedAt = Date.now()) {
+  return `bat_${Math.trunc(startedAt).toString(36)}_${crypto5.randomBytes(3).toString("hex")}`;
+}
+function boundLineageIds(values, max = MAX_LINEAGE_IDS) {
+  if (!values || values.length === 0) return void 0;
+  const seen = /* @__PURE__ */ new Set();
+  const ids = [];
+  for (const raw of values) {
+    if (typeof raw !== "string") continue;
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id.slice(0, 128));
+    if (ids.length >= max) break;
+  }
+  return ids.length > 0 ? ids : void 0;
+}
+function captureLineage(target, source) {
+  if (source.batchId) target.batchId = source.batchId.slice(0, 64);
+  if (source.batchItemId) target.batchItemId = source.batchItemId.slice(0, 64);
+  if (typeof source.batchWave === "number" && Number.isFinite(source.batchWave) && source.batchWave >= 0) {
+    target.batchWave = Math.trunc(source.batchWave);
+  }
+  const dependsOnTaskIds = boundLineageIds(source.dependsOnTaskIds, MAX_LINEAGE_IDS);
+  if (dependsOnTaskIds) target.dependsOnTaskIds = dependsOnTaskIds;
+  const handoffFromTaskIds = boundLineageIds(source.handoffFromTaskIds, MAX_LINEAGE_IDS);
+  if (handoffFromTaskIds) target.handoffFromTaskIds = handoffFromTaskIds;
+  if (typeof source.dependencyWaitMs === "number" && Number.isFinite(source.dependencyWaitMs) && source.dependencyWaitMs >= 0) {
+    target.dependencyWaitMs = Math.trunc(source.dependencyWaitMs);
+  }
+  return target;
+}
+function pickLineageFields(source) {
+  if (!source) return {};
+  const target = {};
+  captureLineage(target, source);
+  const previousSessionIds = boundLineageIds(source.previousSessionIds, MAX_PREVIOUS_SESSION_IDS);
+  if (previousSessionIds) target.previousSessionIds = previousSessionIds;
+  if (source.rotationReason && ROTATION_REASONS2.has(source.rotationReason)) target.rotationReason = source.rotationReason;
+  return target;
+}
+function appendPreviousSession(target, sessionId, rotationReason) {
+  if (rotationReason && ROTATION_REASONS2.has(rotationReason)) target.rotationReason = rotationReason;
+  const id = sessionId?.trim();
+  if (!id) return;
+  const existing = target.previousSessionIds ?? [];
+  const next = existing.includes(id) ? [...existing] : [...existing, id.slice(0, 128)];
+  target.previousSessionIds = next.slice(-MAX_PREVIOUS_SESSION_IDS);
+}
+
+// src/runner/state.ts
+import crypto13 from "node:crypto";
 
 // src/live-status.ts
-import fs9 from "node:fs";
-import path6 from "node:path";
+import fs11 from "node:fs";
+import path8 from "node:path";
+function sanitizeLiveRuntimeSnapshot(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const slots = raw.globalSlots;
+  if (!slots || typeof slots !== "object") return void 0;
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0;
+  const cooldowns = Array.isArray(raw.activeCooldowns) ? raw.activeCooldowns : [];
+  return {
+    globalSlots: { active: num(slots.active), limit: num(slots.limit), waiting: num(slots.waiting) },
+    activeCooldowns: cooldowns.filter((c) => c && (c.scope === "provider" || c.scope === "model") && typeof c.key === "string" && typeof c.untilMs === "number").slice(0, 20).map((c) => ({ scope: c.scope, key: c.key.slice(0, 128), untilMs: Math.trunc(c.untilMs) }))
+  };
+}
 function isProcessAlive2(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -26707,9 +27364,9 @@ function safeInstanceId(instanceId) {
 }
 function getLiveStatusPath(dataDir, instanceId) {
   if (instanceId) {
-    return path6.join(dataDir, "runs", `live-${safeInstanceId(instanceId)}.json`);
+    return path8.join(dataDir, "runs", `live-${safeInstanceId(instanceId)}.json`);
   }
-  return path6.join(dataDir, "runs", LEGACY_FILE_NAME);
+  return path8.join(dataDir, "runs", LEGACY_FILE_NAME);
 }
 function isLiveStatus(status) {
   return status === "queued" || status === "running" || status === "needs_input";
@@ -26776,8 +27433,9 @@ function collectActiveTasks(tasks) {
   }
   return active;
 }
-function computeLiveSignature(active) {
-  return JSON.stringify(
+function computeLiveSignature(active, runtime) {
+  return JSON.stringify([
+    runtime ?? null,
     active.map((a) => [
       a.taskId,
       a.role,
@@ -26791,25 +27449,25 @@ function computeLiveSignature(active) {
       a.lastTool ?? "",
       a.pendingQuestion ?? ""
     ])
-  );
+  ]);
 }
 function shouldThrottleWrite(lastSignature, lastWriteAt, sig, now) {
   if (sig === lastSignature && now - lastWriteAt < 1e3) return true;
   return now - lastWriteAt < MIN_THROTTLE_MS;
 }
 function sweepSiblingFile(dir, name, now) {
-  const siblingPath = path6.join(dir, name);
+  const siblingPath = path8.join(dir, name);
   try {
     let parsed;
     try {
-      parsed = JSON.parse(fs9.readFileSync(siblingPath, "utf8"));
+      parsed = JSON.parse(fs11.readFileSync(siblingPath, "utf8"));
     } catch {
-      const st = fs9.statSync(siblingPath);
-      if (now - st.mtimeMs > STALE_INSTANCE_MS) fs9.rmSync(siblingPath, { force: true });
+      const st = fs11.statSync(siblingPath);
+      if (now - st.mtimeMs > STALE_INSTANCE_MS) fs11.rmSync(siblingPath, { force: true });
       return;
     }
     const dead = name === LEGACY_FILE_NAME ? !legacyHasLiveInstance(parsed, now) : isDeadInstanceFile(parsed, now);
-    if (dead) fs9.rmSync(siblingPath, { force: true });
+    if (dead) fs11.rmSync(siblingPath, { force: true });
   } catch {
   }
 }
@@ -26818,9 +27476,34 @@ var LiveStatusWriter = class {
   instanceId;
   lastWriteAt = 0;
   lastSignature = "";
-  constructor(dataDir, instanceId) {
+  runtimeProvider;
+  pidStartTime;
+  constructor(dataDir, instanceId, runtimeProviderOrOptions) {
     this.instanceId = instanceId;
     this.filePath = getLiveStatusPath(dataDir, instanceId);
+    if (typeof runtimeProviderOrOptions === "function") this.runtimeProvider = runtimeProviderOrOptions;
+    else if (runtimeProviderOrOptions) {
+      this.runtimeProvider = runtimeProviderOrOptions.runtimeProvider;
+      this.pidStartTime = runtimeProviderOrOptions.pidStartTime;
+    }
+    if (!this.pidStartTime) {
+      try {
+        this.pidStartTime = readProcessStartTime(process.pid);
+      } catch {
+        this.pidStartTime = void 0;
+      }
+    }
+  }
+  setRuntimeProvider(provider) {
+    this.runtimeProvider = provider;
+  }
+  getRuntimeSnapshot() {
+    if (!this.runtimeProvider) return void 0;
+    try {
+      return sanitizeLiveRuntimeSnapshot(this.runtimeProvider());
+    } catch {
+      return void 0;
+    }
   }
   getPath() {
     return this.filePath;
@@ -26833,7 +27516,7 @@ var LiveStatusWriter = class {
       this.syncIdle(now);
       return;
     }
-    const sig = computeLiveSignature(active);
+    const sig = computeLiveSignature(active, this.getRuntimeSnapshot());
     if (!opts.immediate && shouldThrottleWrite(this.lastSignature, this.lastWriteAt, sig, now)) {
       return;
     }
@@ -26853,13 +27536,23 @@ var LiveStatusWriter = class {
     this.lastWriteAt = Date.now();
   }
   buildSnapshotPayload(active, now) {
-    return `${JSON.stringify({ version: 1, instanceId: this.instanceId, pid: process.pid, updatedAt: now, tasks: active })}
+    const runtime = this.getRuntimeSnapshot();
+    const record2 = {
+      version: 1,
+      instanceId: this.instanceId,
+      pid: process.pid,
+      ...this.pidStartTime ? { pidStartTime: this.pidStartTime } : {},
+      updatedAt: now,
+      tasks: active,
+      ...runtime ? { runtime } : {}
+    };
+    return `${JSON.stringify(record2)}
 `;
   }
   writeSnapshot(active, now) {
     try {
       if (active.length === 0) {
-        fs9.rmSync(this.filePath, { force: true });
+        fs11.rmSync(this.filePath, { force: true });
       } else {
         writeFileAtomicPrivate(this.filePath, this.buildSnapshotPayload(active, now));
       }
@@ -26873,11 +27566,11 @@ var LiveStatusWriter = class {
    * is preserved so its question stays visible. Live, freshly updated peers are never touched.
    */
   sweepSiblings(now) {
-    const dir = path6.dirname(this.filePath);
-    const ownName = path6.basename(this.filePath);
+    const dir = path8.dirname(this.filePath);
+    const ownName = path8.basename(this.filePath);
     let entries;
     try {
-      entries = fs9.readdirSync(dir);
+      entries = fs11.readdirSync(dir);
     } catch {
       return;
     }
@@ -26890,8 +27583,8 @@ var LiveStatusWriter = class {
 
 // src/locks.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import fs11 from "node:fs";
-import path8 from "node:path";
+import fs13 from "node:fs";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/git-env.ts
@@ -26900,10 +27593,10 @@ function readonlyGitEnv(base = process.env) {
 }
 
 // src/roles/write-audit.ts
-import fs10 from "node:fs";
-import path7 from "node:path";
+import fs12 from "node:fs";
+import path9 from "node:path";
 function isDisallowedCodeExtension(relPath) {
-  const ext = path7.extname(relPath).toLowerCase().replace(/^\./, "");
+  const ext = path9.extname(relPath).toLowerCase().replace(/^\./, "");
   return NON_OVERRIDABLE_CODE_EXTENSIONS.includes(ext);
 }
 function toPlatformRelPath(p) {
@@ -26914,7 +27607,7 @@ function isFloorBlockedPath(relPath) {
   return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
 }
 function resolveRealCwd(cwd) {
-  return fs10.existsSync(cwd) ? fs10.realpathSync(path7.resolve(cwd)) : path7.resolve(cwd);
+  return fs12.existsSync(cwd) ? fs12.realpathSync(path9.resolve(cwd)) : path9.resolve(cwd);
 }
 function effectiveScopeGlobs(writeScope) {
   return writeScope && writeScope.length > 0 ? writeScope.filter((g) => Boolean(g)) : [];
@@ -26923,16 +27616,16 @@ function matchesEveryPattern(displayPath, canonicalRel, patterns) {
   return patterns.some((pat) => matchesGlobPattern(displayPath, pat)) && patterns.some((pat) => matchesGlobPattern(canonicalRel, pat));
 }
 function prepareChangedPath(realCwd, rawPath) {
-  const abs = path7.isAbsolute(rawPath) ? rawPath : path7.resolve(realCwd, rawPath);
-  const displayPath = path7.isAbsolute(rawPath) ? toPlatformRelPath(path7.relative(realCwd, abs)) : toPlatformRelPath(rawPath).replace(/^\.\//, "");
+  const abs = path9.isAbsolute(rawPath) ? rawPath : path9.resolve(realCwd, rawPath);
+  const displayPath = path9.isAbsolute(rawPath) ? toPlatformRelPath(path9.relative(realCwd, abs)) : toPlatformRelPath(rawPath).replace(/^\.\//, "");
   if (!isPathInsideDir(abs, realCwd)) {
     return { ok: false, violation: { path: displayPath, reason: "Path escapes workspace cwd (or symlink escape)" } };
   }
   let canonicalRel = displayPath;
   try {
-    if (fs10.existsSync(abs)) {
-      const realTarget = fs10.realpathSync(abs);
-      canonicalRel = toPlatformRelPath(path7.relative(realCwd, realTarget));
+    if (fs12.existsSync(abs)) {
+      const realTarget = fs12.realpathSync(abs);
+      canonicalRel = toPlatformRelPath(path9.relative(realCwd, realTarget));
     }
   } catch {
     return { ok: false, violation: { path: displayPath, reason: "Failed to canonicalize changed path" } };
@@ -27174,7 +27867,7 @@ ${options.contextFiles.map((f) => `- ${f}`).join("\n")}`
 function normalizeScopePattern(raw) {
   const replaced = raw.replace(/\\/g, "/");
   if (!replaced) return "";
-  const collapsed = path8.posix.normalize(replaced).replace(/^\.\//, "").replace(/\/+$/, "");
+  const collapsed = path10.posix.normalize(replaced).replace(/^\.\//, "").replace(/\/+$/, "");
   return collapsed === "." ? "." : collapsed;
 }
 function normalizeLockCompareKey(pattern) {
@@ -27205,23 +27898,23 @@ function canonicalizeWildcardPrefix(clean, baseDir, raw) {
   const prefixDir = prefix.replace(/\/+$/, "");
   if (!prefixDir) return clean;
   const canonicalBase = resolveCanonicalPath(baseDir);
-  const prefixAbs = path8.resolve(canonicalBase, prefixDir);
+  const prefixAbs = path10.resolve(canonicalBase, prefixDir);
   const canonicalAbs = resolveCanonicalPath(prefixAbs);
   if (!isPathInsideDir(canonicalAbs, canonicalBase)) {
     throw new Error(`writeScope pattern "${raw ?? clean}" resolves outside workspace cwd (symlink escape).`);
   }
-  const rel = path8.relative(canonicalBase, canonicalAbs).split(path8.sep).join("/");
+  const rel = path10.relative(canonicalBase, canonicalAbs).split(path10.sep).join("/");
   const suffix = clean.slice(prefix.length);
   return rel ? `${rel}/${suffix}` : suffix;
 }
 function resolveScopePattern(clean, realCwd, raw) {
   if (hasWildcard(clean)) return canonicalizeWildcardPrefix(clean, realCwd, raw);
-  const abs = path8.resolve(realCwd, clean);
+  const abs = path10.resolve(realCwd, clean);
   if (!isPathInsideDir(abs, realCwd)) {
     throw new Error(`writeScope path "${raw}" escapes workspace cwd.`);
   }
   const canonicalAbs = resolveCanonicalPath(abs);
-  const rel = path8.relative(realCwd, canonicalAbs).split(path8.sep).join("/");
+  const rel = path10.relative(realCwd, canonicalAbs).split(path10.sep).join("/");
   return rel || ".";
 }
 function validateWriteScope(cwd, scopes) {
@@ -27309,10 +28002,10 @@ function resolveGitRoot(canonicalDir) {
       timeout: 3e3,
       env: readonlyGitEnv()
     }).trim();
-    if (!top || !fs11.existsSync(top)) return null;
-    const realTop = fs11.realpathSync(top);
-    const rel = path8.relative(realTop, canonicalDir).replace(/\\/g, "/");
-    if (rel === ".." || rel.startsWith("../") || path8.isAbsolute(rel)) return null;
+    if (!top || !fs13.existsSync(top)) return null;
+    const realTop = fs13.realpathSync(top);
+    const rel = path10.relative(realTop, canonicalDir).replace(/\\/g, "/");
+    if (rel === ".." || rel.startsWith("../") || path10.isAbsolute(rel)) return null;
     return { lockRoot: realTop, relPrefix: rel === "." ? "" : rel };
   } catch {
     return null;
@@ -27321,8 +28014,8 @@ function resolveGitRoot(canonicalDir) {
 function toExistingDir(raw) {
   try {
     const candidate = raw.startsWith("file://") ? fileURLToPath2(raw) : raw;
-    if (!candidate || !fs11.existsSync(candidate) || !fs11.statSync(candidate).isDirectory()) return null;
-    return fs11.realpathSync(candidate);
+    if (!candidate || !fs13.existsSync(candidate) || !fs13.statSync(candidate).isDirectory()) return null;
+    return fs13.realpathSync(candidate);
   } catch {
     return null;
   }
@@ -27343,7 +28036,7 @@ function resolveCommonLockRoot(canonicalDir, workspaceRoots = []) {
   if (gitRoot) return gitRoot;
   const bestRoot = bestWorkspaceRoot(canonicalDir, workspaceRoots);
   if (bestRoot) {
-    const rel = path8.relative(bestRoot, canonicalDir).replace(/\\/g, "/");
+    const rel = path10.relative(bestRoot, canonicalDir).replace(/\\/g, "/");
     return { lockRoot: bestRoot, relPrefix: rel === "." ? "" : rel };
   }
   return { lockRoot: canonicalDir, relPrefix: "" };
@@ -27351,26 +28044,26 @@ function resolveCommonLockRoot(canonicalDir, workspaceRoots = []) {
 function collectWildcardSymlinkTargets(canonicalDir, scope, out) {
   const prefix = literalPrefixDir(scope);
   const prefixDir = prefix.replace(/\/+$/, "");
-  const scanRoot = prefixDir ? resolveCanonicalPath(path8.resolve(canonicalDir, prefixDir)) : canonicalDir;
+  const scanRoot = prefixDir ? resolveCanonicalPath(path10.resolve(canonicalDir, prefixDir)) : canonicalDir;
   const recursive = scope.slice(prefix.length).includes("**") || scope.slice(prefix.length).includes("/");
   const maxDepth = recursive ? 4 : 0;
   let visited = 0;
   const walk = (dir, relBase, depth) => {
     let entries;
     try {
-      entries = fs11.readdirSync(dir, { withFileTypes: true });
+      entries = fs13.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       if (++visited > 500) return;
-      const full = path8.join(dir, entry.name);
+      const full = path10.join(dir, entry.name);
       const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) {
         const target = resolveCanonicalPath(full);
         let isDir = false;
         try {
-          isDir = fs11.statSync(target).isDirectory();
+          isDir = fs13.statSync(target).isDirectory();
         } catch {
           isDir = false;
         }
@@ -27387,11 +28080,11 @@ function collectWildcardSymlinkTargets(canonicalDir, scope, out) {
   walk(scanRoot, prefixDir, 0);
 }
 function toAbsoluteScope(canonicalDir, scope) {
-  if (!hasWildcard(scope)) return resolveCanonicalPath(path8.resolve(canonicalDir, scope));
+  if (!hasWildcard(scope)) return resolveCanonicalPath(path10.resolve(canonicalDir, scope));
   const prefix = literalPrefixDir(scope);
   const prefixDir = prefix.replace(/\/+$/, "");
   if (!prefixDir) return `${canonicalDir}/${scope}`;
-  const canonicalPrefix = resolveCanonicalPath(path8.resolve(canonicalDir, prefixDir));
+  const canonicalPrefix = resolveCanonicalPath(path10.resolve(canonicalDir, prefixDir));
   return `${canonicalPrefix}/${scope.slice(prefix.length)}`;
 }
 function toAbsoluteScopes(canonicalDir, scopes) {
@@ -27410,7 +28103,7 @@ var FileOwnershipLockManager = class {
   waitersByRoot = /* @__PURE__ */ new Map();
   quarantinedRoots = /* @__PURE__ */ new Set();
   canonicalDir(dir) {
-    return fs11.existsSync(dir) ? fs11.realpathSync(path8.resolve(dir)) : path8.resolve(dir);
+    return fs13.existsSync(dir) ? fs13.realpathSync(path10.resolve(dir)) : path10.resolve(dir);
   }
   resolveNamespace(dir, workspaceRoots) {
     return resolveCommonLockRoot(this.canonicalDir(dir), workspaceRoots);
@@ -27545,182 +28238,6 @@ var FileOwnershipLockManager = class {
   }
 };
 
-// src/opencode/go-quota-helpers.ts
-import crypto4 from "node:crypto";
-import fs12 from "node:fs";
-import path9 from "node:path";
-var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
-function extractApiKey(cred) {
-  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
-  }
-  return null;
-}
-function hashCredentialKey(apiKey) {
-  return crypto4.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
-}
-async function defaultFetchGoUsage(apiKey, signal) {
-  const timeout = AbortSignal.timeout(5e3);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const res = await fetch(OPENCODE_GO_USAGE_URL, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-    redirect: "error",
-    signal: combined
-  });
-  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
-  const parsed = parseGoUsagePayload(await res.json());
-  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
-  return parsed;
-}
-var RECOGNIZED_WINDOW_STATUSES = /* @__PURE__ */ new Set(["ok", "rate-limited"]);
-function parseWindow(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw;
-  const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
-  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
-  const percent = r.percent;
-  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
-  const resetsAt = typeof r.resetsAt === "string" && r.resetsAt.trim() ? r.resetsAt.trim() : null;
-  return { status, percent, resetsAt };
-}
-function parseGoUsagePayload(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const root = raw;
-  const u = root.usage && typeof root.usage === "object" ? root.usage : root;
-  const rolling = parseWindow(u.rolling);
-  const weekly = parseWindow(u.weekly);
-  const monthly = parseWindow(u.monthly);
-  if (!rolling || !weekly || !monthly) return null;
-  return { rolling, weekly, monthly };
-}
-function isWindowDepleted(win) {
-  return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
-}
-function isAccountHealthy(usage) {
-  return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
-}
-function getDepletedResetTimestamp(usage, nowMs) {
-  const candidates = [];
-  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
-    if (!isWindowDepleted(win) || !win.resetsAt) continue;
-    const ts = Date.parse(win.resetsAt);
-    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
-  }
-  if (candidates.length === 0) return null;
-  return Math.max(...candidates);
-}
-function computeBottleneckPercent(usage) {
-  return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
-}
-function compareResetTs(a, b) {
-  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.NaN;
-  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.NaN;
-  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
-  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
-  return va === vb ? 0 : va < vb ? -1 : 1;
-}
-function selectBestHealthyAccount(candidates) {
-  const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
-  if (healthy.length === 0) return null;
-  healthy.sort(
-    (a, b) => compareResetTs(a.usage.monthly, b.usage.monthly) || compareResetTs(a.usage.weekly, b.usage.weekly) || computeBottleneckPercent(a.usage) - computeBottleneckPercent(b.usage) || a.usage.monthly.percent - b.usage.monthly.percent || a.usage.weekly.percent - b.usage.weekly.percent || a.usage.rolling.percent - b.usage.rolling.percent
-  );
-  return healthy[0];
-}
-function positiveNumber(value) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
-}
-function quotaMetadata(meta) {
-  if (typeof meta === "string") return { text: meta };
-  if (!meta || typeof meta !== "object") return { text: "" };
-  const m = meta;
-  const text = [m.type, m.code, m.message, m.reason, m.name].filter((v) => typeof v === "string").join(" ");
-  return { text, retryAfterMs: positiveNumber(m.retryAfterMs) };
-}
-function isExplicitGoQuotaError(err) {
-  const msg = String(err?.message ?? err ?? "");
-  const meta = quotaMetadata(err?.quotaMeta);
-  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
-  const retryAfterMs = meta.retryAfterMs ?? positiveNumber(err?.retryAfterMs) ?? (messageRetry ? positiveNumber(Number(messageRetry[1])) : void 0);
-  const lower = `${msg} ${meta.text}`.toLowerCase();
-  const rawMeta = err?.quotaMeta;
-  const metaObj = rawMeta && typeof rawMeta === "object" ? rawMeta : null;
-  const hasGoMarker = lower.includes("provider.go-limit") || lower.includes("gousagelimiterror") || lower.includes("opencode go") && lower.includes("usage limit reached");
-  const hasNonGoLabel = Boolean(
-    typeof metaObj?.type === "string" && metaObj.type.trim() || typeof metaObj?.code === "string" && metaObj.code.trim()
-  );
-  const isGenericUpstream = lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
-  const explicit = hasGoMarker || Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== void 0;
-  if (!explicit) return { explicit: false };
-  return { explicit: true, ...retryAfterMs ? { retryAfterMs } : {} };
-}
-function awaitWithCallerSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      }
-    );
-  });
-}
-async function withGoRotationLock(dataDir, fn) {
-  if (!dataDir) return { locked: true, value: await fn() };
-  const dir = path9.join(dataDir, "locks");
-  fs12.mkdirSync(dir, { recursive: true, mode: 448 });
-  const lockPath = path9.join(dir, "go-rotation.lock");
-  let handle;
-  try {
-    handle = acquireIndexLock(lockPath);
-  } catch (err) {
-    return {
-      locked: false,
-      reason: `Could not acquire cross-process OpenCode Go rotation lock (${err.message}); deferring credential activation.`
-    };
-  }
-  try {
-    return { locked: true, value: await fn() };
-  } finally {
-    releaseIndexLock(handle);
-  }
-}
-async function verifyAndActivateGoCredential(opts) {
-  const locked = await withGoRotationLock(opts.dataDir, async () => {
-    let liveCreds;
-    try {
-      liveCreds = await opts.listGoCredentials();
-    } catch (err) {
-      return {
-        status: "deferred",
-        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${err.message}); preserving active credential.`
-      };
-    }
-    const liveActive = liveCreds.filter((c) => c.active);
-    if (liveActive.length !== 1) {
-      return {
-        status: "deferred",
-        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`
-      };
-    }
-    if (liveActive[0].id !== opts.expectedActiveId) {
-      return { status: "already_changed", current: liveActive[0] };
-    }
-    await opts.activateCredential(opts.bestId);
-    return { status: "activated" };
-  });
-  if (!locked.locked) return { status: "deferred", reason: locked.reason };
-  return locked.value;
-}
-
 // src/opencode/go-quota.ts
 var OpenCodeGoQuotaRotator = class {
   dataDir;
@@ -27734,6 +28251,15 @@ var OpenCodeGoQuotaRotator = class {
   cacheGeneration = /* @__PURE__ */ new Map();
   inFlightRotation = null;
   lastRotation = null;
+  activeLabel;
+  /** Synchronous, zero-network active Go credential LABEL (never key/id); undefined until accounts are read. */
+  getActiveCredentialLabel() {
+    return this.activeLabel ? this.activeLabel.slice(0, 64) : void 0;
+  }
+  cacheActiveLabel(creds) {
+    const active = creds.filter((c) => c.active);
+    this.activeLabel = active.length === 1 ? active[0].label : void 0;
+  }
   bumpGeneration(credId) {
     const next = (this.cacheGeneration.get(credId) ?? 0) + 1;
     this.cacheGeneration.set(credId, next);
@@ -27794,7 +28320,9 @@ var OpenCodeGoQuotaRotator = class {
   async listGoCredentials(client, signal) {
     if (typeof client.listCredentials !== "function") return [];
     const all = await client.listCredentials(signal);
-    return all.filter((c) => c.integrationID === "opencode" && Boolean(extractApiKey(c)));
+    const goCreds = all.filter((c) => c.integrationID === "opencode" && Boolean(extractApiKey(c)));
+    this.cacheActiveLabel(goCreds);
+    return goCreds;
   }
   async handleRateLimitError(client, err, signal) {
     if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
@@ -27880,11 +28408,7 @@ var OpenCodeGoQuotaRotator = class {
       if (explicitInfo.explicit) return { usage: null };
       return {
         usage: null,
-        decision: {
-          action: "model_fallback",
-          rotated: false,
-          reason: "OpenCode Go usage API unreachable during generic 429 verification; preserving active account."
-        }
+        decision: { action: "model_fallback", rotated: false, reason: "OpenCode Go usage API unreachable during generic 429 verification; preserving active account." }
       };
     }
   }
@@ -27924,34 +28448,15 @@ var OpenCodeGoQuotaRotator = class {
     return lockUntil;
   }
   async collectCandidateAccounts(creds, active, nowMs, signal, resetTimestamps) {
-    const candidates = [];
-    let unverifiedCount = 0;
-    for (const cred of creds) {
-      if (cred.id === active.id) continue;
-      const lockedTs = this.isLocked(cred.id, nowMs);
-      if (lockedTs) {
-        resetTimestamps.push(lockedTs);
-        continue;
-      }
-      const probe = await this.probeCandidate(cred, nowMs, signal);
-      if (probe.usage) {
-        candidates.push({ id: cred.id, label: cred.label, usage: probe.usage });
-      } else {
-        if (probe.unverified) unverifiedCount++;
-        if (probe.resetTs) resetTimestamps.push(probe.resetTs);
-      }
-    }
-    return { candidates, unverifiedCount };
-  }
-  async probeCandidate(cred, nowMs, signal) {
-    try {
-      const usage = await this.getUsageForCredential(cred, { forceRefresh: false, signal });
-      if (!usage) return { usage: null, resetTs: null, unverified: true };
-      if (isAccountHealthy(usage)) return { usage, resetTs: null, unverified: false };
-      return { usage: null, resetTs: getDepletedResetTimestamp(usage, nowMs), unverified: false };
-    } catch {
-      return { usage: null, resetTs: null, unverified: true };
-    }
+    return collectCandidateAccounts({
+      creds,
+      activeId: active.id,
+      nowMs,
+      signal,
+      resetTimestamps,
+      lockedUntil: (id, at) => this.isLocked(id, at),
+      getUsage: (cred, forceRefresh, sig) => this.getUsageForCredential(cred, { forceRefresh, signal: sig })
+    });
   }
   async activateBestCandidate(client, active, candidates, resetTimestamps, credentialCount, unverifiedCount, signal) {
     const best = selectBestHealthyAccount(candidates);
@@ -27983,6 +28488,7 @@ var OpenCodeGoQuotaRotator = class {
         bestId: best.id
       });
       if (outcome.status === "already_changed") {
+        this.activeLabel = outcome.current.label;
         return {
           action: "retry_same_model",
           rotated: false,
@@ -27992,24 +28498,15 @@ var OpenCodeGoQuotaRotator = class {
         };
       }
       if (outcome.status === "deferred") {
-        return {
-          action: "model_fallback",
-          rotated: false,
-          fromLabel: active.label,
-          reason: outcome.reason
-        };
+        return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: outcome.reason };
       }
     } catch (actErr) {
-      return {
-        action: "model_fallback",
-        rotated: false,
-        fromLabel: active.label,
-        reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText(actErr.message)}); falling back to next model.`
-      };
+      return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText(actErr.message)}); falling back to next model.` };
     }
     const bottleneck = computeBottleneckPercent(best.usage);
     const resetNote = best.usage.monthly.resetsAt ? `, monthly resets ${best.usage.monthly.resetsAt}` : "";
     this.lastRotation = { at: this.now(), toId: best.id, toLabel: best.label, bottleneckPercent: bottleneck };
+    this.activeLabel = best.label;
     return {
       action: "retry_same_model",
       rotated: true,
@@ -28052,6 +28549,202 @@ var OpenCodeGoQuotaRotator = class {
     }
   }
 };
+
+// src/lock-leases.ts
+import crypto11 from "node:crypto";
+import fs22 from "node:fs";
+import path18 from "node:path";
+
+// src/runner/helpers.ts
+import crypto7 from "node:crypto";
+
+// src/runner/execution-helpers.ts
+import { execFile } from "node:child_process";
+import crypto6 from "node:crypto";
+import fs16 from "node:fs";
+import path13 from "node:path";
+import { promisify } from "node:util";
+
+// src/attachments.ts
+import fs14 from "node:fs";
+import path11 from "node:path";
+import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
+var MAX_ATTACHMENTS = 8;
+var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+var MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+var ATTACHMENT_MODALITY_BY_EXT = {
+  ".png": "image",
+  ".jpg": "image",
+  ".jpeg": "image",
+  ".webp": "image",
+  ".gif": "image",
+  ".pdf": "pdf"
+};
+var URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+function toPosixRel(p) {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function isFloorBlockedRelative(relPath) {
+  const normalized = toPosixRel(relPath);
+  return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
+}
+function isContainedInAnyRoot(candidate, roots) {
+  return roots.some((root) => isPathInsideDir(candidate, root));
+}
+function statRegularAttachment(canonicalPath, rawPath) {
+  const nonBlock = typeof fs14.constants.O_NONBLOCK === "number" ? fs14.constants.O_NONBLOCK : 0;
+  const noFollow = typeof fs14.constants.O_NOFOLLOW === "number" ? fs14.constants.O_NOFOLLOW : 0;
+  let fd;
+  try {
+    fd = fs14.openSync(canonicalPath, fs14.constants.O_RDONLY | nonBlock | noFollow);
+  } catch (err) {
+    throw new Error(`Attachment "${rawPath}" could not be opened: ${err.message}`);
+  }
+  try {
+    const st = fs14.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`Attachment "${rawPath}" must be a regular file (directories, FIFOs, and device nodes are rejected).`);
+    }
+    return st;
+  } finally {
+    fs14.closeSync(fd);
+  }
+}
+function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
+  if (rawPaths.length > MAX_ATTACHMENTS) {
+    throw new Error(`Too many attachments (${rawPaths.length}); maximum is ${MAX_ATTACHMENTS}.`);
+  }
+  const realCwd = fs14.existsSync(cwd) ? fs14.realpathSync(path11.resolve(cwd)) : path11.resolve(cwd);
+  const normalizedRoots = (authorizedRoots ?? []).map((r) => {
+    try {
+      return r.startsWith("file://") ? fileURLToPath3(r) : r;
+    } catch {
+      return "";
+    }
+  }).filter((r) => r.length > 0).map((r) => path11.resolve(r));
+  const roots = Array.from(/* @__PURE__ */ new Set([realCwd, ...normalizedRoots]));
+  const seenCanonical = /* @__PURE__ */ new Set();
+  const validated = [];
+  let totalBytes = 0;
+  for (const raw of rawPaths) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes("\0")) {
+      throw new Error(`Invalid attachment path: "${raw}".`);
+    }
+    if (URL_SCHEME_RE.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("media:")) {
+      throw new Error(`Attachment "${raw}" must be a local file path inside an authorized workspace root (URLs/data URIs are not allowed).`);
+    }
+    const candidate = path11.isAbsolute(trimmed) ? path11.resolve(trimmed) : path11.resolve(realCwd, trimmed);
+    if (!fs14.existsSync(candidate)) {
+      throw new Error(`Attachment file does not exist: "${raw}".`);
+    }
+    const canonicalPath = fs14.realpathSync(candidate);
+    if (!isContainedInAnyRoot(candidate, roots) || !isContainedInAnyRoot(canonicalPath, roots)) {
+      throw new Error(`Attachment "${raw}" resolves outside authorized workspace roots.`);
+    }
+    const relFromCwd = toPosixRel(path11.relative(realCwd, canonicalPath));
+    const displayRel = toPosixRel(path11.relative(realCwd, candidate));
+    if (isFloorBlockedRelative(relFromCwd) || isFloorBlockedRelative(displayRel) || isFloorBlockedRelative(path11.basename(canonicalPath))) {
+      throw new Error(`Attachment "${raw}" is blocked by secret/git floor rules.`);
+    }
+    const ext = path11.extname(canonicalPath).toLowerCase();
+    const modality = ATTACHMENT_MODALITY_BY_EXT[ext];
+    if (!modality) {
+      throw new Error(
+        `Attachment "${raw}" has unsupported extension "${ext || "(none)"}". Supported extensions: ${Object.keys(ATTACHMENT_MODALITY_BY_EXT).join(", ")}.`
+      );
+    }
+    const st = statRegularAttachment(canonicalPath, raw);
+    if (st.size <= 0) {
+      throw new Error(`Attachment "${raw}" is empty (0 bytes).`);
+    }
+    if (st.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`Attachment "${raw}" (${st.size} bytes) exceeds per-file limit of ${MAX_ATTACHMENT_BYTES} bytes.`);
+    }
+    if (seenCanonical.has(canonicalPath)) continue;
+    seenCanonical.add(canonicalPath);
+    totalBytes += st.size;
+    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      throw new Error(`Total attachment size (${totalBytes} bytes) exceeds ${MAX_TOTAL_ATTACHMENT_BYTES} bytes limit.`);
+    }
+    const relName = !relFromCwd.startsWith("..") && !path11.isAbsolute(relFromCwd) ? relFromCwd : path11.basename(canonicalPath);
+    validated.push({
+      rawPath: raw,
+      canonicalPath,
+      relName,
+      modality,
+      sizeBytes: st.size,
+      fileAttachment: { uri: pathToFileURL(canonicalPath).href, name: relName }
+    });
+  }
+  return validated;
+}
+function filterModelsForAttachments(candidates, catalogMap, attachments, warnings) {
+  if (attachments.length === 0) return candidates;
+  const required2 = Array.from(new Set(attachments.map((a) => a.modality)));
+  const compatible = [];
+  const rejectedDetails = [];
+  for (const ref of candidates) {
+    const key = `${ref.providerID}/${ref.modelID}`;
+    const info = catalogMap.get(key);
+    const declared = info?.inputModalities;
+    if (!declared) {
+      warnings.push(
+        `Model "${formatModelRef(ref)}" did not declare inputModalities; relying on host validation for attached ${required2.join("+")} input(s).`
+      );
+      compatible.push(ref);
+      continue;
+    }
+    const missing = required2.filter((mod) => !declared.includes(mod));
+    if (missing.length === 0) {
+      compatible.push(ref);
+    } else {
+      const detail = `${formatModelRef(ref)} lacks [${missing.join(", ")}] (supports [${declared.join(", ")}])`;
+      rejectedDetails.push(detail);
+      warnings.push(`Skipped candidate ${detail} for attached ${required2.join("+")} input(s).`);
+    }
+  }
+  if (compatible.length === 0) {
+    throw new Error(
+      `No configured model candidate supports required attachment modality [${required2.join(", ")}]: ${rejectedDetails.join("; ")}.`
+    );
+  }
+  return compatible;
+}
+function isFieldValidationReject(err, field) {
+  if (!(err instanceof OpenCodeHttpError)) return false;
+  if (err.status !== 400 && err.status !== 422) return false;
+  const text = `${err.message} ${err.body}`.toLowerCase();
+  return text.includes(`'${field}'`) || text.includes(`"${field}"`) || new RegExp(`\\b${field}\\b`).test(text);
+}
+async function dispatchPromptWithNativeAttachments(opts) {
+  const effectiveFiles = opts.revalidateFiles ? opts.revalidateFiles() : opts.files;
+  const payload = {
+    text: opts.text,
+    id: opts.messageId,
+    ...opts.delivery ? { delivery: opts.delivery } : {},
+    ...effectiveFiles && effectiveFiles.length > 0 ? { files: effectiveFiles } : {},
+    ...opts.skills && opts.skills.length > 0 ? { skills: opts.skills } : {}
+  };
+  try {
+    await opts.client.promptSession(opts.sessionId, payload, opts.signal);
+  } catch (err) {
+    if (payload.files && isFieldValidationReject(err, "files")) {
+      throw new Error(
+        `OpenCode server rejected native file attachments (files[]) with HTTP ${err.status}. Upgrade OpenCode to >=2.5 or omit attachments; refusing to silently drop attached files.`
+      );
+    }
+    if (payload.skills && isFieldValidationReject(err, "skills") && !isFieldValidationReject(err, "files")) {
+      opts.warnings.push(
+        "OpenCode server rejected native prompt skills[] attachment (older server schema); retried prompt relying on instruction-level skill recommendations."
+      );
+      const { skills: _omitted, ...rest } = payload;
+      await opts.client.promptSession(opts.sessionId, { ...rest, id: `${opts.messageId}_ns` }, opts.signal);
+      return;
+    }
+    throw err;
+  }
+}
 
 // src/skill-search.ts
 var QUERY_SYNONYM_MAP = /* @__PURE__ */ new Map([
@@ -28163,13 +28856,13 @@ function findSkills(catalog, opts = {}) {
 }
 
 // src/skills.ts
-import fs13 from "node:fs";
+import fs15 from "node:fs";
 import os2 from "node:os";
-import path10 from "node:path";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
+import path12 from "node:path";
+import { fileURLToPath as fileURLToPath4 } from "node:url";
 var VALID_SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 var MAX_SKILL_FILE_BYTES = 256 * 1024;
-var PROJECT_SKILL_SUBDIRS = [path10.join(".agents", "skills"), path10.join(".opencode", "skills"), path10.join(".claude", "skills")];
+var PROJECT_SKILL_SUBDIRS = [path12.join(".agents", "skills"), path12.join(".opencode", "skills"), path12.join(".claude", "skills")];
 function isSensitiveSecretPath(filePath) {
   const normalized = filePath.replace(/\\/g, "/").toLowerCase();
   if (normalized === "/etc" || normalized.startsWith("/etc/")) return true;
@@ -28182,42 +28875,42 @@ function assertSafeCanonical(canonical, expected) {
   if (isSensitiveSecretPath(canonical)) throw new Error("resolves to a sensitive system or secret path");
 }
 function readVerifiedFd(fd, expected) {
-  const st = fs13.fstatSync(fd);
+  const st = fs15.fstatSync(fd);
   if (!st.isFile()) throw new Error("SKILL.md is not a regular file");
   if (st.size > MAX_SKILL_FILE_BYTES) throw new Error(`SKILL.md exceeds ${MAX_SKILL_FILE_BYTES} byte limit`);
   try {
-    assertSafeCanonical(fs13.realpathSync(`/proc/self/fd/${fd}`), expected);
+    assertSafeCanonical(fs15.realpathSync(`/proc/self/fd/${fd}`), expected);
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
-  return fs13.readFileSync(fd, "utf8");
+  return fs15.readFileSync(fd, "utf8");
 }
 function readSkillFileSafely(filePath, discoveredRealPath) {
-  const canonical = fs13.realpathSync(filePath);
+  const canonical = fs15.realpathSync(filePath);
   assertSafeCanonical(canonical, discoveredRealPath ?? canonical);
-  const fd = fs13.openSync(filePath, fs13.constants.O_RDONLY | (fs13.constants.O_NONBLOCK ?? 0));
+  const fd = fs15.openSync(filePath, fs15.constants.O_RDONLY | (fs15.constants.O_NONBLOCK ?? 0));
   try {
     return readVerifiedFd(fd, discoveredRealPath ?? canonical);
   } finally {
-    fs13.closeSync(fd);
+    fs15.closeSync(fd);
   }
 }
 function defaultGlobalSkillDirs(homeDir = os2.homedir()) {
-  const dirs = [path10.join(homeDir, ".gemini", "config", "skills"), path10.join(homeDir, ".config", "opencode", "skills")];
-  const pluginsDir = path10.join(homeDir, ".gemini", "config", "plugins");
+  const dirs = [path12.join(homeDir, ".gemini", "config", "skills"), path12.join(homeDir, ".config", "opencode", "skills")];
+  const pluginsDir = path12.join(homeDir, ".gemini", "config", "plugins");
   try {
-    for (const entry of fs13.readdirSync(pluginsDir, { withFileTypes: true })) {
+    for (const entry of fs15.readdirSync(pluginsDir, { withFileTypes: true })) {
       if (!entry.isDirectory() && !entry.isSymbolicLink() || entry.name === "agy-opencode-maestro") continue;
-      const skillDir = path10.join(pluginsDir, entry.name, "skills");
-      if (fs13.existsSync(skillDir)) dirs.push(skillDir);
+      const skillDir = path12.join(pluginsDir, entry.name, "skills");
+      if (fs15.existsSync(skillDir)) dirs.push(skillDir);
     }
   } catch {
   }
   return dirs;
 }
 function defaultBuiltinSkillDir(pluginRoot) {
-  if (pluginRoot) return path10.join(pluginRoot, "worker-skills");
-  return path10.resolve(path10.dirname(fileURLToPath3(import.meta.url)), "..", "worker-skills");
+  if (pluginRoot) return path12.join(pluginRoot, "worker-skills");
+  return path12.resolve(path12.dirname(fileURLToPath4(import.meta.url)), "..", "worker-skills");
 }
 function isBlockScalar(val) {
   return val === ">" || val === ">-" || val === "|" || val === "|-";
@@ -28290,9 +28983,9 @@ function extractFirstLine(body) {
 }
 function resolveBoundaryCandidate(raw, canonicalCwd) {
   try {
-    const candidate = raw.startsWith("file://") ? fileURLToPath3(raw) : raw;
-    if (!candidate || !fs13.existsSync(candidate) || !fs13.statSync(candidate).isDirectory()) return null;
-    const realRoot = fs13.realpathSync(candidate);
+    const candidate = raw.startsWith("file://") ? fileURLToPath4(raw) : raw;
+    if (!candidate || !fs15.existsSync(candidate) || !fs15.statSync(candidate).isDirectory()) return null;
+    const realRoot = fs15.realpathSync(candidate);
     return isPathInsideDir(canonicalCwd, realRoot) ? realRoot : null;
   } catch {
     return null;
@@ -28315,12 +29008,12 @@ function collectProjectRoots(cwd, boundaryRoots) {
   let foundGit = false;
   for (let depth = 0; depth < 25; depth++) {
     roots.push(cursor);
-    if (fs13.existsSync(path10.join(cursor, ".git"))) {
+    if (fs15.existsSync(path12.join(cursor, ".git"))) {
       foundGit = true;
       break;
     }
     if (cursor === boundary) break;
-    const parent = path10.dirname(cursor);
+    const parent = path12.dirname(cursor);
     if (parent === cursor || !isPathInsideDir(parent, boundary)) break;
     cursor = parent;
   }
@@ -28328,16 +29021,16 @@ function collectProjectRoots(cwd, boundaryRoots) {
 }
 function readSkillDefinition(skillFile) {
   try {
-    const st = fs13.statSync(skillFile);
+    const st = fs15.statSync(skillFile);
     if (!st.isFile()) return { skip: { path: skillFile, reason: "SKILL.md is not a regular file" } };
     if (st.size > MAX_SKILL_FILE_BYTES) {
       return { skip: { path: skillFile, reason: `SKILL.md exceeds ${MAX_SKILL_FILE_BYTES} byte discovery limit` } };
     }
-    const discoveredRealPath = fs13.realpathSync(skillFile);
+    const discoveredRealPath = fs15.realpathSync(skillFile);
     if (isSensitiveSecretPath(skillFile) || isSensitiveSecretPath(discoveredRealPath)) {
       return { skip: { path: skillFile, reason: "SKILL.md resolves to a sensitive system or secret path" } };
     }
-    return { raw: fs13.readFileSync(discoveredRealPath, "utf8"), discoveredRealPath };
+    return { raw: fs15.readFileSync(discoveredRealPath, "utf8"), discoveredRealPath };
   } catch (err) {
     return { skip: { path: skillFile, reason: `Read error: ${err.message}` } };
   }
@@ -28365,10 +29058,10 @@ function claimSkillName(ctx, skillFile, skillName) {
 }
 function scanSkillEntry(rootDir, entry, source, ctx) {
   if (!isScannableSkillEntry(entry)) return;
-  const entryPath = path10.join(rootDir, entry.name);
+  const entryPath = path12.join(rootDir, entry.name);
   if (escapesTrustedRoot(ctx, entryPath, rootDir, "Symlink escapes trusted skill root")) return;
-  const skillFile = path10.join(entryPath, "SKILL.md");
-  if (!fs13.existsSync(skillFile)) return;
+  const skillFile = path12.join(entryPath, "SKILL.md");
+  if (!fs15.existsSync(skillFile)) return;
   if (escapesTrustedRoot(ctx, skillFile, rootDir, "SKILL.md symlink escapes trusted skill root")) return;
   const read = readSkillDefinition(skillFile);
   if ("skip" in read) {
@@ -28384,20 +29077,20 @@ function scanSkillEntry(rootDir, entry, source, ctx) {
     description,
     source,
     path: read.discoveredRealPath,
-    ...ctx.strictContainment ? { rootBoundary: fs13.realpathSync(rootDir) } : {},
+    ...ctx.strictContainment ? { rootBoundary: fs15.realpathSync(rootDir) } : {},
     discoveredRealPath: read.discoveredRealPath,
     excerpt: parsed.body.slice(0, 800)
   });
 }
 function scanSkillsDirectory(rootDir, source, seenNames, skills, skipped, strictContainment, repoBoundaryDir) {
-  if (!fs13.existsSync(rootDir)) return;
+  if (!fs15.existsSync(rootDir)) return;
   if (strictContainment && repoBoundaryDir && !isPathInsideDir(rootDir, repoBoundaryDir)) {
     skipped.push({ path: rootDir, reason: "Symlinked skill root escapes repository boundary" });
     return;
   }
   let entries;
   try {
-    entries = fs13.readdirSync(rootDir, { withFileTypes: true });
+    entries = fs15.readdirSync(rootDir, { withFileTypes: true });
   } catch (err) {
     skipped.push({ path: rootDir, reason: `Cannot read skill directory: ${err.message}` });
     return;
@@ -28407,12 +29100,12 @@ function scanSkillsDirectory(rootDir, source, seenNames, skills, skipped, strict
   for (const entry of entries) scanSkillEntry(rootDir, entry, source, ctx);
 }
 function scanProjectSkills(opts, seenNames, skills, skipped) {
-  if (!opts.cwd || !fs13.existsSync(opts.cwd)) return;
+  if (!opts.cwd || !fs15.existsSync(opts.cwd)) return;
   const projectDirs = collectProjectRoots(opts.cwd, opts.boundaryRoots);
   const repoBoundary = projectDirs.at(-1) ?? resolveCanonicalPath(opts.cwd);
   for (const dir of projectDirs) {
     for (const relSub of PROJECT_SKILL_SUBDIRS) {
-      scanSkillsDirectory(path10.join(dir, relSub), "project", seenNames, skills, skipped, true, repoBoundary);
+      scanSkillsDirectory(path12.join(dir, relSub), "project", seenNames, skills, skipped, true, repoBoundary);
     }
   }
 }
@@ -28979,199 +29672,85 @@ function analyzeTaskRouting(opts) {
   };
 }
 
-// src/lock-leases.ts
-import crypto10 from "node:crypto";
-import fs21 from "node:fs";
-import path17 from "node:path";
-
-// src/runner/helpers.ts
-import crypto6 from "node:crypto";
-
-// src/runner/execution-helpers.ts
-import { execFile } from "node:child_process";
-import crypto5 from "node:crypto";
-import fs15 from "node:fs";
-import path12 from "node:path";
-import { promisify } from "node:util";
-
-// src/attachments.ts
-import fs14 from "node:fs";
-import path11 from "node:path";
-import { fileURLToPath as fileURLToPath4, pathToFileURL } from "node:url";
-var MAX_ATTACHMENTS = 8;
-var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-var MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-var ATTACHMENT_MODALITY_BY_EXT = {
-  ".png": "image",
-  ".jpg": "image",
-  ".jpeg": "image",
-  ".webp": "image",
-  ".gif": "image",
-  ".pdf": "pdf"
-};
-var URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
-function toPosixRel(p) {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+// src/runner/attempt-ledger.ts
+var MAX_PERSISTED_ATTEMPTS = 10;
+function capAttempts(attempts) {
+  if (attempts.length <= MAX_PERSISTED_ATTEMPTS) return [...attempts];
+  const headCount = Math.floor(MAX_PERSISTED_ATTEMPTS / 2);
+  const tailCount = MAX_PERSISTED_ATTEMPTS - headCount;
+  return [...attempts.slice(0, headCount), ...attempts.slice(-tailCount)];
 }
-function isFloorBlockedRelative(relPath) {
-  const normalized = toPosixRel(relPath);
-  return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
+function nextAttemptSeq(attempts) {
+  if (!attempts || attempts.length === 0) return 0;
+  return Math.max(...attempts.map((a) => a.seq)) + 1;
 }
-function isContainedInAnyRoot(candidate, roots) {
-  return roots.some((root) => isPathInsideDir(candidate, root));
+function sanitizeLabel(label) {
+  if (!label) return void 0;
+  const trimmed = label.trim();
+  if (!trimmed || /^cred_[A-Za-z0-9]/.test(trimmed)) return void 0;
+  return trimmed.slice(0, 64);
 }
-function statRegularAttachment(canonicalPath, rawPath) {
-  const nonBlock = typeof fs14.constants.O_NONBLOCK === "number" ? fs14.constants.O_NONBLOCK : 0;
-  const noFollow = typeof fs14.constants.O_NOFOLLOW === "number" ? fs14.constants.O_NOFOLLOW : 0;
-  let fd;
+function credentialLabelForModel(model, getActiveCredentialLabel) {
+  const providerID = typeof model === "string" ? model.split("/")[0] : model.providerID;
+  if (providerID !== "opencode-go") return void 0;
   try {
-    fd = fs14.openSync(canonicalPath, fs14.constants.O_RDONLY | nonBlock | noFollow);
-  } catch (err) {
-    throw new Error(`Attachment "${rawPath}" could not be opened: ${err.message}`);
-  }
-  try {
-    const st = fs14.fstatSync(fd);
-    if (!st.isFile()) {
-      throw new Error(`Attachment "${rawPath}" must be a regular file (directories, FIFOs, and device nodes are rejected).`);
-    }
-    return st;
-  } finally {
-    fs14.closeSync(fd);
+    return sanitizeLabel(getActiveCredentialLabel());
+  } catch {
+    return void 0;
   }
 }
-function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
-  if (rawPaths.length > MAX_ATTACHMENTS) {
-    throw new Error(`Too many attachments (${rawPaths.length}); maximum is ${MAX_ATTACHMENTS}.`);
-  }
-  const realCwd = fs14.existsSync(cwd) ? fs14.realpathSync(path11.resolve(cwd)) : path11.resolve(cwd);
-  const normalizedRoots = (authorizedRoots ?? []).map((r) => {
-    try {
-      return r.startsWith("file://") ? fileURLToPath4(r) : r;
-    } catch {
-      return "";
-    }
-  }).filter((r) => r.length > 0).map((r) => path11.resolve(r));
-  const roots = Array.from(/* @__PURE__ */ new Set([realCwd, ...normalizedRoots]));
-  const seenCanonical = /* @__PURE__ */ new Set();
-  const validated = [];
-  let totalBytes = 0;
-  for (const raw of rawPaths) {
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.includes("\0")) {
-      throw new Error(`Invalid attachment path: "${raw}".`);
-    }
-    if (URL_SCHEME_RE.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("media:")) {
-      throw new Error(`Attachment "${raw}" must be a local file path inside an authorized workspace root (URLs/data URIs are not allowed).`);
-    }
-    const candidate = path11.isAbsolute(trimmed) ? path11.resolve(trimmed) : path11.resolve(realCwd, trimmed);
-    if (!fs14.existsSync(candidate)) {
-      throw new Error(`Attachment file does not exist: "${raw}".`);
-    }
-    const canonicalPath = fs14.realpathSync(candidate);
-    if (!isContainedInAnyRoot(candidate, roots) || !isContainedInAnyRoot(canonicalPath, roots)) {
-      throw new Error(`Attachment "${raw}" resolves outside authorized workspace roots.`);
-    }
-    const relFromCwd = toPosixRel(path11.relative(realCwd, canonicalPath));
-    const displayRel = toPosixRel(path11.relative(realCwd, candidate));
-    if (isFloorBlockedRelative(relFromCwd) || isFloorBlockedRelative(displayRel) || isFloorBlockedRelative(path11.basename(canonicalPath))) {
-      throw new Error(`Attachment "${raw}" is blocked by secret/git floor rules.`);
-    }
-    const ext = path11.extname(canonicalPath).toLowerCase();
-    const modality = ATTACHMENT_MODALITY_BY_EXT[ext];
-    if (!modality) {
-      throw new Error(
-        `Attachment "${raw}" has unsupported extension "${ext || "(none)"}". Supported extensions: ${Object.keys(ATTACHMENT_MODALITY_BY_EXT).join(", ")}.`
-      );
-    }
-    const st = statRegularAttachment(canonicalPath, raw);
-    if (st.size <= 0) {
-      throw new Error(`Attachment "${raw}" is empty (0 bytes).`);
-    }
-    if (st.size > MAX_ATTACHMENT_BYTES) {
-      throw new Error(`Attachment "${raw}" (${st.size} bytes) exceeds per-file limit of ${MAX_ATTACHMENT_BYTES} bytes.`);
-    }
-    if (seenCanonical.has(canonicalPath)) continue;
-    seenCanonical.add(canonicalPath);
-    totalBytes += st.size;
-    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new Error(`Total attachment size (${totalBytes} bytes) exceeds ${MAX_TOTAL_ATTACHMENT_BYTES} bytes limit.`);
-    }
-    const relName = !relFromCwd.startsWith("..") && !path11.isAbsolute(relFromCwd) ? relFromCwd : path11.basename(canonicalPath);
-    validated.push({
-      rawPath: raw,
-      canonicalPath,
-      relName,
-      modality,
-      sizeBytes: st.size,
-      fileAttachment: { uri: pathToFileURL(canonicalPath).href, name: relName }
-    });
-  }
-  return validated;
-}
-function filterModelsForAttachments(candidates, catalogMap, attachments, warnings) {
-  if (attachments.length === 0) return candidates;
-  const required2 = Array.from(new Set(attachments.map((a) => a.modality)));
-  const compatible = [];
-  const rejectedDetails = [];
-  for (const ref of candidates) {
-    const key = `${ref.providerID}/${ref.modelID}`;
-    const info = catalogMap.get(key);
-    const declared = info?.inputModalities;
-    if (!declared) {
-      warnings.push(
-        `Model "${formatModelRef(ref)}" did not declare inputModalities; relying on host validation for attached ${required2.join("+")} input(s).`
-      );
-      compatible.push(ref);
-      continue;
-    }
-    const missing = required2.filter((mod) => !declared.includes(mod));
-    if (missing.length === 0) {
-      compatible.push(ref);
-    } else {
-      const detail = `${formatModelRef(ref)} lacks [${missing.join(", ")}] (supports [${declared.join(", ")}])`;
-      rejectedDetails.push(detail);
-      warnings.push(`Skipped candidate ${detail} for attached ${required2.join("+")} input(s).`);
-    }
-  }
-  if (compatible.length === 0) {
-    throw new Error(
-      `No configured model candidate supports required attachment modality [${required2.join(", ")}]: ${rejectedDetails.join("; ")}.`
-    );
-  }
-  return compatible;
-}
-function isFieldValidationReject(err, field) {
-  if (!(err instanceof OpenCodeHttpError)) return false;
-  if (err.status !== 400 && err.status !== 422) return false;
-  const text = `${err.message} ${err.body}`.toLowerCase();
-  return text.includes(`'${field}'`) || text.includes(`"${field}"`) || new RegExp(`\\b${field}\\b`).test(text);
-}
-async function dispatchPromptWithNativeAttachments(opts) {
-  const effectiveFiles = opts.revalidateFiles ? opts.revalidateFiles() : opts.files;
-  const payload = {
-    text: opts.text,
-    id: opts.messageId,
-    ...opts.delivery ? { delivery: opts.delivery } : {},
-    ...effectiveFiles && effectiveFiles.length > 0 ? { files: effectiveFiles } : {},
-    ...opts.skills && opts.skills.length > 0 ? { skills: opts.skills } : {}
+function beginAttempt(attempts, opts) {
+  const record2 = {
+    seq: nextAttemptSeq(attempts),
+    model: opts.model.slice(0, 120),
+    ...sanitizeLabel(opts.credentialLabel) ? { credentialLabel: sanitizeLabel(opts.credentialLabel) } : {},
+    status: "failed",
+    durationMs: 0,
+    ...opts.queueMs !== void 0 ? { queueMs: Math.max(0, Math.trunc(opts.queueMs)) } : {},
+    ...opts.startedAt !== void 0 ? { startedAt: Math.trunc(opts.startedAt) } : {},
+    ...opts.sessionId ? { sessionId: opts.sessionId.slice(0, 128) } : {},
+    ...opts.retryOfSeq !== void 0 ? { retryOfSeq: Math.trunc(opts.retryOfSeq) } : {}
   };
-  try {
-    await opts.client.promptSession(opts.sessionId, payload, opts.signal);
-  } catch (err) {
-    if (payload.files && isFieldValidationReject(err, "files")) {
-      throw new Error(
-        `OpenCode server rejected native file attachments (files[]) with HTTP ${err.status}. Upgrade OpenCode to >=2.5 or omit attachments; refusing to silently drop attached files.`
-      );
-    }
-    if (payload.skills && isFieldValidationReject(err, "skills") && !isFieldValidationReject(err, "files")) {
-      opts.warnings.push(
-        "OpenCode server rejected native prompt skills[] attachment (older server schema); retried prompt relying on instruction-level skill recommendations."
-      );
-      const { skills: _omitted, ...rest } = payload;
-      await opts.client.promptSession(opts.sessionId, { ...rest, id: `${opts.messageId}_ns` }, opts.signal);
-      return;
-    }
-    throw err;
+  attempts.push(record2);
+  const capped = capAttempts(attempts);
+  attempts.length = 0;
+  attempts.push(...capped);
+  return attempts.find((a) => a.seq === record2.seq) ?? record2;
+}
+function finishAttempt(attempts, seq, patch) {
+  const record2 = attempts?.find((a) => a.seq === seq);
+  if (!record2) return void 0;
+  record2.status = patch.status;
+  if (patch.durationMs !== void 0) record2.durationMs = Math.max(0, Math.trunc(patch.durationMs));
+  if (patch.endedAt !== void 0) record2.endedAt = Math.trunc(patch.endedAt);
+  if (patch.errorCategory) record2.errorCategory = patch.errorCategory;
+  if (patch.sessionId) record2.sessionId = patch.sessionId.slice(0, 128);
+  if (patch.model) record2.model = patch.model.slice(0, 120);
+  const label = sanitizeLabel(patch.credentialLabel);
+  if (label) record2.credentialLabel = label;
+  return record2;
+}
+function recordSkippedAttempt(attempts, opts) {
+  const record2 = beginAttempt(attempts, opts);
+  record2.status = "skipped";
+  record2.durationMs = Math.max(0, Math.trunc(opts.durationMs ?? 0));
+  if (opts.errorCategory) record2.errorCategory = opts.errorCategory;
+  return record2;
+}
+function statusFromTaskStatus(status) {
+  switch (status) {
+    case "completed":
+      return "completed";
+    case "needs_input":
+      return "needs_input";
+    case "empty":
+      return "empty";
+    case "timed_out":
+      return "timed_out";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "failed";
   }
 }
 
@@ -29727,6 +30306,22 @@ async function prepareModelsAndSkills(ctx) {
     }
   }
   ctx.attemptCandidates = candidates;
+  {
+    const candidateKeys = new Set(candidates.map((c) => `${c.providerID}/${c.modelID}`));
+    const seenSkipped = /* @__PURE__ */ new Set();
+    for (const rawModel of [roleCfg.model, ...roleCfg.fallbacks]) {
+      try {
+        const ref = parseModelString(rawModel);
+        const key = `${ref.providerID}/${ref.modelID}`;
+        if (candidateKeys.has(key) || seenSkipped.has(key)) continue;
+        seenSkipped.add(key);
+        if (state.cooldowns.isModelCoolingDown(ref.providerID, ref.modelID)) {
+          recordSkippedAttempt(ctx.managed.attempts ??= [], { model: key, errorCategory: "rate_limit" });
+        }
+      } catch {
+      }
+    }
+  }
   const explicitSkills = input.skills ?? [];
   const shouldAutoSelect = config2.autoSelectSkills && explicitSkills.length === 0;
   if (shouldAutoSelect || roleCfg.defaultSkills.length > 0 || explicitSkills.length > 0) {
@@ -29770,10 +30365,10 @@ function cacheGitHead(cwd, value, ts) {
   return value;
 }
 function hasGitAncestor(startDir) {
-  let cur = path12.resolve(startDir);
+  let cur = path13.resolve(startDir);
   for (let depth = 0; depth < 32; depth++) {
-    if (fs15.existsSync(path12.join(cur, ".git"))) return true;
-    const parent = path12.dirname(cur);
+    if (fs16.existsSync(path13.join(cur, ".git"))) return true;
+    const parent = path13.dirname(cur);
     if (parent === cur) return false;
     cur = parent;
   }
@@ -29795,7 +30390,7 @@ async function readGitHeadSummary(cwd) {
     if (!sha) return cacheGitHead(cwd, void 0, now);
     let branch = "";
     try {
-      const headRaw = await fs15.promises.readFile(path12.resolve(cwd, gitDir, "HEAD"), "utf8");
+      const headRaw = await fs16.promises.readFile(path13.resolve(cwd, gitDir, "HEAD"), "utf8");
       const m = headRaw.trim().match(/^ref:\s*refs\/heads\/(.+)$/);
       if (m?.[1]) branch = m[1].trim();
     } catch {
@@ -29914,6 +30509,7 @@ function buildTurnParams(ctx, sessionId, modelStr, attempt, queueMs, execStartMs
     execStartMs,
     priorTokens: ctx.accTokens,
     priorCostUsd: ctx.accCostUsd,
+    priorTokenPresence: ctx.managed.tokenPresence,
     priorModifiedFiles: ctx.partialModifiedFiles,
     priorBoundaryViolation: ctx.priorBoundaryViolation,
     priorSkillsUsed: ctx.partialSkillsUsed,
@@ -29993,7 +30589,10 @@ function buildFailureTaskResult(opts, status, finalError, boundaryViolation, tru
       boundaryViolation: boundaryViolation ? true : void 0,
       progress: opts.progress,
       routing: opts.routing
-    })
+    }),
+    ...opts.tokenPresence ? { tokenPresence: opts.tokenPresence } : {},
+    ...opts.attempts && opts.attempts.length > 0 ? { attempts: opts.attempts } : {},
+    ...opts.executionStartedAt !== void 0 ? { executionStartedAt: opts.executionStartedAt } : {}
   };
 }
 function buildTerminalFailureResult(opts) {
@@ -30005,7 +30604,7 @@ function buildTerminalFailureResult(opts) {
   return { status, finalError, result };
 }
 function computePermissionHash(permissions, strictModelPolicy, allowedModels, opts = {}) {
-  return crypto5.createHash("sha256").update(
+  return crypto6.createHash("sha256").update(
     JSON.stringify({
       permissions,
       strictModelPolicy,
@@ -30090,7 +30689,7 @@ function toInstructionSkillKey(skillName) {
   if (safe && safe === lower) {
     return `agy-skill.${safe}`;
   }
-  const suffix = crypto6.createHash("sha256").update(skillName).digest("hex").slice(0, 6);
+  const suffix = crypto7.createHash("sha256").update(skillName).digest("hex").slice(0, 6);
   return `agy-skill.${safe || "skill"}-${suffix}`;
 }
 function formatToolBreadcrumb(event, toolNameByCallId) {
@@ -30393,16 +30992,16 @@ function awaitResumeChange(state, taskId, signal) {
 
 // src/runner/handoff-freshness.ts
 import { execFileSync as execFileSync5 } from "node:child_process";
-import crypto7 from "node:crypto";
-import fs16 from "node:fs";
-import path13 from "node:path";
+import crypto8 from "node:crypto";
+import fs17 from "node:fs";
+import path14 from "node:path";
 var MAX_FINGERPRINT_FILES = 20;
 var MAX_FINGERPRINT_BYTES = 2 * 1024 * 1024;
 function normalizeEvidencePath(raw) {
   return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
 function readShortGitHeadSync(cwd) {
-  if (!cwd || !fs16.existsSync(cwd)) return void 0;
+  if (!cwd || !fs17.existsSync(cwd)) return void 0;
   try {
     const out = execFileSync5("git", ["rev-parse", "--short", "HEAD"], {
       cwd,
@@ -30418,24 +31017,24 @@ function readShortGitHeadSync(cwd) {
 }
 function computeFileFingerprint(rootDir, relPath, maxMtimeMs) {
   const norm = normalizeEvidencePath(relPath);
-  if (!norm || path13.isAbsolute(norm)) return null;
-  const abs = path13.resolve(rootDir, norm);
+  if (!norm || path14.isAbsolute(norm)) return null;
+  const abs = path14.resolve(rootDir, norm);
   if (!isPathInsideDir(abs, rootDir)) return null;
   let fd = null;
   try {
-    const nonBlock = typeof fs16.constants.O_NONBLOCK === "number" ? fs16.constants.O_NONBLOCK : 0;
-    fd = fs16.openSync(abs, fs16.constants.O_RDONLY | nonBlock);
-    const st = fs16.fstatSync(fd);
+    const nonBlock = typeof fs17.constants.O_NONBLOCK === "number" ? fs17.constants.O_NONBLOCK : 0;
+    fd = fs17.openSync(abs, fs17.constants.O_RDONLY | nonBlock);
+    const st = fs17.fstatSync(fd);
     if (!st.isFile() || st.size > MAX_FINGERPRINT_BYTES) return null;
     if (maxMtimeMs !== void 0 && st.mtimeMs >= maxMtimeMs) return null;
-    const buf = fs16.readFileSync(fd);
-    return crypto7.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+    const buf = fs17.readFileSync(fd);
+    return crypto8.createHash("sha256").update(buf).digest("hex").slice(0, 16);
   } catch {
     return null;
   } finally {
     if (fd !== null) {
       try {
-        fs16.closeSync(fd);
+        fs17.closeSync(fd);
       } catch {
       }
     }
@@ -30462,10 +31061,10 @@ function classifyEvidenceFreshness(opts) {
   if (opts.artifactScope === "isolated-worktree") return "isolated";
   if (!opts.consumerCwd || opts.artifactScope === "unknown") return "unverified";
   const norm = normalizeEvidencePath(opts.filePath);
-  if (!norm || path13.isAbsolute(norm)) return "unverified";
-  const abs = path13.resolve(opts.consumerCwd, norm);
+  if (!norm || path14.isAbsolute(norm)) return "unverified";
+  const abs = path14.resolve(opts.consumerCwd, norm);
   if (!isPathInsideDir(abs, opts.consumerCwd)) return "unverified";
-  if (!fs16.existsSync(abs)) return "missing";
+  if (!fs17.existsSync(abs)) return "missing";
   if (opts.recordedFingerprint) {
     const currentFp = computeFileFingerprint(opts.consumerCwd, norm);
     if (!currentFp) return "unverified";
@@ -30482,7 +31081,10 @@ function formatFreshnessTag(freshness) {
   return ` [${freshness}]`;
 }
 
-// src/runner/recovery.ts
+// src/runner/persisted-record.ts
+function resultExtensions(result) {
+  return result;
+}
 function buildPersistedIdentity(managed, result, lockRoot) {
   return {
     taskId: managed.taskId,
@@ -30516,6 +31118,8 @@ function buildPersistedOwnership(state, managed) {
   };
 }
 function buildPersistedExecution(managed, result) {
+  const ext = resultExtensions(result);
+  const executionStartedAt = managed.executionStartedAt ?? ext?.executionStartedAt;
   return {
     turnGeneration: managed.turnGeneration,
     modelUsed: result?.modelUsed ?? managed.modelUsed,
@@ -30528,13 +31132,17 @@ function buildPersistedExecution(managed, result) {
     durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
     ...result?.queueMs !== void 0 ? { queueMs: result.queueMs } : {},
     ...result?.executionMs !== void 0 ? { executionMs: result.executionMs } : {},
+    ...executionStartedAt !== void 0 ? { executionStartedAt } : {},
     toolCount: result?.toolCount ?? managed.toolCount,
     ...managed.permissionRejectionCount !== void 0 ? { permissionRejectionCount: managed.permissionRejectionCount } : {}
   };
 }
 function buildPersistedMetrics(state, managed, result) {
+  const ext = resultExtensions(result);
+  const tokenPresence = ext?.tokenPresence ?? managed.tokenPresence;
   return {
     tokens: result?.tokens ?? emptyTokens(),
+    ...tokenPresence ? { tokenPresence } : {},
     costUsd: result?.costUsd ?? 0,
     ...result?.costProvenance ? { costProvenance: result.costProvenance } : {},
     filesChanged: result?.filesChanged ?? [],
@@ -30554,6 +31162,8 @@ function buildPersistedVerification(result) {
 }
 function buildPersistedOutcome(managed, result) {
   const verification = buildPersistedVerification(result);
+  const ext = resultExtensions(result);
+  const attempts = ext?.attempts ?? managed.attempts;
   return {
     ...result?.routing ? { routing: result.routing } : {},
     ...managed.collaborationGroupId ?? result?.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId } : {},
@@ -30572,71 +31182,25 @@ function buildPersistedOutcome(managed, result) {
     ...result?.structured ? { structured: result.structured } : {},
     ...verification ? { verification } : {},
     ...managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {},
-    ...managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0 ? { fileFingerprints: managed.fileFingerprints } : {}
+    ...managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0 ? { fileFingerprints: managed.fileFingerprints } : {},
+    ...attempts && attempts.length > 0 ? { attempts } : {}
   };
 }
-function captureResultEvidence(managed, result) {
-  if (!result) return;
-  const refs = [
-    ...result.filesChanged ?? [],
-    ...(result.structured?.findings ?? []).map((f) => f.file).filter((f) => Boolean(f))
-  ];
-  const maxMtimeMs = !isWriteRole(managed.baseRole) ? managed.execStartedAt : void 0;
-  const snap = captureEvidenceSnapshot(
-    managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd,
-    refs,
-    20,
-    { maxMtimeMs }
-  );
-  managed.sourceRevision = snap.revision;
-  managed.fileFingerprints = snap.fileFingerprints;
-}
-function persistTask(state, managed, result, opts = {}) {
-  const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
-  managed.lockRoot = lockRoot;
-  const record2 = {
+function buildPersistedRecord(state, managed, result, lockRoot) {
+  return {
     ...buildPersistedIdentity(managed, result, lockRoot),
     ...buildPersistedWorkspace(managed),
     ...buildPersistedOwnership(state, managed),
     ...buildPersistedExecution(managed, result),
     ...buildPersistedMetrics(state, managed, result),
+    ...pickLineageFields(managed),
     ...buildPersistedOutcome(managed, result)
   };
-  state.runLogs.saveTaskRecord(record2, { strict: opts.strict });
-  state.liveStatus.sync(state.tasks.values(), { immediate: true });
-}
-function registerUnreconciledSession(state, item) {
-  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
-    state.hydratedInFlightSessions.push(item);
-  }
-  const managed = state.tasks.get(item.taskId);
-  if (managed) {
-    managed.needsReconciliation = true;
-    try {
-      persistTask(state, managed, managed.result, { strict: true });
-    } catch {
-    }
-  }
 }
 function resolveHydratedBaseRole(rec) {
   if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
   if (isBuiltinRole(rec.role)) return rec.role;
   return "coder";
-}
-function isInFlightStatus(status) {
-  return status === "queued" || status === "running";
-}
-function isOwnedByOtherLiveProcess(state, rec) {
-  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isOwnerProcessAlive(rec.ownerPid, {
-    expectedStartTime: rec.ownerPidStartTime,
-    recordStartedAt: rec.updatedAt ?? rec.startedAt,
-    sameProcessForeignInstance: true
-  });
-}
-function resolveRecoveryRoots(rec) {
-  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
-  if (rec.lockRoot) return [rec.lockRoot];
-  return void 0;
 }
 function reconstructStructured(structured, verification) {
   if (!structured && !verification) return void 0;
@@ -30663,11 +31227,13 @@ function buildReconstructedResult(rec, baseRole, status, error2) {
     status,
     modelUsed: rec.modelUsed,
     ...rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {},
-    // F15-recovery: Restore persisted evidence fields, with safe defaults for legacy records.
     fallbackUsed: rec.fallbackUsed === true,
     durationMs: rec.durationMs,
     ...rec.queueMs !== void 0 ? { queueMs: rec.queueMs } : {},
     ...rec.executionMs !== void 0 ? { executionMs: rec.executionMs } : {},
+    ...rec.executionStartedAt !== void 0 ? { executionStartedAt: rec.executionStartedAt } : {},
+    ...rec.tokenPresence ? { tokenPresence: rec.tokenPresence } : {},
+    ...rec.attempts && rec.attempts.length > 0 ? { attempts: rec.attempts } : {},
     skillsInjected: rec.skillsInjected ?? [],
     ...rec.skillsRecommended !== void 0 ? { skillsRecommended: rec.skillsRecommended } : {},
     ...rec.skillsUsed !== void 0 ? { skillsUsed: rec.skillsUsed } : {},
@@ -30718,7 +31284,10 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     pendingQuestion: rec.pendingQuestion,
     needsReconciliation: pendingReconcile,
     ...rec.writeLeaseId ? { writeLeaseId: rec.writeLeaseId } : {},
-    // Pre-v0.3.2 legacy records lack turnGeneration; jump past prior turns so post-restart message/session IDs never collide.
+    ...pickLineageFields(rec),
+    ...rec.executionStartedAt !== void 0 ? { executionStartedAt: rec.executionStartedAt } : {},
+    ...rec.tokenPresence ? { tokenPresence: rec.tokenPresence } : {},
+    ...rec.attempts && rec.attempts.length > 0 ? { attempts: [...rec.attempts] } : {},
     turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1 ? Math.trunc(rec.turnGeneration) : rec.sessionId ? 1e3 : 0,
     confirmedTouchedPaths: /* @__PURE__ */ new Set(),
     startedAt: rec.startedAt,
@@ -30737,6 +31306,59 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     promise: Promise.resolve(reconstructed),
     result: reconstructed
   };
+}
+
+// src/runner/recovery.ts
+function captureResultEvidence(managed, result) {
+  if (!result) return;
+  const refs = [
+    ...result.filesChanged ?? [],
+    ...(result.structured?.findings ?? []).map((f) => f.file).filter((f) => Boolean(f))
+  ];
+  const maxMtimeMs = !isWriteRole(managed.baseRole) ? managed.execStartedAt : void 0;
+  const snap = captureEvidenceSnapshot(
+    managed.worktreeExecDir ?? managed.worktreePath ?? managed.cwd,
+    refs,
+    20,
+    { maxMtimeMs }
+  );
+  managed.sourceRevision = snap.revision;
+  managed.fileFingerprints = snap.fileFingerprints;
+}
+function persistTask(state, managed, result, opts = {}) {
+  const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
+  managed.lockRoot = lockRoot;
+  const record2 = buildPersistedRecord(state, managed, result, lockRoot);
+  state.runLogs.saveTaskRecord(record2, { strict: opts.strict });
+  state.liveStatus.sync(state.tasks.values(), { immediate: true });
+}
+function registerUnreconciledSession(state, item) {
+  if (!state.hydratedInFlightSessions.some((s) => s.sessionId === item.sessionId && s.leaseId === item.leaseId)) {
+    state.hydratedInFlightSessions.push(item);
+  }
+  const managed = state.tasks.get(item.taskId);
+  if (managed) {
+    managed.needsReconciliation = true;
+    try {
+      persistTask(state, managed, managed.result, { strict: true });
+    } catch {
+    }
+  }
+}
+function isInFlightStatus(status) {
+  return status === "queued" || status === "running";
+}
+function isOwnedByOtherLiveProcess(state, rec) {
+  return Boolean(rec.ownerInstanceId) && rec.ownerInstanceId !== state.instanceId && typeof rec.ownerPid === "number" && isOwnerProcessAlive(rec.ownerPid, {
+    expectedStartTime: rec.ownerPidStartTime,
+    recordStartedAt: rec.updatedAt ?? rec.startedAt,
+    sameProcessForeignInstance: true
+  });
+}
+function resolveRecoveryRoots(rec) {
+  if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
+  if (rec.lockRoot) return [rec.lockRoot];
+  return void 0;
 }
 function hydratePersistedRecord(state, rec) {
   const baseRole = resolveHydratedBaseRole(rec);
@@ -30886,10 +31508,10 @@ async function reconcileHydratedTasks(state) {
 }
 
 // src/runner/session-resume.ts
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 
 // src/runner/handoff.ts
-import crypto8 from "node:crypto";
+import crypto9 from "node:crypto";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 var MAX_TOTAL_HANDOFF_CHARS = 16e3;
 var DEFAULT_PER_SOURCE_CHARS = 4e3;
@@ -31299,7 +31921,7 @@ function dedupeSources(sources) {
   return order.map((id) => byId.get(id));
 }
 function fenceHandoffContent(content) {
-  const nonce = crypto8.randomBytes(12).toString("hex");
+  const nonce = crypto9.randomBytes(12).toString("hex");
   return `<<<AOM_UNTRUSTED_HANDOFF_${nonce}>>>
 ${content}
 <<<END_AOM_UNTRUSTED_HANDOFF_${nonce}>>>`;
@@ -31390,7 +32012,44 @@ function buildHandoffContext(state, handoffFromTaskIds, warnings, consumer, upst
   return renderStructuredHandoff(annotateSourcesFreshness(sources, consumer?.cwd)).fenced;
 }
 
+// src/runner/turn-telemetry.ts
+function appendTurnTelemetryWarnings(warnings, opts) {
+  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
+    warnings.push(
+      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`
+    );
+  }
+  if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
+    warnings.push(
+      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
+    );
+  }
+  const trimmed = opts.text?.trim() ?? "";
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
+  if (opts.finalStatus === "completed" && (opts.currentTurnFileCount ?? 0) === 0 && (incompleteFinish || isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated) || streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed))) {
+    const cause = incompleteFinish ? ` finish=${opts.finishReason}` : streamTruncated ? " following stream truncation" : "";
+    warnings.push(
+      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`
+    );
+  }
+}
+
 // src/runner/turn-helpers.ts
+var TOKEN_FIELDS2 = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
+function createTokenPresenceTracker() {
+  return /* @__PURE__ */ new Set();
+}
+function buildTokenPresence(reported) {
+  const source = reported instanceof Set || Array.isArray(reported) ? reported : reported.reported;
+  const reportedSet = source instanceof Set ? source : new Set(source);
+  return { reported: TOKEN_FIELDS2.filter((f) => reportedSet.has(f)), omitted: TOKEN_FIELDS2.filter((f) => !reportedSet.has(f)) };
+}
+function mergeTokenPresence(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return buildTokenPresence(/* @__PURE__ */ new Set([...a.reported, ...b.reported]));
+}
 function extractEventMessageId(payload) {
   if (typeof payload.assistantMessageID === "string") return payload.assistantMessageID;
   if (typeof payload.messageID === "string") return payload.messageID;
@@ -31434,10 +32093,22 @@ function readCacheCounter(cache, tok, cacheKey, fallbackKey) {
   if (typeof direct === "number") return direct;
   return toNumberOrZero(tok[fallbackKey]);
 }
-function accumulateMessageTokens(tokens, rawTok) {
+function accumulateMessageTokens(tokens, rawTok, presence) {
   if (!rawTok || typeof rawTok !== "object") return;
   const tok = rawTok;
   const cache = tok.cache && typeof tok.cache === "object" ? tok.cache : {};
+  if (presence) {
+    const reported = presence instanceof Set ? presence : presence.reported;
+    const add = (field) => {
+      if (reported instanceof Set) reported.add(field);
+      else if (!reported.includes(field)) reported.push(field);
+    };
+    if (typeof tok.input === "number") add("input");
+    if (typeof tok.output === "number") add("output");
+    if (typeof tok.reasoning === "number") add("reasoning");
+    if (typeof cache.read === "number" || typeof tok.cacheRead === "number") add("cacheRead");
+    if (typeof cache.write === "number" || typeof tok.cacheWrite === "number") add("cacheWrite");
+  }
   tokens.input += toNumberOrZero(tok.input);
   tokens.output += toNumberOrZero(tok.output);
   tokens.reasoning += toNumberOrZero(tok.reasoning);
@@ -31577,7 +32248,8 @@ function combineTurnUsage(prior, current) {
     cacheWrite: prior.priorTokens.cacheWrite + current.tokens.cacheWrite,
     total: prior.priorTokens.total + current.tokens.input + current.tokens.output + current.tokens.reasoning + current.tokens.cacheRead + current.tokens.cacheWrite
   } : current.tokens;
-  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd };
+  const tokenPresence = prior.priorTokenPresence || current.tokenPresence ? mergeTokenPresence(prior.priorTokenPresence, current.tokenPresence) : void 0;
+  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd, ...tokenPresence ? { tokenPresence } : {} };
 }
 var INCOMPLETE_FINISH_REASONS = /* @__PURE__ */ new Set([
   "length",
@@ -31623,76 +32295,55 @@ function normalizeToolErrorDetail(baseRole, toolName, errDetail) {
   return errDetail;
 }
 var AUTO_CONTINUE_PROMPT = "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
-function appendTurnTelemetryWarnings(warnings, opts) {
-  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
-    warnings.push(
-      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`
-    );
-  }
-  if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
-    warnings.push(
-      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
-    );
-  }
-  const trimmed = opts.text?.trim() ?? "";
-  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
-  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
-  if (opts.finalStatus === "completed" && (opts.currentTurnFileCount ?? 0) === 0 && (incompleteFinish || isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated) || streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed))) {
-    const cause = incompleteFinish ? ` finish=${opts.finishReason}` : streamTruncated ? " following stream truncation" : "";
-    warnings.push(
-      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`
-    );
-  }
-}
 
 // src/runner/write-audit.ts
 import { execFileSync as execFileSync6 } from "node:child_process";
-import crypto9 from "node:crypto";
-import fs17 from "node:fs";
-import path14 from "node:path";
+import crypto10 from "node:crypto";
+import fs18 from "node:fs";
+import path15 from "node:path";
 var MAX_SNAPSHOT_HASH_BYTES = 2 * 1024 * 1024;
 function toPlatformSlashes(p) {
   return process.platform === "win32" ? p.replace(/\\/g, "/") : p;
 }
 function resolveParentPreservingLeaf(absPath) {
-  const normalized = path14.resolve(absPath);
-  const parent = path14.dirname(normalized);
-  const leaf = path14.basename(normalized);
+  const normalized = path15.resolve(absPath);
+  const parent = path15.dirname(normalized);
+  const leaf = path15.basename(normalized);
   if (!leaf || parent === normalized) return resolveCanonicalPath(normalized);
-  return path14.join(resolveCanonicalPath(parent), leaf);
+  return path15.join(resolveCanonicalPath(parent), leaf);
 }
 function normalizeRelRepoPath(execDir, rawPath) {
   if (!rawPath) return "";
   const realExecDir = resolveCanonicalPath(execDir);
-  const abs = path14.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path14.resolve(realExecDir, rawPath);
-  const rel = isPathInsideDir(abs, realExecDir) ? path14.relative(realExecDir, abs) : path14.isAbsolute(rawPath) ? path14.relative(realExecDir, rawPath) : rawPath;
+  const abs = path15.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path15.resolve(realExecDir, rawPath);
+  const rel = isPathInsideDir(abs, realExecDir) ? path15.relative(realExecDir, abs) : path15.isAbsolute(rawPath) ? path15.relative(realExecDir, rawPath) : rawPath;
   return toPlatformSlashes(rel).replace(/^\.\//, "");
 }
 function hashLargeFileStreaming(fullPath) {
-  const hash = crypto9.createHash("sha256");
+  const hash = crypto10.createHash("sha256");
   const buffer = Buffer.allocUnsafe(64 * 1024);
-  const fd = fs17.openSync(fullPath, "r");
+  const fd = fs18.openSync(fullPath, "r");
   try {
     let position = 0;
     for (; ; ) {
-      const bytesRead = fs17.readSync(fd, buffer, 0, buffer.length, position);
+      const bytesRead = fs18.readSync(fd, buffer, 0, buffer.length, position);
       if (bytesRead <= 0) break;
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
   } finally {
-    fs17.closeSync(fd);
+    fs18.closeSync(fd);
   }
   return hash.digest("hex").slice(0, 16);
 }
 function fingerprintFile(fullPath) {
   try {
-    const lst = fs17.lstatSync(fullPath);
+    const lst = fs18.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
-      return `symlink:${fs17.readlinkSync(fullPath)}`;
+      return `symlink:${fs18.readlinkSync(fullPath)}`;
     }
     if (!lst.isFile()) return `other:${lst.mtimeMs}:${lst.size}`;
-    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto9.createHash("sha256").update(fs17.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
+    const hash = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto10.createHash("sha256").update(fs18.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
     return `sha256:${lst.mode & 4095}:${lst.size}:${hash}`;
   } catch {
     return "deleted";
@@ -31716,22 +32367,22 @@ function normalizeGitRootPath(execDir, gitRoot, rawPath) {
   const candidate = toPlatformSlashes(rawPath).replace(/^\.\//, "");
   const realExecDir = resolveCanonicalPath(execDir);
   if (!candidate) return { norm: "", full: realExecDir };
-  if (path14.isAbsolute(candidate)) {
+  if (path15.isAbsolute(candidate)) {
     const abs = resolveParentPreservingLeaf(candidate);
-    const rel2 = toPlatformSlashes(path14.relative(realExecDir, abs)).replace(/^\.\//, "");
+    const rel2 = toPlatformSlashes(path15.relative(realExecDir, abs)).replace(/^\.\//, "");
     return { norm: rel2, full: abs };
   }
   let base = realExecDir;
   if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
-    const relSub = toPlatformSlashes(path14.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
-    const gitCandidate = path14.resolve(gitRoot, candidate);
-    const execCandidate = path14.resolve(realExecDir, candidate);
-    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs17.existsSync(gitCandidate) && !fs17.existsSync(execCandidate)) {
+    const relSub = toPlatformSlashes(path15.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
+    const gitCandidate = path15.resolve(gitRoot, candidate);
+    const execCandidate = path15.resolve(realExecDir, candidate);
+    if (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)) || fs18.existsSync(gitCandidate) && !fs18.existsSync(execCandidate)) {
       base = gitRoot;
     }
   }
-  const full = path14.resolve(base, candidate);
-  const rel = toPlatformSlashes(path14.relative(realExecDir, full)).replace(/^\.\//, "");
+  const full = path15.resolve(base, candidate);
+  const rel = toPlatformSlashes(path15.relative(realExecDir, full)).replace(/^\.\//, "");
   return { norm: rel, full };
 }
 function readPorcelainTokens(execDir) {
@@ -31773,7 +32424,7 @@ function capturePreDirtySnapshot(execDir) {
 function isUnchangedFromSnapshot(execDir, relPath, snapshot) {
   if (!snapshot || !snapshot.has(relPath)) return false;
   const expected = snapshot.get(relPath);
-  const full = path14.resolve(resolveCanonicalPath(execDir), relPath);
+  const full = path15.resolve(resolveCanonicalPath(execDir), relPath);
   return fingerprintFile(full) === expected;
 }
 function getOverlappingSiblings(state, managed, now) {
@@ -31797,7 +32448,7 @@ function getOverlappingSiblings(state, managed, now) {
 }
 function toCanonicalAbs(baseDir, relOrAbs) {
   const realBase = resolveCanonicalPath(baseDir);
-  return path14.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path14.resolve(realBase, relOrAbs));
+  return path15.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path15.resolve(realBase, relOrAbs));
 }
 function resolveSiblingExecDir(other, targetAbs) {
   const otherScope = other.writeScope && other.writeScope.length > 0 ? other.writeScope : void 0;
@@ -31805,7 +32456,7 @@ function resolveSiblingExecDir(other, targetAbs) {
   if (!otherScope && !otherAllowed) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
-  const relInOther = path14.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
+  const relInOther = path15.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
   const audit = other.baseRole === "writer" ? auditWriterDiff(otherExecDir, [relInOther], otherAllowed ?? otherScope ?? [], otherScope) : auditCoderDiff(otherExecDir, [relInOther], otherScope, otherAllowed);
   if (audit.violations.length > 0) return null;
   return otherExecDir;
@@ -31977,6 +32628,68 @@ async function auditSessionFiles(state, opts) {
   }
 }
 
+// src/runner/partial-evidence.ts
+function createPartialEvidenceState(ssePartial) {
+  return {
+    tokens: emptyTokens(),
+    costUsd: 0,
+    summaryText: "",
+    touchedPaths: [],
+    skillsUsed: new Set(ssePartial?.skillsUsed ?? []),
+    verifiedCommands: ssePartial?.verifiedCommands ? [...ssePartial.verifiedCommands] : []
+  };
+}
+function mergePartialExtraction(state, partial2) {
+  state.tokens = partial2.tokens;
+  state.costUsd = partial2.costUsd;
+  state.tokenPresence = partial2.tokenPresence;
+  state.touchedPaths = partial2.touchedPaths;
+  if (partial2.text.trim()) state.summaryText = partial2.text;
+  for (const skill of partial2.skillsUsed) state.skillsUsed.add(skill);
+  state.verifiedCommands = mergeVerifiedCommands(partial2.verifiedCommands, state.verifiedCommands);
+}
+function applyPartialMessages(partialMessages, ssePartial) {
+  const state = createPartialEvidenceState(ssePartial);
+  if (partialMessages.length > 0) mergePartialExtraction(state, extractAssistantOutput(partialMessages));
+  return state;
+}
+function fetchPartialMessages(opts) {
+  if (opts.alreadyAccounted) return Promise.resolve([]);
+  return opts.client.getSessionContext(opts.sessionId, AbortSignal.timeout(1500)).catch(() => []);
+}
+async function auditPartialWrite(opts, sessionTouchedPaths) {
+  const partialAudit = await auditSessionFiles(opts.state, {
+    client: opts.client,
+    managed: opts.managed,
+    sessionId: opts.sessionId,
+    baseRole: opts.baseRole,
+    execDir: opts.execDir,
+    allowedWriteGlobs: opts.allowedWriteGlobs,
+    writeScope: opts.writeScope,
+    sessionTouchedPaths,
+    preDirtySnapshot: opts.preDirtySnapshot,
+    turnStartedAtMs: opts.turnStartedAtMs,
+    signal: AbortSignal.timeout(1500),
+    warnings: opts.warnings
+  });
+  return { filesChanged: partialAudit.filesChanged, boundaryViolation: partialAudit.boundaryViolation };
+}
+async function collectPartialAttemptEvidence(opts) {
+  const partialMessages = await fetchPartialMessages(opts);
+  const state = applyPartialMessages(partialMessages, opts.ssePartial);
+  const audit = opts.isWrite ? await auditPartialWrite(opts, state.touchedPaths) : { filesChanged: [], boundaryViolation: false };
+  return {
+    tokens: state.tokens,
+    costUsd: state.costUsd,
+    summaryText: state.summaryText,
+    skillsUsed: Array.from(state.skillsUsed),
+    verifiedCommands: state.verifiedCommands,
+    filesChanged: audit.filesChanged,
+    boundaryViolation: audit.boundaryViolation,
+    ...state.tokenPresence ? { tokenPresence: state.tokenPresence } : {}
+  };
+}
+
 // src/runner/output.ts
 function asRecord(value) {
   return value && typeof value === "object" ? value : {};
@@ -32025,7 +32738,7 @@ function extractMessageId(raw) {
 function accumulateAssistantMeta(info, msg, acc) {
   const detectedModel = extractActualModelFromInfo(info);
   if (detectedModel) acc.actualModelUsed = detectedModel;
-  accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens);
+  accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens, acc.tokenPresenceTracker);
   const cost = info.cost ?? msg.cost;
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
   const assistantError = readAssistantError(info);
@@ -32202,7 +32915,8 @@ function createExtractionAccumulator() {
     actualModelUsed: void 0,
     skillsUsed: /* @__PURE__ */ new Set(),
     touchedPaths: /* @__PURE__ */ new Set(),
-    verifiedCommands: []
+    verifiedCommands: [],
+    tokenPresenceTracker: createTokenPresenceTracker()
   };
 }
 function scopeMessages(messages, opts) {
@@ -32231,7 +32945,8 @@ function buildExtractionResult(acc) {
     touchedPaths: Array.from(acc.touchedPaths),
     verifiedCommands: acc.verifiedCommands,
     error: acc.assistantError,
-    ...acc.recoveredErrors.length > 0 ? { recoveredErrors: acc.recoveredErrors } : {}
+    ...acc.recoveredErrors.length > 0 ? { recoveredErrors: acc.recoveredErrors } : {},
+    tokenPresence: buildTokenPresence(acc.tokenPresenceTracker)
   };
 }
 function extractAssistantOutput(messages, opts = {}) {
@@ -32243,77 +32958,16 @@ function extractAssistantOutput(messages, opts = {}) {
   acc.tokens.total = acc.tokens.input + acc.tokens.output + acc.tokens.reasoning + acc.tokens.cacheRead + acc.tokens.cacheWrite;
   return buildExtractionResult(acc);
 }
-function createPartialEvidenceState(ssePartial) {
-  return {
-    tokens: emptyTokens(),
-    costUsd: 0,
-    summaryText: "",
-    touchedPaths: [],
-    skillsUsed: new Set(ssePartial?.skillsUsed ?? []),
-    verifiedCommands: ssePartial?.verifiedCommands ? [...ssePartial.verifiedCommands] : []
-  };
-}
-function mergePartialExtraction(state, partial2) {
-  state.tokens = partial2.tokens;
-  state.costUsd = partial2.costUsd;
-  state.touchedPaths = partial2.touchedPaths;
-  if (partial2.text.trim()) state.summaryText = partial2.text;
-  for (const skill of partial2.skillsUsed) state.skillsUsed.add(skill);
-  state.verifiedCommands = mergeVerifiedCommands(partial2.verifiedCommands, state.verifiedCommands);
-}
-function applyPartialMessages(partialMessages, ssePartial) {
-  const state = createPartialEvidenceState(ssePartial);
-  if (partialMessages.length > 0) mergePartialExtraction(state, extractAssistantOutput(partialMessages));
-  return state;
-}
-function fetchPartialMessages(opts) {
-  if (opts.alreadyAccounted) return Promise.resolve([]);
-  return opts.client.getSessionContext(opts.sessionId, AbortSignal.timeout(1500)).catch(() => []);
-}
-async function auditPartialWrite(opts, sessionTouchedPaths) {
-  const partialAudit = await auditSessionFiles(opts.state, {
-    client: opts.client,
-    managed: opts.managed,
-    sessionId: opts.sessionId,
-    baseRole: opts.baseRole,
-    execDir: opts.execDir,
-    allowedWriteGlobs: opts.allowedWriteGlobs,
-    writeScope: opts.writeScope,
-    sessionTouchedPaths,
-    preDirtySnapshot: opts.preDirtySnapshot,
-    turnStartedAtMs: opts.turnStartedAtMs,
-    signal: AbortSignal.timeout(1500),
-    warnings: opts.warnings
-  });
-  return {
-    filesChanged: partialAudit.filesChanged,
-    boundaryViolation: partialAudit.boundaryViolation
-  };
-}
-async function collectPartialAttemptEvidence(opts) {
-  const partialMessages = await fetchPartialMessages(opts);
-  const state = applyPartialMessages(partialMessages, opts.ssePartial);
-  const audit = opts.isWrite ? await auditPartialWrite(opts, state.touchedPaths) : { filesChanged: [], boundaryViolation: false };
-  return {
-    tokens: state.tokens,
-    costUsd: state.costUsd,
-    summaryText: state.summaryText,
-    skillsUsed: Array.from(state.skillsUsed),
-    verifiedCommands: state.verifiedCommands,
-    filesChanged: audit.filesChanged,
-    boundaryViolation: audit.boundaryViolation
-  };
-}
 
 // src/runner/worktree.ts
 import { execFileSync as execFileSync8 } from "node:child_process";
-import fs19 from "node:fs";
-import path16 from "node:path";
+import fs20 from "node:fs";
+import path17 from "node:path";
 
 // src/runner/worktree-status.ts
 import { execFileSync as execFileSync7 } from "node:child_process";
-import fs18 from "node:fs";
-import path15 from "node:path";
+import fs19 from "node:fs";
+import path16 from "node:path";
 function parsePorcelainZ(statusOut) {
   const changed = [];
   const tokens = statusOut.split("\0");
@@ -32343,16 +32997,16 @@ function readShortHead(dir) {
 }
 function deriveParentRepoFromWorktree(worktreePath) {
   try {
-    const gitFile = path15.join(worktreePath, ".git");
-    if (!fs18.existsSync(gitFile) || !fs18.statSync(gitFile).isFile()) return void 0;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs18.readFileSync(gitFile, "utf8"));
+    const gitFile = path16.join(worktreePath, ".git");
+    if (!fs19.existsSync(gitFile) || !fs19.statSync(gitFile).isFile()) return void 0;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs19.readFileSync(gitFile, "utf8"));
     if (!match) return void 0;
     const rawGitDir = match[1].trim();
-    const gitDir = path15.isAbsolute(rawGitDir) ? rawGitDir : path15.resolve(worktreePath, rawGitDir);
-    const dotGitDir = path15.dirname(path15.dirname(gitDir));
-    if (path15.basename(dotGitDir) !== ".git") return void 0;
-    const repoRoot = path15.dirname(dotGitDir);
-    return fs18.existsSync(repoRoot) ? repoRoot : void 0;
+    const gitDir = path16.isAbsolute(rawGitDir) ? rawGitDir : path16.resolve(worktreePath, rawGitDir);
+    const dotGitDir = path16.dirname(path16.dirname(gitDir));
+    if (path16.basename(dotGitDir) !== ".git") return void 0;
+    const repoRoot = path16.dirname(dotGitDir);
+    return fs19.existsSync(repoRoot) ? repoRoot : void 0;
   } catch {
     return void 0;
   }
@@ -32471,7 +33125,7 @@ function isSafeWorktreeTaskId(taskId) {
 }
 function isNonTraversingRelativePath(rel) {
   if (!rel || rel === ".") return false;
-  if (path16.isAbsolute(rel)) return false;
+  if (path17.isAbsolute(rel)) return false;
   if (rel === "..") return false;
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
@@ -32547,20 +33201,20 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
       skipped.push(norm || rel);
       continue;
     }
-    const src = path16.resolve(realRepoRoot, rel);
-    const dst = path16.resolve(realWorktreeRoot, rel);
+    const src = path17.resolve(realRepoRoot, rel);
+    const dst = path17.resolve(realWorktreeRoot, rel);
     if (!isPathInsideDir(src, realRepoRoot) || !isPathInsideDir(dst, realWorktreeRoot)) {
       skipped.push(norm);
       continue;
     }
     try {
-      const lst = fs19.lstatSync(src);
+      const lst = fs20.lstatSync(src);
       if (lst.isSymbolicLink() || !lst.isFile()) {
         skipped.push(norm);
         continue;
       }
-      fs19.mkdirSync(path16.dirname(dst), { recursive: true });
-      fs19.copyFileSync(src, dst);
+      fs20.mkdirSync(path17.dirname(dst), { recursive: true });
+      fs20.copyFileSync(src, dst);
     } catch {
       skipped.push(norm);
     }
@@ -32582,13 +33236,13 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     timeout: 5e3,
     env: readonlyGitEnv()
   }).trim();
-  const realRepoRoot = fs19.existsSync(repoRoot) ? fs19.realpathSync(repoRoot) : path16.resolve(repoRoot);
-  const realCwd = fs19.existsSync(cwd) ? fs19.realpathSync(cwd) : path16.resolve(cwd);
-  const rawRel = path16.relative(realRepoRoot, realCwd);
+  const realRepoRoot = fs20.existsSync(repoRoot) ? fs20.realpathSync(repoRoot) : path17.resolve(repoRoot);
+  const realCwd = fs20.existsSync(cwd) ? fs20.realpathSync(cwd) : path17.resolve(cwd);
+  const rawRel = path17.relative(realRepoRoot, realCwd);
   const relSubdir = isNonTraversingRelativePath(rawRel) ? rawRel : "";
-  const worktreesDir = path16.join(dataDir, "worktrees");
-  fs19.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
-  const worktreePath = path16.join(worktreesDir, taskId);
+  const worktreesDir = path17.join(dataDir, "worktrees");
+  fs20.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
+  const worktreePath = path17.join(worktreesDir, taskId);
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
@@ -32599,7 +33253,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 15e3
   });
-  const realWorktreeRoot = fs19.existsSync(worktreePath) ? fs19.realpathSync(worktreePath) : path16.resolve(worktreePath);
+  const realWorktreeRoot = fs20.existsSync(worktreePath) ? fs20.realpathSync(worktreePath) : path17.resolve(worktreePath);
   if (base === "working-tree") {
     try {
       applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
@@ -32611,8 +33265,8 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     const dirtyWarn = buildHeadDirtyWarning(dirtyPaths, relSubdir, options.writeScope);
     if (dirtyWarn) warnings.push(dirtyWarn);
   }
-  const candidateExecDir = relSubdir ? path16.join(worktreePath, relSubdir) : worktreePath;
-  if (relSubdir && !fs19.existsSync(candidateExecDir)) {
+  const candidateExecDir = relSubdir ? path17.join(worktreePath, relSubdir) : worktreePath;
+  if (relSubdir && !fs20.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
       `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in ${base === "working-tree" ? "working tree" : "HEAD"}. Commit it or run from the repository root.`
@@ -32620,7 +33274,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let realExecDir;
   try {
-    realExecDir = fs19.realpathSync(candidateExecDir);
+    realExecDir = fs20.realpathSync(candidateExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`);
@@ -32631,7 +33285,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let mappedStat;
   try {
-    mappedStat = fs19.statSync(realExecDir);
+    mappedStat = fs20.statSync(realExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`);
@@ -32654,7 +33308,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, warnings };
 }
 function removeGitWorktree(repoRoot, worktreePath) {
-  if (!fs19.existsSync(worktreePath)) return true;
+  if (!fs20.existsSync(worktreePath)) return true;
   if (repoRoot) {
     try {
       execFileSync8("git", ["worktree", "remove", "--force", worktreePath], {
@@ -32668,7 +33322,7 @@ function removeGitWorktree(repoRoot, worktreePath) {
     }
   }
   try {
-    fs19.rmSync(worktreePath, { recursive: true, force: true });
+    fs20.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
       execFileSync8("git", ["worktree", "prune"], {
         cwd: repoRoot,
@@ -32719,10 +33373,10 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
   }
 }
 function describeWorktreeEntry(worktreesDir, entry, metaLookup) {
-  const wtPath = path16.join(worktreesDir, entry);
+  const wtPath = path17.join(worktreesDir, entry);
   let stat;
   try {
-    stat = fs19.statSync(wtPath);
+    stat = fs20.statSync(wtPath);
   } catch {
     return void 0;
   }
@@ -32752,11 +33406,11 @@ function buildWorktreeMetaLookup(state) {
   };
 }
 function listWorktrees(dataDir, metaLookup) {
-  const worktreesDir = path16.join(dataDir, "worktrees");
-  if (!fs19.existsSync(worktreesDir)) return [];
+  const worktreesDir = path17.join(dataDir, "worktrees");
+  if (!fs20.existsSync(worktreesDir)) return [];
   const results = [];
   try {
-    for (const entry of fs19.readdirSync(worktreesDir)) {
+    for (const entry of fs20.readdirSync(worktreesDir)) {
       const info = describeWorktreeEntry(worktreesDir, entry, metaLookup);
       if (info) results.push(info);
     }
@@ -32851,10 +33505,10 @@ function cleanupWorktree(state, taskId, opts = {}) {
       );
     }
   }
-  const worktreesRoot = path16.join(state.dataDir, "worktrees");
-  const worktreePath = t?.worktreePath ?? path16.join(worktreesRoot, taskId);
+  const worktreesRoot = path17.join(state.dataDir, "worktrees");
+  const worktreePath = t?.worktreePath ?? path17.join(worktreesRoot, taskId);
   assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
-  if (!fs19.existsSync(worktreePath)) {
+  if (!fs20.existsSync(worktreePath)) {
     if (t) {
       t.worktreePath = void 0;
       t.worktreeExecDir = void 0;
@@ -33188,6 +33842,79 @@ function reserveRotatedTurnGeneration(state, t) {
     t.turnGeneration--;
     throw err;
   }
+}
+
+// src/runner/resume-failure.ts
+async function collectResumePartial(prep, run) {
+  const partialSkillsUsed = new Set(run.ssePartial?.skillsUsed ?? []);
+  const partialMsgs = run.turnDispatched ? await prep.client.getSessionContext(prep.resumedSessionId, AbortSignal.timeout(1500)).catch(() => []) : [];
+  const evidence = absorbResumePartialEvidence(partialMsgs, {
+    rotatedSession: prep.rotatedSession,
+    capturedBaseline: run.capturedBaseline,
+    ssePartial: run.ssePartial
+  }, partialSkillsUsed);
+  const { filesChanged, boundaryViolation } = await collectResumePartialFiles(prep, run);
+  return { ...evidence, partialSkillsUsed, filesChanged, boundaryViolation };
+}
+async function collectResumePartialFiles(prep, run) {
+  if (!run.turnDispatched || !isWriteRole(prep.baseRole)) return { filesChanged: [], boundaryViolation: false };
+  return collectResumeFileAudit({
+    state: prep.state,
+    managed: prep.t,
+    client: prep.client,
+    sessionId: prep.resumedSessionId,
+    baseRole: prep.baseRole,
+    execDir: prep.execDir,
+    allowedWriteGlobs: prep.roleCfg.allowedWriteGlobs,
+    writeScope: prep.t.writeScope,
+    preDirtySnapshot: run.capturedPreDirty,
+    turnStartedAtMs: run.resumeExecStartMs,
+    warnings: run.warnings
+  });
+}
+async function handleResumeFailure(prep, run, err, turnStartMs) {
+  const { state, t, taskId, baseRole, resumedModelUsed } = prep;
+  const partial2 = await collectResumePartial(prep, run);
+  const now = Date.now();
+  const partialStructured = partial2.partialSummary.trim() || partial2.partialVerifiedCommands.length > 0 ? extractStructuredOutput(baseRole, redactText(partial2.partialSummary), partial2.partialVerifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))) : void 0;
+  const { status, finalError, result: res } = buildTerminalFailureResult({
+    taskId,
+    sessionId: prep.resumedSessionId,
+    role: t.role,
+    baseRole,
+    modelUsed: resumedModelUsed,
+    fallbackUsed: false,
+    startedAt: t.startedAt,
+    queueMs: run.resumeQueueMs ?? Math.max(0, now - turnStartMs),
+    executionMs: run.resumeExecStartMs !== void 0 ? Math.max(0, now - run.resumeExecStartMs) : void 0,
+    timeoutMs: run.deadline.getEffectiveBudgetMs(),
+    stallThresholdMs: t.stallThresholdMs,
+    signal: t.abortController.signal,
+    err,
+    logPath: run.logPath,
+    toolCount: t.toolCount,
+    tokens: partial2.partialTokens,
+    costUsd: partial2.partialCostUsd,
+    skillsInjected: prep.skillsInjected,
+    skillsUsed: boundedSkillsUsed(partial2.partialSkillsUsed),
+    partialSummary: partial2.partialSummary,
+    maxOutputChars: prep.config.maxOutputChars,
+    structured: partialStructured,
+    progress: snapshotTaskProgress(t, now),
+    filesChanged: partial2.filesChanged,
+    boundaryViolation: partial2.boundaryViolation,
+    worktreePath: t.worktreePath,
+    warnings: run.warnings,
+    tokenPresence: t.tokenPresence,
+    attempts: t.attempts,
+    executionStartedAt: t.executionStartedAt
+  });
+  appendResumeRunLogSafely(state, taskId, {
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    type: status,
+    summary: finalError
+  }, run.warnings);
+  return res;
 }
 
 // src/runner/session-events.ts
@@ -33629,7 +34356,7 @@ function subscribeTurnEvents(state, opts) {
   return buildTracker(ctx, unsub, onAbort);
 }
 
-// src/runner/session-turn.ts
+// src/runner/session-turn-context.ts
 function createTurnContext(state, params) {
   const { client, managed, sessionId, execDir, resolvedRole, baseRole } = params;
   const preDirtySnapshot = isWriteRole(baseRole) ? capturePreDirtySnapshot(execDir) : void 0;
@@ -33637,6 +34364,7 @@ function createTurnContext(state, params) {
   managed.confirmedTouchedPaths.clear();
   managed.confirmedTouchedPathsAt = /* @__PURE__ */ new Map();
   managed.execStartedAt = params.execStartMs;
+  if (managed.executionStartedAt === void 0) managed.executionStartedAt = params.execStartMs;
   if (managed.turnStartedAt === void 0) managed.turnStartedAt = managed.startedAt ?? params.execStartMs;
   managed.reasoningChars = 0;
   managed.outputChars = 0;
@@ -33666,6 +34394,8 @@ function markSessionConfirmed(ctx) {
   ctx.sessionConfirmedTerminal = true;
   ctx.managed.confirmedSessionTerminal = true;
 }
+
+// src/runner/session-turn.ts
 async function snapshotReusedBaseline(ctx) {
   const { params, client, sessionId, signal } = ctx;
   if (!params.sendPrompt || !params.isReusedSession) return;
@@ -33805,7 +34535,8 @@ function baseTurnResult(ctx, status) {
     ...managed.worktreePath ? { worktreePath: managed.worktreePath } : {},
     ...managed.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId } : {},
     warnings: params.warnings.map((w) => redactText(w)),
-    ...params.routing ? { routing: params.routing } : {}
+    ...params.routing ? { routing: params.routing } : {},
+    ...managed.executionStartedAt !== void 0 ? { executionStartedAt: managed.executionStartedAt } : {}
   };
 }
 function buildPartialTurnResult(ctx, partial2, status, fallbackSummary) {
@@ -33837,6 +34568,7 @@ function buildPartialTurnResult(ctx, partial2, status, fallbackSummary) {
     tokens: partial2.combinedTokens,
     costUsd: partial2.combinedCostUsd,
     filesChanged: partial2.filesChanged,
+    ...mergeTokenPresence(params.priorTokenPresence, partial2.partialExt?.tokenPresence) ? { tokenPresence: mergeTokenPresence(params.priorTokenPresence, partial2.partialExt?.tokenPresence) } : {},
     ...evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {},
     summary: evidence.summary || fallbackSummary || "",
     truncated: evidence.truncated,
@@ -33921,7 +34653,8 @@ function completedTurnResult(ctx, data) {
       error: data.finalError,
       errorCategory: data.errorCategory,
       boundaryViolation: data.boundaryViolation || void 0
-    })
+    }),
+    ...data.tokenPresence ? { tokenPresence: data.tokenPresence } : {}
   };
 }
 async function handleSuccessfulTurn(ctx) {
@@ -33962,10 +34695,11 @@ async function handleSuccessfulTurn(ctx) {
     throw new Error(deferred.errText ?? "OpenCode session execution failed");
   }
   const { finalStatus, finalError, errorCategory } = classifyTurnStatus(extracted, boundaryViolation, pendingQuestion, isSilentNoop);
-  const { tokens: combinedTokens, costUsd: combinedCostUsd } = combineTurnUsage(params, extracted);
+  const { tokens: combinedTokens, costUsd: combinedCostUsd, tokenPresence: combinedTokenPresence } = combineTurnUsage(params, extracted);
+  if (combinedTokenPresence) managed.tokenPresence = combinedTokenPresence;
   if (params.allowAutoContinue !== false && !ctx.signal.aborted && shouldAutoContinueIncompleteTurn({ finalStatus, boundaryViolation, pendingQuestion, currentTurnFileCount: currentTurnFiles.length, text: extracted.text, toolCalls: turnToolCalls, finishReason: extracted.lastFinishReason, recoveredErrors: extracted.recoveredErrors })) {
     if (extracted.recoveredErrors && extracted.recoveredErrors.length > 0) appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningTokens: extracted.tokens.reasoning });
-    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason };
+    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason, tokenPresence: combinedTokenPresence };
     return baseTurnResult(ctx, finalStatus);
   }
   appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning, finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length, finishReason: extracted.lastFinishReason });
@@ -33974,7 +34708,7 @@ async function handleSuccessfulTurn(ctx) {
   const { summary, truncated } = truncateSummary(redactText(extracted.text), params.maxOutputChars, params.logPath);
   managed.activeToolCalls = 0;
   managed.activeBackgroundJobs = 0;
-  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory });
+  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory, tokenPresence: combinedTokenPresence });
 }
 async function resolveTurnOutcome(ctx) {
   const { state, client, managed, sessionId, baseRole, execDir, signal, tracker } = ctx;
@@ -34022,7 +34756,7 @@ async function runSessionTurn(state, params) {
       state.runLogs.append(ctx.managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: msg });
     } catch {
     }
-    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: void 0, revalidateFiles: void 0, skills: void 0, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
+    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: void 0, revalidateFiles: void 0, skills: void 0, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorTokenPresence: ac.tokenPresence, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
   }
   return outcome;
 }
@@ -34282,10 +35016,10 @@ async function runResumePrep(prep, timeoutBudgetMs) {
   if (t.needsReconciliation) {
     throw new Error(`Cannot resume task "${taskId}" while its previous OpenCode session has not been confirmed stopped (reconciliation pending).`);
   }
-  if (t.worktreePath && !fs20.existsSync(t.worktreePath)) {
+  if (t.worktreePath && !fs21.existsSync(t.worktreePath)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree "${t.worktreePath}" no longer exists.`);
   }
-  if (t.worktreeExecDir && !fs20.existsSync(t.worktreeExecDir)) {
+  if (t.worktreeExecDir && !fs21.existsSync(t.worktreeExecDir)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree directory "${t.worktreeExecDir}" no longer exists.`);
   }
   loadResumeBasics(prep, reconcileResult, timeoutBudgetMs);
@@ -34446,11 +35180,14 @@ function commitResumeState(prep) {
     fileFingerprints: t.fileFingerprints,
     execStartedAt: t.execStartedAt,
     turnStartedAt: t.turnStartedAt,
-    hydratedFromDisk: t.hydratedFromDisk
+    hydratedFromDisk: t.hydratedFromDisk,
+    previousSessionIds: t.previousSessionIds,
+    rotationReason: t.rotationReason
   };
   t.baseRole = baseRole;
   t.agent = effectiveAgent;
   t.stallThresholdMs = config2.stallThresholdMs;
+  if (prep.rotatedSession) appendPreviousSession(t, t.sessionId, prep.rotationReason);
   t.sessionId = resumedSessionId;
   t.modelUsed = resumedModelUsed;
   t.permissionHash = currentHash;
@@ -34547,9 +35284,31 @@ async function executeResumedAttempt(prep, run, turnStartMs) {
     configCapturedAtMs: prep.configCapturedAtMs,
     signal: t.abortController.signal
   });
-  checkResumeDispatchGates(prep, needsWriteLock);
+  try {
+    checkResumeDispatchGates(prep, needsWriteLock);
+  } catch (gateErr) {
+    if (/cooldown/i.test(gateErr instanceof Error ? gateErr.message : String(gateErr))) {
+      recordSkippedAttempt(t.attempts ??= [], { model: resumedModelUsed, errorCategory: "rate_limit" });
+    }
+    throw gateErr;
+  }
   const execStartMs = Date.now();
   const queueMs = Math.max(0, execStartMs - turnStartMs);
+  t.executionStartedAt = execStartMs;
+  let credentialLabel;
+  try {
+    credentialLabel = credentialLabelForModel(parseModelString(resumedModelUsed), () => state.goQuotaRotator.getActiveCredentialLabel());
+  } catch {
+    credentialLabel = void 0;
+  }
+  const attemptRecord = beginAttempt(t.attempts ??= [], {
+    model: resumedModelUsed,
+    credentialLabel,
+    queueMs,
+    startedAt: execStartMs,
+    sessionId: prep.resumedSessionId
+  });
+  run.resumeAttemptSeq = attemptRecord.seq;
   run.resumeExecStartMs = execStartMs;
   run.resumeQueueMs = queueMs;
   run.deadline.startExecution(execStartMs);
@@ -34559,74 +35318,6 @@ async function executeResumedAttempt(prep, run, turnStartMs) {
   persistTask(state, t, void 0, { strict: true });
   run.turnDispatched = true;
   return runResumedSessionTurn(prep, run);
-}
-async function collectResumePartial(prep, run) {
-  const partialSkillsUsed = new Set(run.ssePartial?.skillsUsed ?? []);
-  const partialMsgs = run.turnDispatched ? await prep.client.getSessionContext(prep.resumedSessionId, AbortSignal.timeout(1500)).catch(() => []) : [];
-  const evidence = absorbResumePartialEvidence(partialMsgs, {
-    rotatedSession: prep.rotatedSession,
-    capturedBaseline: run.capturedBaseline,
-    ssePartial: run.ssePartial
-  }, partialSkillsUsed);
-  const { filesChanged, boundaryViolation } = await collectResumePartialFiles(prep, run);
-  return { ...evidence, partialSkillsUsed, filesChanged, boundaryViolation };
-}
-async function collectResumePartialFiles(prep, run) {
-  if (!run.turnDispatched || !isWriteRole(prep.baseRole)) return { filesChanged: [], boundaryViolation: false };
-  return collectResumeFileAudit({
-    state: prep.state,
-    managed: prep.t,
-    client: prep.client,
-    sessionId: prep.resumedSessionId,
-    baseRole: prep.baseRole,
-    execDir: prep.execDir,
-    allowedWriteGlobs: prep.roleCfg.allowedWriteGlobs,
-    writeScope: prep.t.writeScope,
-    preDirtySnapshot: run.capturedPreDirty,
-    turnStartedAtMs: run.resumeExecStartMs,
-    warnings: run.warnings
-  });
-}
-async function handleResumeFailure(prep, run, err, turnStartMs) {
-  const { state, t, taskId, baseRole, resumedModelUsed } = prep;
-  const partial2 = await collectResumePartial(prep, run);
-  const now = Date.now();
-  const partialStructured = partial2.partialSummary.trim() || partial2.partialVerifiedCommands.length > 0 ? extractStructuredOutput(baseRole, redactText(partial2.partialSummary), partial2.partialVerifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))) : void 0;
-  const { status, finalError, result: res } = buildTerminalFailureResult({
-    taskId,
-    sessionId: prep.resumedSessionId,
-    role: t.role,
-    baseRole,
-    modelUsed: resumedModelUsed,
-    fallbackUsed: false,
-    startedAt: t.startedAt,
-    queueMs: run.resumeQueueMs ?? Math.max(0, now - turnStartMs),
-    executionMs: run.resumeExecStartMs !== void 0 ? Math.max(0, now - run.resumeExecStartMs) : void 0,
-    timeoutMs: run.deadline.getEffectiveBudgetMs(),
-    stallThresholdMs: t.stallThresholdMs,
-    signal: t.abortController.signal,
-    err,
-    logPath: run.logPath,
-    toolCount: t.toolCount,
-    tokens: partial2.partialTokens,
-    costUsd: partial2.partialCostUsd,
-    skillsInjected: prep.skillsInjected,
-    skillsUsed: boundedSkillsUsed(partial2.partialSkillsUsed),
-    partialSummary: partial2.partialSummary,
-    maxOutputChars: prep.config.maxOutputChars,
-    structured: partialStructured,
-    progress: snapshotTaskProgress(t, now),
-    filesChanged: partial2.filesChanged,
-    boundaryViolation: partial2.boundaryViolation,
-    worktreePath: t.worktreePath,
-    warnings: run.warnings
-  });
-  appendResumeRunLogSafely(state, taskId, {
-    ts: (/* @__PURE__ */ new Date()).toISOString(),
-    type: status,
-    summary: finalError
-  }, run.warnings);
-  return res;
 }
 async function runResumedTurnAndFinalize(prep, turnStartMs) {
   const { state, t } = prep;
@@ -34638,17 +35329,14 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
     turnDispatched: false
   };
   if (prep.rotatedSession && prep.rotationReason === "policy_or_model_drift") {
-    run.warnings.push(
-      "Permissions, agent, cooldown, or model policy changed since original session; started a fresh OpenCode session with updated rules."
-    );
+    run.warnings.push("Permissions, agent, cooldown, or model policy changed since original session; started a fresh OpenCode session with updated rules.");
   }
   run.deadline = createExecutionDeadline({
     managed: t,
     baseTimeoutMs: prep.timeoutMs,
     explicitTimeout: prep.timeoutMsOverride !== void 0,
     onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
-      const msg = `Granted +${Math.round(extendedByMs / 1e3)}s resumed streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s).`;
-      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: msg }, run.warnings);
+      appendResumeRunLogSafely(prep.state, prep.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: `Granted +${Math.round(extendedByMs / 1e3)}s resumed streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s).` }, run.warnings);
     },
     onWrapUp: ({ remainingMs }) => {
       if (!prep.resumedSessionId || !prep.client) return;
@@ -34667,6 +35355,17 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
   } finally {
     run.deadline.clear();
     if (run.releaseSlots) run.releaseSlots();
+  }
+  if (run.resumeAttemptSeq !== void 0) {
+    finishAttempt(t.attempts, run.resumeAttemptSeq, {
+      status: statusFromTaskStatus(finalResult.status),
+      endedAt: Date.now(),
+      sessionId: prep.resumedSessionId,
+      durationMs: run.resumeExecStartMs !== void 0 ? Math.max(0, Date.now() - run.resumeExecStartMs) : 0,
+      ...finalResult.errorCategory ? { errorCategory: finalResult.errorCategory } : {}
+    });
+    const ext = finalResult;
+    if (t.attempts) ext.attempts = [...t.attempts];
   }
   cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
   if (!t.worktreePath) {
@@ -35070,10 +35769,10 @@ function registerExitCleanup() {
   });
 }
 function leaseFilePath(dataDir, lockRoot) {
-  const dir = path17.join(dataDir, "locks");
-  fs21.mkdirSync(dir, { recursive: true, mode: 448 });
-  const hash = crypto10.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
-  return path17.join(dir, `${hash}.json`);
+  const dir = path18.join(dataDir, "locks");
+  fs22.mkdirSync(dir, { recursive: true, mode: 448 });
+  const hash = crypto11.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
+  return path18.join(dir, `${hash}.json`);
 }
 function isValidLeaseRecord(entry) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
@@ -35083,7 +35782,7 @@ function isValidLeaseRecord(entry) {
 function parseLeaseArray(filePath, opts = {}) {
   let rawText;
   try {
-    rawText = fs21.readFileSync(filePath, "utf8");
+    rawText = fs22.readFileSync(filePath, "utf8");
   } catch (err) {
     if (err?.code === "ENOENT") return [];
     if (opts.strict) throw new Error(`Write lease file "${filePath}" is unreadable: ${err.message}`);
@@ -35114,14 +35813,14 @@ function parseLeaseArray(filePath, opts = {}) {
 function writeLeaseArrayAtomic(filePath, records) {
   if (records.length === 0) {
     try {
-      fs21.unlinkSync(filePath);
+      fs22.unlinkSync(filePath);
     } catch {
     }
     return;
   }
-  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto10.randomBytes(4).toString("hex")}`;
-  fs21.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 384 });
-  fs21.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto11.randomBytes(4).toString("hex")}`;
+  fs22.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 384 });
+  fs22.renameSync(tmpPath, filePath);
 }
 function withLeaseFileLock(dataDir, lockRoot, fn) {
   const filePath = leaseFilePath(dataDir, lockRoot);
@@ -35173,16 +35872,16 @@ function matchesReconciledLease(r, filter) {
 function clearReconciledSessionLeases(dataDir, target) {
   const filter = typeof target === "string" ? { sessionId: target } : target;
   if (!filter.sessionId) return;
-  const dir = path17.join(dataDir, "locks");
-  if (!fs21.existsSync(dir)) return;
+  const dir = path18.join(dataDir, "locks");
+  if (!fs22.existsSync(dir)) return;
   let files;
   try {
-    files = fs21.readdirSync(dir).filter((f) => f.endsWith(".json"));
+    files = fs22.readdirSync(dir).filter((f) => f.endsWith(".json"));
   } catch {
     return;
   }
   for (const file of files) {
-    const filePath = path17.join(dir, file);
+    const filePath = path18.join(dir, file);
     try {
       const handle = acquireIndexLock(`${filePath}.lock`);
       try {
@@ -35254,7 +35953,7 @@ function tryClaimOrFindBlockers(opts, leaseId, verifiedDeadIds) {
   });
 }
 async function acquireCrossProcessWriteLease(opts) {
-  const leaseId = `lease_${process.pid}_${Date.now().toString(36)}_${crypto10.randomBytes(4).toString("hex")}`;
+  const leaseId = `lease_${process.pid}_${Date.now().toString(36)}_${crypto11.randomBytes(4).toString("hex")}`;
   const verifiedDeadIds = /* @__PURE__ */ new Set();
   const pollMs = Math.max(25, opts.pollMs ?? 80);
   while (true) {
@@ -35393,6 +36092,9 @@ var AsyncSemaphore = class {
   setLimit(limit) {
     this.limit = Math.max(1, limit);
     this.drain();
+  }
+  stats() {
+    return { active: this.active, limit: this.limit, waiting: this.queue.length };
   }
   async acquire(signal) {
     if (signal?.aborted) {
@@ -35594,13 +36296,13 @@ async function acquireExecutionSlots(state, opts) {
 }
 
 // src/runner/collaboration.ts
-import crypto11 from "node:crypto";
-import fs23 from "node:fs";
-import path19 from "node:path";
+import crypto12 from "node:crypto";
+import fs24 from "node:fs";
+import path20 from "node:path";
 
 // src/runner/collaboration-helpers.ts
-import fs22 from "node:fs";
-import path18 from "node:path";
+import fs23 from "node:fs";
+import path19 from "node:path";
 var MAX_COLLAB_ENTRY_TEXT_CHARS = 2e3;
 var MAX_COLLAB_ENTRY_REFS = 8;
 var MAX_COLLAB_READ_ENTRIES = 20;
@@ -35708,12 +36410,12 @@ function renderInitialGroupContext(groupId, visible) {
 var VALID_KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
 function readHistoricalCollabEntries(dataDir, groupId) {
   if (!SAFE_GROUP_ID_RE.test(groupId)) return [];
-  const filePath = path18.join(dataDir, "runs", `collab-${groupId}.jsonl`);
-  if (!fs22.existsSync(filePath)) return [];
+  const filePath = path19.join(dataDir, "runs", `collab-${groupId}.jsonl`);
+  if (!fs23.existsSync(filePath)) return [];
   try {
-    const stat = fs22.statSync(filePath);
+    const stat = fs23.statSync(filePath);
     if (!stat.isFile() || stat.size === 0 || stat.size > MAX_HISTORICAL_LOG_BYTES) return [];
-    const raw = fs22.readFileSync(filePath, "utf8");
+    const raw = fs23.readFileSync(filePath, "utf8");
     const entries = [];
     const byId = /* @__PURE__ */ new Map();
     for (const line of raw.split("\n")) {
@@ -35782,7 +36484,7 @@ function paginateEntries(allEntries, req, isVisible) {
 // src/runner/collaboration.ts
 var KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
 function makeId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}_${crypto11.randomBytes(6).toString("hex")}`;
+  return `${prefix}_${Date.now().toString(36)}_${crypto12.randomBytes(6).toString("hex")}`;
 }
 var CollaborationStore = class {
   constructor(dataDir, instanceId, maxRetainedGroups = MAX_RETAINED_COLLAB_GROUPS, maxActiveGroups = MAX_ACTIVE_COLLAB_GROUPS) {
@@ -36109,9 +36811,9 @@ var CollaborationStore = class {
   }
   persistEntry(groupId, entry) {
     try {
-      const dir = path19.join(this.dataDir, "runs");
-      fs23.mkdirSync(dir, { recursive: true, mode: 448 });
-      fs23.appendFileSync(path19.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
+      const dir = path20.join(this.dataDir, "runs");
+      fs24.mkdirSync(dir, { recursive: true, mode: 448 });
+      fs24.appendFileSync(path20.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
 `, {
         encoding: "utf8",
         mode: 384
@@ -36131,11 +36833,57 @@ var CollaborationStore = class {
   }
   deleteCollabLog(groupId) {
     try {
-      fs23.unlinkSync(path19.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
+      fs24.unlinkSync(path20.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
     } catch {
     }
   }
 };
+
+// src/runner/state.ts
+function buildLiveRuntimeSnapshot(state) {
+  const stats = typeof state.semaphore.stats === "function" ? state.semaphore.stats() : { active: 0, limit: 0, waiting: 0 };
+  const activeCooldowns = typeof state.cooldowns.snapshot === "function" ? state.cooldowns.snapshot() : [];
+  return {
+    globalSlots: {
+      active: Math.max(0, Math.trunc(stats.active) || 0),
+      limit: Math.max(0, Math.trunc(stats.limit) || 0),
+      waiting: Math.max(0, Math.trunc(stats.waiting) || 0)
+    },
+    activeCooldowns: activeCooldowns.slice(0, 20).map((entry) => ({
+      scope: entry.scope,
+      key: String(entry.key).slice(0, 128),
+      untilMs: Math.trunc(entry.untilMs)
+    }))
+  };
+}
+function createRunnerState(opts) {
+  const instanceId = crypto13.randomUUID();
+  const collaboration = new CollaborationStore(opts.dataDir, instanceId);
+  const state = {
+    instanceId,
+    dataDir: opts.dataDir,
+    pluginRoot: opts.pluginRoot,
+    getClient: opts.getClient,
+    models: opts.models,
+    cooldowns: opts.cooldowns,
+    goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator({ dataDir: opts.dataDir }),
+    runLogs: opts.runLogs,
+    liveStatus: new LiveStatusWriter(opts.dataDir, instanceId),
+    semaphore: new AsyncSemaphore(5),
+    workspaceSemaphores: /* @__PURE__ */ new Map(),
+    modelSemaphores: /* @__PURE__ */ new Map(),
+    fileLocks: new FileOwnershipLockManager(),
+    inflightInterrupts: /* @__PURE__ */ new Map(),
+    resumingTasks: /* @__PURE__ */ new Set(),
+    tasks: /* @__PURE__ */ new Map(),
+    collaboration,
+    hydratedInFlightSessions: [],
+    reconcilePromise: null,
+    maxRetainedTasks: 100
+  };
+  state.liveStatus.setRuntimeProvider(() => buildLiveRuntimeSnapshot(state));
+  return { state, collaboration };
+}
 
 // src/runner/team.ts
 var DIRECT_WORKER_COMMUNICATION = "unsupported";
@@ -36421,6 +37169,200 @@ function closeTeamGroup(state, groupId, opts = {}) {
   throw notFoundError(id);
 }
 
+// src/runner/exec-context.ts
+function createExecContext(state, managed, input, batchLimiter) {
+  captureLineage(managed, input);
+  const configCapturedAtMs = Date.now();
+  const userPolicy = loadEffectiveConfig({ dataDir: state.dataDir, strictUserPolicy: true });
+  const config2 = loadEffectiveConfig({ dataDir: state.dataDir, cwd: managed.cwd, strictUserPolicy: true });
+  managed.stallThresholdMs = config2.stallThresholdMs;
+  const maxOutputChars = input.maxOutputChars ?? config2.maxOutputChars;
+  const explicitTimeout = input.timeoutMs !== void 0;
+  const timeoutMs = Math.max(50, Math.min(18e5, Math.trunc(input.timeoutMs ?? 12e4)));
+  const warnings = [...config2.warnings];
+  const logPath = state.runLogs.getLogPath(managed.taskId);
+  const deadline = createExecutionDeadline({
+    managed,
+    baseTimeoutMs: timeoutMs,
+    explicitTimeout,
+    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
+      const logMsg = `Granted +${Math.round(extendedByMs / 1e3)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s) while worker actively streamed final output.`;
+      safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: logMsg }, warnings);
+    },
+    onWrapUp: ({ remainingMs }) => {
+      if (!managed.sessionId) return;
+      const secs = Math.round(remainingMs / 1e3);
+      const warnMsg = `Final wrap-up cue sent near execution deadline (~${secs}s remaining); verify summary and changed files before assuming full completion.`;
+      warnings.push(warnMsg);
+      const steerText = `Approaching execution time limit (~${secs}s remaining). Stop starting new tool calls and write your concise final response now with verified findings, changed paths, and remaining gaps.`;
+      safeRunLogAppend(
+        state,
+        managed.taskId,
+        { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: `Sent final wrap-up cue (~${secs}s remaining)` },
+        warnings
+      );
+      void state.getClient().then((c) => c.promptSession(managed.sessionId, { text: steerText, delivery: "steer" }, AbortSignal.timeout(5e3))).catch(() => void 0);
+    }
+  });
+  return {
+    state,
+    managed,
+    input,
+    batchLimiter,
+    userPolicy,
+    config: config2,
+    configCapturedAtMs,
+    maxOutputChars,
+    warnings,
+    logPath,
+    deadline,
+    routing: void 0,
+    resolvedRole: managed.role,
+    baseRole: managed.baseRole,
+    fallbackRoleModel: "",
+    fallbackUsed: false,
+    fallbackReason: void 0,
+    execDir: managed.cwd,
+    worktreeRepoRoot: void 0,
+    accTokens: emptyTokens(),
+    accCostUsd: 0,
+    skillsInjected: [],
+    skillsRecommended: [],
+    nativeSkillAttachments: [],
+    skillBodies: [],
+    partialSkillsUsed: /* @__PURE__ */ new Set(),
+    partialVerifiedCommands: [],
+    partialSummaryText: "",
+    firstExecStartMs: void 0,
+    lastQueueMs: void 0,
+    partialModifiedFiles: /* @__PURE__ */ new Set(),
+    priorBoundaryViolation: false,
+    releaseOuterWriteLock: null,
+    roleCfg: void 0,
+    resolvedAgent: void 0,
+    permissions: [],
+    roleInstructions: "",
+    attemptCandidates: [],
+    lastError: void 0,
+    goAccountRotations: 0,
+    dispatchSeq: 0,
+    validatedContextFiles: void 0,
+    validatedWriteScope: void 0,
+    useCodeWorktree: false,
+    isWriteTask: false,
+    needsWriteLock: false,
+    client: void 0,
+    combinedUpstreamContext: void 0,
+    fencedDiff: void 0
+  };
+}
+
+// src/runner/execution-finalize.ts
+function finalizeAttemptSuccess(ctx, runOutcome) {
+  const { managed, input } = ctx;
+  if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
+  if (runOutcome.status === "needs_input") {
+    attachTaskWorktreeStatus(managed, runOutcome);
+    return;
+  }
+  if (input.worktreeBase === "working-tree") {
+    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
+      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
+      managed.worktreePath = void 0;
+      managed.worktreeExecDir = void 0;
+      delete runOutcome.worktreePath;
+    } else {
+      runOutcome.worktreePath = managed.worktreePath;
+      attachTaskWorktreeStatus(managed, runOutcome);
+    }
+    return;
+  }
+  const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
+  if (!wtCleanup.kept) {
+    managed.worktreePath = void 0;
+    managed.worktreeExecDir = void 0;
+    delete runOutcome.worktreePath;
+    return;
+  }
+  runOutcome.worktreePath = managed.worktreePath;
+  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
+  attachTaskWorktreeStatus(managed, runOutcome);
+}
+async function handleAttemptFailure(ctx, sessionId, attemptErr, preDirty, ssePartial) {
+  const collected = await collectPartialAttemptEvidence({
+    state: ctx.state,
+    client: ctx.client,
+    managed: ctx.managed,
+    sessionId,
+    baseRole: ctx.baseRole,
+    execDir: ctx.execDir,
+    allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs,
+    writeScope: ctx.validatedWriteScope,
+    preDirtySnapshot: preDirty,
+    turnStartedAtMs: ctx.managed.execStartedAt,
+    alreadyAccounted: Boolean(attemptErr?.alreadyAccounted),
+    isWrite: isWriteRole(ctx.baseRole),
+    ssePartial,
+    warnings: ctx.warnings
+  });
+  ctx.accTokens = addTokens(ctx.accTokens, collected.tokens);
+  if (collected.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, collected.tokenPresence);
+  ctx.accCostUsd += collected.costUsd;
+  if (collected.summaryText) ctx.partialSummaryText = collected.summaryText;
+  for (const s of collected.skillsUsed) ctx.partialSkillsUsed.add(s);
+  if (collected.verifiedCommands.length > 0) {
+    ctx.partialVerifiedCommands = mergeVerifiedCommands(ctx.partialVerifiedCommands, collected.verifiedCommands);
+  }
+  for (const f of collected.filesChanged) ctx.partialModifiedFiles.add(f);
+  if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
+}
+
+// src/batch-result.ts
+function isBatchTaskSuccess(input) {
+  if (typeof input === "string") return input === "completed";
+  return input.status === "completed" && input.structured?.verification?.ok !== false;
+}
+function resolveBatchFallbackRole(item) {
+  if (item.role && item.role !== "auto") return item.role;
+  return classifyRole({
+    prompt: item.prompt,
+    gitDiffScope: item.gitDiffScope,
+    contextFiles: item.contextFiles,
+    writeScope: item.writeScope
+  }).role;
+}
+function createSyntheticBatchResult(item, taskId, status, error2) {
+  return {
+    batchItemId: item.batchItemId,
+    taskId,
+    role: resolveBatchFallbackRole(item),
+    status,
+    modelUsed: item.model ?? "",
+    fallbackUsed: false,
+    durationMs: 0,
+    skillsInjected: [],
+    summary: "",
+    truncated: false,
+    logPath: "",
+    toolCount: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    costUsd: 0,
+    filesChanged: [],
+    warnings: [],
+    error: error2
+  };
+}
+function orderBatchResults(tasks, resultsById) {
+  return tasks.map((t, idx) => {
+    const id = t.id?.trim() || `task_${idx + 1}`;
+    return resultsById.get(id);
+  });
+}
+function computeBatchStatus(orderedResults) {
+  const okCount = orderedResults.filter((r) => isBatchTaskSuccess(r)).length;
+  return okCount === orderedResults.length ? "completed" : okCount > 0 ? "partial" : "failed";
+}
+
 // src/batch.ts
 function acquireBatchGroupHold(runner, groupId) {
   const fn = runner.acquireCollaborationGroupHold;
@@ -36479,12 +37421,6 @@ function createBatchSlotLimiter(limit) {
       return makeReleaser();
     }
   };
-}
-function isBatchTaskSuccess(input) {
-  if (typeof input === "string") {
-    return input === "completed";
-  }
-  return input.status === "completed" && input.structured?.verification?.ok !== false;
 }
 function assertBatchSize(tasks) {
   if (tasks.length === 0) {
@@ -36593,36 +37529,6 @@ function linkAbortSignal(outer, inner, onAbort) {
   if (outer.aborted) inner.abort(outer.reason);
   else outer.addEventListener("abort", onAbort, { once: true });
 }
-function resolveBatchFallbackRole(item) {
-  if (item.role && item.role !== "auto") return item.role;
-  return classifyRole({
-    prompt: item.prompt,
-    gitDiffScope: item.gitDiffScope,
-    contextFiles: item.contextFiles,
-    writeScope: item.writeScope
-  }).role;
-}
-function createSyntheticBatchResult(item, taskId, status, error2) {
-  return {
-    batchItemId: item.batchItemId,
-    taskId,
-    role: resolveBatchFallbackRole(item),
-    status,
-    modelUsed: item.model ?? "",
-    fallbackUsed: false,
-    durationMs: 0,
-    skillsInjected: [],
-    summary: "",
-    truncated: false,
-    logPath: "",
-    toolCount: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    costUsd: 0,
-    filesChanged: [],
-    warnings: [],
-    error: error2
-  };
-}
 function markBatchItemSkipped(ctx, item, reason, status) {
   ctx.pending.delete(item.batchItemId);
   ctx.resultsById.set(item.batchItemId, createSyntheticBatchResult(item, `skipped_${item.batchItemId}`, status, reason));
@@ -36701,6 +37607,9 @@ async function runBatchItem(ctx, item) {
     res = await ctx.runner.runSync(
       {
         ...item,
+        batchId: ctx.batchId,
+        batchItemId: item.batchItemId,
+        ...waveNum !== void 0 ? { batchWave: waveNum } : {},
         timeoutMs: effectiveTimeout,
         ...itemGroupId ? { collaborationGroupId: itemGroupId } : {},
         ...upstreamSources ? { upstreamSources } : {}
@@ -36745,16 +37654,6 @@ function runBatchExecution(ctx) {
     checkDone();
   });
 }
-function orderBatchResults(tasks, resultsById) {
-  return tasks.map((t, idx) => {
-    const id = t.id?.trim() || `task_${idx + 1}`;
-    return resultsById.get(id);
-  });
-}
-function computeBatchStatus(orderedResults) {
-  const okCount = orderedResults.filter((r) => isBatchTaskSuccess(r)).length;
-  return okCount === orderedResults.length ? "completed" : okCount > 0 ? "partial" : "failed";
-}
 async function executeBatch(runner, opts) {
   const startedAt = Date.now();
   const { waves, idMap } = validateBatchDag(opts.tasks);
@@ -36778,6 +37677,7 @@ async function executeBatch(runner, opts) {
   const executedWaves = /* @__PURE__ */ new Set();
   const batchLimiter = createBatchSlotLimiter(batchConcurrency);
   const ctx = {
+    batchId: generateBatchId(startedAt),
     runner,
     mcpRoots: opts.mcpRoots,
     allowCwdFallback: opts.allowCwdFallback,
@@ -36802,6 +37702,7 @@ async function executeBatch(runner, opts) {
   }
   const orderedResults = orderBatchResults(opts.tasks, resultsById);
   return {
+    batchId: ctx.batchId,
     status: computeBatchStatus(orderedResults),
     wavesExecuted: executedWaves.size,
     plannedWaves: waves.length,
@@ -37110,8 +38011,8 @@ async function awaitDependencies(state, managed, depIds, opts) {
 
 // src/runner/reviewer-diff.ts
 import { execFileSync as execFileSync9 } from "node:child_process";
-import fs24 from "node:fs";
-import path20 from "node:path";
+import fs25 from "node:fs";
+import path21 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
   "package-lock.json",
   "npm-shrinkwrap.json",
@@ -37234,8 +38135,8 @@ function buildDiffHeader(fullStat, untrackedFiles, excludedFiles) {
 }
 function renderUntrackedFile(rel, realCwd) {
   try {
-    const fullPath = path20.resolve(realCwd, rel);
-    const lst = fs24.lstatSync(fullPath);
+    const fullPath = path21.resolve(realCwd, rel);
+    const lst = fs25.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
       return { section: `diff --git a/${rel} b/${rel}
 new symlink (omitted for boundary safety)`, omittedLines: 0 };
@@ -37247,7 +38148,7 @@ new symlink (omitted for boundary safety)`, omittedLines: 0 };
       return { section: `diff --git a/${rel} b/${rel}
 new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
     }
-    const content = fs24.readFileSync(fullPath, "utf8");
+    const content = fs25.readFileSync(fullPath, "utf8");
     const lines = content.split(/\r?\n/);
     const added = lines.slice(0, 200).map((l) => `+${l}`).join("\n");
     return {
@@ -37424,91 +38325,6 @@ function captureReviewerGitDiff(cwd, scope) {
 }
 
 // src/runner/execution.ts
-function createExecContext(state, managed, input, batchLimiter) {
-  const configCapturedAtMs = Date.now();
-  const userPolicy = loadEffectiveConfig({ dataDir: state.dataDir, strictUserPolicy: true });
-  const config2 = loadEffectiveConfig({ dataDir: state.dataDir, cwd: managed.cwd, strictUserPolicy: true });
-  managed.stallThresholdMs = config2.stallThresholdMs;
-  const maxOutputChars = input.maxOutputChars ?? config2.maxOutputChars;
-  const explicitTimeout = input.timeoutMs !== void 0;
-  const timeoutMs = Math.max(50, Math.min(18e5, Math.trunc(input.timeoutMs ?? 12e4)));
-  const warnings = [...config2.warnings];
-  const logPath = state.runLogs.getLogPath(managed.taskId);
-  const deadline = createExecutionDeadline({
-    managed,
-    baseTimeoutMs: timeoutMs,
-    explicitTimeout,
-    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
-      const logMsg = `Granted +${Math.round(extendedByMs / 1e3)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s) while worker actively streamed final output.`;
-      safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: logMsg }, warnings);
-    },
-    onWrapUp: ({ remainingMs }) => {
-      if (!managed.sessionId) return;
-      const secs = Math.round(remainingMs / 1e3);
-      const warnMsg = `Final wrap-up cue sent near execution deadline (~${secs}s remaining); verify summary and changed files before assuming full completion.`;
-      warnings.push(warnMsg);
-      const steerText = `Approaching execution time limit (~${secs}s remaining). Stop starting new tool calls and write your concise final response now with verified findings, changed paths, and remaining gaps.`;
-      safeRunLogAppend(
-        state,
-        managed.taskId,
-        { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: `Sent final wrap-up cue (~${secs}s remaining)` },
-        warnings
-      );
-      void state.getClient().then((c) => c.promptSession(managed.sessionId, { text: steerText, delivery: "steer" }, AbortSignal.timeout(5e3))).catch(() => void 0);
-    }
-  });
-  return {
-    state,
-    managed,
-    input,
-    batchLimiter,
-    userPolicy,
-    config: config2,
-    configCapturedAtMs,
-    maxOutputChars,
-    warnings,
-    logPath,
-    deadline,
-    routing: void 0,
-    resolvedRole: managed.role,
-    baseRole: managed.baseRole,
-    fallbackRoleModel: "",
-    fallbackUsed: false,
-    fallbackReason: void 0,
-    execDir: managed.cwd,
-    worktreeRepoRoot: void 0,
-    accTokens: emptyTokens(),
-    accCostUsd: 0,
-    skillsInjected: [],
-    skillsRecommended: [],
-    nativeSkillAttachments: [],
-    skillBodies: [],
-    partialSkillsUsed: /* @__PURE__ */ new Set(),
-    partialVerifiedCommands: [],
-    partialSummaryText: "",
-    firstExecStartMs: void 0,
-    lastQueueMs: void 0,
-    partialModifiedFiles: /* @__PURE__ */ new Set(),
-    priorBoundaryViolation: false,
-    releaseOuterWriteLock: null,
-    roleCfg: void 0,
-    resolvedAgent: void 0,
-    permissions: [],
-    roleInstructions: "",
-    attemptCandidates: [],
-    lastError: void 0,
-    goAccountRotations: 0,
-    dispatchSeq: 0,
-    validatedContextFiles: void 0,
-    validatedWriteScope: void 0,
-    useCodeWorktree: false,
-    isWriteTask: false,
-    needsWriteLock: false,
-    client: void 0,
-    combinedUpstreamContext: void 0,
-    fencedDiff: void 0
-  };
-}
 async function prepareRouting(ctx) {
   const { state, managed, input, config: config2 } = ctx;
   const reconcileResult = await reconcileHydratedTasks(state);
@@ -37621,11 +38437,22 @@ async function runAttemptWithSlots(ctx, attempt, chosenModel, modelStr, modelBas
       throw new Error(`Write operations in "${managed.cwd}" were quarantined while waiting for execution slots.`);
     }
     if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "slot") === "skip") {
+      recordSkippedAttempt(managed.attempts ??= [], { model: modelStr, queueMs: Math.max(0, Date.now() - slotWaitStart), errorCategory: "rate_limit" });
       return { kind: "retry", nextAttempt: attempt + 1 };
     }
     return { kind: "result", result: await dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStart) };
   } catch (err) {
     ctx.lastError = err;
+    if (ctx.currentAttemptSeq !== void 0) {
+      const failedStatus = managed.abortController.signal.reason === "timeout" ? "timed_out" : managed.abortController.signal.aborted ? "cancelled" : "failed";
+      const startedAt = managed.attempts?.find((a) => a.seq === ctx.currentAttemptSeq)?.startedAt ?? slotWaitStart;
+      finishAttempt(managed.attempts, ctx.currentAttemptSeq, {
+        status: failedStatus,
+        endedAt: Date.now(),
+        durationMs: Math.max(0, Date.now() - startedAt),
+        errorCategory: classifyErrorCategory({ status: failedStatus, error: err instanceof Error ? err.message : String(err) })
+      });
+    }
     if (managed.needsReconciliation) throw err;
     if (ctx.priorBoundaryViolation) throw err;
     const recovery = await decideAttemptRecovery({
@@ -37653,7 +38480,17 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
   const { state, managed, input, client, baseRole, resolvedRole } = ctx;
   const dispatchSeq = ctx.dispatchSeq++;
   const execStartMs = Date.now();
+  managed.executionStartedAt ??= execStartMs;
   const queueMs = Math.max(0, execStartMs - managed.startedAt);
+  const prevAttempt = managed.attempts?.at(-1);
+  const attemptRecord = beginAttempt(managed.attempts ??= [], {
+    model: modelStr,
+    credentialLabel: credentialLabelForModel(chosenModel, () => state.goQuotaRotator.getActiveCredentialLabel()),
+    queueMs: Math.max(0, execStartMs - slotWaitStart),
+    startedAt: execStartMs,
+    ...prevAttempt && prevAttempt.model === modelStr ? { retryOfSeq: prevAttempt.seq } : {}
+  });
+  ctx.currentAttemptSeq = attemptRecord.seq;
   if (ctx.firstExecStartMs === void 0) ctx.firstExecStartMs = execStartMs;
   ctx.lastQueueMs = queueMs;
   ctx.deadline.startExecution(execStartMs);
@@ -37707,6 +38544,8 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
     managed.abortController.signal
   );
   managed.sessionId = session.id;
+  const liveAttempt = managed.attempts?.find((a) => a.seq === attemptRecord.seq);
+  if (liveAttempt) liveAttempt.sessionId = session.id;
   ctx.bindWriteLeaseSession?.(session.id);
   return runTurnForAttempt(ctx, session.id, modelStr, dispatchSeq, queueMs, execStartMs);
 }
@@ -37726,36 +38565,6 @@ async function injectAttemptInstructions(ctx, sessionId, instructions) {
       ctx.managed.abortController.signal
     );
   }
-}
-function finalizeAttemptSuccess(ctx, runOutcome) {
-  const { managed, input } = ctx;
-  if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
-  if (runOutcome.status === "needs_input") {
-    attachTaskWorktreeStatus(managed, runOutcome);
-    return;
-  }
-  if (input.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
-      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-      managed.worktreePath = void 0;
-      managed.worktreeExecDir = void 0;
-      delete runOutcome.worktreePath;
-    } else {
-      runOutcome.worktreePath = managed.worktreePath;
-      attachTaskWorktreeStatus(managed, runOutcome);
-    }
-    return;
-  }
-  const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-  if (!wtCleanup.kept) {
-    managed.worktreePath = void 0;
-    managed.worktreeExecDir = void 0;
-    delete runOutcome.worktreePath;
-    return;
-  }
-  runOutcome.worktreePath = managed.worktreePath;
-  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
-  attachTaskWorktreeStatus(managed, runOutcome);
 }
 function shouldRetryAttemptSuccess(ctx, runOutcome) {
   return Boolean(
@@ -37794,15 +38603,39 @@ async function runTurnForAttempt(ctx, sessionId, modelStr, attempt, queueMs, exe
     if (shouldRetryAttemptSuccess(ctx, runOutcome)) {
       ctx.accTokens = runOutcome.tokens;
       ctx.accCostUsd = runOutcome.costUsd;
+      const retryExt = runOutcome;
+      if (retryExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, retryExt.tokenPresence);
       for (const f of runOutcome.filesChanged) ctx.partialModifiedFiles.add(f);
       const retryErr = new Error(runOutcome.error);
       retryErr.alreadyAccounted = true;
       throw retryErr;
     }
     finalizeAttemptSuccess(ctx, runOutcome);
+    if (ctx.currentAttemptSeq !== void 0) {
+      finishAttempt(ctx.managed.attempts, ctx.currentAttemptSeq, {
+        status: statusFromTaskStatus(runOutcome.status),
+        endedAt: Date.now(),
+        durationMs: Math.max(0, Date.now() - execStartMs),
+        sessionId,
+        ...runOutcome.errorCategory ? { errorCategory: runOutcome.errorCategory } : {}
+      });
+    }
+    const outcomeExt = runOutcome;
+    if (outcomeExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, outcomeExt.tokenPresence);
+    if (ctx.managed.attempts) outcomeExt.attempts = [...ctx.managed.attempts];
     return runOutcome;
   } catch (attemptErr) {
     await handleAttemptFailure(ctx, sessionId, attemptErr, attemptPreDirty, ssePartial);
+    if (ctx.currentAttemptSeq !== void 0) {
+      const failedStatus = ctx.managed.abortController.signal.reason === "timeout" ? "timed_out" : ctx.managed.abortController.signal.aborted ? "cancelled" : "failed";
+      finishAttempt(ctx.managed.attempts, ctx.currentAttemptSeq, {
+        status: failedStatus,
+        endedAt: Date.now(),
+        durationMs: Math.max(0, Date.now() - execStartMs),
+        sessionId,
+        errorCategory: classifyErrorCategory({ status: failedStatus, error: attemptErr instanceof Error ? attemptErr.message : String(attemptErr), boundaryViolation: ctx.priorBoundaryViolation })
+      });
+    }
     throw attemptErr;
   } finally {
     if (!ctx.managed.needsReconciliation && ctx.managed.confirmedSessionTerminal !== false) {
@@ -37810,39 +38643,15 @@ async function runTurnForAttempt(ctx, sessionId, modelStr, attempt, queueMs, exe
     }
   }
 }
-async function handleAttemptFailure(ctx, sessionId, attemptErr, preDirty, ssePartial) {
-  const collected = await collectPartialAttemptEvidence({
-    state: ctx.state,
-    client: ctx.client,
-    managed: ctx.managed,
-    sessionId,
-    baseRole: ctx.baseRole,
-    execDir: ctx.execDir,
-    allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs,
-    writeScope: ctx.validatedWriteScope,
-    preDirtySnapshot: preDirty,
-    turnStartedAtMs: ctx.managed.execStartedAt,
-    alreadyAccounted: Boolean(attemptErr?.alreadyAccounted),
-    isWrite: isWriteRole(ctx.baseRole),
-    ssePartial,
-    warnings: ctx.warnings
-  });
-  ctx.accTokens = addTokens(ctx.accTokens, collected.tokens);
-  ctx.accCostUsd += collected.costUsd;
-  if (collected.summaryText) ctx.partialSummaryText = collected.summaryText;
-  for (const s of collected.skillsUsed) ctx.partialSkillsUsed.add(s);
-  if (collected.verifiedCommands.length > 0) {
-    ctx.partialVerifiedCommands = mergeVerifiedCommands(ctx.partialVerifiedCommands, collected.verifiedCommands);
-  }
-  for (const f of collected.filesChanged) ctx.partialModifiedFiles.add(f);
-  if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
-}
 async function runAttempts(ctx) {
   for (let attempt = 0; attempt < ctx.attemptCandidates.length; attempt++) {
     const chosenModel = ctx.attemptCandidates[attempt];
     const modelStr = formatModelRef(chosenModel);
     const modelBaseKey = `${chosenModel.providerID}/${chosenModel.modelID}`;
-    if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "queued") === "skip") continue;
+    if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "queued") === "skip") {
+      recordSkippedAttempt(ctx.managed.attempts ??= [], { model: modelStr, errorCategory: "rate_limit" });
+      continue;
+    }
     ctx.managed.modelUsed = modelStr;
     if (attempt > 0) {
       ctx.fallbackUsed = true;
@@ -37902,7 +38711,10 @@ async function finalizeTaskError(ctx, err) {
     boundaryViolation: ctx.priorBoundaryViolation,
     worktreePath: managed.worktreePath,
     warnings: ctx.warnings,
-    routing: ctx.routing
+    routing: ctx.routing,
+    tokenPresence: managed.tokenPresence,
+    attempts: managed.attempts,
+    executionStartedAt: managed.executionStartedAt
   });
   if (result.worktreePath) attachTaskWorktreeStatus(managed, result);
   if (ctx.partialSummaryText.trim()) {
@@ -37975,37 +38787,13 @@ var TaskRunner = class {
   state;
   collaboration;
   constructor(opts) {
-    const instanceId = crypto12.randomUUID();
-    const collaboration = new CollaborationStore(opts.dataDir, instanceId);
+    const { state, collaboration } = createRunnerState(opts);
     this.collaboration = collaboration;
-    this.state = {
-      instanceId,
-      dataDir: opts.dataDir,
-      pluginRoot: opts.pluginRoot,
-      getClient: opts.getClient,
-      models: opts.models,
-      cooldowns: opts.cooldowns,
-      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator({ dataDir: opts.dataDir }),
-      runLogs: opts.runLogs,
-      liveStatus: new LiveStatusWriter(opts.dataDir, instanceId),
-      semaphore: new AsyncSemaphore(5),
-      workspaceSemaphores: /* @__PURE__ */ new Map(),
-      modelSemaphores: /* @__PURE__ */ new Map(),
-      fileLocks: new FileOwnershipLockManager(),
-      inflightInterrupts: /* @__PURE__ */ new Map(),
-      resumingTasks: /* @__PURE__ */ new Set(),
-      tasks: /* @__PURE__ */ new Map(),
-      collaboration,
-      hydratedInFlightSessions: [],
-      reconcilePromise: null,
-      maxRetainedTasks: 100
-    };
+    this.state = state;
     this.state.runLogs.setActiveTaskIdsProvider(() => {
       const active = /* @__PURE__ */ new Set();
       for (const [id, t] of this.state.tasks) {
-        if (t.status === "queued" || t.status === "running" || t.status === "needs_input" || t.needsReconciliation || this.state.resumingTasks.has(id)) {
-          active.add(id);
-        }
+        if (t.status === "queued" || t.status === "running" || t.status === "needs_input" || t.needsReconciliation || this.state.resumingTasks.has(id)) active.add(id);
       }
       return active;
     });
@@ -38015,8 +38803,7 @@ var TaskRunner = class {
     return reconcileHydratedTasks(this.state);
   }
   async getGoAccountsSummary(signal) {
-    const client = await this.state.getClient();
-    return this.state.goQuotaRotator.getAccountsSummary(client, signal);
+    return this.state.goQuotaRotator.getAccountsSummary(await this.state.getClient(), signal);
   }
   listWorktrees() {
     return listWorktrees(this.state.dataDir, buildWorktreeMetaLookup(this.state));
@@ -38176,7 +38963,7 @@ var TaskRunner = class {
       initialRole = input.role && input.role !== "auto" ? input.role : "explorer";
       initialBaseRole = "explorer";
     }
-    const taskId = `tsk_${Date.now().toString(36)}_${crypto12.randomBytes(4).toString("hex")}`;
+    const taskId = `tsk_${Date.now().toString(36)}_${crypto14.randomBytes(4).toString("hex")}`;
     const abortController = new AbortController();
     const onExternalAbort = () => abortController.abort(opts.externalSignal?.reason);
     if (opts.externalSignal) {
@@ -38254,6 +39041,7 @@ var TaskRunner = class {
       abortController,
       promise: Promise.resolve(void 0)
     };
+    captureLineage(managed, input);
     this.state.tasks.set(taskId, managed);
     persistTask(this.state, managed);
     managed.promise = executeManaged(this.state, managed, input, opts.batchLimiter).then((result) => {
@@ -38342,10 +39130,91 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.3.5";
+var PLUGIN_VERSION = "0.4.0";
 
 // src/mcp/config-tools.ts
-import fs25 from "node:fs";
+import fs26 from "node:fs";
+import path22 from "node:path";
+import { fileURLToPath as fileURLToPath6 } from "node:url";
+
+// src/config/display.ts
+function toSafeRoleSummary(role) {
+  const instructions = typeof role.instructions === "string" ? role.instructions : "";
+  return {
+    role: role.role,
+    baseRole: role.baseRole,
+    isCustom: role.isCustom === true,
+    description: role.description ?? "",
+    model: role.model,
+    variant: role.variant ?? null,
+    variantsByEffort: role.variantsByEffort,
+    fallbacks: [...role.fallbacks ?? []],
+    agent: role.agent ?? null,
+    defaultSkills: [...role.defaultSkills ?? []],
+    hasInstructions: instructions.length > 0,
+    instructionsChars: instructions.length,
+    routingKeywords: [...role.routingKeywords ?? []],
+    outputFormat: role.outputFormat,
+    allowedWriteGlobs: [...role.allowedWriteGlobs ?? []],
+    allowedShellPatterns: [...role.allowedShellPatterns ?? []],
+    extraMcpAllows: [...role.extraMcpAllows ?? []]
+  };
+}
+function buildGlobalSettings(cfg, includeMaxOutputChars) {
+  return {
+    maxConcurrency: cfg.maxConcurrency,
+    ...includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {},
+    maxRetainedRuns: cfg.maxRetainedRuns,
+    maxFallbackAttempts: cfg.maxFallbackAttempts,
+    stallThresholdMs: cfg.stallThresholdMs,
+    modelConcurrency: cfg.modelConcurrency,
+    strictModelPolicy: cfg.strictModelPolicy,
+    allowAdHocModelOverride: cfg.allowAdHocModelOverride,
+    allowWorkspaceModelExpansion: cfg.allowWorkspaceModelExpansion,
+    allowAgentPolicyEscalation: cfg.allowAgentPolicyEscalation,
+    allowExternalCwd: cfg.allowExternalCwd,
+    allowedExternalRoots: cfg.allowedExternalRoots,
+    autoRouting: cfg.autoRouting,
+    autoSelectSkills: cfg.autoSelectSkills,
+    autoRotateGoAccounts: cfg.autoRotateGoAccounts,
+    autoStartControlCenter: cfg.autoStartControlCenter,
+    controlCenterPort: cfg.controlCenterPort,
+    diffExcludePaths: cfg.diffExcludePaths
+  };
+}
+function formatRoleSummary(rc, catalogMap) {
+  let parsedVariant = null;
+  let availableVariants = [];
+  try {
+    const ref = parseModelString(rc.model);
+    parsedVariant = ref.variant ?? null;
+    availableVariants = catalogMap.get(`${ref.providerID}/${ref.modelID}`) ?? [];
+  } catch {
+  }
+  const safe = toSafeRoleSummary(rc);
+  return {
+    ...rc.isCustom ? { extends: rc.baseRole } : {},
+    description: safe.description,
+    model: safe.model,
+    variant: rc.variant ?? parsedVariant,
+    variantsByEffort: safe.variantsByEffort,
+    availableVariants,
+    fallbacks: safe.fallbacks,
+    agent: safe.agent,
+    defaultSkills: safe.defaultSkills,
+    instructions: rc.instructions,
+    routingKeywords: safe.routingKeywords,
+    outputFormat: safe.outputFormat,
+    allowedWriteGlobs: safe.allowedWriteGlobs,
+    allowedShellPatterns: safe.allowedShellPatterns,
+    extraMcpAllows: safe.extraMcpAllows,
+    permissionRuleCount: compileRolePermissions(rc.baseRole, {
+      allowedWriteGlobs: rc.allowedWriteGlobs,
+      allowedShellPatterns: rc.allowedShellPatterns,
+      extraMcpAllows: rc.extraMcpAllows
+    }).length
+  };
+}
 
 // src/mcp/schemas.ts
 var RoleEnum = external_exports.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
@@ -38443,29 +39312,9 @@ function createOptionalCwdResolver(resolveToolCwd) {
     }
   };
 }
-function buildGlobalSettings(cfg, includeMaxOutputChars) {
-  return {
-    maxConcurrency: cfg.maxConcurrency,
-    ...includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {},
-    maxRetainedRuns: cfg.maxRetainedRuns,
-    maxFallbackAttempts: cfg.maxFallbackAttempts,
-    stallThresholdMs: cfg.stallThresholdMs,
-    modelConcurrency: cfg.modelConcurrency,
-    strictModelPolicy: cfg.strictModelPolicy,
-    allowAdHocModelOverride: cfg.allowAdHocModelOverride,
-    allowWorkspaceModelExpansion: cfg.allowWorkspaceModelExpansion,
-    allowAgentPolicyEscalation: cfg.allowAgentPolicyEscalation,
-    allowExternalCwd: cfg.allowExternalCwd,
-    allowedExternalRoots: cfg.allowedExternalRoots,
-    autoRouting: cfg.autoRouting,
-    autoSelectSkills: cfg.autoSelectSkills,
-    autoRotateGoAccounts: cfg.autoRotateGoAccounts,
-    diffExcludePaths: cfg.diffExcludePaths
-  };
-}
 function buildConfigPaths(dataDir, cwd) {
   const workspace = cwd ? getWorkspaceConfigPath(cwd) : null;
-  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs25.existsSync(workspace) : false };
+  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs26.existsSync(workspace) : false };
 }
 function loadConfigWithFallback(dataDir, cwd) {
   try {
@@ -38589,8 +39438,28 @@ function summarizeDoctorState(ctx, state) {
     ...state.probe.error ? { error: state.probe.error } : {},
     ...state.configError ? { configError: state.configError } : {},
     ...state.modelError ? { modelError: state.modelError } : {},
-    ...state.warmingUp ? { warmingUp: true } : {}
+    ...state.warmingUp ? { warmingUp: true } : {},
+    ...state.controlCenter !== void 0 ? { controlCenter: state.controlCenter } : {}
   });
+}
+function defaultPluginRoot() {
+  const here = path22.dirname(fileURLToPath6(import.meta.url));
+  const candidates = [path22.resolve(here, ".."), path22.resolve(here, "..", "..")];
+  return candidates.find((c) => fs26.existsSync(path22.join(c, "dist", "control-center.mjs"))) ?? candidates[1] ?? candidates[0];
+}
+async function resolveControlCenter(ctx, cfg, action) {
+  const launcher = ctx.controlCenterLauncher;
+  const autoStart = cfg.autoStartControlCenter ?? true;
+  const configuredPort = cfg.controlCenterPort ?? 0;
+  try {
+    if (action === "stop") return await launcher.stop(ctx.dataDir);
+    if (action === "open") {
+      return await launcher.open({ dataDir: ctx.dataDir, pluginRoot: ctx.pluginRoot ?? defaultPluginRoot(), port: configuredPort, autoStart, configuredPort });
+    }
+    return launcher.getStatus({ dataDir: ctx.dataDir, autoStart, configuredPort });
+  } catch {
+    return { running: false, autoStart, configuredPort };
+  }
 }
 async function handleDoctor(ctx, args) {
   const cwd = ctx.resolveOptionalCwd(args.cwd);
@@ -38612,39 +39481,8 @@ async function handleDoctor(ctx, args) {
     opencodeGoAccounts: []
   };
   if (probe.endpoint) await collectConnectedDoctorState(ctx, state);
+  state.controlCenter = await resolveControlCenter(ctx, cfg, args.controlCenter);
   return summarizeDoctorState(ctx, state);
-}
-function formatRoleSummary(rc, catalogMap) {
-  let parsedVariant = null;
-  let availableVariants = [];
-  try {
-    const ref = parseModelString(rc.model);
-    parsedVariant = ref.variant ?? null;
-    availableVariants = catalogMap.get(`${ref.providerID}/${ref.modelID}`) ?? [];
-  } catch {
-  }
-  return {
-    ...rc.isCustom ? { extends: rc.baseRole } : {},
-    description: rc.description,
-    model: rc.model,
-    variant: rc.variant ?? parsedVariant,
-    variantsByEffort: rc.variantsByEffort,
-    availableVariants,
-    fallbacks: rc.fallbacks,
-    agent: rc.agent,
-    defaultSkills: rc.defaultSkills,
-    instructions: rc.instructions,
-    routingKeywords: rc.routingKeywords,
-    outputFormat: rc.outputFormat,
-    allowedWriteGlobs: rc.allowedWriteGlobs,
-    allowedShellPatterns: rc.allowedShellPatterns,
-    extraMcpAllows: rc.extraMcpAllows,
-    permissionRuleCount: compileRolePermissions(rc.baseRole, {
-      allowedWriteGlobs: rc.allowedWriteGlobs,
-      allowedShellPatterns: rc.allowedShellPatterns,
-      extraMcpAllows: rc.extraMcpAllows
-    }).length
-  };
 }
 async function collectRoleCatalog(models, getClient, cwd) {
   let catalogMap = /* @__PURE__ */ new Map();
@@ -38742,7 +39580,9 @@ async function handleConfigureRole(ctx, args) {
       allowedExternalRoots: args.allowedExternalRoots,
       autoRouting: args.autoRouting,
       autoSelectSkills: args.autoSelectSkills,
-      autoRotateGoAccounts: args.autoRotateGoAccounts
+      autoRotateGoAccounts: args.autoRotateGoAccounts,
+      autoStartControlCenter: args.autoStartControlCenter,
+      controlCenterPort: args.controlCenterPort
     }
   });
   if (scope === "user" && result.effective?.maxRetainedRuns) ctx.runLogs.setMaxRetainedRuns(result.effective.maxRetainedRuns);
@@ -38781,7 +39621,9 @@ var ConfigureRoleSchema = external_exports.object({
   allowedExternalRoots: external_exports.array(external_exports.string()).optional().describe("User scope only (widening via MCP requires global.allowAgentPolicyEscalation=true in config.json)."),
   autoRouting: external_exports.boolean().optional().describe("Enable effort-based variant selection within configured models (default true)."),
   autoSelectSkills: external_exports.boolean().optional().describe("Automatically inject high-confidence matching skills when caller omits skills[] (default true)."),
-  autoRotateGoAccounts: external_exports.boolean().optional().describe("User scope only: automatically rotate OpenCode Go credentials on verified quota exhaustion (default true).")
+  autoRotateGoAccounts: external_exports.boolean().optional().describe("User scope only: automatically rotate OpenCode Go credentials on verified quota exhaustion (default true)."),
+  autoStartControlCenter: external_exports.boolean().optional().describe("User scope only: auto-start the detached Control Center on MCP server startup (default true)."),
+  controlCenterPort: external_exports.number().int().min(0).max(65535).refine((v) => v === 0 || v >= 1024, { message: "controlCenterPort must be 0 or 1024..65535" }).optional().describe("User scope only: preferred Control Center TCP port, 0 (ephemeral, default) or 1024..65535.")
 });
 function registerConfigTools(deps) {
   const { server, dataDir, pluginRoot, daemon, models, runner, runLogs, getClient, awaitRootsReady, getMcpRoots, resolveToolCwd } = deps;
@@ -38795,12 +39637,13 @@ function registerConfigTools(deps) {
     getClient,
     getMcpRoots,
     resolveToolCwd,
-    resolveOptionalCwd: createOptionalCwdResolver(resolveToolCwd)
+    resolveOptionalCwd: createOptionalCwdResolver(resolveToolCwd),
+    controlCenterLauncher: deps.controlCenterLauncher ?? controlCenterLauncher
   };
   server.tool(
     "aom_doctor",
-    "Check OpenCode v2 binary, service connectivity, model catalog readiness, and configuration warnings.",
-    { cwd: external_exports.string().optional().describe("Optional workspace directory to check config and models against.") },
+    "Check OpenCode v2 binary, service connectivity, model catalog readiness, configuration warnings, and Control Center lifecycle (controlCenter: status|open|stop).",
+    { cwd: external_exports.string().optional().describe("Optional workspace directory to check config and models against."), controlCenter: external_exports.enum(["status", "open", "stop"]).optional().describe('Control Center: "status" (default, no secrets), "open" (start/reissue 5-minute bootstrap link), or "stop".') },
     (args) => runToolHandler(awaitRootsReady, () => handleDoctor(ctx, args))
   );
   server.tool(
@@ -38840,7 +39683,7 @@ function registerConfigTools(deps) {
 }
 
 // src/mcp/collab-tools.ts
-import { fileURLToPath as fileURLToPath6 } from "node:url";
+import { fileURLToPath as fileURLToPath7 } from "node:url";
 var CollaborationKindEnum = external_exports.enum(["evidence", "inform", "question", "answer", "blocker"]);
 var ReferenceSchema = external_exports.object({
   path: external_exports.string().min(1).describe("Workspace-relative or absolute evidence path."),
@@ -38856,7 +39699,7 @@ function normalizeRoots(roots) {
     if (!trimmed) return [];
     if (!/^file:\/\//i.test(trimmed)) return [trimmed];
     try {
-      return [fileURLToPath6(trimmed)];
+      return [fileURLToPath7(trimmed)];
     } catch {
       return [];
     }
@@ -38968,7 +39811,7 @@ function registerCollabTools(deps) {
 
 // src/feedback.ts
 import { execFile as execFile2 } from "node:child_process";
-import crypto13 from "node:crypto";
+import crypto15 from "node:crypto";
 import { promisify as promisify2 } from "node:util";
 var execFileAsync2 = promisify2(execFile2);
 var FEEDBACK_REPOSITORY = "huseyincig/agy-opencode-maestro";
@@ -39009,7 +39852,7 @@ function normalizeFeedbackLabels(labels) {
 }
 function computeFeedbackDraftHash(title, labels, body) {
   const payload = JSON.stringify([title, normalizeFeedbackLabels(labels), body]);
-  return crypto13.createHash("sha256").update(payload).digest("hex").slice(0, 16);
+  return crypto15.createHash("sha256").update(payload).digest("hex").slice(0, 16);
 }
 function buildPrefilledIssueUrl(title, labels, body) {
   const base = `https://github.com/${FEEDBACK_REPOSITORY}/issues/new`;
@@ -39858,10 +40701,10 @@ function parseArgs(argv) {
   }
   if (!dataDir) {
     const xdgData = process.env.XDG_DATA_HOME?.trim();
-    const base = xdgData && xdgData.length > 0 ? xdgData : path21.join(os3.homedir(), ".local", "share");
-    dataDir = path21.join(base, "agy-opencode-maestro");
+    const base = xdgData && xdgData.length > 0 ? xdgData : path23.join(os3.homedir(), ".local", "share");
+    dataDir = path23.join(base, "agy-opencode-maestro");
   }
-  return { dataDir: path21.resolve(dataDir), showHelp };
+  return { dataDir: path23.resolve(dataDir), showHelp };
 }
 async function main() {
   const { dataDir, showHelp } = parseArgs(process.argv.slice(2));
@@ -39871,12 +40714,21 @@ Usage: node server.mjs [--data-dir=<path>]
 `);
     process.exit(0);
   }
-  const here = path21.dirname(fileURLToPath7(import.meta.url));
-  const pluginRoot = path21.resolve(here, "..");
+  const here = path23.dirname(fileURLToPath8(import.meta.url));
+  const pluginRoot = path23.resolve(here, "..");
   const { server, shutdown } = createMaestroServer({
     dataDir,
     pluginRoot
   });
+  if (process.env.VITEST !== "true") {
+    try {
+      const cfg = loadEffectiveConfig({ dataDir });
+      if (cfg.autoStartControlCenter === true) {
+        void controlCenterLauncher.ensureStarted({ dataDir, pluginRoot, port: cfg.controlCenterPort, configuredPort: cfg.controlCenterPort }).catch(() => void 0);
+      }
+    } catch {
+    }
+  }
   let shuttingDown = false;
   const onSignal = () => {
     if (shuttingDown) return;

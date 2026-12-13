@@ -1,14 +1,14 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.3.5](https://img.shields.io/badge/Version-v0.3.5-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.4.0](https://img.shields.io/badge/Version-v0.4.0-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-17-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing) · [Changelog](CHANGELOG.md)
+[Verification & Live Acceptance](#-verification--live-acceptance) · [Key Highlights](#-key-highlights) · [Installation](#-installation) · [Maestro Control Center](#-maestro-control-center) · [Specialist Roles](#-specialist-roles--boundaries) · [MCP Tools](#-mcp-tool-reference-17-aom_-tools) · [Architecture](#-architecture--execution-lifecycle) · [Configuration & Security](#-configuration--security-model) · [Validation & Testing](#-validation--testing) · [Changelog](CHANGELOG.md)
 
 A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over MCP. The prebuilt distribution does not require `npm install` after plugin installation.
 
@@ -110,6 +110,57 @@ For Antigravity CLI, add the following block to the CLI settings file (commonly 
 ```
 
 The statusline displays active roles, models, phases and progress for the current workspace (pass `--all` to show workers across all workspaces); it hides the Maestro display when idle. Use the supported Antigravity statusline controls (such as `/statusline off` or `/statusline delete` where available) or remove the configuration to disable it.
+
+---
+
+## 🎛️ Maestro Control Center
+
+The Maestro Control Center is a standalone local browser dashboard (`dist/control-center.mjs`, binary `aom-control-center`) for operational observability and diagnostics: task and session state, logs, leases, performance, doctor/config information, and redacted exports. Start it from a development checkout with `npm run control-center` (run `npm run build` first after source changes), or run the installed `aom-control-center` binary directly:
+
+```bash
+npm run control-center
+# equivalent installed binary:
+aom-control-center --no-open
+```
+
+**The initial release is strictly read-only.** The Control Center cannot steer or cancel tasks, edit configuration, dismiss findings, or clean up worktrees from the browser. Where action is needed, the UI shows copyable Antigravity/MCP commands (for example `aom_steer_task` or `aom_cancel_task` with the task ID prefilled) for you to paste into your MCP client, where they run under the normal Maestro permission model. One Control Center instance runs per data directory; starting a second one reports the already-running instance and exits.
+
+The MCP server auto-starts a detached Control Center on startup when user config `global.autoStartControlCenter` is `true` (default `true`; set `false` in `${PLUGIN_DATA}/config.json` or via `aom_configure_role` to opt out), using `global.controlCenterPort` (`0` = ephemeral, default `0`, or `1024..65535`). Manage it through `aom_doctor({ controlCenter: "open" })` to start or cleanly reissue a fresh bootstrap link, `aom_doctor({ controlCenter: "status" })` (the default, secret-free) to inspect state, or `aom_doctor({ controlCenter: "stop" })` to stop it. Bootstrap codes last 5 minutes (300 seconds).
+
+| Flag | Default / meaning |
+| :--- | :--- |
+| `--data-dir <path>` | Maestro data directory (`runs/`, `locks/`, `config.json`). If omitted, the data directory is auto-discovered (including via `AOM_DATA_DIR` / `PLUGIN_DATA`). |
+| `--workspace <path>` | Authorized workspace root; repeatable. Default: workspaces found in the data directory. |
+| `--port <num>` | Loopback TCP port; `0` (default) picks an ephemeral port. |
+| `--host <host>` | Loopback bind host only (`127.0.0.1`, `localhost`, or `::1`); default `127.0.0.1`. Non-loopback values such as `0.0.0.0` or `::` are rejected — use `ssh -L` forwarding or `--socket` for remote access. |
+| `--socket <path>` | Listen on a Unix socket (`0600`) instead of TCP. |
+| `--idle-timeout <sec>` | Seconds of inactivity before shutdown; default `1800`, `0` disables. |
+| `--allow-host <host>` | Extra allowed `Host` header value; repeatable. |
+| `--no-open` | Accepted for compatibility; Control Center never opens a browser automatically (open the printed URL manually). |
+| `--json-ready` | Print a single JSON ready line (URL, port, PID, bootstrap code/URL, TTL, SSH hint) instead of the text banner; used by the detached auto-start launcher. |
+| `--help` (`-h`) | Show help and exit. |
+
+Flags accept both `--flag value` and `--flag=value` forms.
+
+### Bootstrap sign-in
+
+The startup banner prints a one-time bootstrap code and, for TCP mode, an `Open:` URL carrying it in the fragment (`#bootstrap=<code>`). Use it promptly: codes are single-use and expire after 5 minutes (300 seconds), and five failed attempts lock bootstrap exchange (restart the Control Center — or call `aom_doctor({ controlCenter: "open" })` — to issue a fresh code). The browser exchanges the fragment code for an `HttpOnly; SameSite=Strict` session cookie; the code is never sent as a query parameter. In `--socket` mode there is no printed URL, so open the forwarded address (below) and paste the code printed in the server console when prompted.
+
+### Remote access with `ssh -L`
+
+Keep the server on loopback and forward it from your workstation. The startup banner prints the exact forwarding command for the mode you started:
+
+```bash
+# TCP mode (banner prints this with the bound <port>):
+ssh -L <port>:127.0.0.1:<port> <host>
+# then open the printed local URL in your workstation browser
+
+# Unix-socket mode (run with --socket <socket-path>):
+ssh -L 8383:<socket-path> <host>
+# then open http://127.0.0.1:8383/ and paste the one-time bootstrap code
+```
+
+Replace `<host>` and `<socket-path>` with your remote host and the socket path you passed to `--socket`.
 
 ---
 

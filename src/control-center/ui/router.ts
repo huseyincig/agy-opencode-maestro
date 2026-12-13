@@ -1,0 +1,115 @@
+// Hash router for the Maestro Control Center UI.
+// Routes: #/overview, #/tasks, #/tasks/:id?tab=..., #/performance,
+// #/recovery, #/system. Scope params (ws, instance, range, q) are preserved
+// across section switches via buildHash.
+
+export type Section = "overview" | "tasks" | "performance" | "recovery" | "system";
+
+export const SECTIONS: Section[] = ["overview", "tasks", "performance", "recovery", "system"];
+
+export interface ScopeParams {
+  ws?: string;
+  instance?: string;
+  range?: string;
+  q?: string;
+}
+
+export interface Route {
+  section: Section;
+  taskId?: string;
+  tab?: string;
+  scope: ScopeParams;
+}
+
+export const DEFAULT_ROUTE: Route = { section: "overview", scope: {} };
+
+function isSection(value: string): value is Section {
+  return (SECTIONS as string[]).includes(value);
+}
+
+function cleanParam(value: string | null): string | undefined {
+  if (value === null) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readScope(params: URLSearchParams): ScopeParams {
+  const scope: ScopeParams = {};
+  const ws = cleanParam(params.get("ws"));
+  const instance = cleanParam(params.get("instance"));
+  const range = cleanParam(params.get("range"));
+  const q = cleanParam(params.get("q"));
+  if (ws !== undefined) scope.ws = ws;
+  if (instance !== undefined) scope.instance = instance;
+  if (range !== undefined) scope.range = range;
+  if (q !== undefined) scope.q = q;
+  return scope;
+}
+
+/** Parse a location hash (or bare hash string) into a Route. Never throws. */
+export function parseHash(hash: string): Route {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  const queryIndex = raw.indexOf("?");
+  const pathPart = (queryIndex >= 0 ? raw.slice(0, queryIndex) : raw).trim();
+  const queryPart = queryIndex >= 0 ? raw.slice(queryIndex + 1) : "";
+  const params = new URLSearchParams(queryPart);
+  const scope = readScope(params);
+  const tab = cleanParam(params.get("tab"));
+  const segments = pathPart.split("/").filter((part) => part.length > 0);
+
+  if (segments.length === 0) return { ...DEFAULT_ROUTE, scope };
+  const [first, second] = segments;
+  if (first === "tasks") {
+    if (second !== undefined && second.length > 0) {
+      let decodedSecond = second;
+      try { decodedSecond = decodeURIComponent(second); } catch { decodedSecond = second; }
+      const route: Route = { section: "tasks", scope, taskId: decodedSecond };
+      if (tab !== undefined) route.tab = tab;
+      return route;
+    }
+    return { section: "tasks", scope };
+  }
+  if (first !== undefined && isSection(first)) return { section: first, scope };
+  return { ...DEFAULT_ROUTE, scope };
+}
+
+/** Serialize a Route back to a hash string including scope params. */
+export function buildHash(route: Route): string {
+  const params = new URLSearchParams();
+  if (route.scope.ws) params.set("ws", route.scope.ws);
+  if (route.scope.instance) params.set("instance", route.scope.instance);
+  if (route.scope.range) params.set("range", route.scope.range);
+  if (route.scope.q) params.set("q", route.scope.q);
+  if (route.taskId !== undefined && route.tab) params.set("tab", route.tab);
+  let path = `#/${route.section}`;
+  if (route.section === "tasks" && route.taskId) {
+    path += `/${encodeURIComponent(route.taskId)}`;
+  }
+  const query = params.toString();
+  return query.length > 0 ? `${path}?${query}` : path;
+}
+
+/** Switch section while preserving the current scope params. */
+export function sectionHash(section: Section, from: Route): string {
+  return buildHash({ section, scope: from.scope });
+}
+
+export function getCurrentRoute(): Route {
+  if (typeof window === "undefined" || typeof window.location === "undefined") {
+    return { ...DEFAULT_ROUTE, scope: {} };
+  }
+  return parseHash(window.location.hash);
+}
+
+export function navigate(route: Route): void {
+  if (typeof window === "undefined") return;
+  window.location.hash = buildHash(route);
+}
+
+/** Subscribe to hash changes. Returns an unsubscribe function. */
+export function subscribeToRoute(listener: (route: Route) => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onChange = (): void => listener(getCurrentRoute());
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}

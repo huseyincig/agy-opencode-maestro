@@ -152,6 +152,29 @@ if (!fs.existsSync(bundlePath)) {
   }
 }
 
+// 3b. Validate dist/control-center.mjs bundle (required when main.ts exists)
+const ccMainPath = path.join(root, "src", "control-center", "main.ts");
+const ccBundlePath = path.join(root, "dist", "control-center.mjs");
+if (fs.existsSync(ccMainPath)) {
+  if (!fs.existsSync(ccBundlePath)) {
+    fail("Missing dist/control-center.mjs (run npm run build)");
+  } else {
+    const ccHelp = spawnSync(process.execPath, [ccBundlePath, "--help"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (ccHelp.error || ccHelp.status !== 0) {
+      fail(`dist/control-center.mjs failed --help check: ${ccHelp.error?.message ?? `exit ${ccHelp.status}`}`);
+    } else {
+      const combined = `${ccHelp.stdout ?? ""}\n${ccHelp.stderr ?? ""}`;
+      if (manifestVersion && !combined.includes(`v${manifestVersion}`)) {
+        fail(`dist/control-center.mjs --help reported wrong version (expected v${manifestVersion}); re-run npm run build`);
+      }
+    }
+  }
+}
+
 // 4. Validate rules/AGENTS.md and rules/GEMINI.md (plain Markdown, NO frontmatter)
 for (const ruleFile of ["AGENTS.md", "GEMINI.md"]) {
   const rulesPath = path.join(root, "rules", ruleFile);
@@ -207,8 +230,8 @@ for (const file of walkFiles(root)) {
   const rel = path.relative(root, file).replace(/\\/g, "/");
   const text = fs.readFileSync(file, "utf8");
   if (
-    (rel.startsWith("src/") && rel.endsWith(".ts")) ||
-    (rel.startsWith("tests/") && rel.endsWith(".ts")) ||
+    (rel.startsWith("src/") && (rel.endsWith(".ts") || rel.endsWith(".tsx"))) ||
+    (rel.startsWith("tests/") && (rel.endsWith(".ts") || rel.endsWith(".tsx"))) ||
     (rel.startsWith("scripts/") && rel.endsWith(".mjs"))
   ) {
     const lineCount = text.length === 0 ? 0 : text.replace(/\r?\n$/, "").split(/\r?\n/).length;
@@ -221,8 +244,20 @@ for (const file of walkFiles(root)) {
   if (leakedPathRe.test(text)) {
     fail(`Leaked machine-specific path or legacy variable in ${rel}`);
   }
-  if (rel.startsWith("src/") && /\bconsole\.log\s*\(/.test(text)) {
+  if (rel.startsWith("src/") && (rel.endsWith(".ts") || rel.endsWith(".tsx")) && /\bconsole\.log\s*\(/.test(text)) {
     fail(`Forbidden console.log() in ${rel} (stdout is reserved for MCP stdio frames)`);
+  }
+  // UI XSS ban: Preact text escaping only — never raw HTML sinks in the UI tree.
+  if (rel.startsWith("src/control-center/ui/")) {
+    if (/dangerouslySetInnerHTML/.test(text)) {
+      fail(`Forbidden dangerouslySetInnerHTML in ${rel} (use Preact text children)`);
+    }
+    if (/\.innerHTML\b/.test(text)) {
+      fail(`Forbidden .innerHTML assignment/read in ${rel} (use Preact text children)`);
+    }
+    if (/\.outerHTML\b/.test(text)) {
+      fail(`Forbidden .outerHTML assignment/read in ${rel} (use Preact text children)`);
+    }
   }
 }
 

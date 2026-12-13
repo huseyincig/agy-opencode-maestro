@@ -4,7 +4,7 @@ import { getUserConfigPath, getWorkspaceConfigPath } from "./defaults.js";
 import {
   buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampRetainedRuns, clampStallThreshold, combineModelAndVariant, dedupeStrings,
   DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE, DEFAULT_ALLOW_AGENT_POLICY_ESCALATION, DEFAULT_ALLOW_EXTERNAL_CWD,
-  DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION, DEFAULT_AUTO_ROTATE_GO_ACCOUNTS, DEFAULT_AUTO_ROUTING, DEFAULT_AUTO_SELECT_SKILLS,
+  DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION, DEFAULT_AUTO_ROTATE_GO_ACCOUNTS, DEFAULT_AUTO_START_CONTROL_CENTER, DEFAULT_AUTO_ROUTING, DEFAULT_AUTO_SELECT_SKILLS, DEFAULT_CONTROL_CENTER_PORT,
   DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_MAX_RETAINED_RUNS, DEFAULT_STALL_THRESHOLD_MS,
   DEFAULT_STRICT_MODEL_POLICY, getModelBaseKey, isBuiltinRole, isValidCustomRoleName, mergeVariantsByEffort,
   normalizeInstructions, normalizeOptionalString, PRIVILEGE_KEYS, readConfigFile, USER_ONLY_GLOBAL_KEYS,
@@ -132,9 +132,12 @@ function resolveUserGlobalPolicyFlags(userCfg: ConfigFile) {
   const allowExternalCwd = userCfg.global?.allowExternalCwd ?? DEFAULT_ALLOW_EXTERNAL_CWD;
   const allowedExternalRoots = dedupeStrings(userCfg.global?.allowedExternalRoots ?? []);
   const autoRotateGoAccounts = userCfg.global?.autoRotateGoAccounts ?? DEFAULT_AUTO_ROTATE_GO_ACCOUNTS;
+  const autoStartControlCenter = userCfg.global?.autoStartControlCenter ?? DEFAULT_AUTO_START_CONTROL_CENTER;
+  const rawPort = userCfg.global?.controlCenterPort;
+  const controlCenterPort = typeof rawPort === "number" && Number.isInteger(rawPort) && (rawPort === 0 || (rawPort >= 1024 && rawPort <= 65_535)) ? rawPort : DEFAULT_CONTROL_CENTER_PORT;
   return {
     strictModelPolicy, allowAdHocModelOverride, allowWorkspaceModelExpansion, allowAgentPolicyEscalation,
-    allowExternalCwd, allowedExternalRoots, autoRotateGoAccounts,
+    allowExternalCwd, allowedExternalRoots, autoRotateGoAccounts, autoStartControlCenter, controlCenterPort,
   };
 }
 
@@ -167,6 +170,7 @@ function resolveGlobalSettings(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
     autoRouting: toggles.autoRouting,
     autoSelectSkills: toggles.autoSelectSkills,
     autoRotateGoAccounts: policyFlags.autoRotateGoAccounts,
+    autoStartControlCenter: policyFlags.autoStartControlCenter, controlCenterPort: policyFlags.controlCenterPort,
     diffExcludePaths,
   };
 }

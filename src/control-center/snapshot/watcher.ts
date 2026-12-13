@@ -1,0 +1,438 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { computeSnapshotDelta, DeltaRingBuffer } from "./diff.js";
+import type { ControlCenterSnapshot, SnapshotDelta } from "./types.js";
+
+// SSE watcher: <=2 fs.watch handles (150 ms debounce) + 2 s sweep while connected.
+
+export const WATCHER_MAX_CLIENTS = 8;
+export const WATCHER_DEBOUNCE_MS = 150;
+export const WATCHER_MAX_WAIT_MS = 500;
+export const WATCHER_SWEEP_MS = 2000;
+export const WATCHER_HEARTBEAT_MS = 15_000;
+export const WATCHER_BACKPRESSURE_MS = 20_000;
+export const WATCHER_MAX_QUEUED_EVENTS = 300;
+export const WATCHER_MAX_QUEUED_BYTES = 2 * 1024 * 1024;
+
+export type SnapshotBuildFn = () => ControlCenterSnapshot | Promise<ControlCenterSnapshot>;
+
+export interface SnapshotWatcherOptions {
+  dataDir: string;
+  buildFn: SnapshotBuildFn;
+  maxClients?: number;
+  debounceMs?: number;
+  sweepMs?: number;
+  heartbeatMs?: number;
+  backpressureMs?: number;
+  now?: () => number;
+}
+
+export interface SseConnectOptions {
+  lastEventId?: number | string | null;
+}
+
+export type SnapshotWatcherListener = (event: { seq: number; delta: SnapshotDelta }) => void;
+
+interface SseClient {
+  res: ServerResponse;
+  queue: string[];
+  queuedBytes: number;
+  lastWriteAt: number;
+  blockedSince: number | null;
+  backpressureTimer: ReturnType<typeof setTimeout> | null;
+  closed: boolean;
+}
+
+export interface SnapshotWatcher {
+  handleSseRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
+  handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
+  connect(a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions): Promise<boolean>;
+  handleConnection(res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
+  addClient(res: ServerResponse, opts?: SseConnectOptions): Promise<boolean>;
+  clientCount(): number;
+  getClientCount(): number;
+  refresh(): Promise<ControlCenterSnapshot | null>;
+  rebuild(): Promise<ControlCenterSnapshot | null>;
+  getSnapshot(): ControlCenterSnapshot | null;
+  currentSnapshot(): ControlCenterSnapshot | null;
+  subscribe(listener: SnapshotWatcherListener): () => void;
+  close(): Promise<void>;
+  stop(): Promise<void>;
+  isClosed(): boolean;
+}
+
+function parseLastEventId(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  if (Array.isArray(value) && value.length > 0) return parseLastEventId(value[0]);
+  return null;
+}
+
+function stripVolatile(snapshot: ControlCenterSnapshot): unknown {
+  const { seq: _seq, asOf: _asOf, resync: _resync, ...rest } = snapshot;
+  return rest;
+}
+
+export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWatcher {
+  if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) {
+    throw new Error("dataDir is required");
+  }
+  if (typeof opts.buildFn !== "function") {
+    throw new Error("buildFn is required");
+  }
+  const dataDir = opts.dataDir;
+  const maxClients = Math.max(1, Math.trunc(opts.maxClients ?? WATCHER_MAX_CLIENTS));
+  const debounceMs = Math.max(0, opts.debounceMs ?? WATCHER_DEBOUNCE_MS);
+  const sweepMs = Math.max(1, opts.sweepMs ?? WATCHER_SWEEP_MS);
+  const heartbeatMs = Math.max(1, opts.heartbeatMs ?? WATCHER_HEARTBEAT_MS);
+  const backpressureMs = Math.max(1, opts.backpressureMs ?? WATCHER_BACKPRESSURE_MS);
+  const now = opts.now ?? (() => Date.now());
+
+  const ring = new DeltaRingBuffer();
+  const clients = new Set<SseClient>();
+  const listeners = new Set<SnapshotWatcherListener>();
+  const handles: fs.FSWatcher[] = [];
+  let current: ControlCenterSnapshot | null = null;
+  let currentJson = "";
+  let seqCounter = 0;
+  let closed = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  let sweepTimer: ReturnType<typeof setInterval> | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let refreshInFlight: Promise<ControlCenterSnapshot | null> | null = null;
+  let refreshQueued = false;
+
+  const endResponse = (res: ServerResponse): void => {
+    try {
+      if (typeof (res as ServerResponse & { destroy?: unknown }).destroy === "function") {
+        (res as ServerResponse & { destroy: () => void }).destroy();
+        return;
+      }
+    } catch { /* fall through */ }
+    try { res.end(); } catch { /* ignore */ }
+  };
+
+  const writeClient = (client: SseClient, text: string): void => {
+    if (client.closed) return;
+    if (client.queue.length > 0) {
+      client.queue.push(text);
+      client.queuedBytes += Buffer.byteLength(text, "utf8");
+      maybeArmBackpressure(client);
+      return;
+    }
+    let ok: boolean | undefined;
+    try {
+      ok = client.res.write(text);
+    } catch {
+      removeClient(client, true);
+      return;
+    }
+    client.lastWriteAt = now();
+    if (ok === false) {
+      client.blockedSince = now();
+      maybeArmBackpressure(client);
+    }
+  };
+
+  function maybeArmBackpressure(client: SseClient): void {
+    if (client.backpressureTimer || client.closed) return;
+    client.backpressureTimer = setTimeout(() => {
+      client.backpressureTimer = null;
+      if (client.closed) return;
+      if (client.queue.length > 0 || client.blockedSince !== null) {
+        removeClient(client, true); // 20 s stall: client resyncs on reconnect
+      }
+    }, backpressureMs);
+    if (typeof client.backpressureTimer.unref === "function") client.backpressureTimer.unref();
+  }
+
+  function flushClient(client: SseClient): void {
+    if (client.closed) return;
+    while (client.queue.length > 0) {
+      const text = client.queue[0] as string;
+      let ok: boolean | undefined;
+      try {
+        ok = client.res.write(text);
+      } catch {
+        removeClient(client, true);
+        return;
+      }
+      client.queue.shift();
+      client.queuedBytes -= Buffer.byteLength(text, "utf8");
+      if (client.queuedBytes < 0) client.queuedBytes = 0;
+      client.lastWriteAt = now();
+      if (ok === false) {
+        client.blockedSince = now();
+        maybeArmBackpressure(client);
+        return;
+      }
+    }
+    client.blockedSince = null;
+    if (client.backpressureTimer) {
+      clearTimeout(client.backpressureTimer);
+      client.backpressureTimer = null;
+    }
+  }
+
+  function removeClient(client: SseClient, endIt: boolean): void {
+    if (client.closed) {
+      clients.delete(client);
+      return;
+    }
+    client.closed = true;
+    if (client.backpressureTimer) clearTimeout(client.backpressureTimer);
+    client.backpressureTimer = null;
+    client.queue = [];
+    client.queuedBytes = 0;
+    clients.delete(client);
+    if (endIt) endResponse(client.res);
+    if (clients.size === 0) {
+      if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    }
+  }
+
+  const broadcast = (eventName: string, seq: number | null, payload: unknown): void => {
+    const data = JSON.stringify(payload);
+    const text = seq !== null
+      ? `event: ${eventName}\nid: ${seq}\ndata: ${data}\n\n`
+      : `event: ${eventName}\ndata: ${data}\n\n`;
+    for (const client of [...clients]) {
+      if (client.queue.length > WATCHER_MAX_QUEUED_EVENTS || client.queuedBytes > WATCHER_MAX_QUEUED_BYTES) {
+        writeClient(client, text);
+      } else {
+        writeClient(client, text);
+      }
+    }
+  };
+
+  const ensureTimers = (): void => {
+    if (!sweepTimer && clients.size > 0) {
+      sweepTimer = setInterval(() => { void refresh(); }, sweepMs);
+      if (typeof sweepTimer.unref === "function") sweepTimer.unref();
+    }
+    if (!heartbeatTimer && clients.size > 0) {
+      heartbeatTimer = setInterval(() => {
+        const t = now();
+        void t;
+        for (const client of [...clients]) writeClient(client, ": ping\n\n");
+      }, heartbeatMs);
+      if (typeof heartbeatTimer.unref === "function") heartbeatTimer.unref();
+    }
+  };
+
+  async function refreshOnce(): Promise<ControlCenterSnapshot | null> {
+    if (closed) return current;
+    let built: ControlCenterSnapshot;
+    try {
+      built = await opts.buildFn();
+    } catch {
+      return current;
+    }
+    if (!built || typeof built !== "object") return current;
+    if (!current) {
+      seqCounter = Math.max(seqCounter, built.seq && built.seq > 0 ? built.seq : seqCounter + 1);
+      current = { ...built, seq: seqCounter };
+      currentJson = JSON.stringify(stripVolatile(current));
+      ring.reset(seqCounter);
+      return current;
+    }
+    const nextVolatile = JSON.stringify(stripVolatile(built));
+    if (nextVolatile === currentJson) return current;
+    const prev = current;
+    const prevSeq = prev.seq;
+    seqCounter = Math.max(seqCounter, prevSeq) + 1;
+    if (built.seq > seqCounter) seqCounter = built.seq;
+    const next: ControlCenterSnapshot = { ...built, seq: seqCounter };
+    current = next;
+    currentJson = nextVolatile;
+    const delta = computeSnapshotDelta(prev, next);
+    const emitted: SnapshotDelta = { ...delta, seq: seqCounter, prevSeq };
+    ring.push(emitted);
+    broadcast("delta", emitted.seq, emitted);
+    for (const listener of [...listeners]) {
+      try { listener({ seq: emitted.seq, delta: emitted }); } catch { /* ignore */ }
+    }
+    return current;
+  }
+
+  async function refresh(): Promise<ControlCenterSnapshot | null> {
+    if (closed) return current;
+    if (refreshInFlight) {
+      refreshQueued = true;
+      return refreshInFlight;
+    }
+    const run = (async (): Promise<ControlCenterSnapshot | null> => {
+      let result = await refreshOnce();
+      if (refreshQueued && !closed) {
+        refreshQueued = false;
+        result = await refreshOnce();
+      }
+      return result;
+    })();
+    refreshInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (refreshInFlight === run) refreshInFlight = null;
+    }
+  }
+
+  const scheduleRefresh = (): void => {
+    if (closed) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      if (maxWaitTimer) { clearTimeout(maxWaitTimer); maxWaitTimer = null; }
+      void refresh();
+    }, debounceMs);
+    if (typeof debounceTimer.unref === "function") debounceTimer.unref();
+    if (!maxWaitTimer) {
+      maxWaitTimer = setTimeout(() => {
+        maxWaitTimer = null;
+        if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+        void refresh();
+      }, WATCHER_MAX_WAIT_MS);
+      if (typeof maxWaitTimer.unref === "function") maxWaitTimer.unref();
+    }
+  };
+
+  const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
+    if (closed) return;
+    const name = filename ? String(filename) : "";
+    if (name.includes(".tmp.") || name.endsWith(".lock")) return;
+    scheduleRefresh();
+  };
+
+  for (const dir of [path.join(dataDir, "runs"), path.join(dataDir, "locks")]) {
+    try {
+      const handle = fs.watch(dir, { persistent: false }, onFsEvent);
+      handle.on("error", () => { /* sweep remains authoritative */ });
+      handles.push(handle);
+    } catch { /* sweep still detects changes while clients are connected */ }
+  }
+
+  const setSseHeaders = (res: ServerResponse): void => {
+    try { res.statusCode = 200; } catch { /* ignore */ }
+    const headers: [string, string][] = [
+      ["Content-Type", "text/event-stream; charset=utf-8"],
+      ["Cache-Control", "no-store"],
+      ["Connection", "keep-alive"],
+      ["X-Accel-Buffering", "no"],
+    ];
+    for (const [key, value] of headers) {
+      try {
+        if (typeof res.setHeader === "function") res.setHeader(key, value);
+      } catch { /* ignore */ }
+    }
+    try {
+      if (typeof (res as ServerResponse & { flushHeaders?: unknown }).flushHeaders === "function") {
+        (res as ServerResponse & { flushHeaders: () => void }).flushHeaders();
+      }
+    } catch { /* ignore */ }
+  };
+
+  const handleConnection = async (res: ServerResponse, o: SseConnectOptions = {}): Promise<boolean> => {
+    if (closed) return false;
+    if (clients.size >= maxClients) return false; // caller responds 429 rate_limited
+    if (!current) await refresh();
+    if (closed || clients.size >= maxClients) return false;
+    setSseHeaders(res);
+    const client: SseClient = {
+      res,
+      queue: [],
+      queuedBytes: 0,
+      lastWriteAt: now(),
+      blockedSince: null,
+      backpressureTimer: null,
+      closed: false,
+    };
+    clients.add(client);
+    const onClose = (): void => removeClient(client, false);
+    try {
+      if (typeof res.on === "function") {
+        res.on("close", onClose);
+        res.on("error", onClose);
+      }
+    } catch { /* fake responses may lack emitter APIs */ }
+    ensureTimers();
+    writeClient(client, "retry: 2000\n\n");
+    const lastEventId = parseLastEventId(o.lastEventId ?? null);
+    const snapshot = current as ControlCenterSnapshot;
+    if (lastEventId !== null) {
+      const replay = ring.replay(lastEventId);
+      if (!replay.resyncRequired) {
+        for (const delta of replay.deltas) {
+          writeClient(client, `event: delta\nid: ${delta.seq}\ndata: ${JSON.stringify(delta)}\n\n`);
+        }
+      } else {
+        writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify({ ...snapshot, resync: true })}\n\n`);
+      }
+    } else {
+      writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify(snapshot)}\n\n`);
+    }
+    if (typeof (res as ServerResponse & { on?: unknown }).on === "function") {
+      try {
+        res.on("drain", () => flushClient(client));
+      } catch { /* ignore */ }
+    }
+    return true;
+  };
+
+  const handleSseRequest = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    const header = req?.headers?.["last-event-id"];
+    return handleConnection(res, { lastEventId: parseLastEventId(header) });
+  };
+
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    const seq = current?.seq ?? seqCounter;
+    try {
+      broadcast("shutdown", seq, { seq, asOf: now(), shutdown: true });
+    } catch { /* ignore */ }
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (maxWaitTimer) clearTimeout(maxWaitTimer);
+    debounceTimer = null;
+    maxWaitTimer = null;
+    if (sweepTimer) clearInterval(sweepTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    sweepTimer = null;
+    heartbeatTimer = null;
+    for (const handle of handles.splice(0)) {
+      try { handle.close(); } catch { /* ignore */ }
+    }
+    for (const client of [...clients]) removeClient(client, true);
+    listeners.clear();
+    ring.clear();
+  };
+
+  const connect = async (a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions): Promise<boolean> =>
+    a && typeof a === "object" && "headers" in a ? handleSseRequest(a as IncomingMessage, b as ServerResponse)
+      : handleConnection(a as ServerResponse, (b as SseConnectOptions | undefined) ?? {});
+  return {
+    handleSseRequest,
+    handleRequest: handleSseRequest,
+    connect,
+    handleConnection,
+    addClient: handleConnection,
+    clientCount: () => clients.size,
+    getClientCount: () => clients.size,
+    refresh,
+    rebuild: refresh,
+    getSnapshot: () => current,
+    currentSnapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    close,
+    stop: close,
+    isClosed: () => closed,
+  };
+}

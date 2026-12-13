@@ -2,6 +2,7 @@ import { redactText } from "../security.js";
 import type { OpenCodeClient } from "./client.js";
 import {
   awaitWithCallerSignal,
+  collectCandidateAccounts as collectCandidateAccountsHelper,
   computeBottleneckPercent,
   defaultFetchGoUsage,
   extractApiKey,
@@ -13,6 +14,7 @@ import {
   verifyAndActivateGoCredential,
 } from "./go-quota-helpers.js";
 
+export { toSafeCredentialSummary, type SafeCredentialSummary } from "./go-quota-helpers.js";
 export {
   computeBottleneckPercent,
   getDepletedResetTimestamp,
@@ -93,6 +95,17 @@ export class OpenCodeGoQuotaRotator {
   private readonly cacheGeneration = new Map<string, number>();
   private inFlightRotation: { promise: Promise<GoRotationDecision>; explicit: boolean } | null = null;
   private lastRotation: { at: number; toId: string; toLabel: string; bottleneckPercent: number } | null = null;
+  private activeLabel?: string;
+
+  /** Synchronous, zero-network active Go credential LABEL (never key/id); undefined until accounts are read. */
+  getActiveCredentialLabel(): string | undefined {
+    return this.activeLabel ? this.activeLabel.slice(0, 64) : undefined;
+  }
+
+  private cacheActiveLabel(creds: OpenCodeCredentialEntry[]): void {
+    const active = creds.filter((c) => c.active);
+    this.activeLabel = active.length === 1 ? active[0].label : undefined;
+  }
 
   private bumpGeneration(credId: string): number {
     const next = (this.cacheGeneration.get(credId) ?? 0) + 1;
@@ -170,7 +183,9 @@ export class OpenCodeGoQuotaRotator {
   ): Promise<OpenCodeCredentialEntry[]> {
     if (typeof client.listCredentials !== "function") return [];
     const all = await client.listCredentials(signal);
-    return all.filter((c) => c.integrationID === "opencode" && Boolean(extractApiKey(c)));
+    const goCreds = all.filter((c) => c.integrationID === "opencode" && Boolean(extractApiKey(c)));
+    this.cacheActiveLabel(goCreds);
+    return goCreds;
   }
 
   async handleRateLimitError(
@@ -227,8 +242,7 @@ export class OpenCodeGoQuotaRotator {
     const activeCreds = creds.filter((c) => c.active);
     if (activeCreds.length !== 1) {
       return {
-        action: "model_fallback",
-        rotated: false,
+        action: "model_fallback", rotated: false,
         reason: `Ambiguous OpenCode Go active credential inventory (${activeCreds.length} active out of ${creds.length}); preserving credentials.`,
       };
     }
@@ -269,10 +283,7 @@ export class OpenCodeGoQuotaRotator {
       }
     }
     return {
-      action: "retry_same_model",
-      rotated: false,
-      alreadyRotated: true,
-      toLabel: active.label,
+      action: "retry_same_model", rotated: false, alreadyRotated: true, toLabel: active.label,
       bottleneckPercent: this.lastRotation.bottleneckPercent,
       reason: `Another worker already rotated to "${active.label}".`,
     };
@@ -289,11 +300,7 @@ export class OpenCodeGoQuotaRotator {
       if (explicitInfo.explicit) return { usage: null };
       return {
         usage: null,
-        decision: {
-          action: "model_fallback",
-          rotated: false,
-          reason: "OpenCode Go usage API unreachable during generic 429 verification; preserving active account.",
-        },
+        decision: { action: "model_fallback", rotated: false, reason: "OpenCode Go usage API unreachable during generic 429 verification; preserving active account." },
       };
     }
   }
@@ -306,8 +313,7 @@ export class OpenCodeGoQuotaRotator {
     // Zero false-positive discriminator: generic 429 with healthy active account quota is upstream model saturation (e.g. DeepSeek burst), NOT account quota exhaustion!
     if (explicitInfo.explicit || !activeUsage || !isAccountHealthy(activeUsage)) return null;
     return {
-      action: "model_fallback",
-      rotated: false,
+      action: "model_fallback", rotated: false,
       reason: `Active account "${active.label}" quota is healthy (bottleneck ${computeBottleneckPercent(activeUsage)}%); treating 429 as model-level saturation.`,
     };
   }
@@ -356,41 +362,11 @@ export class OpenCodeGoQuotaRotator {
     signal: AbortSignal | undefined,
     resetTimestamps: number[],
   ): Promise<{ candidates: RotationCandidate[]; unverifiedCount: number }> {
-    // Evaluate other non-locked credentials using TTL-cached usage and pick earliest monthly/weekly reset first, then lowest bottleneck.
-    const candidates: RotationCandidate[] = [];
-    let unverifiedCount = 0;
-    for (const cred of creds) {
-      if (cred.id === active.id) continue;
-      const lockedTs = this.isLocked(cred.id, nowMs);
-      if (lockedTs) {
-        resetTimestamps.push(lockedTs);
-        continue;
-      }
-      const probe = await this.probeCandidate(cred, nowMs, signal);
-      if (probe.usage) {
-        candidates.push({ id: cred.id, label: cred.label, usage: probe.usage });
-      } else {
-        if (probe.unverified) unverifiedCount++;
-        if (probe.resetTs) resetTimestamps.push(probe.resetTs);
-      }
-    }
-    return { candidates, unverifiedCount };
-  }
-
-  private async probeCandidate(
-    cred: OpenCodeCredentialEntry,
-    nowMs: number,
-    signal?: AbortSignal,
-  ): Promise<{ usage: GoAccountUsage | null; resetTs: number | null; unverified: boolean }> {
-    try {
-      const usage = await this.getUsageForCredential(cred, { forceRefresh: false, signal });
-      if (!usage) return { usage: null, resetTs: null, unverified: true };
-      if (isAccountHealthy(usage)) return { usage, resetTs: null, unverified: false };
-      return { usage: null, resetTs: getDepletedResetTimestamp(usage, nowMs), unverified: false };
-    } catch {
-      // skip unreachable candidate without mutating its state
-      return { usage: null, resetTs: null, unverified: true };
-    }
+    return collectCandidateAccountsHelper({
+      creds, activeId: active.id, nowMs, signal, resetTimestamps,
+      lockedUntil: (id, at) => this.isLocked(id, at),
+      getUsage: (cred, forceRefresh, sig) => this.getUsageForCredential(cred, { forceRefresh, signal: sig }),
+    });
   }
 
   private async activateBestCandidate(
@@ -422,36 +398,29 @@ export class OpenCodeGoQuotaRotator {
         expectedActiveId: active.id, bestId: best.id,
       });
       if (outcome.status === "already_changed") {
+        this.activeLabel = outcome.current.label;
         return {
           action: "retry_same_model", rotated: false, alreadyRotated: true, toLabel: outcome.current.label,
           reason: `Active OpenCode Go account already changed to "${outcome.current.label}" during rotation check.`,
         };
       }
       if (outcome.status === "deferred") {
-        return {
-          action: "model_fallback", rotated: false, fromLabel: active.label,
-          reason: outcome.reason,
-        };
+        return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: outcome.reason };
       }
     } catch (actErr) {
-      return {
-        action: "model_fallback", rotated: false, fromLabel: active.label,
-        reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText((actErr as Error).message)}); falling back to next model.`,
-      };
+      return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText((actErr as Error).message)}); falling back to next model.` };
     }
     const bottleneck = computeBottleneckPercent(best.usage);
     const resetNote = best.usage.monthly.resetsAt ? `, monthly resets ${best.usage.monthly.resetsAt}` : "";
     this.lastRotation = { at: this.now(), toId: best.id, toLabel: best.label, bottleneckPercent: bottleneck };
+    this.activeLabel = best.label;
     return {
       action: "retry_same_model", rotated: true, fromLabel: active.label, toLabel: best.label, bottleneckPercent: bottleneck,
       reason: `Rotated OpenCode Go account "${active.label}" -> "${best.label}" (bottleneck ${bottleneck}%${resetNote}).`,
     };
   }
 
-  async getAccountsSummary(
-    client: Pick<OpenCodeClient, "listCredentials">,
-    signal?: AbortSignal,
-  ): Promise<GoAccountStatusSummary[]> {
+  async getAccountsSummary(client: Pick<OpenCodeClient, "listCredentials">, signal?: AbortSignal): Promise<GoAccountStatusSummary[]> {
     const creds = await this.listGoCredentials(client, signal).catch(() => [] as OpenCodeCredentialEntry[]);
     if (creds.length === 0) return [];
     const nowMs = this.now();
@@ -476,9 +445,7 @@ export class OpenCodeGoQuotaRotator {
       const lockTs = this.isLocked(cred.id, nowMs) ?? getDepletedResetTimestamp(usage, nowMs);
       const locked = lockTs != null && lockTs > nowMs;
       return {
-        id: cred.id,
-        label: cred.label,
-        active: cred.active,
+        id: cred.id, label: cred.label, active: cred.active,
         healthy: !locked && isAccountHealthy(usage),
         bottleneckPercent: observed ? computeBottleneckPercent(usage) : null,
         ...(observed ? { rolling: usage.rolling, weekly: usage.weekly, monthly: usage.monthly } : {}),

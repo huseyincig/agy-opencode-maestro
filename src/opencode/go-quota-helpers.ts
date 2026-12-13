@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { acquireIndexLock, releaseIndexLock } from "../run-log-lock.js";
-import type { GoAccountUsage, GoUsageWindow, OpenCodeCredentialEntry } from "./go-quota.js";
+import type { GoAccountStatusSummary, GoAccountUsage, GoUsageWindow, OpenCodeCredentialEntry } from "./go-quota.js";
 
 export const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 
@@ -194,6 +194,84 @@ export async function withGoRotationLock<T>(
   } finally {
     releaseIndexLock(handle);
   }
+}
+
+/** T4-safe credential projection: only display-safe fields, never value/key/apiKey/hash. */
+export interface SafeCredentialSummary {
+  id: string;
+  label: string;
+  active: boolean;
+  integrationID?: string;
+  healthy: boolean;
+  bottleneckPercent: number | null;
+  rolling?: GoUsageWindow;
+  weekly?: GoUsageWindow;
+  monthly?: GoUsageWindow;
+  rateLimitedUntil?: string;
+}
+
+type CredentialSummaryExtras = Partial<GoAccountStatusSummary> & Partial<GoAccountUsage>;
+
+/**
+ * Single T4 boundary for credential display. Accepts a raw credential entry plus
+ * optional pre-computed summary/usage extras; raw `value` material is never copied.
+ */
+export function toSafeCredentialSummary(
+  cred: OpenCodeCredentialEntry & Partial<GoAccountStatusSummary>,
+  extras?: CredentialSummaryExtras,
+): SafeCredentialSummary {
+  const usage = extras && "rolling" in extras && extras.rolling && extras.weekly && extras.monthly
+    ? (extras as GoAccountUsage)
+    : undefined;
+  const healthy = extras?.healthy ?? cred.healthy ?? (usage ? isAccountHealthy(usage) : false);
+  const bottleneckPercent = extras?.bottleneckPercent ?? cred.bottleneckPercent
+    ?? (usage ? computeBottleneckPercent(usage) : null);
+  const windows = usage ?? (extras?.rolling && extras?.weekly && extras?.monthly
+    ? { rolling: extras.rolling, weekly: extras.weekly, monthly: extras.monthly }
+    : undefined);
+  return {
+    id: String(cred.id ?? ""),
+    label: String(cred.label ?? "").slice(0, 64),
+    active: cred.active === true,
+    ...(cred.integrationID ? { integrationID: cred.integrationID } : {}),
+    healthy,
+    bottleneckPercent,
+    ...(windows ? { rolling: windows.rolling, weekly: windows.weekly, monthly: windows.monthly } : {}),
+    ...(extras?.rateLimitedUntil ?? cred.rateLimitedUntil ? { rateLimitedUntil: extras?.rateLimitedUntil ?? cred.rateLimitedUntil } : {}),
+  };
+}
+
+export interface RotationCandidateLike { id: string; label: string; usage: GoAccountUsage }
+
+/** Collects healthy non-active Go account candidates, pushing observed reset timestamps for locked/depleted accounts. */
+export async function collectCandidateAccounts(opts: {
+  creds: OpenCodeCredentialEntry[];
+  activeId: string;
+  nowMs: number;
+  signal?: AbortSignal;
+  resetTimestamps: number[];
+  lockedUntil: (credId: string, nowMs: number) => number | null;
+  getUsage: (cred: OpenCodeCredentialEntry, forceRefresh: boolean, signal?: AbortSignal) => Promise<GoAccountUsage | null>;
+}): Promise<{ candidates: RotationCandidateLike[]; unverifiedCount: number }> {
+  const candidates: RotationCandidateLike[] = [];
+  let unverifiedCount = 0;
+  for (const cred of opts.creds) {
+    if (cred.id === opts.activeId) continue;
+    const lockedTs = opts.lockedUntil(cred.id, opts.nowMs);
+    if (lockedTs) { opts.resetTimestamps.push(lockedTs); continue; }
+    try {
+      const usage = await opts.getUsage(cred, false, opts.signal);
+      if (!usage) { unverifiedCount++; continue; }
+      if (isAccountHealthy(usage)) candidates.push({ id: cred.id, label: cred.label, usage });
+      else {
+        const resetTs = getDepletedResetTimestamp(usage, opts.nowMs);
+        if (resetTs) opts.resetTimestamps.push(resetTs);
+      }
+    } catch {
+      unverifiedCount++;
+    }
+  }
+  return { candidates, unverifiedCount };
 }
 
 export async function verifyAndActivateGoCredential(opts: {

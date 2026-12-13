@@ -60,6 +60,12 @@
     // Boolean (user-only, source default: true). Reactively verify & rotate OpenCode Go credentials via /api/credential + /zen/go/v1/usage on verified quota exhaustion.
     "autoRotateGoAccounts": true,
 
+    // Boolean (user-only, source default: true). Auto-start the detached Control Center on MCP server startup.
+    "autoStartControlCenter": true,
+
+    // Integer 0 or 1024..65535 (user-only, source default: 0). Preferred Control Center port (0 = ephemeral).
+    "controlCenterPort": 0,
+
     // Array of non-empty relative path/glob strings (source default: []). Additional exclusions for architect/sentinel gitDiffScope capture.
     "diffExcludePaths": []
   },

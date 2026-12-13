@@ -20,7 +20,8 @@ import { readonlyGitEnv } from "../git-env.js";
 import { acquireSharedWriteOwnership } from "../lock-leases.js";
 import { buildRoleInstructions, compileRolePermissions, isCodeWriteRole, isWriteRole } from "../roles.js";
 import { autoSelectRelevantSkills } from "../router.js";
-import { redactText } from "../security.js";
+import { parseModelString, redactText } from "../security.js";
+import { recordSkippedAttempt } from "./attempt-ledger.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
 import { classifyErrorCategory } from "../structured.js";
 import { truncateSummary, type RunLogEntry } from "../run-log.js";
@@ -61,6 +62,7 @@ export interface ExecCtx {
   validatedContextFiles?: string[]; validatedWriteScope?: string[]; useCodeWorktree: boolean;
   isWriteTask: boolean; needsWriteLock: boolean; client: OpenCodeClient;
   combinedUpstreamContext?: string; fencedDiff?: string;
+  currentAttemptSeq?: number;
 }
 
 export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
@@ -98,6 +100,23 @@ export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
     }
   }
   ctx.attemptCandidates = candidates;
+  // G03: cooling-down configured candidates are filtered by the resolver before dispatch;
+  // record them as skipped attempts so the ledger explains the fallback.
+  {
+    const candidateKeys = new Set(candidates.map((c) => `${c.providerID}/${c.modelID}`));
+    const seenSkipped = new Set<string>();
+    for (const rawModel of [roleCfg.model, ...roleCfg.fallbacks]) {
+      try {
+        const ref = parseModelString(rawModel);
+        const key = `${ref.providerID}/${ref.modelID}`;
+        if (candidateKeys.has(key) || seenSkipped.has(key)) continue;
+        seenSkipped.add(key);
+        if (state.cooldowns.isModelCoolingDown(ref.providerID, ref.modelID)) {
+          recordSkippedAttempt(ctx.managed.attempts ??= [], { model: key, errorCategory: "rate_limit" });
+        }
+      } catch { /* unparseable configured refs are handled by routing validation elsewhere */ }
+    }
+  }
   const explicitSkills = input.skills ?? [];
   const shouldAutoSelect = config.autoSelectSkills && explicitSkills.length === 0;
   if (shouldAutoSelect || roleCfg.defaultSkills.length > 0 || explicitSkills.length > 0) {
@@ -281,7 +300,7 @@ export function buildTurnParams(
     skillsInjected: ctx.skillsInjected, skillsRecommended: ctx.skillsRecommended,
     allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs, writeScope: ctx.validatedWriteScope,
     maxOutputChars: ctx.maxOutputChars, logPath: ctx.logPath, warnings: ctx.warnings,
-    queueMs, execStartMs, priorTokens: ctx.accTokens, priorCostUsd: ctx.accCostUsd,
+    queueMs, execStartMs, priorTokens: ctx.accTokens, priorCostUsd: ctx.accCostUsd, priorTokenPresence: ctx.managed.tokenPresence,
     priorModifiedFiles: ctx.partialModifiedFiles, priorBoundaryViolation: ctx.priorBoundaryViolation,
     priorSkillsUsed: ctx.partialSkillsUsed, priorVerifiedCommands: ctx.partialVerifiedCommands,
     onPreDirtySnapshot: onPreDirty, onPartialEvidence: onPartial,
@@ -309,6 +328,9 @@ export interface TerminalFailureOptions {
   partialSummary?: string; maxOutputChars?: number; structured?: StructuredTaskOutput;
   progress?: TaskProgressInfoLike; filesChanged: string[]; boundaryViolation?: boolean;
   worktreePath?: string; warnings: string[]; routing?: RoutingDecision;
+  tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence;
+  attempts?: import("../run-log-lock.js").PersistedAttemptRecord[];
+  executionStartedAt?: number;
 }
 
 type TaskProgressInfoLike = NonNullable<TaskResult["progress"]>;
@@ -379,7 +401,10 @@ function buildFailureTaskResult(
       progress: opts.progress,
       routing: opts.routing,
     }),
-  };
+    ...(opts.tokenPresence ? { tokenPresence: opts.tokenPresence } : {}),
+    ...(opts.attempts && opts.attempts.length > 0 ? { attempts: opts.attempts } : {}),
+    ...(opts.executionStartedAt !== undefined ? { executionStartedAt: opts.executionStartedAt } : {}),
+  } as TaskResult;
 }
 
 export function buildTerminalFailureResult(opts: TerminalFailureOptions): {

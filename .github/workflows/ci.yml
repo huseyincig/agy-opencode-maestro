@@ -45,11 +45,11 @@ jobs:
       - name: Build and verify bundle reproducibility
         run: |
           npm run build
-          H1=$(sha256sum dist/server.mjs | awk '{print $1}')
+          H1=$(sha256sum dist/server.mjs dist/control-center.mjs dist/control-center-ui.js dist/control-center-ui.css)
           npm run build
-          H2=$(sha256sum dist/server.mjs | awk '{print $1}')
+          H2=$(sha256sum dist/server.mjs dist/control-center.mjs dist/control-center-ui.js dist/control-center-ui.css)
           test "$H1" = "$H2"
-          git diff --exit-code dist/server.mjs
+          git diff --exit-code dist/server.mjs dist/control-center.mjs dist/control-center-ui.js dist/control-center-ui.css
 
       - name: Validate plugin structure and bundled worker skills
         run: npm run validate

@@ -1,10 +1,16 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   applyRoleConfigPatch, getUserConfigPath, getWorkspaceConfigPath, loadEffectiveConfig, type EffectiveRoleConfig,
 } from "../config.js";
+import { buildGlobalSettings, formatRoleSummary, toSafeRoleSummary } from "../config/display.js";
+import { controlCenterLauncher, type ControlCenterLauncher } from "../control-center-launcher.js";
 import { evaluateRoleModelHealth, type ModelCatalogService, type RoleModelHealthSummary } from "../models.js";
+
+export { toSafeRoleSummary } from "../config/display.js";
 import type { OpenCodeClient } from "../opencode/client.js";
 import type { OpenCodeDaemonManager } from "../opencode/daemon.js";
 import { compileRolePermissions } from "../roles.js";
@@ -28,6 +34,7 @@ export interface ConfigToolDeps {
   awaitRootsReady: () => Promise<void>;
   getMcpRoots: () => string[];
   resolveToolCwd: (explicitCwd?: string) => string;
+  controlCenterLauncher?: ControlCenterLauncher;
 }
 
 /** Shape shared by every MCP tool handler result in this package. */
@@ -44,6 +51,7 @@ interface ConfigHandlerContext {
   getMcpRoots: () => string[];
   resolveToolCwd: (explicitCwd?: string) => string;
   resolveOptionalCwd: (explicitCwd?: string) => string | undefined;
+  controlCenterLauncher: ControlCenterLauncher;
 }
 
 type EffectiveConfig = ReturnType<typeof loadEffectiveConfig>;
@@ -75,18 +83,6 @@ export function createOptionalCwdResolver(resolveToolCwd: (explicitCwd?: string)
     } catch {
       return undefined;
     }
-  };
-}
-
-function buildGlobalSettings(cfg: EffectiveConfig, includeMaxOutputChars: boolean) {
-  return {
-    maxConcurrency: cfg.maxConcurrency, ...(includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {}),
-    maxRetainedRuns: cfg.maxRetainedRuns, maxFallbackAttempts: cfg.maxFallbackAttempts, stallThresholdMs: cfg.stallThresholdMs,
-    modelConcurrency: cfg.modelConcurrency, strictModelPolicy: cfg.strictModelPolicy,
-    allowAdHocModelOverride: cfg.allowAdHocModelOverride, allowWorkspaceModelExpansion: cfg.allowWorkspaceModelExpansion,
-    allowAgentPolicyEscalation: cfg.allowAgentPolicyEscalation, allowExternalCwd: cfg.allowExternalCwd,
-    allowedExternalRoots: cfg.allowedExternalRoots, autoRouting: cfg.autoRouting,
-    autoSelectSkills: cfg.autoSelectSkills, autoRotateGoAccounts: cfg.autoRotateGoAccounts, diffExcludePaths: cfg.diffExcludePaths,
   };
 }
 
@@ -190,6 +186,7 @@ interface DoctorState {
   modelCount: number; modelError?: string; warmingUp?: boolean; roleModelHealth: Record<string, RoleModelHealthSummary>;
   suggestedLiveModels: string[]; nativeAgents: NativeAgent[];
   opencodeGoAccounts: Awaited<ReturnType<TaskRunner["getGoAccountsSummary"]>>;
+  controlCenter?: unknown;
 }
 
 async function collectConnectedDoctorState(ctx: ConfigHandlerContext, state: DoctorState): Promise<void> {
@@ -236,10 +233,36 @@ function summarizeDoctorState(ctx: ConfigHandlerContext, state: DoctorState): To
     ...(state.configError ? { configError: state.configError } : {}),
     ...(state.modelError ? { modelError: state.modelError } : {}),
     ...(state.warmingUp ? { warmingUp: true } : {}),
+    ...(state.controlCenter !== undefined ? { controlCenter: state.controlCenter } : {}),
   });
 }
 
-async function handleDoctor(ctx: ConfigHandlerContext, args: { cwd?: string }): Promise<ToolResult> {
+export type DoctorControlCenterAction = "status" | "open" | "stop";
+
+function defaultPluginRoot(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, ".."), path.resolve(here, "..", "..")];
+  return candidates.find((c) => fs.existsSync(path.join(c, "dist", "control-center.mjs"))) ?? candidates[1] ?? candidates[0];
+}
+
+async function resolveControlCenter(
+  ctx: ConfigHandlerContext, cfg: EffectiveConfig, action: DoctorControlCenterAction | undefined,
+): Promise<unknown> {
+  const launcher = ctx.controlCenterLauncher;
+  const autoStart = cfg.autoStartControlCenter ?? true;
+  const configuredPort = cfg.controlCenterPort ?? 0;
+  try {
+    if (action === "stop") return await launcher.stop(ctx.dataDir);
+    if (action === "open") {
+      return await launcher.open({ dataDir: ctx.dataDir, pluginRoot: ctx.pluginRoot ?? defaultPluginRoot(), port: configuredPort, autoStart, configuredPort });
+    }
+    return launcher.getStatus({ dataDir: ctx.dataDir, autoStart, configuredPort });
+  } catch {
+    return { running: false, autoStart, configuredPort };
+  }
+}
+
+async function handleDoctor(ctx: ConfigHandlerContext, args: { cwd?: string; controlCenter?: DoctorControlCenterAction }): Promise<ToolResult> {
   const cwd = ctx.resolveOptionalCwd(args.cwd);
   const probe = await ctx.daemon.probeHealth();
   const { cfg, configError } = loadConfigWithFallback(ctx.dataDir, cwd);
@@ -250,32 +273,8 @@ async function handleDoctor(ctx: ConfigHandlerContext, args: { cwd?: string }): 
     reconciliation: null, modelCount: 0, roleModelHealth: {}, suggestedLiveModels: [], nativeAgents: [], opencodeGoAccounts: [],
   };
   if (probe.endpoint) await collectConnectedDoctorState(ctx, state);
+  state.controlCenter = await resolveControlCenter(ctx, cfg, args.controlCenter);
   return summarizeDoctorState(ctx, state);
-}
-
-function formatRoleSummary(rc: EffectiveRoleConfig, catalogMap: Map<string, string[]>) {
-  let parsedVariant: string | null = null;
-  let availableVariants: string[] = [];
-  try {
-    const ref = parseModelString(rc.model);
-    parsedVariant = ref.variant ?? null;
-    availableVariants = catalogMap.get(`${ref.providerID}/${ref.modelID}`) ?? [];
-  } catch {
-    // ignore
-  }
-  return {
-    ...(rc.isCustom ? { extends: rc.baseRole } : {}),
-    description: rc.description, model: rc.model, variant: rc.variant ?? parsedVariant,
-    variantsByEffort: rc.variantsByEffort, availableVariants, fallbacks: rc.fallbacks, agent: rc.agent,
-    defaultSkills: rc.defaultSkills, instructions: rc.instructions, routingKeywords: rc.routingKeywords,
-    outputFormat: rc.outputFormat, allowedWriteGlobs: rc.allowedWriteGlobs,
-    allowedShellPatterns: rc.allowedShellPatterns, extraMcpAllows: rc.extraMcpAllows,
-    permissionRuleCount: compileRolePermissions(rc.baseRole, {
-      allowedWriteGlobs: rc.allowedWriteGlobs,
-      allowedShellPatterns: rc.allowedShellPatterns,
-      extraMcpAllows: rc.extraMcpAllows,
-    }).length,
-  };
 }
 
 async function collectRoleCatalog(
@@ -385,6 +384,7 @@ async function handleConfigureRole(ctx: ConfigHandlerContext, args: ConfigureRol
       allowWorkspaceModelExpansion: args.allowWorkspaceModelExpansion, allowExternalCwd: args.allowExternalCwd,
       allowedExternalRoots: args.allowedExternalRoots, autoRouting: args.autoRouting, autoSelectSkills: args.autoSelectSkills,
       autoRotateGoAccounts: args.autoRotateGoAccounts,
+      autoStartControlCenter: args.autoStartControlCenter, controlCenterPort: args.controlCenterPort,
     },
   });
   if (scope === "user" && result.effective?.maxRetainedRuns) ctx.runLogs.setMaxRetainedRuns(result.effective.maxRetainedRuns);
@@ -428,6 +428,9 @@ const ConfigureRoleSchema = z.object({
   autoRouting: z.boolean().optional().describe("Enable effort-based variant selection within configured models (default true)."),
   autoSelectSkills: z.boolean().optional().describe("Automatically inject high-confidence matching skills when caller omits skills[] (default true)."),
   autoRotateGoAccounts: z.boolean().optional().describe("User scope only: automatically rotate OpenCode Go credentials on verified quota exhaustion (default true)."),
+  autoStartControlCenter: z.boolean().optional().describe("User scope only: auto-start the detached Control Center on MCP server startup (default true)."),
+  controlCenterPort: z.number().int().min(0).max(65_535).refine((v) => v === 0 || v >= 1024, { message: "controlCenterPort must be 0 or 1024..65535" })
+    .optional().describe("User scope only: preferred Control Center TCP port, 0 (ephemeral, default) or 1024..65535."),
 });
 
 type ConfigureRoleArgs = z.infer<typeof ConfigureRoleSchema>;
@@ -436,14 +439,14 @@ export function registerConfigTools(deps: ConfigToolDeps): void {
   const { server, dataDir, pluginRoot, daemon, models, runner, runLogs, getClient, awaitRootsReady, getMcpRoots, resolveToolCwd } = deps;
   const ctx: ConfigHandlerContext = {
     dataDir, pluginRoot, daemon, models, runner, runLogs, getClient, getMcpRoots, resolveToolCwd,
-    resolveOptionalCwd: createOptionalCwdResolver(resolveToolCwd),
+    resolveOptionalCwd: createOptionalCwdResolver(resolveToolCwd), controlCenterLauncher: deps.controlCenterLauncher ?? controlCenterLauncher,
   };
 
   // 9. aom_doctor
   server.tool(
     "aom_doctor",
-    "Check OpenCode v2 binary, service connectivity, model catalog readiness, and configuration warnings.",
-    { cwd: z.string().optional().describe("Optional workspace directory to check config and models against.") },
+    "Check OpenCode v2 binary, service connectivity, model catalog readiness, configuration warnings, and Control Center lifecycle (controlCenter: status|open|stop).",
+    { cwd: z.string().optional().describe("Optional workspace directory to check config and models against."), controlCenter: z.enum(["status", "open", "stop"]).optional().describe('Control Center: "status" (default, no secrets), "open" (start/reissue 5-minute bootstrap link), or "stop".') },
     (args) => runToolHandler(awaitRootsReady, () => handleDoctor(ctx, args)),
   );
 

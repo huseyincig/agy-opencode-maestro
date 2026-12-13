@@ -1,115 +1,25 @@
 import { dispatchPromptWithNativeAttachments } from "../attachments.js";
-import type { OpenCodeClient, PromptFileAttachment, PromptSkillAttachment } from "../opencode/client.js";
-import { isWriteRole } from "../roles.js";
 import { truncateSummary } from "../run-log.js";
 import { redactText } from "../security.js";
 import { extractNeedsInputQuestion, extractStructuredOutput } from "../structured.js";
-import type { RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
+import type { StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage } from "../types.js";
 import { addTokens, buildPromptMessageId, emptyTokens } from "./helpers.js";
 import { extractAssistantOutput, extractMessageId } from "./output.js";
 import { persistTask } from "./recovery.js";
 import { interruptAndGuard } from "./session-control.js";
-import { subscribeTurnEvents, type TurnEventTracker } from "./session-events.js";
+import { subscribeTurnEvents } from "./session-events.js";
+import { createTurnContext, markSessionConfirmed, type TurnCtx, type TurnParams } from "./session-turn-context.js";
+
+export type { TurnParams } from "./session-turn-context.js";
 import {
   appendTurnTelemetryWarnings, AUTO_CONTINUE_PROMPT, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
-  hasStreamTruncationError, isSilentTurn, resolveTurnEvidence, shouldAutoContinueIncompleteTurn, turnSummaryText,
+  hasStreamTruncationError, isSilentTurn, mergeTokenPresence, resolveTurnEvidence, shouldAutoContinueIncompleteTurn, turnSummaryText,
 } from "./turn-helpers.js";
-import type { ManagedTask, RunnerState } from "./types.js";
-import { auditSessionFiles, capturePreDirtySnapshot, normalizeRelRepoPath } from "./write-audit.js";
-
-interface TurnParams {
-  client: OpenCodeClient;
-  managed: ManagedTask;
-  sessionId: string;
-  execDir: string;
-  promptText: string;
-  attempt?: number;
-  files?: PromptFileAttachment[];
-  revalidateFiles?: () => PromptFileAttachment[];
-  skills?: PromptSkillAttachment[];
-  delivery?: "steer" | "queue";
-  sendPrompt: boolean;
-  isReusedSession?: boolean;
-  allowAutoContinue?: boolean;
-  resolvedRole: RoleId;
-  baseRole: RoleName;
-  modelStr: string;
-  fallbackUsed: boolean;
-  fallbackReason?: string;
-  routing?: RoutingDecision;
-  skillsInjected: string[];
-  skillsRecommended: string[];
-  allowedWriteGlobs: string[];
-  writeScope?: string[];
-  maxOutputChars: number;
-  logPath: string;
-  warnings: string[];
-  queueMs: number;
-  execStartMs: number;
-  priorTokens?: TokenUsage;
-  priorCostUsd?: number;
-  priorModifiedFiles?: ReadonlySet<string>;
-  priorBoundaryViolation?: boolean;
-  priorSkillsUsed?: ReadonlySet<string> | string[];
-  priorVerifiedCommands?: VerifiedCommandRecord[];
-  onPreDirtySnapshot?: (snap: Map<string, string>) => void;
-  onPartialEvidence?: (evidence: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] }) => void;
-  onBaselineSnapshot?: (baseline: { count: number; ids: Set<string> }) => void;
-}
-
-interface TurnCtx {
-  state: RunnerState;
-  params: TurnParams;
-  client: OpenCodeClient;
-  managed: ManagedTask;
-  sessionId: string;
-  execDir: string;
-  resolvedRole: RoleId;
-  baseRole: RoleName;
-  signal: AbortSignal;
-  waitAbort: AbortController;
-  tracker: TurnEventTracker;
-  preDirtySnapshot?: Map<string, string>;
-  baselineMessageCount: number;
-  baselineMessageIds: Set<string>;
-  turnGen: number; promptDispatched: boolean; sessionConfirmedTerminal: boolean;
-  autoContinue?: { tokens: TokenUsage; costUsd: number; skillsUsed: string[]; verifiedCommands: VerifiedCommandRecord[]; summaryLen: number; toolCalls: number; streamTruncated: boolean; finishReason?: string };
-}
+import type { RunnerState } from "./types.js";
+import { auditSessionFiles, normalizeRelRepoPath } from "./write-audit.js";
 
 type Extracted = ReturnType<typeof extractAssistantOutput>;
 type ErrorCategory = ReturnType<typeof classifyTurnStatus>["errorCategory"];
-
-function createTurnContext(state: RunnerState, params: TurnParams): TurnCtx {  const { client, managed, sessionId, execDir, resolvedRole, baseRole } = params;
-  const preDirtySnapshot = isWriteRole(baseRole) ? capturePreDirtySnapshot(execDir) : undefined;
-  if (preDirtySnapshot) params.onPreDirtySnapshot?.(preDirtySnapshot);
-  // D010 + N23: Preserve turnStartedAt (falling back to startedAt on turn 1) so live snapshot keeps real queueMs.
-  managed.confirmedTouchedPaths.clear();
-  managed.confirmedTouchedPathsAt = new Map<string, number>();
-  managed.execStartedAt = params.execStartMs;
-  if (managed.turnStartedAt === undefined) managed.turnStartedAt = managed.startedAt ?? params.execStartMs;
-  managed.reasoningChars = 0;
-  managed.outputChars = 0;
-  managed.activeToolCalls = 0;
-  managed.activeBackgroundJobs = 0;
-  return {
-    state, params, client, managed, sessionId, execDir, resolvedRole, baseRole,
-    signal: managed.abortController.signal,
-    waitAbort: new AbortController(),
-    tracker: undefined as unknown as TurnEventTracker,
-    preDirtySnapshot,
-    baselineMessageCount: 0,
-    baselineMessageIds: new Set(),
-    turnGen: 0,
-    promptDispatched: !params.sendPrompt,
-    sessionConfirmedTerminal: false,
-  };
-}
-
-/** F03: keep the managed task's confirmed-terminal flag in sync with the turn. */
-function markSessionConfirmed(ctx: TurnCtx): void {
-  ctx.sessionConfirmedTerminal = true;
-  ctx.managed.confirmedSessionTerminal = true;
-}
 
 async function snapshotReusedBaseline(ctx: TurnCtx): Promise<void> {
   const { params, client, sessionId, signal } = ctx;
@@ -258,7 +168,8 @@ function baseTurnResult(ctx: TurnCtx, status: TaskStatus): TaskResult {
     ...(managed.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId } : {}),
     warnings: params.warnings.map((w) => redactText(w)),
     ...(params.routing ? { routing: params.routing } : {}),
-  };
+    ...(managed.executionStartedAt !== undefined ? { executionStartedAt: managed.executionStartedAt } : {}),
+  } as TaskResult;
 }
 
 function buildPartialTurnResult(
@@ -286,6 +197,8 @@ function buildPartialTurnResult(
   return {
     ...baseTurnResult(ctx, status),
     tokens: partial.combinedTokens, costUsd: partial.combinedCostUsd, filesChanged: partial.filesChanged,
+    ...(mergeTokenPresence(params.priorTokenPresence, partial.partialExt?.tokenPresence)
+      ? { tokenPresence: mergeTokenPresence(params.priorTokenPresence, partial.partialExt?.tokenPresence) } : {}),
     ...(evidence.skillsUsed.length > 0 ? { skillsUsed: evidence.skillsUsed } : {}),
     summary: evidence.summary || fallbackSummary || "",
     truncated: evidence.truncated,
@@ -371,6 +284,7 @@ interface CompletedTurnData {
   structured?: StructuredTaskOutput;
   finalError?: string;
   errorCategory?: ErrorCategory;
+  tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence;
 }
 
 function completedTurnResult(ctx: TurnCtx, data: CompletedTurnData): TaskResult {
@@ -391,7 +305,8 @@ function completedTurnResult(ctx: TurnCtx, data: CompletedTurnData): TaskResult 
       errorCategory: data.errorCategory,
       boundaryViolation: data.boundaryViolation || undefined,
     }),
-  };
+    ...(data.tokenPresence ? { tokenPresence: data.tokenPresence } : {}),
+  } as TaskResult;
 }
 
 async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
@@ -432,10 +347,11 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
     throw new Error(deferred.errText ?? "OpenCode session execution failed");
   }
   const { finalStatus, finalError, errorCategory } = classifyTurnStatus(extracted, boundaryViolation, pendingQuestion, isSilentNoop);
-  const { tokens: combinedTokens, costUsd: combinedCostUsd } = combineTurnUsage(params, extracted);
+  const { tokens: combinedTokens, costUsd: combinedCostUsd, tokenPresence: combinedTokenPresence } = combineTurnUsage(params, extracted);
+  if (combinedTokenPresence) managed.tokenPresence = combinedTokenPresence;
   if (params.allowAutoContinue !== false && !ctx.signal.aborted && shouldAutoContinueIncompleteTurn({ finalStatus, boundaryViolation, pendingQuestion, currentTurnFileCount: currentTurnFiles.length, text: extracted.text, toolCalls: turnToolCalls, finishReason: extracted.lastFinishReason, recoveredErrors: extracted.recoveredErrors })) {
     if (extracted.recoveredErrors && extracted.recoveredErrors.length > 0) appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningTokens: extracted.tokens.reasoning });
-    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason };
+    ctx.autoContinue = { tokens: combinedTokens, costUsd: combinedCostUsd, skillsUsed, verifiedCommands, summaryLen: extracted.text.trim().length, toolCalls: turnToolCalls, streamTruncated: hasStreamTruncationError(extracted.recoveredErrors), finishReason: extracted.lastFinishReason, tokenPresence: combinedTokenPresence };
     return baseTurnResult(ctx, finalStatus);
   }
   appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning, finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length, finishReason: extracted.lastFinishReason });
@@ -443,7 +359,7 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   logTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, skillsUsed, actualModelUsed: extracted.actualModelUsed, pendingQuestion, errorCategory, summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop) });
   const { summary, truncated } = truncateSummary(redactText(extracted.text), params.maxOutputChars, params.logPath);
   managed.activeToolCalls = 0; managed.activeBackgroundJobs = 0;
-  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory });
+  return completedTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, redactedQuestion, summary, truncated, actualModelUsed: extracted.actualModelUsed, skillsUsed, structured, finalError, errorCategory, tokenPresence: combinedTokenPresence });
 }
 
 async function resolveTurnOutcome(ctx: TurnCtx): Promise<TaskResult> {
@@ -490,7 +406,7 @@ export async function runSessionTurn(state: RunnerState, params: TurnParams): Pr
     const msg = `Detected incomplete output (${ac.summaryLen} chars after ${ac.toolCalls} tool calls${cause}); automatically sent 1 continuation cue in the same session.`;
     params.warnings.push(msg);
     try { state.runLogs.append(ctx.managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: msg }); } catch { /* diagnostic */ }
-    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: undefined, revalidateFiles: undefined, skills: undefined, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
+    return runSessionTurn(state, { ...params, allowAutoContinue: false, isReusedSession: true, sendPrompt: true, delivery: "steer", promptText: AUTO_CONTINUE_PROMPT, files: undefined, revalidateFiles: undefined, skills: undefined, priorTokens: ac.tokens, priorCostUsd: ac.costUsd, priorTokenPresence: ac.tokenPresence, priorSkillsUsed: ac.skillsUsed, priorVerifiedCommands: ac.verifiedCommands });
   }
   return outcome;
 }

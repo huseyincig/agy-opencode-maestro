@@ -2,6 +2,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadEffectiveConfig } from "./config.js";
+import { controlCenterLauncher } from "./control-center-launcher.js";
 import { createMaestroServer } from "./server.js";
 import { PLUGIN_VERSION } from "./version.js";
 
@@ -43,6 +45,18 @@ async function main(): Promise<void> {
     dataDir,
     pluginRoot,
   });
+
+  // Real CLI entry only (never createMaestroServer/unit tests): detached
+  // Control Center auto-start, fire-and-forget so stdio handshake is unblocked.
+  if (process.env.VITEST !== "true") {
+    try {
+      const cfg = loadEffectiveConfig({ dataDir });
+      if (cfg.autoStartControlCenter === true) {
+        void controlCenterLauncher.ensureStarted({ dataDir, pluginRoot, port: cfg.controlCenterPort, configuredPort: cfg.controlCenterPort })
+          .catch(() => undefined);
+      }
+    } catch { /* Control Center is optional; never block MCP startup */ }
+  }
 
   let shuttingDown = false;
   const onSignal = () => {

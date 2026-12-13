@@ -1,10 +1,10 @@
-import type { OpenCodeClient } from "../opencode/client.js";
 import { formatModelRef, redactText } from "../security.js";
-import type { RoleName, TokenUsage, VerifiedCommandRecord } from "../types.js";
+import type { TokenUsage, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, isShellToolName, isWriteToolName, parseExitCodeFromUnknown } from "./helpers.js";
-import type { ManagedTask, RunnerState } from "./types.js";
-import { accumulateMessageTokens, extractShellOutput, mergeVerifiedCommands, readAssistantError } from "./turn-helpers.js";
-import { auditSessionFiles } from "./write-audit.js";
+import type { PersistedTokenPresence } from "../run-log-lock.js";
+import { accumulateMessageTokens, buildTokenPresence, createTokenPresenceTracker, extractShellOutput, readAssistantError, type TokenPresenceTracker } from "./turn-helpers.js";
+
+export type { PersistedTokenPresence } from "../run-log-lock.js";
 
 export { buildPartialStructured } from "./turn-helpers.js";
 export { buildHandoffContext } from "./handoff.js";
@@ -14,6 +14,7 @@ interface AssistantOutputExtraction {
   successfulToolCalls: number;
   actualModelUsed?: string; lastFinishReason?: string; skillsUsed: string[]; touchedPaths: string[];
   verifiedCommands: VerifiedCommandRecord[]; error?: string; recoveredErrors?: string[];
+  tokenPresence: PersistedTokenPresence;
 }
 
 interface ExtractionAccumulator {
@@ -22,16 +23,7 @@ interface ExtractionAccumulator {
   seenToolCallIds: Set<string>; seenSuccessfulToolCallIds: Set<string>;
   assistantError?: string; recoveredErrors: string[]; actualModelUsed?: string; lastFinishReason?: string;
   skillsUsed: Set<string>; touchedPaths: Set<string>; verifiedCommands: VerifiedCommandRecord[];
-}
-
-interface PartialAttemptEvidence {
-  tokens: TokenUsage; costUsd: number; summaryText: string; skillsUsed: string[];
-  verifiedCommands: VerifiedCommandRecord[]; filesChanged: string[]; boundaryViolation: boolean;
-}
-
-interface PartialEvidenceState {
-  tokens: TokenUsage; costUsd: number; summaryText: string; touchedPaths: string[];
-  skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[];
+  tokenPresenceTracker: TokenPresenceTracker;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -92,7 +84,7 @@ function accumulateAssistantMeta(
 ): void {
   const detectedModel = extractActualModelFromInfo(info);
   if (detectedModel) acc.actualModelUsed = detectedModel;
-  accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens);
+  accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens, acc.tokenPresenceTracker);
   const cost = info.cost ?? msg.cost;
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
   const assistantError = readAssistantError(info);
@@ -343,6 +335,7 @@ function createExtractionAccumulator(): ExtractionAccumulator {
     skillsUsed: new Set<string>(),
     touchedPaths: new Set<string>(),
     verifiedCommands: [],
+    tokenPresenceTracker: createTokenPresenceTracker(),
   };
 }
 
@@ -378,6 +371,7 @@ function buildExtractionResult(acc: ExtractionAccumulator): AssistantOutputExtra
     verifiedCommands: acc.verifiedCommands,
     error: acc.assistantError,
     ...(acc.recoveredErrors.length > 0 ? { recoveredErrors: acc.recoveredErrors } : {}),
+    tokenPresence: buildTokenPresence(acc.tokenPresenceTracker),
   };
 }
 
@@ -395,97 +389,5 @@ export function extractAssistantOutput(
   return buildExtractionResult(acc);
 }
 
-function createPartialEvidenceState(
-  ssePartial?: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] },
-): PartialEvidenceState {
-  return {
-    tokens: emptyTokens(),
-    costUsd: 0,
-    summaryText: "",
-    touchedPaths: [],
-    skillsUsed: new Set<string>(ssePartial?.skillsUsed ?? []),
-    verifiedCommands: ssePartial?.verifiedCommands ? [...ssePartial.verifiedCommands] : [],
-  };
-}
-
-function mergePartialExtraction(state: PartialEvidenceState, partial: AssistantOutputExtraction): void {
-  state.tokens = partial.tokens;
-  state.costUsd = partial.costUsd;
-  state.touchedPaths = partial.touchedPaths;
-  if (partial.text.trim()) state.summaryText = partial.text;
-  for (const skill of partial.skillsUsed) state.skillsUsed.add(skill);
-  state.verifiedCommands = mergeVerifiedCommands(partial.verifiedCommands, state.verifiedCommands);
-}
-
-function applyPartialMessages(
-  partialMessages: unknown[],
-  ssePartial?: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] },
-): PartialEvidenceState {
-  const state = createPartialEvidenceState(ssePartial);
-  if (partialMessages.length > 0) mergePartialExtraction(state, extractAssistantOutput(partialMessages));
-  return state;
-}
-
-function fetchPartialMessages(opts: {
-  client: OpenCodeClient;
-  sessionId: string;
-  alreadyAccounted: boolean;
-}): Promise<unknown[]> {
-  if (opts.alreadyAccounted) return Promise.resolve([]);
-  return opts.client.getSessionContext(opts.sessionId, AbortSignal.timeout(1500)).catch(() => [] as unknown[]);
-}
-
-interface PartialAuditOpts {
-  state: RunnerState; client: OpenCodeClient; managed: ManagedTask; sessionId: string;
-  baseRole: RoleName; execDir: string; allowedWriteGlobs: string[]; writeScope?: string[];
-  preDirtySnapshot?: Map<string, string>; turnStartedAtMs?: number; warnings: string[];
-}
-
-async function auditPartialWrite(
-  opts: PartialAuditOpts,
-  sessionTouchedPaths: string[],
-): Promise<{ filesChanged: string[]; boundaryViolation: boolean }> {
-  const partialAudit = await auditSessionFiles(opts.state, {
-    client: opts.client,
-    managed: opts.managed,
-    sessionId: opts.sessionId,
-    baseRole: opts.baseRole,
-    execDir: opts.execDir,
-    allowedWriteGlobs: opts.allowedWriteGlobs,
-    writeScope: opts.writeScope,
-    sessionTouchedPaths,
-    preDirtySnapshot: opts.preDirtySnapshot,
-    turnStartedAtMs: opts.turnStartedAtMs,
-    signal: AbortSignal.timeout(1500),
-    warnings: opts.warnings,
-  });
-  return {
-    filesChanged: partialAudit.filesChanged,
-    boundaryViolation: partialAudit.boundaryViolation,
-  };
-}
-
-interface CollectPartialAttemptEvidenceOptions extends PartialAuditOpts {
-  alreadyAccounted: boolean;
-  isWrite: boolean;
-  ssePartial?: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] };
-}
-
-export async function collectPartialAttemptEvidence(
-  opts: CollectPartialAttemptEvidenceOptions,
-): Promise<PartialAttemptEvidence> {
-  const partialMessages = await fetchPartialMessages(opts);
-  const state = applyPartialMessages(partialMessages, opts.ssePartial);
-  const audit = opts.isWrite
-    ? await auditPartialWrite(opts, state.touchedPaths)
-    : { filesChanged: [] as string[], boundaryViolation: false };
-  return {
-    tokens: state.tokens,
-    costUsd: state.costUsd,
-    summaryText: state.summaryText,
-    skillsUsed: Array.from(state.skillsUsed),
-    verifiedCommands: state.verifiedCommands,
-    filesChanged: audit.filesChanged,
-    boundaryViolation: audit.boundaryViolation,
-  };
-}
+export { collectPartialAttemptEvidence } from "./partial-evidence.js";
+export type { PartialAttemptEvidence } from "./partial-evidence.js";

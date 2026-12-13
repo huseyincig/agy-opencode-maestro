@@ -56,6 +56,8 @@ export interface GlobalConfigOverride {
   autoRouting?: boolean;
   autoSelectSkills?: boolean;
   autoRotateGoAccounts?: boolean;
+  autoStartControlCenter?: boolean;
+  controlCenterPort?: number;
   diffExcludePaths?: string[];
 }
 
@@ -100,6 +102,8 @@ export interface EffectiveConfig {
   autoRouting: boolean;
   autoSelectSkills: boolean;
   autoRotateGoAccounts: boolean;
+  autoStartControlCenter: boolean;
+  controlCenterPort: number;
   diffExcludePaths: string[];
   roles: Record<RoleName, EffectiveRoleConfig>;
   customRoles: Record<string, EffectiveRoleConfig>;
@@ -119,6 +123,8 @@ export const DEFAULT_ALLOW_EXTERNAL_CWD = false;
 export const DEFAULT_AUTO_ROUTING = true;
 export const DEFAULT_AUTO_SELECT_SKILLS = true;
 export const DEFAULT_AUTO_ROTATE_GO_ACCOUNTS = true;
+export const DEFAULT_AUTO_START_CONTROL_CENTER = true;
+export const DEFAULT_CONTROL_CENTER_PORT = 0;
 export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 2_000;
 
 export const PRIVILEGE_KEYS = [
@@ -136,6 +142,8 @@ export const USER_ONLY_GLOBAL_KEYS = [
   "allowExternalCwd",
   "allowedExternalRoots",
   "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort",
 ] as const;
 
 const CUSTOM_ROLE_NAME_RE = /^[a-z][a-z0-9_-]{1,39}$/;
@@ -197,6 +205,8 @@ const KNOWN_GLOBAL_KEYS = new Set([
   "autoRouting",
   "autoSelectSkills",
   "autoRotateGoAccounts",
+  "autoStartControlCenter",
+  "controlCenterPort",
   "diffExcludePaths",
 ]);
 const KNOWN_ROLE_KEYS = new Set([
@@ -263,6 +273,9 @@ const ConfigFileSchema = z.object({
       autoRouting: z.boolean().optional(),
       autoSelectSkills: z.boolean().optional(),
       autoRotateGoAccounts: z.boolean().optional(),
+      autoStartControlCenter: z.boolean().optional(),
+      controlCenterPort: z.number().int().min(0).max(65_535)
+        .refine((v) => v === 0 || v >= 1024, { message: "controlCenterPort must be 0 or 1024..65535" }).optional(),
       diffExcludePaths: z.array(z.string().min(1)).optional(),
     })
     .optional(),

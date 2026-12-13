@@ -1,0 +1,374 @@
+// Pure Performance view-model (zero DOM, Node-safe). G08: missing values
+// render "Not reported" (never 0), measured $0.00 differs from
+// "Subscription / Unknown", zero reasoning carries its caveat, cache hits
+// come only from reported tokens, and no composite metric is produced.
+import {
+  formatCostDisplay,
+  formatReasoningNote,
+  formatSampleDenominator,
+} from "../../metrics/stats.js";
+import type {
+  CostAggregate,
+  MetricStats,
+  ModelPerformanceRow,
+  PerformanceReport,
+  RolePerformanceRow,
+  SkillStage,
+  TokenFieldReport,
+} from "../../snapshot/types.js";
+
+export interface MetricDisplayRow {
+  label: string;
+  p50: number | null;
+  p50Label: string;
+  p95: number | null;
+  p95Label: string;
+  max: number | null;
+  mean: number | null;
+  meanLabel: string;
+  sampleDenominator: string;
+}
+
+function msLabel(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? `${value} ms` : "Not reported";
+}
+function numLabel(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : "Not reported";
+}
+function pctLabel(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? `${value}%` : "Not reported";
+}
+
+function metricRow(label: string, stats: MetricStats | undefined): MetricDisplayRow {
+  return {
+    label,
+    p50: stats?.p50 ?? null,
+    p50Label: msLabel(stats?.p50),
+    p95: stats?.p95 ?? null,
+    p95Label: msLabel(stats?.p95),
+    max: stats?.max ?? null,
+    mean: stats?.mean ?? null,
+    meanLabel: msLabel(stats?.mean),
+    sampleDenominator: stats
+      ? formatSampleDenominator(stats.known, stats.total)
+      : "0/0",
+  };
+}
+
+function costDisplayOf(cost: CostAggregate | undefined): { label: string; kind: string; value: number | null } {
+  if (!cost) return formatCostDisplay(null, undefined);
+  if (cost.measuredCount > 0) return formatCostDisplay(cost.measuredTotalUsd, "measured");
+  return formatCostDisplay(null, undefined);
+}
+
+export interface PerformanceModelRow {
+  model: string;
+  role?: string;
+  baseRole?: string;
+  taskCount: number;
+  sampleDenominator: string;
+  statusCounts: Record<string, number>;
+  completedCount: number;
+  failedCount: number;
+  timedOutCount: number;
+  cancelledCount: number;
+  needsInputCount: number;
+  queue: MetricDisplayRow;
+  execution: MetricDisplayRow;
+  duration: MetricDisplayRow;
+  dependencyWait: MetricDisplayRow;
+  fallbackCount: number;
+  fallbackKnown: number;
+  fallbackRatio: number | null;
+  fallbackLabel: string;
+  costLabel: string;
+  costKind: string;
+  costValue: number | null;
+  costMeasuredCount: number;
+  costUnknownCount: number;
+  costSampleDenominator: string;
+  verificationOkCount: number;
+  verificationKnown: number;
+  verificationSampleDenominator: string;
+  integrationSampleDenominator: string;
+  integrationStates: Record<string, number>;
+  errorCategories: Record<string, number>;
+  acceptance: "unobservable";
+}
+
+function toModelRow(row: ModelPerformanceRow): PerformanceModelRow {
+  const cost = costDisplayOf(row.cost);
+  return {
+    model: row.model,
+    taskCount: row.taskCount,
+    sampleDenominator: formatSampleDenominator(row.known, row.total),
+    statusCounts: { ...row.statusCounts },
+    completedCount: row.completedCount,
+    failedCount: row.failedCount,
+    timedOutCount: row.timedOutCount,
+    cancelledCount: row.cancelledCount,
+    needsInputCount: row.needsInputCount,
+    queue: metricRow("Queue", row.queueMs),
+    execution: metricRow("Execution", row.executionMs),
+    duration: metricRow("Duration", row.durationMs),
+    dependencyWait: metricRow("Dependency wait", row.dependencyWaitMs),
+    fallbackCount: row.fallbackCount,
+    fallbackKnown: row.fallbackKnown,
+    fallbackRatio: row.fallbackRatio,
+    fallbackLabel: pctLabel(row.fallbackRatio === null ? null : Math.round(row.fallbackRatio * 1000) / 10),
+    costLabel: cost.label,
+    costKind: cost.kind,
+    costValue: cost.value,
+    costMeasuredCount: row.cost.measuredCount,
+    costUnknownCount: row.cost.unknownCount,
+    costSampleDenominator: formatSampleDenominator(row.cost.totalKnown, row.cost.total),
+    verificationOkCount: row.verification.okCount,
+    verificationKnown: row.verification.known,
+    verificationSampleDenominator: formatSampleDenominator(row.verification.known, row.verification.total),
+    integrationSampleDenominator: formatSampleDenominator(row.integration.known, row.integration.total),
+    integrationStates: { ...row.integration.states },
+    errorCategories: { ...row.errorCategories },
+    acceptance: "unobservable",
+  };
+}
+
+function toRoleRow(row: RolePerformanceRow): PerformanceModelRow {
+  return { ...toModelRow({ ...row, model: row.baseRole }), role: row.role, baseRole: row.baseRole };
+}
+
+export interface SkillStageRow {
+  stage: SkillStage;
+  label: string;
+  knownCount: number | null;
+  totalCount: number | null;
+  knownLabel: string;
+  sampleDenominator: string;
+  taskCount: number | null;
+  assignmentCount: number | null;
+  distinctSkills: number | null;
+}
+
+export interface SkillFunnelDisplayRow {
+  skill: string;
+  requestedCount: number;
+  injectedCount: number;
+  recommendedCount: number;
+  usedCount: number;
+  injectedFromRequested: number | null;
+  injectedFromRequestedLabel: string;
+  recommendedFromRequested: number | null;
+  recommendedFromRequestedLabel: string;
+  usedFromRequested: number | null;
+  usedFromRequestedLabel: string;
+  usedFromInjected: number | null;
+  usedFromInjectedLabel: string;
+}
+
+export interface TokenFieldDisplayRow {
+  field: string;
+  knownCount: number;
+  omittedCount: number;
+  missingCount: number;
+  totalCount: number;
+  sampleDenominator: string;
+  total: number | null;
+  totalLabel: string;
+  reportedZeroCount: number;
+}
+
+export interface GoAccountRow {
+  id: string;
+  label: string;
+  active: boolean;
+  healthy: boolean;
+  bottleneckPercent: number | null;
+  bottleneckLabel: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+function str(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Whitelist projection of displayed Go accounts: credential material is never copied. */
+export function toGoAccountRows(doctor: unknown): GoAccountRow[] {
+  const rec = asRecord(doctor);
+  if (rec === null) return [];
+  const raw = asArray(rec.opencodeGoAccounts ?? rec.goAccounts ?? rec.accounts);
+  const rows: GoAccountRow[] = [];
+  for (const entry of raw) {
+    const account = asRecord(entry);
+    if (account === null) continue;
+    const id = str(account.id);
+    if (id === null) continue;
+    const bottleneck = num(account.bottleneckPercent);
+    rows.push({
+      id,
+      label: str(account.label) ?? "",
+      active: account.active === true,
+      healthy: account.healthy === true,
+      bottleneckPercent: bottleneck,
+      bottleneckLabel: bottleneck === null ? "Not reported" : `${bottleneck}%`,
+    });
+  }
+  return rows;
+}
+
+export interface PerformanceViewModel {
+  available: boolean;
+  asOf: number | null;
+  totalTasks: number | null;
+  totalTasksLabel: string;
+  models: PerformanceModelRow[];
+  roles: PerformanceModelRow[];
+  skillStages: SkillStageRow[];
+  skillsStages: SkillStageRow[];
+  skills: SkillStageRow[];
+  skillFunnel: SkillFunnelDisplayRow[];
+  funnel: SkillFunnelDisplayRow[];
+  tokens: TokenFieldDisplayRow[];
+  tokenFields: TokenFieldDisplayRow[];
+  reasoningLabel: string;
+  reasoningKind: string;
+  reasoningZeroCount: number | null;
+  reasoningOmittedCount: number | null;
+  cacheHitRatePercent: number | null;
+  cacheHitLabel: string;
+  cacheSampleDenominator: string;
+  cacheEligibleCount: number | null;
+  costLabel: string;
+  costKind: string;
+  costValue: number | null;
+  costSampleDenominator: string;
+  errorCategories: Array<{ category: string; count: number; sampleDenominator: string; percent: number | null; percentLabel: string }>;
+  accounts: GoAccountRow[];
+  goAccounts: GoAccountRow[];
+  accountsAvailable: boolean;
+  acceptance: "unobservable";
+}
+
+const STAGE_ORDER: SkillStage[] = ["requested", "injected", "recommended", "used"];
+
+export function buildPerformanceViewModel(
+  report: PerformanceReport | null,
+  doctor: unknown | null,
+): PerformanceViewModel {
+  const accounts = toGoAccountRows(doctor ?? null);
+  const stageRows: SkillStageRow[] = STAGE_ORDER.map((stage) => {
+    const stats = report?.skills?.stages?.[stage];
+    return {
+      stage,
+      label: stage,
+      knownCount: stats ? stats.knownCount : null,
+      totalCount: stats ? stats.totalCount : null,
+      knownLabel: numLabel(stats?.knownCount ?? null),
+      sampleDenominator: stats
+        ? formatSampleDenominator(stats.knownCount, stats.totalCount)
+        : "Not reported",
+      taskCount: stats ? stats.taskCount : null,
+      assignmentCount: stats ? stats.assignmentCount : null,
+      distinctSkills: stats ? stats.distinctSkills : null,
+    };
+  });
+  const funnelRows: SkillFunnelDisplayRow[] = (report?.skills?.rows ?? report?.skills?.perSkill ?? []).map((row) => ({
+    skill: row.skill,
+    requestedCount: row.requestedCount,
+    injectedCount: row.injectedCount,
+    recommendedCount: row.recommendedCount,
+    usedCount: row.usedCount,
+    injectedFromRequested: row.injectedFromRequested,
+    injectedFromRequestedLabel: pctLabel(row.injectedFromRequested === null ? null : Math.round(row.injectedFromRequested * 1000) / 10),
+    recommendedFromRequested: row.recommendedFromRequested,
+    recommendedFromRequestedLabel: pctLabel(row.recommendedFromRequested === null ? null : Math.round(row.recommendedFromRequested * 1000) / 10),
+    usedFromRequested: row.usedFromRequested,
+    usedFromRequestedLabel: pctLabel(row.usedFromRequested === null ? null : Math.round(row.usedFromRequested * 1000) / 10),
+    usedFromInjected: row.usedFromInjected,
+    usedFromInjectedLabel: pctLabel(row.usedFromInjected === null ? null : Math.round(row.usedFromInjected * 1000) / 10),
+  }));
+
+  const tokensReport = report?.tokens ?? null;
+  const tokenRows: TokenFieldDisplayRow[] = tokensReport
+    ? (Object.values(tokensReport.fields ?? {}) as TokenFieldReport[]).map((field) => ({
+        field: String(field.field ?? ""),
+        knownCount: field.knownCount ?? 0,
+        omittedCount: field.omittedCount ?? 0,
+        missingCount: field.missingCount ?? 0,
+        totalCount: field.totalCount ?? 0,
+        sampleDenominator: formatSampleDenominator(field.knownCount ?? 0, field.totalCount ?? 0),
+        total: field.total ?? null,
+        totalLabel: numLabel(field.total ?? null),
+        reportedZeroCount: field.reportedZeroCount ?? 0,
+      }))
+    : [];
+  // Token rows in canonical field order when present.
+  const FIELD_ORDER = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
+  tokenRows.sort((a, b) => FIELD_ORDER.indexOf(a.field) - FIELD_ORDER.indexOf(b.field));
+
+  let reasoningLabel = "Not reported";
+  let reasoningKind = "omitted";
+  if (tokensReport) {
+    if (typeof tokensReport.reasoningZeroLabel === "string" && tokensReport.reasoningZeroLabel.length > 0) {
+      reasoningLabel = tokensReport.reasoningZeroLabel;
+      reasoningKind = tokensReport.reasoningZeroCount > 0 ? "reported_zero" : "reported";
+    } else {
+      const note = formatReasoningNote(tokensReport.reasoning?.total ?? null, tokensReport.reasoning?.total === null);
+      reasoningLabel = note.label;
+      reasoningKind = note.kind;
+    }
+  }
+  const cacheRate = tokensReport?.cacheHitRatePercent ?? tokensReport?.cacheHitPercent ?? null;
+  const aggregateCost = tokensReport ? costDisplayOf(tokensReport.cost) : formatCostDisplay(null, undefined);
+
+  return {
+    available: report !== null,
+    asOf: report?.asOf ?? null,
+    totalTasks: report?.totalTasks ?? null,
+    totalTasksLabel: numLabel(report?.totalTasks ?? null),
+    models: (report?.models ?? report?.byModel ?? []).map(toModelRow),
+    roles: (report?.roles ?? report?.byRole ?? []).map(toRoleRow),
+    skillStages: stageRows,
+    skillsStages: stageRows,
+    skills: stageRows,
+    skillFunnel: funnelRows,
+    funnel: funnelRows,
+    tokens: tokenRows,
+    tokenFields: tokenRows,
+    reasoningLabel,
+    reasoningKind,
+    reasoningZeroCount: tokensReport?.reasoningZeroCount ?? null,
+    reasoningOmittedCount: tokensReport?.reasoningOmittedCount ?? null,
+    cacheHitRatePercent: cacheRate,
+    cacheHitLabel: pctLabel(cacheRate),
+    cacheSampleDenominator: tokensReport
+      ? (tokensReport.cacheSampleDenominator || formatSampleDenominator(tokensReport.cacheEligibleCount, tokensReport.totalTasks))
+      : "Not reported",
+    cacheEligibleCount: tokensReport?.cacheEligibleCount ?? null,
+    costLabel: aggregateCost.label,
+    costKind: aggregateCost.kind,
+    costValue: aggregateCost.value,
+    costSampleDenominator: tokensReport
+      ? formatSampleDenominator(tokensReport.cost.totalKnown, tokensReport.cost.total)
+      : "Not reported",
+    errorCategories: (report?.errorCategories ?? report?.errors ?? []).map((row) => ({
+      category: row.category,
+      count: row.count,
+      sampleDenominator: formatSampleDenominator(row.known, row.total),
+      percent: row.percent,
+      percentLabel: pctLabel(row.percent),
+    })),
+    accounts,
+    goAccounts: accounts,
+    accountsAvailable: doctor !== null && doctor !== undefined,
+    acceptance: "unobservable",
+  };
+}

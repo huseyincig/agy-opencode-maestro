@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+Introduces **Maestro Control Center** — a local, read-only browser interface for live and historical observability of Maestro specialist runs — along with richer execution lineage, attempt history, and honest metric accounting while preserving Maestro's 17 MCP tools and 2 runtime dependencies.
+
+### Added
+
+- **Maestro Control Center (`dist/control-center.mjs`):** Standalone local observability server and Preact web UI completely decoupled from `dist/server.mjs` (zero new runtime dependencies, zero external fonts or CDNs).
+  - **Five-section real-time UI:** `Overview` (attention-first health strip, active workers, live queue/cooldowns), `Tasks` (list view plus pure-SVG Gantt timeline and Dependency/Handoff DAG), `Task Detail` (six tabs covering summary, execution attempts, paginated redacted JSONL logs, native OpenCode session inspection with explicit content opt-in, lazy worktree & evidence freshness checks, and collaboration logs), `Performance` (models, roles, 4-stage skills funnel, tokens & prompt-cache hit rates), `Recovery` (clustered failures, active/reconciling write leases, worktree integration audit), and `System` (doctor health, safe effective configuration, instances, retention stats, sanitized issue draft, and static JSON/HTML export).
+  - **Real-time SSE updates:** Lock-free disk readers paired with file watching and versioned Server-Sent Events (`snapshot`, `delta`, `resync`, `shutdown`, `Last-Event-ID` replay) update every view automatically without page refreshes or write-lock contention.
+  - **Automatic detached lifecycle & `aom_doctor` integration:** New user settings `global.autoStartControlCenter` (default `true`) and `global.controlCenterPort` (default `0`, ephemeral) automatically keep a single detached Control Center instance available across Antigravity restarts (exiting cleanly after idle timeout). Existing `aom_doctor` now accepts `controlCenter: "status" | "open" | "stop"` to inspect status, start or reissue a fresh 5-minute one-time sign-in link, or stop the server without adding a new MCP tool.
+  - **Defense-in-depth browser & daemon security:** Loopback-only binding (`127.0.0.1` or `0600` Unix `--socket`), `ssh -L` port-forwarding compatible `Host`/`Origin` hostname pinning, 128-bit single-use bootstrap code (5-minute TTL, 5-attempt lockout) exchanged for `HttpOnly; SameSite=Strict` session cookies + in-memory `X-Maestro-CSRF` verification, strict CSP with zero inline scripts, strictly read-only endpoints (with copyable Antigravity/MCP commands for steering or cancellation), workspace-scoped authorization (`--workspace`), and a verified 3-tier read-only OpenCode native session resolver that never exposes managed-daemon credentials, raw secrets, or custom role `instructions`.
+- **Execution lineage & attempt telemetry:** Persisted task records now optionally capture batch/wave membership, dependency and handoff parent task IDs, session-rotation history, bounded per-attempt model/outcome/credential-label history, execution start timestamps, explicit missing-vs-zero token presence, and live runtime slot/cooldown state — fully backward-compatible with older `runs/index.json` records and bounded by an 8 MiB cold-compaction budget.
+
+### Changed
+
+- **Truthful metric presentation across Control Center:** Missing numeric values stay explicitly distinct from `0`, measured `$0.00` cost is distinguished from `Subscription / Unknown`, zero reported reasoning tokens carry an explicit provider-accounting caveat, prompt-cache hit rates derive strictly from reported tokens rather than session reuse, and execution completion, tool verification, worktree integration, and human acceptance remain four separate indicators with no composite quality score.
+- **Build and plugin validation:** `npm run build` now produces reproducible `dist/control-center.mjs`, `dist/control-center-ui.js`, `dist/control-center-ui.css`, and `dist/server.mjs` (enforcing zero `src/control-center/**` imports in `dist/server.mjs`), and `npm run validate` extends its 500-line ceiling, BOM, `console.log`, and static `innerHTML`/`dangerouslySetInnerHTML` bans to `.tsx` sources.
+
 ## [0.3.5] - 2026-12-12
 
 Structural reliability, shell flexibility, protocol-driven turn recovery, diff packing, and two-tier run retention improvements from real multi-worker runs.

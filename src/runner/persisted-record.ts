@@ -1,0 +1,281 @@
+import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
+import { CURRENT_PROCESS_START_TIME, type PersistedTaskRecord } from "../run-log.js";
+import type { PersistedAttemptRecord, PersistedTokenPresence } from "../run-log-lock.js";
+import { classifyErrorCategory } from "../structured.js";
+import type { RoleName, TaskResult, TaskStatus } from "../types.js";
+import { emptyTokens } from "./helpers.js";
+import { pickLineageFields } from "./lineage.js";
+import type { ManagedTask, RunnerState } from "./types.js";
+
+export type TaskResultWithExtensions = TaskResult & {
+  tokenPresence?: PersistedTokenPresence;
+  attempts?: PersistedAttemptRecord[];
+  executionStartedAt?: number;
+};
+
+export function resultExtensions(result: TaskResult | undefined): TaskResultWithExtensions | undefined {
+  return result as TaskResultWithExtensions | undefined;
+}
+
+function buildPersistedIdentity(managed: ManagedTask, result: TaskResult | undefined, lockRoot: string) {
+  return {
+    taskId: managed.taskId,
+    sessionId: result?.sessionId ?? managed.sessionId,
+    role: result?.role ?? managed.role,
+    baseRole: result?.baseRole ?? managed.baseRole,
+    cwd: managed.cwd,
+    lockRoot,
+  };
+}
+
+function buildPersistedWorkspace(managed: ManagedTask) {
+  return {
+    ...(managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {}),
+    ...(managed.worktreePath ? { worktreePath: managed.worktreePath } : {}),
+    ...(managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {}),
+    ...(managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {}),
+    ...(managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {}),
+    ...(managed.writeScope ? { writeScope: managed.writeScope } : {}),
+    writeScopeRecorded: managed.writeScopeRecorded,
+    ...(managed.agent ? { agent: managed.agent } : {}),
+    ...(managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {}),
+    ...(managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}),
+  };
+}
+
+function buildPersistedOwnership(state: RunnerState, managed: ManagedTask) {
+  return {
+    ownerInstanceId: state.instanceId,
+    ownerPid: process.pid,
+    ...(CURRENT_PROCESS_START_TIME ? { ownerPidStartTime: CURRENT_PROCESS_START_TIME } : {}),
+    ...(managed.writeLeaseId ? { writeLeaseId: managed.writeLeaseId } : {}),
+  };
+}
+
+function buildPersistedExecution(managed: ManagedTask, result: TaskResult | undefined) {
+  const ext = resultExtensions(result);
+  const executionStartedAt = managed.executionStartedAt ?? ext?.executionStartedAt;
+  return {
+    turnGeneration: managed.turnGeneration,
+    modelUsed: result?.modelUsed ?? managed.modelUsed,
+    ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
+    ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
+    status: result?.status ?? managed.status,
+    startedAt: managed.startedAt,
+    updatedAt: Date.now(),
+    ...(result ? { finishedAt: managed.finishedAt ?? Date.now() } : {}),
+    durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
+    ...(result?.queueMs !== undefined ? { queueMs: result.queueMs } : {}),
+    ...(result?.executionMs !== undefined ? { executionMs: result.executionMs } : {}),
+    ...(executionStartedAt !== undefined ? { executionStartedAt } : {}),
+    toolCount: result?.toolCount ?? managed.toolCount,
+    ...(managed.permissionRejectionCount !== undefined ? { permissionRejectionCount: managed.permissionRejectionCount } : {}),
+  };
+}
+
+function buildPersistedMetrics(state: RunnerState, managed: ManagedTask, result: TaskResult | undefined) {
+  const ext = resultExtensions(result);
+  const tokenPresence = ext?.tokenPresence ?? managed.tokenPresence;
+  return {
+    tokens: result?.tokens ?? emptyTokens(),
+    ...(tokenPresence ? { tokenPresence } : {}),
+    costUsd: result?.costUsd ?? 0,
+    ...(result?.costProvenance ? { costProvenance: result.costProvenance } : {}),
+    filesChanged: result?.filesChanged ?? [],
+    summaryExcerpt: result?.summary ?? "",
+    logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId),
+  };
+}
+
+function buildPersistedVerification(result: TaskResult | undefined): PersistedTaskRecord["verification"] {
+  const v = result?.structured?.verification;
+  if (!v || typeof v.ok !== "boolean") return undefined;
+  return {
+    ok: v.ok,
+    ...(v.verifiedCommands && v.verifiedCommands.length > 0 ? { commands: v.verifiedCommands.map((c) => c.command) } : {}),
+    ...(v.failingTests && v.failingTests.length > 0 ? { failedTests: v.failingTests } : {}),
+    ...(v.verifiedByToolEvents !== undefined ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}),
+  };
+}
+
+function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefined) {
+  const verification = buildPersistedVerification(result);
+  const ext = resultExtensions(result);
+  const attempts = ext?.attempts ?? managed.attempts;
+  return {
+    ...(result?.routing ? { routing: result.routing } : {}),
+    ...(managed.collaborationGroupId ?? result?.collaborationGroupId
+      ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId }
+      : {}),
+    ...(result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {}),
+    ...(managed.needsReconciliation ? { needsReconciliation: true } : {}),
+    ...(result?.error ? { error: result.error } : {}),
+    ...(result?.errorCategory ? { errorCategory: result.errorCategory } : {}),
+    ...(result?.boundaryViolation ? { boundaryViolation: true } : {}),
+    ...(result?.fallbackUsed !== undefined ? { fallbackUsed: result.fallbackUsed } : {}),
+    ...(result?.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
+    ...(result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {}),
+    ...(result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {}),
+    ...(result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {}),
+    ...(result?.truncated !== undefined ? { truncated: result.truncated } : {}),
+    ...(result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    ...(result?.structured ? { structured: result.structured } : {}),
+    ...(verification ? { verification } : {}),
+    ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
+    ...(managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0
+      ? { fileFingerprints: managed.fileFingerprints }
+      : {}),
+    ...(attempts && attempts.length > 0 ? { attempts } : {}),
+  };
+}
+
+export function buildPersistedRecord(
+  state: RunnerState,
+  managed: ManagedTask,
+  result: TaskResult | undefined,
+  lockRoot: string,
+): PersistedTaskRecord {
+  return {
+    ...buildPersistedIdentity(managed, result, lockRoot),
+    ...buildPersistedWorkspace(managed),
+    ...buildPersistedOwnership(state, managed),
+    ...buildPersistedExecution(managed, result),
+    ...buildPersistedMetrics(state, managed, result),
+    ...pickLineageFields(managed),
+    ...buildPersistedOutcome(managed, result),
+  };
+}
+
+export function resolveHydratedBaseRole(rec: PersistedTaskRecord): RoleName {
+  if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
+  if (isBuiltinRole(rec.role)) return rec.role;
+  return "coder";
+}
+
+// F15-recovery: Merge the persisted bounded verification summary back into the structured output.
+function reconstructStructured(
+  structured: PersistedTaskRecord["structured"],
+  verification: PersistedTaskRecord["verification"],
+): TaskResult["structured"] {
+  if (!structured && !verification) return undefined;
+  const merged: NonNullable<TaskResult["structured"]> = structured ? { ...structured } : {};
+  if (!verification) return merged;
+  const existing = merged.verification;
+  const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
+  merged.verification = {
+    ...existing,
+    ...(verification.ok !== undefined ? { ok: verification.ok } : {}),
+    ...(verification.verifiedByToolEvents !== undefined ? { verifiedByToolEvents: verification.verifiedByToolEvents } : {}),
+    failingTests: verification.failedTests ?? existing?.failingTests ?? [],
+    ...(!hasRichCommands && verification.commands
+      ? { verifiedCommands: verification.commands.map((command) => ({ command })) }
+      : {}),
+  };
+  return merged;
+}
+
+export function buildReconstructedResult(
+  rec: PersistedTaskRecord,
+  baseRole: RoleName,
+  status: TaskStatus,
+  error: string | undefined,
+): TaskResultWithExtensions {
+  const structured = reconstructStructured(rec.structured, rec.verification);
+  return {
+    taskId: rec.taskId,
+    sessionId: rec.sessionId,
+    role: rec.role,
+    baseRole,
+    status,
+    modelUsed: rec.modelUsed,
+    ...(rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {}),
+    fallbackUsed: rec.fallbackUsed === true,
+    durationMs: rec.durationMs,
+    ...(rec.queueMs !== undefined ? { queueMs: rec.queueMs } : {}),
+    ...(rec.executionMs !== undefined ? { executionMs: rec.executionMs } : {}),
+    ...(rec.executionStartedAt !== undefined ? { executionStartedAt: rec.executionStartedAt } : {}),
+    ...(rec.tokenPresence ? { tokenPresence: rec.tokenPresence } : {}),
+    ...(rec.attempts && rec.attempts.length > 0 ? { attempts: rec.attempts } : {}),
+    skillsInjected: rec.skillsInjected ?? [],
+    ...(rec.skillsRecommended !== undefined ? { skillsRecommended: rec.skillsRecommended } : {}),
+    ...(rec.skillsUsed !== undefined ? { skillsUsed: rec.skillsUsed } : {}),
+    summary: rec.summaryExcerpt,
+    truncated: rec.truncated === true,
+    logPath: rec.logPath,
+    toolCount: rec.toolCount,
+    tokens: rec.tokens ?? emptyTokens(),
+    costUsd: rec.costUsd ?? 0,
+    filesChanged: rec.filesChanged ?? [],
+    ...(rec.worktreePath ? { worktreePath: rec.worktreePath } : {}),
+    ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
+    ...(rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {}),
+    warnings: rec.warnings ?? [],
+    ...(structured ? { structured } : {}),
+    ...(error ? { error } : {}),
+    ...(error ? { errorCategory: classifyErrorCategory({ status, error }) } : {}),
+    ...(rec.routing ? { routing: rec.routing } : {}),
+  };
+}
+
+export function buildManagedTask(
+  rec: PersistedTaskRecord,
+  baseRole: RoleName,
+  status: TaskStatus,
+  recoveryRoots: string[] | undefined,
+  pendingReconcile: boolean,
+  reconstructed: TaskResult,
+): ManagedTask {
+  return {
+    taskId: rec.taskId,
+    role: rec.role,
+    baseRole,
+    cwd: rec.cwd,
+    lockRoot: rec.lockRoot,
+    workspaceRoots: recoveryRoots,
+    worktreePath: rec.worktreePath,
+    worktreeExecDir: rec.worktreeExecDir,
+    worktreeBase: rec.worktreeBase,
+    worktreeBaseRevision: rec.worktreeBaseRevision,
+    writeScope: rec.writeScope,
+    writeScopeRecorded: rec.writeScopeRecorded === true,
+    ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
+    agent: rec.agent,
+    explicitAgent: rec.explicitAgent,
+    requestedSkills: rec.requestedSkills,
+    sourceRevision: rec.sourceRevision,
+    fileFingerprints: rec.fileFingerprints,
+    hydratedFromDisk: true,
+    sessionId: rec.sessionId,
+    modelUsed: rec.modelUsed,
+    permissionHash: rec.permissionHash,
+    stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
+    status,
+    phase: status,
+    pendingQuestion: rec.pendingQuestion,
+    needsReconciliation: pendingReconcile,
+    ...(rec.writeLeaseId ? { writeLeaseId: rec.writeLeaseId } : {}),
+    ...pickLineageFields(rec),
+    ...(rec.executionStartedAt !== undefined ? { executionStartedAt: rec.executionStartedAt } : {}),
+    ...(rec.tokenPresence ? { tokenPresence: rec.tokenPresence } : {}),
+    ...(rec.attempts && rec.attempts.length > 0 ? { attempts: [...rec.attempts] } : {}),
+    turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1
+      ? Math.trunc(rec.turnGeneration)
+      : (rec.sessionId ? 1000 : 0),
+    confirmedTouchedPaths: new Set<string>(),
+    startedAt: rec.startedAt,
+    finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
+    lastEventAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
+    lastProgressAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
+    toolCount: rec.toolCount ?? 0,
+    ...(rec.permissionRejectionCount !== undefined ? { permissionRejectionCount: rec.permissionRejectionCount } : {}),
+    reasoningChars: 0,
+    outputChars: 0,
+    activeToolCalls: 0,
+    activeBackgroundJobs: 0,
+    timeoutExtendedMs: 0,
+    recentBreadcrumbs: [],
+    abortController: new AbortController(),
+    promise: Promise.resolve(reconstructed),
+    result: reconstructed,
+  };
+}

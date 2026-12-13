@@ -1,18 +1,20 @@
 import type { BatchSlotLimiter } from "../batch.js";
-import { getEffectiveRoleConfig, loadEffectiveConfig } from "../config.js";
+import { beginAttempt, credentialLabelForModel, finishAttempt, recordSkippedAttempt, statusFromTaskStatus } from "./attempt-ledger.js";
+import { getEffectiveRoleConfig } from "../config.js";
+import { classifyErrorCategory } from "../structured.js";
 import { validateWriteScope } from "../locks.js";
 import { isCodeWriteRole, isDiffReviewRole, isWriteRole } from "../roles.js";
 import { analyzeTaskRouting } from "../router.js";
 import { formatModelRef, redactText, validateContextFiles } from "../security.js";
-import type { ModelRef, RoleName, TaskResult, TokenUsage, VerifiedCommandRecord } from "../types.js";
-import type { OpenCodeClient } from "../opencode/client.js";
+import type { ModelRef, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
+import { createExecContext } from "./exec-context.js";
+import { finalizeAttemptSuccess, handleAttemptFailure } from "./execution-finalize.js";
 import {
-  addTokens, buildSessionIdempotencyId, createExecutionDeadline, decideAttemptRecovery,
-  emptyTokens, isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey,
-  type ExecutionDeadlineController,
+  addTokens, buildSessionIdempotencyId, decideAttemptRecovery,
+  isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey,
 } from "./helpers.js";
-import { mergeVerifiedCommands } from "./turn-helpers.js";
+import { mergeTokenPresence, mergeVerifiedCommands } from "./turn-helpers.js";
 import {
   buildTerminalFailureResult, buildTurnParams, cooldownAction, prepareModelsAndSkills,
   preparePermissionsAndInstructions, safeRunLogAppend, type ExecCtx,
@@ -26,54 +28,6 @@ import { runSessionTurn } from "./session-turn.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
 import { attachTaskWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
-
-function createExecContext(
-  state: RunnerState, managed: ManagedTask, input: TaskInput, batchLimiter?: BatchSlotLimiter,
-): ExecCtx {
-  // F27: capture the effective-config timestamp so stale admissions cannot raise newer lowered caps.
-  const configCapturedAtMs = Date.now();
-  const userPolicy = loadEffectiveConfig({ dataDir: state.dataDir, strictUserPolicy: true });
-  const config = loadEffectiveConfig({ dataDir: state.dataDir, cwd: managed.cwd, strictUserPolicy: true });
-  managed.stallThresholdMs = config.stallThresholdMs;
-  const maxOutputChars = input.maxOutputChars ?? config.maxOutputChars;
-  const explicitTimeout = input.timeoutMs !== undefined;
-  const timeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 120_000)));
-  const warnings: string[] = [...config.warnings];
-  const logPath = state.runLogs.getLogPath(managed.taskId);
-  const deadline = createExecutionDeadline({
-    managed, baseTimeoutMs: timeoutMs, explicitTimeout,
-    onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
-      const logMsg = `Granted +${Math.round(extendedByMs / 1000)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1000)}s total, cap ${Math.round(totalBudgetMs / 1000)}s) while worker actively streamed final output.`;
-      safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: logMsg }, warnings);
-    },
-    onWrapUp: ({ remainingMs }) => {
-      if (!managed.sessionId) return;
-      const secs = Math.round(remainingMs / 1000);
-      const warnMsg = `Final wrap-up cue sent near execution deadline (~${secs}s remaining); verify summary and changed files before assuming full completion.`;
-      warnings.push(warnMsg);
-      const steerText = `Approaching execution time limit (~${secs}s remaining). Stop starting new tool calls and write your concise final response now with verified findings, changed paths, and remaining gaps.`;
-      safeRunLogAppend(
-        state, managed.taskId,
-        { ts: new Date().toISOString(), type: "progress", summary: `Sent final wrap-up cue (~${secs}s remaining)` },
-        warnings,
-      );
-      void state.getClient().then((c) => c.promptSession(managed.sessionId!, { text: steerText, delivery: "steer" }, AbortSignal.timeout(5000))).catch(() => undefined);
-    },
-  });
-  return {
-    state, managed, input, batchLimiter, userPolicy, config, configCapturedAtMs, maxOutputChars, warnings, logPath, deadline,
-    routing: undefined, resolvedRole: managed.role, baseRole: managed.baseRole, fallbackRoleModel: "",
-    fallbackUsed: false, fallbackReason: undefined, execDir: managed.cwd, worktreeRepoRoot: undefined,
-    accTokens: emptyTokens(), accCostUsd: 0, skillsInjected: [], skillsRecommended: [], nativeSkillAttachments: [], skillBodies: [],
-    partialSkillsUsed: new Set(), partialVerifiedCommands: [], partialSummaryText: "", firstExecStartMs: undefined,
-    lastQueueMs: undefined, partialModifiedFiles: new Set(), priorBoundaryViolation: false,
-    releaseOuterWriteLock: null, roleCfg: undefined as unknown as ExecCtx["roleCfg"],
-    resolvedAgent: undefined, permissions: [], roleInstructions: "", attemptCandidates: [],
-    lastError: undefined, goAccountRotations: 0, dispatchSeq: 0, validatedContextFiles: undefined, validatedWriteScope: undefined,
-    useCodeWorktree: false, isWriteTask: false, needsWriteLock: false,
-    client: undefined as unknown as OpenCodeClient, combinedUpstreamContext: undefined, fencedDiff: undefined,
-  };
-}
 
 async function prepareRouting(ctx: ExecCtx): Promise<void> {
   const { state, managed, input, config } = ctx;
@@ -188,11 +142,22 @@ async function runAttemptWithSlots(
       throw new Error(`Write operations in "${managed.cwd}" were quarantined while waiting for execution slots.`);
     }
     if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "slot") === "skip") {
+      recordSkippedAttempt(managed.attempts ??= [], { model: modelStr, queueMs: Math.max(0, Date.now() - slotWaitStart), errorCategory: "rate_limit" });
       return { kind: "retry", nextAttempt: attempt + 1 };
     }
     return { kind: "result", result: await dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStart) };
   } catch (err) {
     ctx.lastError = err;
+    if (ctx.currentAttemptSeq !== undefined) {
+      const failedStatus = managed.abortController.signal.reason === "timeout" ? "timed_out" as const
+        : managed.abortController.signal.aborted ? "cancelled" as const : "failed" as const;
+      const startedAt = managed.attempts?.find((a) => a.seq === ctx.currentAttemptSeq)?.startedAt ?? slotWaitStart;
+      finishAttempt(managed.attempts, ctx.currentAttemptSeq, {
+        status: failedStatus, endedAt: Date.now(),
+        durationMs: Math.max(0, Date.now() - startedAt),
+        errorCategory: classifyErrorCategory({ status: failedStatus, error: err instanceof Error ? err.message : String(err) }),
+      });
+    }
     if (managed.needsReconciliation) throw err;
     // F05: A detected partial boundary violation is terminal — never dispatch another retry session.
     if (ctx.priorBoundaryViolation) throw err;
@@ -217,7 +182,17 @@ async function dispatchAttempt(
   const { state, managed, input, client, baseRole, resolvedRole } = ctx;
   const dispatchSeq = ctx.dispatchSeq++;
   const execStartMs = Date.now();
+  managed.executionStartedAt ??= execStartMs;
   const queueMs = Math.max(0, execStartMs - managed.startedAt);
+  const prevAttempt = managed.attempts?.at(-1);
+  const attemptRecord = beginAttempt(managed.attempts ??= [], {
+    model: modelStr,
+    credentialLabel: credentialLabelForModel(chosenModel, () => state.goQuotaRotator.getActiveCredentialLabel()),
+    queueMs: Math.max(0, execStartMs - slotWaitStart),
+    startedAt: execStartMs,
+    ...(prevAttempt && prevAttempt.model === modelStr ? { retryOfSeq: prevAttempt.seq } : {}),
+  });
+  ctx.currentAttemptSeq = attemptRecord.seq;
   if (ctx.firstExecStartMs === undefined) ctx.firstExecStartMs = execStartMs;
   ctx.lastQueueMs = queueMs;
   ctx.deadline.startExecution(execStartMs);
@@ -254,6 +229,8 @@ async function dispatchAttempt(
     managed.abortController.signal,
   );
   managed.sessionId = session.id;
+  const liveAttempt = managed.attempts?.find((a) => a.seq === attemptRecord.seq);
+  if (liveAttempt) liveAttempt.sessionId = session.id;
   ctx.bindWriteLeaseSession?.(session.id);
   return runTurnForAttempt(ctx, session.id, modelStr, dispatchSeq, queueMs, execStartMs);
 }
@@ -268,30 +245,6 @@ async function injectAttemptInstructions(ctx: ExecCtx, sessionId: string, instru
       sessionId, toInstructionSkillKey(sk.name), sk.content, ctx.managed.abortController.signal,
     );
   }
-}
-
-function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): void {
-  const { managed, input } = ctx;
-  if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
-  // F02/F66: A resumable task still needs its worktree; never clean it up on an intermediate/retry path.
-  if (runOutcome.status === "needs_input") { attachTaskWorktreeStatus(managed, runOutcome); return; }
-  if (input.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
-      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-      managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
-    } else {
-      runOutcome.worktreePath = managed.worktreePath; attachTaskWorktreeStatus(managed, runOutcome);
-    }
-    return;
-  }
-  const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-  if (!wtCleanup.kept) {
-    managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
-    return;
-  }
-  runOutcome.worktreePath = managed.worktreePath;
-  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
-  attachTaskWorktreeStatus(managed, runOutcome);
 }
 
 function shouldRetryAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): boolean {
@@ -325,15 +278,35 @@ async function runTurnForAttempt(
       // runOutcome.tokens/costUsd already include priorTokens/priorCostUsd; adopt them so retryable failures never lose accounting.
       ctx.accTokens = runOutcome.tokens;
       ctx.accCostUsd = runOutcome.costUsd;
+      const retryExt = runOutcome as TaskResult & { tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence };
+      if (retryExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, retryExt.tokenPresence);
       for (const f of runOutcome.filesChanged) ctx.partialModifiedFiles.add(f);
       const retryErr = new Error(runOutcome.error!) as Error & { alreadyAccounted?: boolean };
       retryErr.alreadyAccounted = true;
       throw retryErr;
     }
     finalizeAttemptSuccess(ctx, runOutcome);
+    if (ctx.currentAttemptSeq !== undefined) {
+      finishAttempt(ctx.managed.attempts, ctx.currentAttemptSeq, {
+        status: statusFromTaskStatus(runOutcome.status), endedAt: Date.now(),
+        durationMs: Math.max(0, Date.now() - execStartMs), sessionId,
+        ...(runOutcome.errorCategory ? { errorCategory: runOutcome.errorCategory } : {}),
+      });
+    }
+    const outcomeExt = runOutcome as TaskResult & { tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence; attempts?: import("../run-log-lock.js").PersistedAttemptRecord[] };
+    if (outcomeExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, outcomeExt.tokenPresence);
+    if (ctx.managed.attempts) outcomeExt.attempts = [...ctx.managed.attempts];
     return runOutcome;
   } catch (attemptErr) {
     await handleAttemptFailure(ctx, sessionId, attemptErr, attemptPreDirty, ssePartial);
+    if (ctx.currentAttemptSeq !== undefined) {
+      const failedStatus = ctx.managed.abortController.signal.reason === "timeout" ? "timed_out" as const
+        : ctx.managed.abortController.signal.aborted ? "cancelled" as const : "failed" as const;
+      finishAttempt(ctx.managed.attempts, ctx.currentAttemptSeq, {
+        status: failedStatus, endedAt: Date.now(), durationMs: Math.max(0, Date.now() - execStartMs), sessionId,
+        errorCategory: classifyErrorCategory({ status: failedStatus, error: attemptErr instanceof Error ? attemptErr.message : String(attemptErr), boundaryViolation: ctx.priorBoundaryViolation }),
+      });
+    }
     throw attemptErr;
   } finally {
     // F03: Only archive when interruption/completion is confirmed; never archive an unresolved session.
@@ -343,34 +316,15 @@ async function runTurnForAttempt(
   }
 }
 
-async function handleAttemptFailure(
-  ctx: ExecCtx, sessionId: string, attemptErr: unknown, preDirty: Map<string, string> | undefined,
-  ssePartial: { skillsUsed: Set<string>; verifiedCommands: VerifiedCommandRecord[] } | undefined,
-): Promise<void> {
-  const collected = await collectPartialAttemptEvidence({
-    state: ctx.state, client: ctx.client, managed: ctx.managed, sessionId, baseRole: ctx.baseRole,
-    execDir: ctx.execDir, allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs, writeScope: ctx.validatedWriteScope,
-    preDirtySnapshot: preDirty, turnStartedAtMs: ctx.managed.execStartedAt,
-    alreadyAccounted: Boolean((attemptErr as { alreadyAccounted?: boolean })?.alreadyAccounted),
-    isWrite: isWriteRole(ctx.baseRole), ssePartial, warnings: ctx.warnings,
-  });
-  ctx.accTokens = addTokens(ctx.accTokens, collected.tokens);
-  ctx.accCostUsd += collected.costUsd;
-  if (collected.summaryText) ctx.partialSummaryText = collected.summaryText;
-  for (const s of collected.skillsUsed) ctx.partialSkillsUsed.add(s);
-  if (collected.verifiedCommands.length > 0) {
-    ctx.partialVerifiedCommands = mergeVerifiedCommands(ctx.partialVerifiedCommands, collected.verifiedCommands);
-  }
-  for (const f of collected.filesChanged) ctx.partialModifiedFiles.add(f);
-  if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
-}
-
 async function runAttempts(ctx: ExecCtx): Promise<TaskResult> {
   for (let attempt = 0; attempt < ctx.attemptCandidates.length; attempt++) {
     const chosenModel = ctx.attemptCandidates[attempt];
     const modelStr = formatModelRef(chosenModel);
     const modelBaseKey = `${chosenModel.providerID}/${chosenModel.modelID}`;
-    if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "queued") === "skip") continue;
+    if (cooldownAction(ctx, chosenModel, attempt, modelBaseKey, "queued") === "skip") {
+      recordSkippedAttempt(ctx.managed.attempts ??= [], { model: modelStr, errorCategory: "rate_limit" });
+      continue;
+    }
     ctx.managed.modelUsed = modelStr;
     if (attempt > 0) {
       ctx.fallbackUsed = true;
@@ -417,6 +371,7 @@ async function finalizeTaskError(ctx: ExecCtx, err: unknown): Promise<TaskResult
     progress: progressSnap, filesChanged: Array.from(ctx.partialModifiedFiles),
     boundaryViolation: ctx.priorBoundaryViolation, worktreePath: managed.worktreePath,
     warnings: ctx.warnings, routing: ctx.routing,
+    tokenPresence: managed.tokenPresence, attempts: managed.attempts, executionStartedAt: managed.executionStartedAt,
   });
   if (result.worktreePath) attachTaskWorktreeStatus(managed, result);
   if (ctx.partialSummaryText.trim()) {

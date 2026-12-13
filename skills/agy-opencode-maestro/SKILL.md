@@ -152,12 +152,14 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 
 | Tool | Purpose |
 |---|---|
-| `aom_doctor` | Diagnose OpenCode connectivity, role/model health, configuration warnings and recovery state. |
+| `aom_doctor` | Diagnose OpenCode connectivity, role/model health, configuration warnings and recovery state. Its `controlCenter: "open" \| "status" \| "stop"` parameter manages the Control Center: `"open"` starts/reissues a fresh 5-minute bootstrap link (returns `bootstrapUrl`/`bootstrapCode`), `"status"` (default) reports safe running/port state with no secrets, and `"stop"` stops it — use `aom_doctor({ controlCenter: "open" })` to open or reissue Control Center links. |
 | `aom_list_roles` | Discover effective roles, default skills, permissions, models and native agents. |
 | `aom_list_models` | Discover live models and supported reasoning variants. |
 | `aom_find_skills` | Discover relevant project, global, bundled and OpenCode skills. |
 | `aom_configure_role` | Apply authorized user/workspace configuration changes. |
 | `aom_feedback` | Draft a project-agnostic, sanitized AOM issue from recent run telemetry (`action: "draft"`) and open a GitHub issue (`action: "submit"`) only after explicit user approval (`confirmSubmit: true`, matching `draftHash`). |
+
+For the Control Center, pass `controlCenter: "open" | "status" | "stop"` to `aom_doctor`: `"open"` opens the dashboard or reissues a fresh 5-minute bootstrap link, `"status"` is the secret-free default, and `"stop"` stops the detached instance.
 
 ### Skill selection & precedence
 

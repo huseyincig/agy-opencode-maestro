@@ -16,6 +16,10 @@ export class AsyncSemaphore {
     this.drain();
   }
 
+  stats(): { active: number; limit: number; waiting: number } {
+    return { active: this.active, limit: this.limit, waiting: this.queue.length };
+  }
+
   async acquire(signal?: AbortSignal): Promise<() => void> {
     if (signal?.aborted) {
       throw signal.reason ?? new Error("Aborted while waiting for semaphore");

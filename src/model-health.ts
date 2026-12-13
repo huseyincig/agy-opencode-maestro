@@ -84,6 +84,21 @@ export class ProviderCooldownTracker {
   clearProviderOnly(providerID: string): void {
     this.providerUntil.delete(providerID);
   }
+
+  /** Bounded G06 snapshot of active cooldowns (expired entries purged, earliest first, cap 20). */
+  snapshot(nowMs: number = Date.now(), maxEntries = 20): Array<{ scope: "provider" | "model"; key: string; untilMs: number }> {
+    const entries: Array<{ scope: "provider" | "model"; key: string; untilMs: number }> = [];
+    for (const [key, untilMs] of Array.from(this.providerUntil.entries())) {
+      if (nowMs >= untilMs) this.providerUntil.delete(key);
+      else entries.push({ scope: "provider", key, untilMs });
+    }
+    for (const [key, untilMs] of Array.from(this.modelUntil.entries())) {
+      if (nowMs >= untilMs) this.modelUntil.delete(key);
+      else entries.push({ scope: "model", key, untilMs });
+    }
+    entries.sort((a, b) => a.untilMs - b.untilMs);
+    return entries.slice(0, Math.max(0, Math.trunc(maxEntries)));
+  }
 }
 
 /**

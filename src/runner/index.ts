@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import type { BatchSlotLimiter } from "../batch.js";
 import { getEffectiveRoleConfig, loadEffectiveConfig } from "../config.js";
-import { LiveStatusWriter } from "../live-status.js";
-import { FileOwnershipLockManager } from "../locks.js";
+import { captureLineage } from "./lineage.js";
+import { createRunnerState } from "./state.js";
 import type { ModelCatalogService, ProviderCooldownTracker } from "../models.js";
 import type { OpenCodeClient } from "../opencode/client.js";
 import { OpenCodeGoQuotaRotator, type GoAccountStatusSummary } from "../opencode/go-quota.js";
@@ -10,9 +10,8 @@ import { analyzeTaskRouting } from "../router.js";
 import type { RunLogStore } from "../run-log.js";
 import { formatModelRef, parseModelString, resolveSafeCwd } from "../security.js";
 import type { RoleId, RoleName, RoutingDecision, TaskResult, TaskStatus } from "../types.js";
-import { AsyncSemaphore } from "./admission.js";
 import {
-  CollaborationStore,
+  type CollaborationStore,
   type CollaborationGroupKind,
   type CollaborationPublishRequest,
   type CollaborationReadRequest,
@@ -56,57 +55,24 @@ export class TaskRunner {
     goQuotaRotator?: OpenCodeGoQuotaRotator;
     runLogs: RunLogStore;
   }) {
-    const instanceId = crypto.randomUUID();
-    const collaboration = new CollaborationStore(opts.dataDir, instanceId);
+    const { state, collaboration } = createRunnerState(opts);
     this.collaboration = collaboration;
-    this.state = {
-      instanceId,
-      dataDir: opts.dataDir,
-      pluginRoot: opts.pluginRoot,
-      getClient: opts.getClient,
-      models: opts.models,
-      cooldowns: opts.cooldowns,
-      goQuotaRotator: opts.goQuotaRotator ?? new OpenCodeGoQuotaRotator({ dataDir: opts.dataDir }),
-      runLogs: opts.runLogs,
-      liveStatus: new LiveStatusWriter(opts.dataDir, instanceId),
-      semaphore: new AsyncSemaphore(5),
-      workspaceSemaphores: new Map(),
-      modelSemaphores: new Map(),
-      fileLocks: new FileOwnershipLockManager(),
-      inflightInterrupts: new Map(),
-      resumingTasks: new Set(),
-      tasks: new Map(),
-      collaboration,
-      hydratedInFlightSessions: [],
-      reconcilePromise: null,
-      maxRetainedTasks: 100,
-    };
+    this.state = state;
 
     this.state.runLogs.setActiveTaskIdsProvider(() => {
       const active = new Set<string>();
       for (const [id, t] of this.state.tasks) {
-        if (
-          t.status === "queued" ||
-          t.status === "running" ||
-          t.status === "needs_input" ||
-          t.needsReconciliation ||
-          this.state.resumingTasks.has(id)
-        ) {
-          active.add(id);
-        }
+        if (t.status === "queued" || t.status === "running" || t.status === "needs_input" || t.needsReconciliation || this.state.resumingTasks.has(id)) active.add(id);
       }
       return active;
     });
     hydratePersistedTasks(this.state);
   }
 
-  async reconcileHydratedTasks(): Promise<ReconcileResult> {
-    return reconcileHydratedTasks(this.state);
-  }
+  async reconcileHydratedTasks(): Promise<ReconcileResult> { return reconcileHydratedTasks(this.state); }
 
   async getGoAccountsSummary(signal?: AbortSignal): Promise<GoAccountStatusSummary[]> {
-    const client = await this.state.getClient();
-    return this.state.goQuotaRotator.getAccountsSummary(client, signal);
+    return this.state.goQuotaRotator.getAccountsSummary(await this.state.getClient(), signal);
   }
 
   listWorktrees(): WorktreeInfo[] {
@@ -262,16 +228,10 @@ export class TaskRunner {
     ]);
     // D017: Report truthful live/terminal status instead of coercing fast-completed/failed tasks to "running".
     return {
-      taskId: task.taskId,
-      sessionId: task.sessionId,
-      role: task.role,
-      baseRole: task.baseRole,
-      model: task.modelUsed,
-      status: task.status,
+      taskId: task.taskId, sessionId: task.sessionId, role: task.role, baseRole: task.baseRole,
+      model: task.modelUsed, status: task.status,
       ...(task.result?.routing ? { routing: task.result.routing } : {}),
-      ...(task.waitingForTaskIds && task.waitingForTaskIds.length > 0
-        ? { waitingForTaskIds: [...task.waitingForTaskIds] }
-        : {}),
+      ...(task.waitingForTaskIds && task.waitingForTaskIds.length > 0 ? { waitingForTaskIds: [...task.waitingForTaskIds] } : {}),
       ...(task.collaborationGroupId ? { collaborationGroupId: task.collaborationGroupId } : {}),
     };
   }
@@ -394,6 +354,7 @@ export class TaskRunner {
       abortController,
       promise: Promise.resolve(undefined as unknown as TaskResult),
     };
+    captureLineage(managed, input);
     this.state.tasks.set(taskId, managed);
     persistTask(this.state, managed);
 

@@ -16,6 +16,7 @@ import {
 
 export type { OpenCodeEvent } from "./events.js";
 export type { SessionDiffEntry } from "./process-helpers.js";
+export { toSafeCredentialSummary, type SafeCredentialSummary } from "./go-quota-helpers.js";
 
 export class OpenCodeHttpError extends Error {
   readonly status: number;
@@ -423,6 +424,10 @@ export class OpenCodeClient {
       body: message ? { decision, message } : { decision },
     });
   }
+  /**
+   * @internal T4 — raw credential entries include secret `value` material.
+   * Maestro-internal rotation code only; Control Center must use `toSafeCredentialSummary()` instead.
+   */
   async listCredentials(signal?: AbortSignal): Promise<OpenCodeCredentialEntry[]> {
     const raw = await this.requestJson<unknown>("GET", "/api/credential", { signal });
     const list = unwrapData<unknown>(raw);

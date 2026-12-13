@@ -1,12 +1,16 @@
-import { classifyRole } from "./router.js";
 import type { TaskInput, TaskRunner } from "./runner.js";
+import { computeBatchStatus, createSyntheticBatchResult, isBatchTaskSuccess, orderBatchResults } from "./batch-result.js";
 import { normalizeWorkspaceRoot, projectTaskResultToHandoffSource, type HandoffSource } from "./runner/handoff.js";
+import { generateBatchId } from "./runner/lineage.js";
+
+export { isBatchTaskSuccess };
 import type { RoleId, TaskResult, TaskStatus } from "./types.js";
 export interface BatchTaskInput extends TaskInput {
   id?: string;
   dependsOn?: string[];
 }
 export interface BatchResult {
+  batchId: string;
   status: "completed" | "partial" | "failed";
   /** Number of topological waves in which at least one task was launched/attempted (A05 / D018). */
   wavesExecuted: number;
@@ -76,17 +80,6 @@ function createBatchSlotLimiter(limit: number): BatchSlotLimiter {
       return makeReleaser();
     },
   };
-}
-/**
- * Single consistent success predicate used across dependency unlocking, failFast, and final batch status (F06 / D043).
- * Silent no-op (`empty`), `needs_input`, `failed`, `timed_out`, `cancelled`, and completed coder/designer tasks
- * whose structured verification explicitly failed (`structured.verification.ok === false`) are all non-success.
- */
-export function isBatchTaskSuccess(input: TaskStatus | Pick<TaskResult, "status" | "structured">): boolean {
-  if (typeof input === "string") {
-    return input === "completed";
-  }
-  return input.status === "completed" && input.structured?.verification?.ok !== false;
 }
 type BatchTaskNode = BatchTaskInput & { batchItemId: string };
 type NormalizedBatchTask = BatchTaskNode & { dependsOn: string[] };
@@ -219,44 +212,8 @@ function linkAbortSignal(outer: AbortSignal | undefined, inner: AbortController,
   else outer.addEventListener("abort", onAbort, { once: true });
 }
 
-function resolveBatchFallbackRole(item: BatchTaskNode): RoleId {
-  if (item.role && item.role !== "auto") return item.role;
-  return classifyRole({
-    prompt: item.prompt,
-    gitDiffScope: item.gitDiffScope,
-    contextFiles: item.contextFiles,
-    writeScope: item.writeScope,
-  }).role;
-}
-
-function createSyntheticBatchResult(
-  item: BatchTaskNode,
-  taskId: string,
-  status: TaskStatus,
-  error: string,
-): TaskResult & { batchItemId: string } {
-  return {
-    batchItemId: item.batchItemId,
-    taskId,
-    role: resolveBatchFallbackRole(item),
-    status,
-    modelUsed: item.model ?? "",
-    fallbackUsed: false,
-    durationMs: 0,
-    skillsInjected: [],
-    summary: "",
-    truncated: false,
-    logPath: "",
-    toolCount: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    costUsd: 0,
-    filesChanged: [],
-    warnings: [],
-    error,
-  };
-}
-
 interface BatchRunContext {
+  batchId: string;
   runner: TaskRunner;
   mcpRoots?: string[];
   allowCwdFallback?: boolean;
@@ -364,6 +321,9 @@ async function runBatchItem(ctx: BatchRunContext, item: BatchTaskNode): Promise<
     res = await ctx.runner.runSync(
       {
         ...item,
+        batchId: ctx.batchId,
+        batchItemId: item.batchItemId,
+        ...(waveNum !== undefined ? { batchWave: waveNum } : {}),
         timeoutMs: effectiveTimeout,
         ...(itemGroupId ? { collaborationGroupId: itemGroupId } : {}),
         ...(upstreamSources ? { upstreamSources } : {}),
@@ -413,21 +373,6 @@ function runBatchExecution(ctx: BatchRunContext): Promise<void> {
   });
 }
 
-function orderBatchResults(
-  tasks: BatchTaskInput[],
-  resultsById: Map<string, TaskResult & { batchItemId: string }>,
-): Array<TaskResult & { batchItemId: string }> {
-  return tasks.map((t, idx) => {
-    const id = t.id?.trim() || `task_${idx + 1}`;
-    return resultsById.get(id)!;
-  });
-}
-
-function computeBatchStatus(orderedResults: Array<TaskResult & { batchItemId: string }>): BatchResult["status"] {
-  const okCount = orderedResults.filter((r) => isBatchTaskSuccess(r)).length;
-  return okCount === orderedResults.length ? "completed" : okCount > 0 ? "partial" : "failed";
-}
-
 export async function executeBatch(
   runner: TaskRunner,
   opts: BatchOptions,
@@ -461,6 +406,7 @@ export async function executeBatch(
   const batchLimiter = createBatchSlotLimiter(batchConcurrency);
 
   const ctx: BatchRunContext = {
+    batchId: generateBatchId(startedAt),
     runner,
     mcpRoots: opts.mcpRoots,
     allowCwdFallback: opts.allowCwdFallback,
@@ -487,6 +433,7 @@ export async function executeBatch(
 
   const orderedResults = orderBatchResults(opts.tasks, resultsById);
   return {
+    batchId: ctx.batchId,
     status: computeBatchStatus(orderedResults),
     wavesExecuted: executedWaves.size,
     plannedWaves: waves.length,

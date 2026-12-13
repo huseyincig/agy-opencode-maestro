@@ -1,6 +1,48 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { ErrorCategory, RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskStatus, TokenUsage } from "./types.js";
+import { isPersistedTaskRecord } from "./run-log-validation.js";
+export { isPersistedAttemptRecord, isPersistedTaskRecord, isTokenPresence } from "./run-log-validation.js";
+
+export type SessionRotationReason =
+  | "policy_or_model_drift"
+  | "context_saturated"
+  | "session_unarchive_failed"
+  | "session_unavailable";
+
+export interface PersistedLineageFields {
+  batchId?: string;
+  batchItemId?: string;
+  batchWave?: number;
+  dependsOnTaskIds?: string[];
+  handoffFromTaskIds?: string[];
+  dependencyWaitMs?: number;
+  previousSessionIds?: string[];
+  rotationReason?: SessionRotationReason;
+}
+
+export type TokenField = "input" | "output" | "reasoning" | "cacheRead" | "cacheWrite";
+
+export interface PersistedTokenPresence {
+  reported: TokenField[];
+  omitted: TokenField[];
+}
+
+export type AttemptStatus = "completed" | "failed" | "timed_out" | "cancelled" | "needs_input" | "empty" | "skipped";
+
+export interface PersistedAttemptRecord {
+  seq: number;
+  model: string;
+  credentialLabel?: string;
+  status: AttemptStatus;
+  errorCategory?: ErrorCategory;
+  durationMs: number;
+  queueMs?: number;
+  startedAt?: number;
+  endedAt?: number;
+  sessionId?: string;
+  retryOfSeq?: number;
+}
 
 export interface PersistedVerificationSummary {
   ok: boolean;
@@ -9,7 +51,7 @@ export interface PersistedVerificationSummary {
   verifiedByToolEvents?: boolean;
 }
 
-export interface PersistedTaskRecord {
+export interface PersistedTaskRecord extends PersistedLineageFields {
   taskId: string;
   sessionId?: string;
   role: RoleId;
@@ -68,6 +110,9 @@ export interface PersistedTaskRecord {
   verification?: PersistedVerificationSummary;
   sourceRevision?: string;
   fileFingerprints?: Record<string, string>;
+  executionStartedAt?: number;
+  tokenPresence?: PersistedTokenPresence;
+  attempts?: PersistedAttemptRecord[];
 }
 
 export interface IndexLockHandle {
@@ -87,17 +132,6 @@ interface LockSnapshot {
   mtimeMs: number;
 }
 
-const SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
-const TASK_STATUSES = new Set<TaskStatus>([
-  "queued",
-  "running",
-  "needs_input",
-  "completed",
-  "empty",
-  "failed",
-  "timed_out",
-  "cancelled",
-]);
 const INDEX_LOCK_STALE_MS = 15_000;
 const INDEX_LOCK_TIMEOUT_MS = 1_500;
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
@@ -287,137 +321,6 @@ export function releaseIndexLock(handle: IndexLockHandle): void {
   } catch {
     // ignore unlink errors
   }
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-function isTokenUsage(value: unknown): value is TokenUsage {
-  if (!value || typeof value !== "object") return false;
-  const tokens = value as Record<string, unknown>;
-  return ["input", "output", "reasoning", "cacheRead", "cacheWrite", "total"].every((key) =>
-    isFiniteNumber(tokens[key]),
-  );
-}
-
-function isVerificationSummary(value: unknown): value is PersistedVerificationSummary {
-  if (!value || typeof value !== "object") return false;
-  const summary = value as Record<string, unknown>;
-  if (typeof summary.ok !== "boolean") return false;
-  if (summary.commands !== undefined && !isStringArray(summary.commands)) return false;
-  if (summary.failedTests !== undefined && !isStringArray(summary.failedTests)) return false;
-  if (summary.verifiedByToolEvents !== undefined && typeof summary.verifiedByToolEvents !== "boolean") return false;
-  return true;
-}
-
-function isStructuredFinding(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const item = value as Record<string, unknown>;
-  if (typeof item.severity !== "string" || typeof item.message !== "string") return false;
-  if (item.file !== undefined && typeof item.file !== "string") return false;
-  if (item.line !== undefined && !isFiniteNumber(item.line)) return false;
-  return true;
-}
-
-function isStructuredVerification(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const v = value as Record<string, unknown>;
-  if (v.ok !== undefined && typeof v.ok !== "boolean") return false;
-  if (v.passed !== undefined && !isFiniteNumber(v.passed)) return false;
-  if (v.failed !== undefined && !isFiniteNumber(v.failed)) return false;
-  if (v.skipped !== undefined && !isFiniteNumber(v.skipped)) return false;
-  if (v.failingTests !== undefined && !isStringArray(v.failingTests)) return false;
-  if (v.verifiedByToolEvents !== undefined && typeof v.verifiedByToolEvents !== "boolean") return false;
-  if (v.verificationEvidence !== undefined && !["complete", "partial", "none"].includes(String(v.verificationEvidence))) {
-    return false;
-  }
-  if (v.verifiedCommands !== undefined) {
-    if (!Array.isArray(v.verifiedCommands)) return false;
-    for (const cmd of v.verifiedCommands) {
-      if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) return false;
-      const rec = cmd as Record<string, unknown>;
-      if (typeof rec.command !== "string") return false;
-      if (rec.exitCode !== undefined && !isFiniteNumber(rec.exitCode)) return false;
-    }
-  }
-  return true;
-}
-
-function isStructuredTaskOutput(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const out = value as Record<string, unknown>;
-  if (out.findings !== undefined && (!Array.isArray(out.findings) || !out.findings.every(isStructuredFinding))) {
-    return false;
-  }
-  if (out.verification !== undefined && !isStructuredVerification(out.verification)) return false;
-  return true;
-}
-
-const OPTIONAL_STRING_RECORD_KEYS = [
-  "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision",
-  "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "ownerPidStartTime", "writeLeaseId", "actualModelUsed", "permissionHash",
-  "costProvenance", "pendingQuestion", "error", "errorCategory", "fallbackReason", "sourceRevision",
-] as const;
-const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount"] as const;
-const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated"] as const;
-const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
-  "workspaceRoots", "writeScope", "requestedSkills", "skillsInjected", "skillsRecommended", "skillsUsed", "warnings",
-] as const;
-
-function hasRequiredTaskFields(record: Record<string, unknown>): boolean {
-  return (
-    typeof record.taskId === "string" &&
-    SAFE_TASK_ID_RE.test(record.taskId) &&
-    typeof record.role === "string" &&
-    record.role.length > 0 &&
-    typeof record.baseRole === "string" &&
-    record.baseRole.length > 0 &&
-    typeof record.cwd === "string" &&
-    typeof record.modelUsed === "string" &&
-    typeof record.status === "string" &&
-    TASK_STATUSES.has(record.status as TaskStatus) &&
-    isFiniteNumber(record.startedAt) &&
-    isFiniteNumber(record.durationMs) &&
-    isFiniteNumber(record.toolCount) &&
-    isTokenUsage(record.tokens) &&
-    isFiniteNumber(record.costUsd) &&
-    isStringArray(record.filesChanged) &&
-    typeof record.summaryExcerpt === "string" &&
-    typeof record.logPath === "string"
-  );
-}
-
-function hasValidOptionalTaskFields(record: Record<string, unknown>): boolean {
-  if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k) => record[k] === undefined || isFiniteNumber(record[k]))) return false;
-  if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "string")) return false;
-  if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "boolean")) return false;
-  if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k) => record[k] === undefined || isStringArray(record[k]))) return false;
-  if (record.routing !== undefined && (!record.routing || typeof record.routing !== "object" || Array.isArray(record.routing))) {
-    return false;
-  }
-  if (record.structured !== undefined && !isStructuredTaskOutput(record.structured)) return false;
-  if (record.verification !== undefined && !isVerificationSummary(record.verification)) return false;
-  if (record.fileFingerprints !== undefined) {
-    if (!record.fileFingerprints || typeof record.fileFingerprints !== "object" || Array.isArray(record.fileFingerprints)) {
-      return false;
-    }
-    for (const v of Object.values(record.fileFingerprints as Record<string, unknown>)) {
-      if (typeof v !== "string") return false;
-    }
-  }
-  return true;
-}
-
-/** F22 + N36: validate record identity and nested durable shapes without dropping damaged records in strict mode. */
-function isPersistedTaskRecord(value: unknown): value is PersistedTaskRecord {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Record<string, unknown>;
-  return hasRequiredTaskFields(record) && hasValidOptionalTaskFields(record);
 }
 
 export function parseIndexRecords(rawText: string, strict: boolean, indexPath: string): PersistedTaskRecord[] {

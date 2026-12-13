@@ -1,117 +1,14 @@
-import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
 import { clearReconciledSessionLeases } from "../lock-leases.js";
 import { isWriteRole } from "../roles.js";
 import type { OpenCodeClient } from "../opencode/client.js";
-import { CURRENT_PROCESS_START_TIME, isOwnerProcessAlive, type PersistedTaskRecord } from "../run-log.js";
-import { classifyErrorCategory } from "../structured.js";
-import type { RoleName, TaskResult, TaskStatus } from "../types.js";
+import { isOwnerProcessAlive, type PersistedTaskRecord } from "../run-log.js";
+import type { TaskResult, TaskStatus } from "../types.js";
 import { captureEvidenceSnapshot } from "./handoff-freshness.js";
-import { emptyTokens } from "./helpers.js";
+import { buildManagedTask, buildPersistedRecord, buildReconstructedResult, resolveHydratedBaseRole } from "./persisted-record.js";
 import { interruptAndGuard } from "./session-control.js";
 import type { HydratedInFlightSession, ManagedTask, ReconcileResult, RunnerState } from "./types.js";
 
-function buildPersistedIdentity(managed: ManagedTask, result: TaskResult | undefined, lockRoot: string) {
-  return {
-    taskId: managed.taskId,
-    sessionId: result?.sessionId ?? managed.sessionId,
-    role: result?.role ?? managed.role,
-    baseRole: result?.baseRole ?? managed.baseRole,
-    cwd: managed.cwd,
-    lockRoot,
-  };
-}
-
-function buildPersistedWorkspace(managed: ManagedTask) {
-  return {
-    ...(managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {}),
-    ...(managed.worktreePath ? { worktreePath: managed.worktreePath } : {}),
-    ...(managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {}),
-    ...(managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {}),
-    ...(managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {}),
-    ...(managed.writeScope ? { writeScope: managed.writeScope } : {}),
-    writeScopeRecorded: managed.writeScopeRecorded,
-    ...(managed.agent ? { agent: managed.agent } : {}),
-    ...(managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {}),
-    ...(managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}),
-  };
-}
-
-function buildPersistedOwnership(state: RunnerState, managed: ManagedTask) {
-  return {
-    ownerInstanceId: state.instanceId,
-    ownerPid: process.pid,
-    ...(CURRENT_PROCESS_START_TIME ? { ownerPidStartTime: CURRENT_PROCESS_START_TIME } : {}),
-    ...(managed.writeLeaseId ? { writeLeaseId: managed.writeLeaseId } : {}),
-  };
-}
-
-function buildPersistedExecution(managed: ManagedTask, result: TaskResult | undefined) {
-  return {
-    turnGeneration: managed.turnGeneration,
-    modelUsed: result?.modelUsed ?? managed.modelUsed,
-    ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
-    ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
-    status: result?.status ?? managed.status,
-    startedAt: managed.startedAt,
-    updatedAt: Date.now(),
-    ...(result ? { finishedAt: managed.finishedAt ?? Date.now() } : {}),
-    durationMs: result?.durationMs ?? Date.now() - managed.startedAt,
-    ...(result?.queueMs !== undefined ? { queueMs: result.queueMs } : {}),
-    ...(result?.executionMs !== undefined ? { executionMs: result.executionMs } : {}),
-    toolCount: result?.toolCount ?? managed.toolCount,
-    ...(managed.permissionRejectionCount !== undefined ? { permissionRejectionCount: managed.permissionRejectionCount } : {}),
-  };
-}
-
-function buildPersistedMetrics(state: RunnerState, managed: ManagedTask, result: TaskResult | undefined) {
-  return {
-    tokens: result?.tokens ?? emptyTokens(),
-    costUsd: result?.costUsd ?? 0,
-    ...(result?.costProvenance ? { costProvenance: result.costProvenance } : {}),
-    filesChanged: result?.filesChanged ?? [],
-    summaryExcerpt: result?.summary ?? "",
-    logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId),
-  };
-}
-
-function buildPersistedVerification(result: TaskResult | undefined): PersistedTaskRecord["verification"] {
-  const v = result?.structured?.verification;
-  if (!v || typeof v.ok !== "boolean") return undefined;
-  return {
-    ok: v.ok,
-    ...(v.verifiedCommands && v.verifiedCommands.length > 0 ? { commands: v.verifiedCommands.map((c) => c.command) } : {}),
-    ...(v.failingTests && v.failingTests.length > 0 ? { failedTests: v.failingTests } : {}),
-    ...(v.verifiedByToolEvents !== undefined ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}),
-  };
-}
-
-function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefined) {
-  const verification = buildPersistedVerification(result);
-  return {
-    ...(result?.routing ? { routing: result.routing } : {}),
-    ...(managed.collaborationGroupId ?? result?.collaborationGroupId
-      ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId }
-      : {}),
-    ...(result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {}),
-    ...(managed.needsReconciliation ? { needsReconciliation: true } : {}),
-    ...(result?.error ? { error: result.error } : {}),
-    ...(result?.errorCategory ? { errorCategory: result.errorCategory } : {}),
-    ...(result?.boundaryViolation ? { boundaryViolation: true } : {}),
-    ...(result?.fallbackUsed !== undefined ? { fallbackUsed: result.fallbackUsed } : {}),
-    ...(result?.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
-    ...(result?.skillsInjected && result.skillsInjected.length > 0 ? { skillsInjected: result.skillsInjected } : {}),
-    ...(result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {}),
-    ...(result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {}),
-    ...(result?.truncated !== undefined ? { truncated: result.truncated } : {}),
-    ...(result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-    ...(result?.structured ? { structured: result.structured } : {}),
-    ...(verification ? { verification } : {}),
-    ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
-    ...(managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0
-      ? { fileFingerprints: managed.fileFingerprints }
-      : {}),
-  };
-}
+export { buildPersistedRecord, buildReconstructedResult } from "./persisted-record.js";
 
 export function captureResultEvidence(managed: ManagedTask, result: TaskResult | undefined): void {
   if (!result) return;
@@ -140,14 +37,7 @@ export function persistTask(
 ): void {
   const lockRoot = managed.lockRoot ?? state.fileLocks.resolveLockRoot(managed.cwd, managed.workspaceRoots);
   managed.lockRoot = lockRoot;
-  const record: PersistedTaskRecord = {
-    ...buildPersistedIdentity(managed, result, lockRoot),
-    ...buildPersistedWorkspace(managed),
-    ...buildPersistedOwnership(state, managed),
-    ...buildPersistedExecution(managed, result),
-    ...buildPersistedMetrics(state, managed, result),
-    ...buildPersistedOutcome(managed, result),
-  };
+  const record = buildPersistedRecord(state, managed, result, lockRoot);
   state.runLogs.saveTaskRecord(record, { strict: opts.strict });
   state.liveStatus.sync(state.tasks.values(), { immediate: true });
 }
@@ -165,13 +55,6 @@ export function registerUnreconciledSession(state: RunnerState, item: HydratedIn
       // Keep in-memory reconciliation queue + quarantine active even if disk write fails.
     }
   }
-}
-
-function resolveHydratedBaseRole(rec: PersistedTaskRecord): RoleName {
-  if (isBuiltinRole(rec.baseRole)) return rec.baseRole;
-  if (isBuiltinRole(rec.role)) return rec.role;
-  // Fail closed for unrecognized legacy/corrupt roles so quarantine and write-safety guards still apply.
-  return "coder";
 }
 
 function isInFlightStatus(status: TaskStatus): boolean {
@@ -198,132 +81,6 @@ function resolveRecoveryRoots(rec: PersistedTaskRecord): string[] | undefined {
   if (rec.workspaceRoots && rec.workspaceRoots.length > 0) return rec.workspaceRoots;
   if (rec.lockRoot) return [rec.lockRoot];
   return undefined;
-}
-
-// F15-recovery: Merge the persisted bounded verification summary back into the structured
-// output (TaskResult has no separate top-level verification field).
-function reconstructStructured(
-  structured: PersistedTaskRecord["structured"],
-  verification: PersistedTaskRecord["verification"],
-): TaskResult["structured"] {
-  if (!structured && !verification) return undefined;
-  const merged: NonNullable<TaskResult["structured"]> = structured ? { ...structured } : {};
-  if (!verification) return merged;
-  const existing = merged.verification;
-  const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
-  merged.verification = {
-    ...existing,
-    ...(verification.ok !== undefined ? { ok: verification.ok } : {}),
-    ...(verification.verifiedByToolEvents !== undefined
-      ? { verifiedByToolEvents: verification.verifiedByToolEvents }
-      : {}),
-    failingTests: verification.failedTests ?? existing?.failingTests ?? [],
-    ...(!hasRichCommands && verification.commands
-      ? { verifiedCommands: verification.commands.map((command) => ({ command })) }
-      : {}),
-  };
-  return merged;
-}
-
-function buildReconstructedResult(
-  rec: PersistedTaskRecord,
-  baseRole: RoleName,
-  status: TaskStatus,
-  error: string | undefined,
-): TaskResult {
-  const structured = reconstructStructured(rec.structured, rec.verification);
-  return {
-    taskId: rec.taskId,
-    sessionId: rec.sessionId,
-    role: rec.role,
-    baseRole,
-    status,
-    modelUsed: rec.modelUsed,
-    ...(rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {}),
-    // F15-recovery: Restore persisted evidence fields, with safe defaults for legacy records.
-    fallbackUsed: rec.fallbackUsed === true,
-    durationMs: rec.durationMs,
-    ...(rec.queueMs !== undefined ? { queueMs: rec.queueMs } : {}),
-    ...(rec.executionMs !== undefined ? { executionMs: rec.executionMs } : {}),
-    skillsInjected: rec.skillsInjected ?? [],
-    ...(rec.skillsRecommended !== undefined ? { skillsRecommended: rec.skillsRecommended } : {}),
-    ...(rec.skillsUsed !== undefined ? { skillsUsed: rec.skillsUsed } : {}),
-    summary: rec.summaryExcerpt,
-    truncated: rec.truncated === true,
-    logPath: rec.logPath,
-    toolCount: rec.toolCount,
-    tokens: rec.tokens ?? emptyTokens(),
-    costUsd: rec.costUsd ?? 0,
-    filesChanged: rec.filesChanged ?? [],
-    ...(rec.worktreePath ? { worktreePath: rec.worktreePath } : {}),
-    ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
-    ...(rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {}),
-    warnings: rec.warnings ?? [],
-    ...(structured ? { structured } : {}),
-    ...(error ? { error } : {}),
-    ...(error ? { errorCategory: classifyErrorCategory({ status, error }) } : {}),
-    ...(rec.routing ? { routing: rec.routing } : {}),
-  };
-}
-
-function buildManagedTask(
-  rec: PersistedTaskRecord,
-  baseRole: RoleName,
-  status: TaskStatus,
-  recoveryRoots: string[] | undefined,
-  pendingReconcile: boolean,
-  reconstructed: TaskResult,
-): ManagedTask {
-  return {
-    taskId: rec.taskId,
-    role: rec.role,
-    baseRole,
-    cwd: rec.cwd,
-    lockRoot: rec.lockRoot,
-    workspaceRoots: recoveryRoots,
-    worktreePath: rec.worktreePath,
-    worktreeExecDir: rec.worktreeExecDir,
-    worktreeBase: rec.worktreeBase,
-    worktreeBaseRevision: rec.worktreeBaseRevision,
-    writeScope: rec.writeScope,
-    writeScopeRecorded: rec.writeScopeRecorded === true,
-    ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
-    agent: rec.agent,
-    explicitAgent: rec.explicitAgent,
-    requestedSkills: rec.requestedSkills,
-    sourceRevision: rec.sourceRevision,
-    fileFingerprints: rec.fileFingerprints,
-    hydratedFromDisk: true,
-    sessionId: rec.sessionId,
-    modelUsed: rec.modelUsed,
-    permissionHash: rec.permissionHash,
-    stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
-    status,
-    phase: status,
-    pendingQuestion: rec.pendingQuestion,
-    needsReconciliation: pendingReconcile,
-    ...(rec.writeLeaseId ? { writeLeaseId: rec.writeLeaseId } : {}),
-    // Pre-v0.3.2 legacy records lack turnGeneration; jump past prior turns so post-restart message/session IDs never collide.
-    turnGeneration: typeof rec.turnGeneration === "number" && rec.turnGeneration >= 1
-      ? Math.trunc(rec.turnGeneration)
-      : (rec.sessionId ? 1000 : 0),
-    confirmedTouchedPaths: new Set<string>(),
-    startedAt: rec.startedAt,
-    finishedAt: rec.finishedAt ?? rec.updatedAt ?? rec.startedAt,
-    lastEventAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
-    lastProgressAt: rec.updatedAt ?? rec.finishedAt ?? rec.startedAt,
-    toolCount: rec.toolCount ?? 0,
-    ...(rec.permissionRejectionCount !== undefined ? { permissionRejectionCount: rec.permissionRejectionCount } : {}),
-    reasoningChars: 0,
-    outputChars: 0,
-    activeToolCalls: 0,
-    activeBackgroundJobs: 0,
-    timeoutExtendedMs: 0,
-    recentBreadcrumbs: [],
-    abortController: new AbortController(),
-    promise: Promise.resolve(reconstructed),
-    result: reconstructed,
-  };
 }
 
 function hydratePersistedRecord(state: RunnerState, rec: PersistedTaskRecord): void {
