@@ -40163,6 +40163,209 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
+// src/opencode/go-quota-helpers.ts
+import crypto4 from "node:crypto";
+import fs6 from "node:fs";
+import path4 from "node:path";
+var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+function extractApiKey(cred) {
+  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
+  }
+  return null;
+}
+function hashCredentialKey(apiKey) {
+  return crypto4.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+async function defaultFetchGoUsage(apiKey, signal) {
+  const timeout = AbortSignal.timeout(5e3);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const res = await fetch(OPENCODE_GO_USAGE_URL, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error",
+    signal: combined
+  });
+  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
+  const parsed = parseGoUsagePayload(await res.json());
+  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
+  return parsed;
+}
+var RECOGNIZED_WINDOW_STATUSES = /* @__PURE__ */ new Set(["ok", "rate-limited"]);
+function parseWindow(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
+  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
+  const percent = r.percent;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  const resetsAt = typeof r.resetsAt === "string" && r.resetsAt.trim() ? r.resetsAt.trim() : null;
+  return { status, percent, resetsAt };
+}
+function parseGoUsagePayload(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw;
+  const u = root.usage && typeof root.usage === "object" ? root.usage : root;
+  const rolling = parseWindow(u.rolling);
+  const weekly = parseWindow(u.weekly);
+  const monthly = parseWindow(u.monthly);
+  if (!rolling || !weekly || !monthly) return null;
+  return { rolling, weekly, monthly };
+}
+function isWindowDepleted(win) {
+  return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
+}
+function isAccountHealthy(usage) {
+  return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
+}
+function getDepletedResetTimestamp(usage, nowMs) {
+  const candidates = [];
+  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
+    if (!isWindowDepleted(win) || !win.resetsAt) continue;
+    const ts = Date.parse(win.resetsAt);
+    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
+  }
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+function computeBottleneckPercent(usage) {
+  return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
+}
+function compareResetTs(a, b) {
+  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.NaN;
+  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.NaN;
+  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
+  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
+  return va === vb ? 0 : va < vb ? -1 : 1;
+}
+function selectBestHealthyAccount(candidates) {
+  const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
+  if (healthy.length === 0) return null;
+  healthy.sort(
+    (a, b) => compareResetTs(a.usage.monthly, b.usage.monthly) || compareResetTs(a.usage.weekly, b.usage.weekly) || computeBottleneckPercent(a.usage) - computeBottleneckPercent(b.usage) || a.usage.monthly.percent - b.usage.monthly.percent || a.usage.weekly.percent - b.usage.weekly.percent || a.usage.rolling.percent - b.usage.rolling.percent
+  );
+  return healthy[0];
+}
+function positiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
+}
+function quotaMetadata(meta3) {
+  if (typeof meta3 === "string") return { text: meta3 };
+  if (!meta3 || typeof meta3 !== "object") return { text: "" };
+  const m = meta3;
+  const text = [m.type, m.code, m.message, m.reason, m.name].filter((v) => typeof v === "string").join(" ");
+  return { text, retryAfterMs: positiveNumber(m.retryAfterMs) };
+}
+function isExplicitGoQuotaError(err) {
+  const msg = String(err?.message ?? err ?? "");
+  const meta3 = quotaMetadata(err?.quotaMeta);
+  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
+  const retryAfterMs = meta3.retryAfterMs ?? positiveNumber(err?.retryAfterMs) ?? (messageRetry ? positiveNumber(Number(messageRetry[1])) : void 0);
+  const lower = `${msg} ${meta3.text}`.toLowerCase();
+  const rawMeta = err?.quotaMeta;
+  const metaObj = rawMeta && typeof rawMeta === "object" ? rawMeta : null;
+  const hasGoMarker = lower.includes("provider.go-limit") || lower.includes("gousagelimiterror") || lower.includes("opencode go") && lower.includes("usage limit reached");
+  const hasNonGoLabel = Boolean(
+    typeof metaObj?.type === "string" && metaObj.type.trim() || typeof metaObj?.code === "string" && metaObj.code.trim()
+  );
+  const isGenericUpstream = lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
+  const explicit = hasGoMarker || Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== void 0;
+  if (!explicit) return { explicit: false };
+  return { explicit: true, ...retryAfterMs ? { retryAfterMs } : {} };
+}
+function awaitWithCallerSignal(promise2, signal) {
+  if (!signal) return promise2;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise2.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+async function withGoRotationLock(dataDir, fn) {
+  if (!dataDir) return { locked: true, value: await fn() };
+  const dir = path4.join(dataDir, "locks");
+  fs6.mkdirSync(dir, { recursive: true, mode: 448 });
+  const lockPath = path4.join(dir, "go-rotation.lock");
+  let handle;
+  try {
+    handle = acquireIndexLock(lockPath);
+  } catch (err) {
+    return {
+      locked: false,
+      reason: `Could not acquire cross-process OpenCode Go rotation lock (${err.message}); deferring credential activation.`
+    };
+  }
+  try {
+    return { locked: true, value: await fn() };
+  } finally {
+    releaseIndexLock(handle);
+  }
+}
+async function collectCandidateAccounts(opts) {
+  const candidates = [];
+  let unverifiedCount = 0;
+  for (const cred of opts.creds) {
+    if (cred.id === opts.activeId) continue;
+    const lockedTs = opts.lockedUntil(cred.id, opts.nowMs);
+    if (lockedTs) {
+      opts.resetTimestamps.push(lockedTs);
+      continue;
+    }
+    try {
+      const usage = await opts.getUsage(cred, false, opts.signal);
+      if (!usage) {
+        unverifiedCount++;
+        continue;
+      }
+      if (isAccountHealthy(usage)) candidates.push({ id: cred.id, label: cred.label, usage });
+      else {
+        const resetTs = getDepletedResetTimestamp(usage, opts.nowMs);
+        if (resetTs) opts.resetTimestamps.push(resetTs);
+      }
+    } catch {
+      unverifiedCount++;
+    }
+  }
+  return { candidates, unverifiedCount };
+}
+async function verifyAndActivateGoCredential(opts) {
+  const locked = await withGoRotationLock(opts.dataDir, async () => {
+    let liveCreds;
+    try {
+      liveCreds = await opts.listGoCredentials();
+    } catch (err) {
+      return {
+        status: "deferred",
+        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${err.message}); preserving active credential.`
+      };
+    }
+    const liveActive = liveCreds.filter((c) => c.active);
+    if (liveActive.length !== 1) {
+      return {
+        status: "deferred",
+        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`
+      };
+    }
+    if (liveActive[0].id !== opts.expectedActiveId) {
+      return { status: "already_changed", current: liveActive[0] };
+    }
+    await opts.activateCredential(opts.bestId);
+    return { status: "activated" };
+  });
+  if (!locked.locked) return { status: "deferred", reason: locked.reason };
+  return locked.value;
+}
+
 // src/model-health.ts
 var ProviderCooldownTracker = class {
   providerUntil = /* @__PURE__ */ new Map();
@@ -40288,6 +40491,70 @@ function evaluateRoleModelHealth(rc, catalogMap, cooldowns) {
     ...toolIncapableModels.length > 0 ? { toolIncapableModels } : {},
     ...modalityWarnings.length > 0 ? { modalityWarnings } : {}
   };
+}
+function hasMissingConfiguredProvider(refs, catalogMap) {
+  if (refs.length === 0) return false;
+  const presentProviders = /* @__PURE__ */ new Set();
+  for (const info of catalogMap.values()) presentProviders.add(info.providerID.toLowerCase());
+  return refs.some((ref) => !presentProviders.has(ref.providerID.toLowerCase()));
+}
+function collectRoleModelRefs(roles) {
+  const refs = [];
+  for (const rc of roles) {
+    for (const raw of [rc.model, ...rc.fallbacks]) {
+      try {
+        refs.push(parseModelString(raw));
+      } catch {
+      }
+    }
+  }
+  return refs;
+}
+function formatUnavailableRoleWarning(rc, catalogMap) {
+  try {
+    const primary = parseModelString(rc.model);
+    if (hasMissingConfiguredProvider([primary], catalogMap)) {
+      return `Provider "${primary.providerID}" has no live models in OpenCode's catalog for role "${rc.role}" ("${rc.model}") even after catalog hydration; verify provider/credential state in OpenCode (do not replace user models automatically).`;
+    }
+  } catch {
+  }
+  return `Role "${rc.role}" has no live tool-capable model in its configured main/fallbacks ("${rc.model}"). Run aom_list_models and update via aom_configure_role.`;
+}
+function parseResetMs(resetsAt) {
+  if (!resetsAt) return Number.POSITIVE_INFINITY;
+  const ts = Date.parse(resetsAt);
+  return Number.isFinite(ts) ? ts : Number.POSITIVE_INFINITY;
+}
+function evaluateGoAccountOrderWarnings(accounts) {
+  if (accounts.length < 2) return [];
+  const active = accounts.find((a) => a.active);
+  if (!active) return [];
+  const withUsage = [];
+  for (const acc of accounts) {
+    if (acc.rolling && acc.weekly && acc.monthly) {
+      withUsage.push({ id: acc.id, label: acc.label, usage: { rolling: acc.rolling, weekly: acc.weekly, monthly: acc.monthly }, summary: acc });
+    }
+  }
+  const best = selectBestHealthyAccount(withUsage);
+  if (!best || best.id === active.id) return [];
+  const bestPct = best.summary.bottleneckPercent ?? 0;
+  const bestMonthly = best.usage.monthly.resetsAt ?? "unknown";
+  if (!active.healthy) {
+    return [
+      `Active OpenCode Go account "${active.label}" is quota-exhausted while healthy account "${best.label}" (${bestPct}%, monthly resets ${bestMonthly}) is available; auto-rotation will switch on eligible quota errors.`
+    ];
+  }
+  const activeMonthlyMs = parseResetMs(active.monthly?.resetsAt);
+  const bestMonthlyMs = parseResetMs(best.usage.monthly.resetsAt);
+  const activeWeeklyMs = parseResetMs(active.weekly?.resetsAt);
+  const bestWeeklyMs = parseResetMs(best.usage.weekly.resetsAt);
+  const resetsSooner = bestMonthlyMs < activeMonthlyMs || bestMonthlyMs === activeMonthlyMs && bestWeeklyMs < activeWeeklyMs;
+  if (!resetsSooner) return [];
+  const activePct = active.bottleneckPercent ?? 0;
+  const activeMonthly = active.monthly?.resetsAt ?? "unknown";
+  return [
+    `Active OpenCode Go account "${active.label}" (${activePct}%, monthly resets ${activeMonthly}) resets later than healthy account "${best.label}" (${bestPct}%, monthly resets ${bestMonthly}); prefer exhausting the soonest-resetting healthy account first.`
+  ];
 }
 
 // src/models.ts
@@ -40523,20 +40790,20 @@ var ModelCatalogService = class {
     } catch {
     }
   }
-  async fetchModelsWithColdRetry(client, directory, wasCold) {
-    const first = await client.listModels(directory);
-    if (first.length > 0 || !wasCold || this.coldRetryDelayMs === 0) return first;
+  async fetchModelsWithColdRetry(client, directory, wasCold, forceHydrate = false) {
+    const first = forceHydrate ? await client.listModels(directory, void 0, { hydrate: true }) : await client.listModels(directory);
+    if (first.length > 0 || !wasCold && !forceHydrate || this.coldRetryDelayMs === 0) return first;
     await new Promise((r) => setTimeout(r, this.coldRetryDelayMs));
-    return client.listModels(directory);
+    return forceHydrate ? client.listModels(directory, void 0, { hydrate: true }) : client.listModels(directory);
   }
-  createFetchPromise(key, directory, fetchGen) {
+  createFetchPromise(key, directory, fetchGen, forceHydrate = false) {
     let req;
     req = (async () => {
       const client = await this.getClient();
       const wasCold = !this.warmedDirs.has(key);
       await this.warmCatalog(client, key, directory, fetchGen);
       const [models, defaultModel] = await Promise.all([
-        this.fetchModelsWithColdRetry(client, directory, wasCold),
+        this.fetchModelsWithColdRetry(client, directory, wasCold, forceHydrate),
         client.getDefaultModel(directory).catch(() => null)
       ]);
       const entry = { fetchedAt: Date.now(), models, defaultModel };
@@ -40550,16 +40817,16 @@ var ModelCatalogService = class {
     });
     return req;
   }
-  async ensureCatalog(directory, signal) {
+  async ensureCatalog(directory, signal, forceHydrate = false) {
     const key = directory || "__default__";
     for (let attempt = 0; attempt < 2; attempt++) {
       if (signal?.aborted) throw signal.reason ?? new Error("Aborted while loading model catalog");
       const cached2 = this.caches.get(key);
-      if (cached2 && Date.now() - cached2.fetchedAt < this.ttlMs) return cached2;
-      let req = this.inflight.get(key);
+      if (!forceHydrate && cached2 && Date.now() - cached2.fetchedAt < this.ttlMs) return cached2;
+      let req = forceHydrate ? void 0 : this.inflight.get(key);
       const startGen = this.generation;
       if (!req) {
-        req = this.createFetchPromise(key, directory, this.generation);
+        req = this.createFetchPromise(key, directory, this.generation, forceHydrate);
         this.inflight.set(key, req);
       }
       const entry = await awaitWithSignal(req, signal);
@@ -40568,7 +40835,7 @@ var ModelCatalogService = class {
     throw new Error("Model catalog was invalidated repeatedly during lookup; retry request.");
   }
   async listModels(directory, filter = {}) {
-    const { models } = await this.ensureCatalog(directory, filter.signal);
+    const { models } = await this.ensureCatalog(directory, filter.signal, Boolean(filter.forceHydrate));
     let out = models;
     if (filter.provider) {
       const p = filter.provider.toLowerCase();
@@ -40609,23 +40876,15 @@ var ModelCatalogService = class {
     }
     return void 0;
   }
-  async buildResolveContext(opts) {
+  async buildResolveContext(opts, forceHydrate = false) {
     const roleCfg = getEffectiveRoleConfig(opts.config, opts.role);
     const configHint = opts.userConfigPath ?? "config.json";
     const warnings = [];
     const { refs: configuredRefs, primary: rolePrimaryRef, allowedBaseKeys } = buildConfiguredRefs(roleCfg);
     const explicitTrimmed = opts.explicitModel?.trim();
     const explicitRef = explicitTrimmed ? parseModelString(explicitTrimmed) : void 0;
-    assertExplicitModelAllowed({
-      explicitRef,
-      explicitTrimmed,
-      allowedBaseKeys,
-      configuredRefs,
-      role: opts.role,
-      configHint,
-      allowAdHoc: opts.config.allowAdHocModelOverride
-    });
-    const { models, defaultModel } = await this.ensureCatalog(opts.directory, opts.signal);
+    assertExplicitModelAllowed({ explicitRef, explicitTrimmed, allowedBaseKeys, configuredRefs, role: opts.role, configHint, allowAdHoc: opts.config.allowAdHocModelOverride });
+    const { models, defaultModel } = await this.ensureCatalog(opts.directory, opts.signal, forceHydrate);
     const catalogMap = indexCatalog(models);
     const requestedRefs = buildRequestedRefs({
       explicitRef,
@@ -40638,39 +40897,30 @@ var ModelCatalogService = class {
       cooldowns: this.cooldowns
     });
     const routerPreferredVariant = !explicitRef?.variant ? opts.preferredVariant?.trim() || void 0 : void 0;
-    return {
-      configHint,
-      warnings,
-      explicitRef,
-      models,
-      catalogMap,
-      primaryRef: explicitRef ?? rolePrimaryRef,
-      requestedRefs,
-      routerPreferredVariant
-    };
+    return { configHint, warnings, explicitRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
   }
   async resolveModelChain(opts) {
-    const ctx = await this.buildResolveContext(opts);
+    let ctx = await this.buildResolveContext(opts, false);
+    let resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+    const needsHydrate = ctx.models.length === 0 || resolved.available.length === 0 || !ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap);
+    if (needsHydrate) {
+      this.invalidate(opts.directory || void 0);
+      ctx = await this.buildResolveContext(opts, true);
+      resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+      const stillMissing = ctx.models.length === 0 || resolved.available.length === 0 && hasMissingConfiguredProvider(ctx.requestedRefs, ctx.catalogMap);
+      if (stillMissing && this.coldRetryDelayMs > 0) {
+        await awaitWithSignal(new Promise((r) => setTimeout(r, this.coldRetryDelayMs)), opts.signal);
+        this.invalidate(opts.directory || void 0);
+        ctx = await this.buildResolveContext(opts, true);
+        resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+      }
+    }
     assertCatalogUsable(ctx.models, opts.directory, ctx.explicitRef, ctx.catalogMap);
-    const { available, incompatibleToolModels } = resolveCandidates(
-      ctx.requestedRefs,
-      ctx.catalogMap,
-      ctx.routerPreferredVariant,
-      opts.role,
-      ctx.warnings
-    );
-    assertAvailable(
-      available,
-      ctx.requestedRefs,
-      incompatibleToolModels,
-      opts.role,
-      opts.config.strictModelPolicy,
-      ctx.configHint
-    );
-    const ordered = this.filterReady(available, opts.role);
+    assertAvailable(resolved.available, ctx.requestedRefs, resolved.incompatibleToolModels, opts.role, opts.config.strictModelPolicy, ctx.configHint);
+    const ordered = this.filterReady(resolved.available, opts.role);
     const selected = ordered[0];
     const fallbackUsed = baseKey(ctx.primaryRef) !== baseKey(selected);
-    const fallbackReason = fallbackUsed ? this.describeFallback(ctx.primaryRef, selected, ctx.catalogMap, incompatibleToolModels) : void 0;
+    const fallbackReason = fallbackUsed ? this.describeFallback(ctx.primaryRef, selected, ctx.catalogMap, resolved.incompatibleToolModels) : void 0;
     return { selected, candidates: ordered, fallbackUsed, fallbackReason, warnings: ctx.warnings };
   }
 };
@@ -40887,15 +41137,15 @@ var SseEventHub = class {
 
 // src/opencode/process-helpers.ts
 import { execFileSync } from "node:child_process";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import os from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 function readProcessArgv(pid) {
   try {
     if (process.platform === "linux") {
       const cmdlinePath = `/proc/${pid}/cmdline`;
-      if (!fs6.existsSync(cmdlinePath)) return null;
-      const tokens = fs6.readFileSync(cmdlinePath, "utf8").split("\0").filter((t) => t.length > 0);
+      if (!fs7.existsSync(cmdlinePath)) return null;
+      const tokens = fs7.readFileSync(cmdlinePath, "utf8").split("\0").filter((t) => t.length > 0);
       return tokens.length > 0 ? tokens : null;
     }
     if (process.platform === "darwin" || process.platform === "freebsd") {
@@ -40914,7 +41164,7 @@ function readProcessArgv(pid) {
 function getProcessGroupId(pid) {
   try {
     if (process.platform === "linux") {
-      const raw = fs6.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const raw = fs7.readFileSync(`/proc/${pid}/stat`, "utf8");
       const rparen = raw.lastIndexOf(")");
       if (rparen === -1) return null;
       const fields = raw.slice(rparen + 2).trim().split(/\s+/);
@@ -40957,29 +41207,29 @@ function isOpencodeServeArgv(argv) {
 }
 var SHIM_EXTENSIONS = /* @__PURE__ */ new Set([".cmd", ".bat", ".ps1"]);
 function isWindowsShim(filePath) {
-  return process.platform === "win32" && SHIM_EXTENSIONS.has(path4.extname(filePath).toLowerCase());
+  return process.platform === "win32" && SHIM_EXTENSIONS.has(path5.extname(filePath).toLowerCase());
 }
 function windowsOpencodeCandidates(env, home) {
-  const appData = env.APPDATA || path4.join(home, "AppData", "Roaming");
-  const localAppData = env.LOCALAPPDATA || path4.join(home, "AppData", "Local");
+  const appData = env.APPDATA || path5.join(home, "AppData", "Roaming");
+  const localAppData = env.LOCALAPPDATA || path5.join(home, "AppData", "Local");
   return [
-    path4.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
-    path4.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
-    path4.join(home, ".opencode", "bin", "opencode.exe")
+    path5.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
+    path5.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
+    path5.join(home, ".opencode", "bin", "opencode.exe")
   ];
 }
 function defaultOpencodeCandidates(env, home) {
   if (process.platform === "win32") return windowsOpencodeCandidates(env, home);
-  return [path4.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
+  return [path5.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
 }
 function pathOpencodeCandidates(env) {
-  return (env.PATH || "").split(path4.delimiter).filter(Boolean).map((dir) => path4.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
+  return (env.PATH || "").split(path5.delimiter).filter(Boolean).map((dir) => path5.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
 }
 function isRunnableOpencodeFile(candidate) {
   if (!candidate || isWindowsShim(candidate)) return false;
   try {
-    if (!fs6.statSync(candidate).isFile()) return false;
-    if (process.platform !== "win32") fs6.accessSync(candidate, fs6.constants.X_OK);
+    if (!fs7.statSync(candidate).isFile()) return false;
+    if (process.platform !== "win32") fs7.accessSync(candidate, fs7.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -41005,17 +41255,17 @@ function resolveServiceHome(env) {
   return env.HOME || os.homedir();
 }
 function resolveXdgStateHome(env, home) {
-  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0 ? env.XDG_STATE_HOME.trim() : path4.join(home, ".local", "state");
+  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0 ? env.XDG_STATE_HOME.trim() : path5.join(home, ".local", "state");
 }
 function serviceRegistrationCandidates(env) {
   const home = resolveServiceHome(env);
   const xdgState = resolveXdgStateHome(env, home);
-  return [path4.join(xdgState, "opencode", "service.json"), path4.join(home, ".local", "state", "opencode", "service.json")];
+  return [path5.join(xdgState, "opencode", "service.json"), path5.join(home, ".local", "state", "opencode", "service.json")];
 }
 function parseServiceRegistration(filePath) {
-  if (!fs6.existsSync(filePath)) return null;
+  if (!fs7.existsSync(filePath)) return null;
   try {
-    const parsed = JSON.parse(fs6.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(fs7.readFileSync(filePath, "utf8"));
     if (typeof parsed.url !== "string" || !parsed.url.startsWith("http")) return null;
     return {
       url: parsed.url.replace(/\/+$/, ""),
@@ -41186,209 +41436,6 @@ function formatQuotaMeta(meta3) {
   return ` [quota ${JSON.stringify(meta3)}]`;
 }
 
-// src/opencode/go-quota-helpers.ts
-import crypto4 from "node:crypto";
-import fs7 from "node:fs";
-import path5 from "node:path";
-var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
-function extractApiKey(cred) {
-  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
-  }
-  return null;
-}
-function hashCredentialKey(apiKey) {
-  return crypto4.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
-}
-async function defaultFetchGoUsage(apiKey, signal) {
-  const timeout = AbortSignal.timeout(5e3);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const res = await fetch(OPENCODE_GO_USAGE_URL, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-    redirect: "error",
-    signal: combined
-  });
-  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
-  const parsed = parseGoUsagePayload(await res.json());
-  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
-  return parsed;
-}
-var RECOGNIZED_WINDOW_STATUSES = /* @__PURE__ */ new Set(["ok", "rate-limited"]);
-function parseWindow(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw;
-  const status = typeof r.status === "string" ? r.status.trim().toLowerCase() : "";
-  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
-  const percent = r.percent;
-  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
-  const resetsAt = typeof r.resetsAt === "string" && r.resetsAt.trim() ? r.resetsAt.trim() : null;
-  return { status, percent, resetsAt };
-}
-function parseGoUsagePayload(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const root = raw;
-  const u = root.usage && typeof root.usage === "object" ? root.usage : root;
-  const rolling = parseWindow(u.rolling);
-  const weekly = parseWindow(u.weekly);
-  const monthly = parseWindow(u.monthly);
-  if (!rolling || !weekly || !monthly) return null;
-  return { rolling, weekly, monthly };
-}
-function isWindowDepleted(win) {
-  return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
-}
-function isAccountHealthy(usage) {
-  return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
-}
-function getDepletedResetTimestamp(usage, nowMs) {
-  const candidates = [];
-  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
-    if (!isWindowDepleted(win) || !win.resetsAt) continue;
-    const ts = Date.parse(win.resetsAt);
-    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
-  }
-  if (candidates.length === 0) return null;
-  return Math.max(...candidates);
-}
-function computeBottleneckPercent(usage) {
-  return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
-}
-function compareResetTs(a, b) {
-  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.NaN;
-  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.NaN;
-  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
-  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
-  return va === vb ? 0 : va < vb ? -1 : 1;
-}
-function selectBestHealthyAccount(candidates) {
-  const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
-  if (healthy.length === 0) return null;
-  healthy.sort(
-    (a, b) => compareResetTs(a.usage.monthly, b.usage.monthly) || compareResetTs(a.usage.weekly, b.usage.weekly) || computeBottleneckPercent(a.usage) - computeBottleneckPercent(b.usage) || a.usage.monthly.percent - b.usage.monthly.percent || a.usage.weekly.percent - b.usage.weekly.percent || a.usage.rolling.percent - b.usage.rolling.percent
-  );
-  return healthy[0];
-}
-function positiveNumber(value) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
-}
-function quotaMetadata(meta3) {
-  if (typeof meta3 === "string") return { text: meta3 };
-  if (!meta3 || typeof meta3 !== "object") return { text: "" };
-  const m = meta3;
-  const text = [m.type, m.code, m.message, m.reason, m.name].filter((v) => typeof v === "string").join(" ");
-  return { text, retryAfterMs: positiveNumber(m.retryAfterMs) };
-}
-function isExplicitGoQuotaError(err) {
-  const msg = String(err?.message ?? err ?? "");
-  const meta3 = quotaMetadata(err?.quotaMeta);
-  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
-  const retryAfterMs = meta3.retryAfterMs ?? positiveNumber(err?.retryAfterMs) ?? (messageRetry ? positiveNumber(Number(messageRetry[1])) : void 0);
-  const lower = `${msg} ${meta3.text}`.toLowerCase();
-  const rawMeta = err?.quotaMeta;
-  const metaObj = rawMeta && typeof rawMeta === "object" ? rawMeta : null;
-  const hasGoMarker = lower.includes("provider.go-limit") || lower.includes("gousagelimiterror") || lower.includes("opencode go") && lower.includes("usage limit reached");
-  const hasNonGoLabel = Boolean(
-    typeof metaObj?.type === "string" && metaObj.type.trim() || typeof metaObj?.code === "string" && metaObj.code.trim()
-  );
-  const isGenericUpstream = lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
-  const explicit = hasGoMarker || Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== void 0;
-  if (!explicit) return { explicit: false };
-  return { explicit: true, ...retryAfterMs ? { retryAfterMs } : {} };
-}
-function awaitWithCallerSignal(promise2, signal) {
-  if (!signal) return promise2;
-  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise2.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      }
-    );
-  });
-}
-async function withGoRotationLock(dataDir, fn) {
-  if (!dataDir) return { locked: true, value: await fn() };
-  const dir = path5.join(dataDir, "locks");
-  fs7.mkdirSync(dir, { recursive: true, mode: 448 });
-  const lockPath = path5.join(dir, "go-rotation.lock");
-  let handle;
-  try {
-    handle = acquireIndexLock(lockPath);
-  } catch (err) {
-    return {
-      locked: false,
-      reason: `Could not acquire cross-process OpenCode Go rotation lock (${err.message}); deferring credential activation.`
-    };
-  }
-  try {
-    return { locked: true, value: await fn() };
-  } finally {
-    releaseIndexLock(handle);
-  }
-}
-async function collectCandidateAccounts(opts) {
-  const candidates = [];
-  let unverifiedCount = 0;
-  for (const cred of opts.creds) {
-    if (cred.id === opts.activeId) continue;
-    const lockedTs = opts.lockedUntil(cred.id, opts.nowMs);
-    if (lockedTs) {
-      opts.resetTimestamps.push(lockedTs);
-      continue;
-    }
-    try {
-      const usage = await opts.getUsage(cred, false, opts.signal);
-      if (!usage) {
-        unverifiedCount++;
-        continue;
-      }
-      if (isAccountHealthy(usage)) candidates.push({ id: cred.id, label: cred.label, usage });
-      else {
-        const resetTs = getDepletedResetTimestamp(usage, opts.nowMs);
-        if (resetTs) opts.resetTimestamps.push(resetTs);
-      }
-    } catch {
-      unverifiedCount++;
-    }
-  }
-  return { candidates, unverifiedCount };
-}
-async function verifyAndActivateGoCredential(opts) {
-  const locked = await withGoRotationLock(opts.dataDir, async () => {
-    let liveCreds;
-    try {
-      liveCreds = await opts.listGoCredentials();
-    } catch (err) {
-      return {
-        status: "deferred",
-        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${err.message}); preserving active credential.`
-      };
-    }
-    const liveActive = liveCreds.filter((c) => c.active);
-    if (liveActive.length !== 1) {
-      return {
-        status: "deferred",
-        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`
-      };
-    }
-    if (liveActive[0].id !== opts.expectedActiveId) {
-      return { status: "already_changed", current: liveActive[0] };
-    }
-    await opts.activateCredential(opts.bestId);
-    return { status: "activated" };
-  });
-  if (!locked.locked) return { status: "deferred", reason: locked.reason };
-  return locked.value;
-}
-
 // src/opencode/client.ts
 var OpenCodeHttpError = class extends Error {
   status;
@@ -41531,7 +41578,7 @@ var OpenCodeClient = class {
       ...typeof a.mode === "string" ? { mode: a.mode } : {}
     })).filter((a) => a.id.length > 0);
   }
-  async listModels(directory, signal) {
+  async listModels(directory, signal, opts) {
     const query = directory ? { "location[directory]": directory } : void 0;
     const parseModels = (raw) => {
       const list = unwrapData(raw);
@@ -41551,6 +41598,13 @@ var OpenCodeClient = class {
       }
       return out;
     };
+    if (opts?.hydrate) {
+      try {
+        await this.requestJson("GET", "/api/provider", { query, signal });
+      } catch {
+      }
+      return parseModels(await this.requestJson("GET", "/api/model", { query, signal }));
+    }
     const first = parseModels(await this.requestJson("GET", "/api/model", { query, signal }));
     if (first.length > 0) return first;
     await this.requestJson("GET", "/api/provider", { query, signal });
@@ -54590,7 +54644,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.2";
+var PLUGIN_VERSION = "0.4.3";
 
 // src/mcp/config-tools.ts
 import fs26 from "node:fs";
@@ -54801,12 +54855,26 @@ async function runReconciliation(runner, warnings) {
 }
 async function collectModelHealth(models, cwd, cfg, warnings) {
   const roleModelHealth = {};
+  const allRoles = [...ROLE_NAMES.map((r) => cfg.roles[r]), ...Object.values(cfg.customRoles)];
+  const configuredRefs = collectRoleModelRefs(allRoles);
+  const catalogKey = cwd ?? "";
   try {
-    let list = await models.listModels(cwd ?? "");
-    for (let attempt = 0; list.length === 0 && attempt < 2; attempt++) {
-      await new Promise((r) => setTimeout(r, 600));
-      models.invalidate(cwd ?? "");
-      list = await models.listModels(cwd ?? "");
+    let list = await models.listModels(catalogKey);
+    const needsRefresh = (items) => {
+      if (items.length === 0) return true;
+      const map2 = new Map(items.map((m) => [`${m.providerID}/${m.modelID}`, m]));
+      if (hasMissingConfiguredProvider(configuredRefs, map2)) return true;
+      const cd = models.getCooldownTracker();
+      return allRoles.some((rc) => evaluateRoleModelHealth(rc, map2, cd).status === "unavailable");
+    };
+    if (needsRefresh(list)) {
+      models.invalidate(catalogKey || void 0);
+      list = await models.listModels(catalogKey, { forceHydrate: true });
+      for (let attempt = 0; attempt < 2 && (list.length === 0 || hasMissingConfiguredProvider(configuredRefs, new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m])))); attempt++) {
+        await new Promise((r) => setTimeout(r, 600));
+        models.invalidate(catalogKey || void 0);
+        list = await models.listModels(catalogKey, { forceHydrate: true });
+      }
     }
     if (list.length === 0) {
       const modelError = "OpenCode returned an empty model catalog (0 models) after brief warm-up retry; if the service just restarted, retry aom_doctor in a few seconds or configure a provider in OpenCode.";
@@ -54816,12 +54884,11 @@ async function collectModelHealth(models, cwd, cfg, warnings) {
     const catalogMap = new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m]));
     const cooldowns = models.getCooldownTracker();
     let anyUnavailable = false;
-    const allRoles = [...ROLE_NAMES.map((r) => cfg.roles[r]), ...Object.values(cfg.customRoles)];
     for (const rc of allRoles) {
       const health = evaluateRoleModelHealth(rc, catalogMap, cooldowns);
       if (health.status === "unavailable") {
         anyUnavailable = true;
-        warnings.push(`Role "${rc.role}" has no live tool-capable model in its configured main/fallbacks ("${rc.model}"). Run aom_list_models and update via aom_configure_role.`);
+        warnings.push(formatUnavailableRoleWarning(rc, catalogMap));
       } else if (health.status === "cooling_down") {
         warnings.push(`Role "${rc.role}" configured models are currently in rate-limit cooldown ([${(health.coolingDownModels ?? []).join(", ")}]).`);
       }
@@ -54863,6 +54930,7 @@ async function collectConnectedDoctorState(ctx, state) {
     );
   }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);
+  state.doctorWarnings.push(...evaluateGoAccountOrderWarnings(state.opencodeGoAccounts));
 }
 function summarizeDoctorState(ctx, state) {
   const reconcileBlocked = isReconciliationBlocked(state.reconciliationError, state.reconciliation);
@@ -54979,7 +55047,8 @@ async function handleListModels(ctx, args) {
   const list = await ctx.models.listModels(cwd, {
     provider: args.provider,
     query: args.query,
-    freeOnly: args.freeOnly
+    freeOnly: args.freeOnly,
+    forceHydrate: Boolean(args.refresh)
   });
   return jsonResult({ count: list.length, models: list });
 }

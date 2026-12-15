@@ -1,10 +1,18 @@
 import { getEffectiveRoleConfig, type EffectiveConfig } from "./config.js";
-import { evaluateRoleModelHealth, ProviderCooldownTracker, type RoleModelHealthSummary } from "./model-health.js";
+import { evaluateRoleModelHealth, hasMissingConfiguredProvider, ProviderCooldownTracker, type RoleModelHealthSummary } from "./model-health.js";
 import type { OpenCodeClient } from "./opencode/client.js";
 import { formatModelRef, parseModelString } from "./security.js";
 import type { ModelInfo, ModelRef, RoleId } from "./types.js";
 
-export { evaluateRoleModelHealth, ProviderCooldownTracker, type RoleModelHealthSummary };
+export {
+  collectRoleModelRefs,
+  evaluateGoAccountOrderWarnings,
+  evaluateRoleModelHealth,
+  formatUnavailableRoleWarning,
+  hasMissingConfiguredProvider,
+  ProviderCooldownTracker,
+  type RoleModelHealthSummary,
+} from "./model-health.js";
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -310,24 +318,22 @@ export class ModelCatalogService {
   }
 
   private async fetchModelsWithColdRetry(
-    client: Pick<OpenCodeClient, "listModels">,
-    directory: string,
-    wasCold: boolean,
+    client: Pick<OpenCodeClient, "listModels">, directory: string, wasCold: boolean, forceHydrate = false,
   ): Promise<ModelInfo[]> {
-    const first = await client.listModels(directory);
-    if (first.length > 0 || !wasCold || this.coldRetryDelayMs === 0) return first;
+    const first = forceHydrate ? await client.listModels(directory, undefined, { hydrate: true }) : await client.listModels(directory);
+    if (first.length > 0 || (!wasCold && !forceHydrate) || this.coldRetryDelayMs === 0) return first;
     await new Promise((r) => setTimeout(r, this.coldRetryDelayMs));
-    return client.listModels(directory);
+    return forceHydrate ? client.listModels(directory, undefined, { hydrate: true }) : client.listModels(directory);
   }
 
-  private createFetchPromise(key: string, directory: string, fetchGen: number): Promise<CatalogCacheEntry> {
+  private createFetchPromise(key: string, directory: string, fetchGen: number, forceHydrate = false): Promise<CatalogCacheEntry> {
     let req: Promise<CatalogCacheEntry>;
     req = (async (): Promise<CatalogCacheEntry> => {
       const client = await this.getClient();
       const wasCold = !this.warmedDirs.has(key);
       await this.warmCatalog(client, key, directory, fetchGen);
       const [models, defaultModel] = await Promise.all([
-        this.fetchModelsWithColdRetry(client, directory, wasCold),
+        this.fetchModelsWithColdRetry(client, directory, wasCold, forceHydrate),
         client.getDefaultModel(directory).catch(() => null),
       ]);
       const entry: CatalogCacheEntry = { fetchedAt: Date.now(), models, defaultModel };
@@ -336,28 +342,22 @@ export class ModelCatalogService {
         this.pruneBoundedCache();
       }
       return entry;
-    })().finally(() => {
-      if (this.inflight.get(key) === req) this.inflight.delete(key);
-    });
+    })().finally(() => { if (this.inflight.get(key) === req) this.inflight.delete(key); });
     return req;
   }
 
-  private async ensureCatalog(directory: string, signal?: AbortSignal): Promise<CatalogCacheEntry> {
+  private async ensureCatalog(directory: string, signal?: AbortSignal, forceHydrate = false): Promise<CatalogCacheEntry> {
     const key = directory || "__default__";
-    // D026 + D027: Re-fetch if invalidated mid-flight so callers never receive stale invalidated catalog data;
-    // also honor caller AbortSignal without aborting shared inflight fetches for other live callers.
     for (let attempt = 0; attempt < 2; attempt++) {
       if (signal?.aborted) throw signal.reason ?? new Error("Aborted while loading model catalog");
       const cached = this.caches.get(key);
-      if (cached && Date.now() - cached.fetchedAt < this.ttlMs) return cached;
-
-      let req = this.inflight.get(key);
+      if (!forceHydrate && cached && Date.now() - cached.fetchedAt < this.ttlMs) return cached;
+      let req = forceHydrate ? undefined : this.inflight.get(key);
       const startGen = this.generation;
       if (!req) {
-        req = this.createFetchPromise(key, directory, this.generation);
+        req = this.createFetchPromise(key, directory, this.generation, forceHydrate);
         this.inflight.set(key, req);
       }
-
       const entry = await awaitWithSignal(req, signal);
       if (this.generation === startGen) return entry;
     }
@@ -366,9 +366,9 @@ export class ModelCatalogService {
 
   async listModels(
     directory: string,
-    filter: { provider?: string; query?: string; freeOnly?: boolean; signal?: AbortSignal } = {},
+    filter: { provider?: string; query?: string; freeOnly?: boolean; signal?: AbortSignal; forceHydrate?: boolean } = {},
   ): Promise<ModelInfo[]> {
-    const { models } = await this.ensureCatalog(directory, filter.signal);
+    const { models } = await this.ensureCatalog(directory, filter.signal, Boolean(filter.forceHydrate));
     let out = models;
     if (filter.provider) {
       const p = filter.provider.toLowerCase();
@@ -419,79 +419,48 @@ export class ModelCatalogService {
     return undefined;
   }
 
-  private async buildResolveContext(opts: ResolveModelChainOptions): Promise<ResolveContext> {
+  private async buildResolveContext(opts: ResolveModelChainOptions, forceHydrate = false): Promise<ResolveContext> {
     const roleCfg = getEffectiveRoleConfig(opts.config, opts.role);
     const configHint = opts.userConfigPath ?? "config.json";
     const warnings: string[] = [];
-
-    // Build configured allowlist for this role: [main, ...fallbacks]
     const { refs: configuredRefs, primary: rolePrimaryRef, allowedBaseKeys } = buildConfiguredRefs(roleCfg);
-
     const explicitTrimmed = opts.explicitModel?.trim();
     const explicitRef = explicitTrimmed ? parseModelString(explicitTrimmed) : undefined;
-    assertExplicitModelAllowed({
-      explicitRef,
-      explicitTrimmed,
-      allowedBaseKeys,
-      configuredRefs,
-      role: opts.role,
-      configHint,
-      allowAdHoc: opts.config.allowAdHocModelOverride,
-    });
-
-    const { models, defaultModel } = await this.ensureCatalog(opts.directory, opts.signal);
+    assertExplicitModelAllowed({ explicitRef, explicitTrimmed, allowedBaseKeys, configuredRefs, role: opts.role, configHint, allowAdHoc: opts.config.allowAdHocModelOverride });
+    const { models, defaultModel } = await this.ensureCatalog(opts.directory, opts.signal, forceHydrate);
     const catalogMap = indexCatalog(models);
     const requestedRefs = buildRequestedRefs({
-      explicitRef,
-      rolePrimaryRef,
-      configuredRefs,
-      defaultModel,
-      models,
-      strictModelPolicy: opts.config.strictModelPolicy,
-      strictExplicitModel: opts.strictExplicitModel,
-      cooldowns: this.cooldowns,
+      explicitRef, rolePrimaryRef, configuredRefs, defaultModel, models,
+      strictModelPolicy: opts.config.strictModelPolicy, strictExplicitModel: opts.strictExplicitModel, cooldowns: this.cooldowns,
     });
-
     const routerPreferredVariant = !explicitRef?.variant ? opts.preferredVariant?.trim() || undefined : undefined;
-    return {
-      configHint,
-      warnings,
-      explicitRef,
-      models,
-      catalogMap,
-      primaryRef: explicitRef ?? rolePrimaryRef,
-      requestedRefs,
-      routerPreferredVariant,
-    };
+    return { configHint, warnings, explicitRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
   }
 
   async resolveModelChain(opts: ResolveModelChainOptions): Promise<ResolveModelChainResult> {
-    const ctx = await this.buildResolveContext(opts);
-
+    let ctx = await this.buildResolveContext(opts, false);
+    let resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+    // Auto-hydrate once when the cached/cold catalog is empty, lacks all candidates, or is missing the primary provider (e.g. unhydrated opencode-go).
+    const needsHydrate = ctx.models.length === 0 || resolved.available.length === 0
+      || (!ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap));
+    if (needsHydrate) {
+      this.invalidate(opts.directory || undefined);
+      ctx = await this.buildResolveContext(opts, true);
+      resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+      const stillMissing = ctx.models.length === 0 || (resolved.available.length === 0 && hasMissingConfiguredProvider(ctx.requestedRefs, ctx.catalogMap));
+      if (stillMissing && this.coldRetryDelayMs > 0) {
+        await awaitWithSignal(new Promise<void>((r) => setTimeout(r, this.coldRetryDelayMs)), opts.signal);
+        this.invalidate(opts.directory || undefined);
+        ctx = await this.buildResolveContext(opts, true);
+        resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
+      }
+    }
     assertCatalogUsable(ctx.models, opts.directory, ctx.explicitRef, ctx.catalogMap);
-    const { available, incompatibleToolModels } = resolveCandidates(
-      ctx.requestedRefs,
-      ctx.catalogMap,
-      ctx.routerPreferredVariant,
-      opts.role,
-      ctx.warnings,
-    );
-    assertAvailable(
-      available,
-      ctx.requestedRefs,
-      incompatibleToolModels,
-      opts.role,
-      opts.config.strictModelPolicy,
-      ctx.configHint,
-    );
-
-    const ordered = this.filterReady(available, opts.role);
+    assertAvailable(resolved.available, ctx.requestedRefs, resolved.incompatibleToolModels, opts.role, opts.config.strictModelPolicy, ctx.configHint);
+    const ordered = this.filterReady(resolved.available, opts.role);
     const selected = ordered[0];
     const fallbackUsed = baseKey(ctx.primaryRef) !== baseKey(selected);
-    const fallbackReason = fallbackUsed
-      ? this.describeFallback(ctx.primaryRef, selected, ctx.catalogMap, incompatibleToolModels)
-      : undefined;
-
+    const fallbackReason = fallbackUsed ? this.describeFallback(ctx.primaryRef, selected, ctx.catalogMap, resolved.incompatibleToolModels) : undefined;
     return { selected, candidates: ordered, fallbackUsed, fallbackReason, warnings: ctx.warnings };
   }
 }

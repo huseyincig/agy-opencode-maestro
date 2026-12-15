@@ -52,6 +52,8 @@ Resolve worker questions from available context whenever possible. Ask the user 
 
 Preserve completed work and continue independent tasks when another task becomes blocked. Do not blindly repeat potentially completed operations.
 
+Do not abandon Maestro or alter user model configuration on a cold/partial catalog without refreshing the catalog (`aom_list_models({ refresh: true })`) and checking OpenCode Go account quotas first. Never manually switch away from an active healthy Go account (`< 100%`) to a fresher/later-resetting account; always exhaust the healthy account with the earliest reset date (`monthly.resetsAt` → `weekly.resetsAt`) first.
+
 ## Integration and Acceptance
 
 Evaluate worker results against the user's objective, actual artifacts and relevant evidence. Do not repeat specialist work merely to reproduce its report.

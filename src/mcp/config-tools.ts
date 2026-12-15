@@ -8,7 +8,10 @@ import {
 } from "../config.js";
 import { buildGlobalSettings, formatRoleSummary, toSafeRoleSummary } from "../config/display.js";
 import { controlCenterLauncher, type ControlCenterLauncher } from "../control-center-launcher.js";
-import { evaluateRoleModelHealth, type ModelCatalogService, type RoleModelHealthSummary } from "../models.js";
+import {
+  collectRoleModelRefs, evaluateGoAccountOrderWarnings, evaluateRoleModelHealth,
+  formatUnavailableRoleWarning, hasMissingConfiguredProvider, type ModelCatalogService, type RoleModelHealthSummary,
+} from "../models.js";
 
 export { toSafeRoleSummary } from "../config/display.js";
 import type { OpenCodeClient } from "../opencode/client.js";
@@ -23,17 +26,10 @@ import { PLUGIN_VERSION } from "../version.js";
 import { errorResult, jsonResult, OutputFormatEnum, RoleEnum } from "./schemas.js";
 
 export interface ConfigToolDeps {
-  server: McpServer;
-  dataDir: string;
-  pluginRoot?: string;
-  daemon: OpenCodeDaemonManager;
-  models: ModelCatalogService;
-  runner: TaskRunner;
-  runLogs: RunLogStore;
-  getClient: () => Promise<OpenCodeClient>;
-  awaitRootsReady: () => Promise<void>;
-  getMcpRoots: () => string[];
-  resolveToolCwd: (explicitCwd?: string) => string;
+  server: McpServer; dataDir: string; pluginRoot?: string;
+  daemon: OpenCodeDaemonManager; models: ModelCatalogService; runner: TaskRunner; runLogs: RunLogStore;
+  getClient: () => Promise<OpenCodeClient>; awaitRootsReady: () => Promise<void>;
+  getMcpRoots: () => string[]; resolveToolCwd: (explicitCwd?: string) => string;
   controlCenterLauncher?: ControlCenterLauncher;
 }
 
@@ -41,14 +37,9 @@ export interface ConfigToolDeps {
 export type ToolResult = ReturnType<typeof jsonResult>;
 
 interface ConfigHandlerContext {
-  dataDir: string;
-  pluginRoot?: string;
-  daemon: OpenCodeDaemonManager;
-  models: ModelCatalogService;
-  runner: TaskRunner;
-  runLogs: RunLogStore;
-  getClient: () => Promise<OpenCodeClient>;
-  getMcpRoots: () => string[];
+  dataDir: string; pluginRoot?: string;
+  daemon: OpenCodeDaemonManager; models: ModelCatalogService; runner: TaskRunner; runLogs: RunLogStore;
+  getClient: () => Promise<OpenCodeClient>; getMcpRoots: () => string[];
   resolveToolCwd: (explicitCwd?: string) => string;
   resolveOptionalCwd: (explicitCwd?: string) => string | undefined;
   controlCenterLauncher: ControlCenterLauncher;
@@ -125,12 +116,26 @@ async function collectModelHealth(
   models: ModelCatalogService, cwd: string | undefined, cfg: EffectiveConfig, warnings: string[],
 ): Promise<ModelHealth> {
   const roleModelHealth: Record<string, RoleModelHealthSummary> = {};
+  const allRoles = [...ROLE_NAMES.map((r) => cfg.roles[r]), ...Object.values(cfg.customRoles)];
+  const configuredRefs = collectRoleModelRefs(allRoles);
+  const catalogKey = cwd ?? "";
   try {
-    let list = await models.listModels(cwd ?? "");
-    for (let attempt = 0; list.length === 0 && attempt < 2; attempt++) {
-      await new Promise((r) => setTimeout(r, 600));
-      models.invalidate(cwd ?? "");
-      list = await models.listModels(cwd ?? "");
+    let list = await models.listModels(catalogKey);
+    const needsRefresh = (items: typeof list): boolean => {
+      if (items.length === 0) return true;
+      const map = new Map(items.map((m) => [`${m.providerID}/${m.modelID}`, m]));
+      if (hasMissingConfiguredProvider(configuredRefs, map)) return true;
+      const cd = models.getCooldownTracker();
+      return allRoles.some((rc) => evaluateRoleModelHealth(rc, map, cd).status === "unavailable");
+    };
+    if (needsRefresh(list)) {
+      models.invalidate(catalogKey || undefined);
+      list = await models.listModels(catalogKey, { forceHydrate: true });
+      for (let attempt = 0; attempt < 2 && (list.length === 0 || hasMissingConfiguredProvider(configuredRefs, new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m])))); attempt++) {
+        await new Promise((r) => setTimeout(r, 600));
+        models.invalidate(catalogKey || undefined);
+        list = await models.listModels(catalogKey, { forceHydrate: true });
+      }
     }
     if (list.length === 0) {
       const modelError = "OpenCode returned an empty model catalog (0 models) after brief warm-up retry; if the service just restarted, retry aom_doctor in a few seconds or configure a provider in OpenCode.";
@@ -140,12 +145,11 @@ async function collectModelHealth(
     const catalogMap = new Map(list.map((m) => [`${m.providerID}/${m.modelID}`, m]));
     const cooldowns = models.getCooldownTracker();
     let anyUnavailable = false;
-    const allRoles = [...ROLE_NAMES.map((r) => cfg.roles[r]), ...Object.values(cfg.customRoles)];
     for (const rc of allRoles) {
       const health = evaluateRoleModelHealth(rc, catalogMap, cooldowns);
       if (health.status === "unavailable") {
         anyUnavailable = true;
-        warnings.push(`Role "${rc.role}" has no live tool-capable model in its configured main/fallbacks ("${rc.model}"). Run aom_list_models and update via aom_configure_role.`);
+        warnings.push(formatUnavailableRoleWarning(rc, catalogMap));
       } else if (health.status === "cooling_down") {
         warnings.push(`Role "${rc.role}" configured models are currently in rate-limit cooldown ([${(health.coolingDownModels ?? []).join(", ")}]).`);
       }
@@ -207,6 +211,7 @@ async function collectConnectedDoctorState(ctx: ConfigHandlerContext, state: Doc
     );
   }
   state.opencodeGoAccounts = await ctx.runner.getGoAccountsSummary().catch(() => []);
+  state.doctorWarnings.push(...evaluateGoAccountOrderWarnings(state.opencodeGoAccounts));
 }
 
 function summarizeDoctorState(ctx: ConfigHandlerContext, state: DoctorState): ToolResult {
@@ -325,6 +330,7 @@ async function handleListModels(
     provider: args.provider,
     query: args.query,
     freeOnly: args.freeOnly,
+    forceHydrate: Boolean(args.refresh),
   });
   return jsonResult({ count: list.length, models: list });
 }

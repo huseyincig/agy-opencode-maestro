@@ -1,6 +1,8 @@
 import type { EffectiveRoleConfig } from "./config.js";
+import type { GoAccountStatusSummary, GoAccountUsage } from "./opencode/go-quota.js";
+import { selectBestHealthyAccount } from "./opencode/go-quota-helpers.js";
 import { parseModelString } from "./security.js";
-import type { ModelInfo } from "./types.js";
+import type { ModelInfo, ModelRef } from "./types.js";
 
 export interface RoleModelHealthSummary {
   status: "ok" | "fallback_only" | "cooling_down" | "unavailable";
@@ -160,4 +162,80 @@ export function evaluateRoleModelHealth(
     ...(toolIncapableModels.length > 0 ? { toolIncapableModels } : {}),
     ...(modalityWarnings.length > 0 ? { modalityWarnings } : {}),
   };
+}
+
+/** True when any configured model ref belongs to a provider with zero models in the catalog (unhydrated/partial catalog). */
+export function hasMissingConfiguredProvider(
+  refs: ReadonlyArray<Pick<ModelRef, "providerID">>,
+  catalogMap: ReadonlyMap<string, ModelInfo>,
+): boolean {
+  if (refs.length === 0) return false;
+  const presentProviders = new Set<string>();
+  for (const info of catalogMap.values()) presentProviders.add(info.providerID.toLowerCase());
+  return refs.some((ref) => !presentProviders.has(ref.providerID.toLowerCase()));
+}
+
+/** Collect all parsed provider refs from a list of role configs for partial-catalog detection. */
+export function collectRoleModelRefs(roles: ReadonlyArray<Pick<EffectiveRoleConfig, "model" | "fallbacks">>): ModelRef[] {
+  const refs: ModelRef[] = [];
+  for (const rc of roles) {
+    for (const raw of [rc.model, ...rc.fallbacks]) {
+      try { refs.push(parseModelString(raw)); } catch { /* ignore invalid */ }
+    }
+  }
+  return refs;
+}
+
+/** Diagnostic warning for an unavailable role, distinguishing an unhydrated/missing provider from a bad model id. */
+export function formatUnavailableRoleWarning(
+  rc: EffectiveRoleConfig,
+  catalogMap: ReadonlyMap<string, ModelInfo>,
+): string {
+  try {
+    const primary = parseModelString(rc.model);
+    if (hasMissingConfiguredProvider([primary], catalogMap)) {
+      return `Provider "${primary.providerID}" has no live models in OpenCode's catalog for role "${rc.role}" ("${rc.model}") even after catalog hydration; verify provider/credential state in OpenCode (do not replace user models automatically).`;
+    }
+  } catch { /* fall through */ }
+  return `Role "${rc.role}" has no live tool-capable model in its configured main/fallbacks ("${rc.model}"). Run aom_list_models and update via aom_configure_role.`;
+}
+
+function parseResetMs(resetsAt: string | null | undefined): number {
+  if (!resetsAt) return Number.POSITIVE_INFINITY;
+  const ts = Date.parse(resetsAt);
+  return Number.isFinite(ts) ? ts : Number.POSITIVE_INFINITY;
+}
+
+/** Warn when the active OpenCode Go credential is exhausted or resets strictly later than another healthy credential. */
+export function evaluateGoAccountOrderWarnings(accounts: ReadonlyArray<GoAccountStatusSummary>): string[] {
+  if (accounts.length < 2) return [];
+  const active = accounts.find((a) => a.active);
+  if (!active) return [];
+  const withUsage: Array<{ id: string; label: string; usage: GoAccountUsage; summary: GoAccountStatusSummary }> = [];
+  for (const acc of accounts) {
+    if (acc.rolling && acc.weekly && acc.monthly) {
+      withUsage.push({ id: acc.id, label: acc.label, usage: { rolling: acc.rolling, weekly: acc.weekly, monthly: acc.monthly }, summary: acc });
+    }
+  }
+  const best = selectBestHealthyAccount(withUsage);
+  if (!best || best.id === active.id) return [];
+  const bestPct = best.summary.bottleneckPercent ?? 0;
+  const bestMonthly = best.usage.monthly.resetsAt ?? "unknown";
+  if (!active.healthy) {
+    return [
+      `Active OpenCode Go account "${active.label}" is quota-exhausted while healthy account "${best.label}" (${bestPct}%, monthly resets ${bestMonthly}) is available; auto-rotation will switch on eligible quota errors.`,
+    ];
+  }
+  const activeMonthlyMs = parseResetMs(active.monthly?.resetsAt);
+  const bestMonthlyMs = parseResetMs(best.usage.monthly.resetsAt);
+  const activeWeeklyMs = parseResetMs(active.weekly?.resetsAt);
+  const bestWeeklyMs = parseResetMs(best.usage.weekly.resetsAt);
+  const resetsSooner = bestMonthlyMs < activeMonthlyMs
+    || (bestMonthlyMs === activeMonthlyMs && bestWeeklyMs < activeWeeklyMs);
+  if (!resetsSooner) return [];
+  const activePct = active.bottleneckPercent ?? 0;
+  const activeMonthly = active.monthly?.resetsAt ?? "unknown";
+  return [
+    `Active OpenCode Go account "${active.label}" (${activePct}%, monthly resets ${activeMonthly}) resets later than healthy account "${best.label}" (${bestPct}%, monthly resets ${bestMonthly}); prefer exhausting the soonest-resetting healthy account first.`,
+  ];
 }

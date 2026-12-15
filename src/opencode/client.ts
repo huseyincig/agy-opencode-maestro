@@ -198,7 +198,7 @@ export class OpenCodeClient {
       }))
       .filter((a) => a.id.length > 0);
   }
-  async listModels(directory?: string, signal?: AbortSignal): Promise<ModelInfo[]> {
+  async listModels(directory?: string, signal?: AbortSignal, opts?: { hydrate?: boolean }): Promise<ModelInfo[]> {
     const query = directory ? { "location[directory]": directory } : undefined;
     const parseModels = (raw: unknown): ModelInfo[] => {
       const list = unwrapData<unknown>(raw);
@@ -219,6 +219,15 @@ export class OpenCodeClient {
       }
       return out;
     };
+
+    if (opts?.hydrate) {
+      try {
+        await this.requestJson<unknown>("GET", "/api/provider", { query, signal });
+      } catch {
+        // Best-effort provider hydration when refreshing a non-empty catalog; /api/model below remains authoritative.
+      }
+      return parseModels(await this.requestJson<unknown>("GET", "/api/model", { query, signal }));
+    }
 
     const first = parseModels(await this.requestJson<unknown>("GET", "/api/model", { query, signal }));
     if (first.length > 0) return first;

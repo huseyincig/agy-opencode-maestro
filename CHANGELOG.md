@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-15
+
+Cold/partial OpenCode model catalog auto-hydration, accurate missing-provider diagnostics, and OpenCode Go soonest-reset-first quota discipline.
+
+### Fixed
+
+- **Automatic hydration of cold/partial model catalogs:** OpenCode can initially return a non-empty `/api/model` list before credential-backed providers such as `opencode-go` have hydrated. `OpenCodeClient.listModels(..., { hydrate: true })` now triggers best-effort `/api/provider` hydration before reading `/api/model` (falling back cleanly to `/api/model` on servers without `/api/provider`), and both `ModelCatalogService.resolveModelChain()` and `aom_doctor` automatically invalidate and hydrate once when configured providers or role candidates are missing from the cached catalog instead of caching a partial catalog for 30 seconds or failing with false `model_policy` / `unavailable` errors.
+- **Accurate missing-provider doctor warnings:** When an entire configured provider has zero live models even after hydration, `aom_doctor` now reports the missing provider/credential hydration state instead of instructing the orchestrator to overwrite user role models via `aom_configure_role`.
+- **OpenCode Go reset-order diagnostics:** `aom_doctor` now warns when the active Go credential is already quota-exhausted or resets strictly later (`monthly.resetsAt` / `weekly.resetsAt`) than another healthy credential.
+
+### Changed
+
+- **Orchestration & skill policy alignment (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`):** Explicitly documented refreshing partial/cold catalogs (`aom_list_models({ refresh: true })`) and checking `opencodeGoAccounts` before abandoning Maestro, and forbidding manual switching away from a healthy soonest-resetting Go account (`< 100%`) onto a fresher/later-resetting account.
+
 ## [0.4.2] - 2026-12-13
 
 Control Center and runtime security, concurrency, authorization, caching, and performance drill-down hardening release.
