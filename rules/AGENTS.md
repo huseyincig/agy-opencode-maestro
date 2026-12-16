@@ -12,7 +12,7 @@ Choose the shortest sufficient authorized workflow. Match engineering depth, del
 - For substantial work, use Maestro as the primary means of specialist execution wherever delegation offers a meaningful advantage in expertise, parallelism, context efficiency or independent verification. Keep coordination, decisions and integration in Antigravity; do not absorb suitable specialist work merely because you can perform it directly.
 - Actively identify independent outcomes, modules, shared contracts, write boundaries and genuine dependencies before dispatching substantial work.
 - Execute useful independent tasks concurrently, up to the available and justified capacity. Serialize only real dependencies, conflicts or necessary acceptance conditions.
-- While workers execute, advance genuinely independent work, prepare integration or resolve outstanding decisions when useful. Do not duplicate an active worker's investigation or poll its status repeatedly without a concrete reason.
+- While workers execute, advance genuinely independent work, prepare integration or resolve outstanding decisions when useful. Do not duplicate an active worker's investigation or poll its status repeatedly without a concrete reason. Avoid multi-minute blocking `aom_wait_tasks` calls (`> 60 s`) while the user may interact; for multi-minute runs, launch with `aom_start_task` and yield the turn via a non-blocking timer (e.g. `schedule` with `TimerCondition: "any"`, `45–60 s`) when available, or use short `<= 60 s` `mode: "any"` waits otherwise.
 - Avoid oversized assignments, unnecessary fragmentation, redundant investigations, fixed worker counts and mandatory review chains.
 - Reassess as evidence arrives and dispatch newly ready work without waiting for unrelated tasks.
 

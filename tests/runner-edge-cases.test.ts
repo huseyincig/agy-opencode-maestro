@@ -195,7 +195,7 @@ describe("runner edge cases, symlinks, caching & cancellation", () => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            data: [{ id: "beam-contributor", providerID: "opencode-go", name: "Beam", capabilities: { tools: true } }],
+            data: [{ id: "muse-ember-1.1", providerID: "opencode-go", name: "Muse Ember", capabilities: { tools: true } }],
           }),
         );
         return;

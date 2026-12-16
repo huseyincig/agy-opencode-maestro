@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-16
+
+Updated built-in recommended specialist model defaults and non-blocking user responsiveness guidance during multi-minute worker runs.
+
+### Changed
+
+- **Updated built-in role model defaults & example configs (`src/roles/definitions.ts`, `examples/config.example.json`, `examples/config.example.jsonc`, `examples/config.trusted-local.example.json`):** Refreshed recommended primary models, effort-tier variants, and fallback chains across all 7 built-in roles (`explorer`: `muse-ember-1.1#high`, `architect`/`coder`/`designer`: `deepseek-v4.1-flash#high`, `sentinel`: `muse-ember-1.1#max`, `writer`: `hy4-flash#high`, `vision`: `mimo-v2.6-flash`).
+- **Non-blocking wait responsiveness guidance (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`):** Guided Antigravity to avoid 240–300 s blocking `aom_wait_tasks` holds that freeze incoming user messages in `sending...`, preferring `aom_start_task` + non-blocking `45–60 s` timer wakeups (`schedule` with `TimerCondition: "any"`) for multi-minute runs and `<= 60 s` `mode: "any"` waits for short tasks.
+
 ## [0.4.3] - 2026-12-15
 
 Cold/partial OpenCode model catalog auto-hydration, accurate missing-provider diagnostics, and OpenCode Go soonest-reset-first quota discipline.

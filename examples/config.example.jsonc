@@ -73,16 +73,16 @@
   "roles": {
     // Read-only local + web/docs/MCP research analyst (built-in skill: codebase-investigation).
     "explorer": {
-      "model": "opencode-go/beam-contributor",
-      "variant": "xhigh",
+      "model": "opencode-go/muse-ember-1.1",
+      "variant": "high",
       "variantsByEffort": {
-        "fast": "high",
-        "balanced": "xhigh",
+        "fast": "medium",
+        "balanced": "high",
         "deep": "max"
       },
       "fallbacks": [
         "opencode-go/deepseek-v4.1-flash#high",
-        "opencode-go/muse-spark-1.3-contributor#xhigh"
+        "opencode-go/hy4-flash#high"
       ],
       "agent": null,
       "defaultSkills": [
@@ -106,12 +106,12 @@
       "model": "opencode-go/deepseek-v4.1-flash",
       "variant": "high",
       "variantsByEffort": {
-        "fast": "high",
+        "fast": "low",
         "balanced": "high",
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/muse-ember-1.1#max",
         "opencode-go/mimo-v2.6-flash"
       ],
       "agent": null,
@@ -128,16 +128,16 @@
 
     // Read-only security specialist & trust-boundary diff auditor (built-in skill: security-assessment).
     "sentinel": {
-      "model": "opencode-go/deepseek-v4.1-flash",
-      "variant": "high",
+      "model": "opencode-go/muse-ember-1.1",
+      "variant": "max",
       "variantsByEffort": {
-        "fast": "high",
+        "fast": "medium",
         "balanced": "high",
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/mimo-v2.6-flash",
-        "opencode-go/beam-contributor#max"
+        "opencode-go/deepseek-v4.1-flash#max",
+        "opencode-go/mimo-v2.6-flash"
       ],
       "agent": null,
       "defaultSkills": [
@@ -161,7 +161,7 @@
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/muse-spark-1.3-contributor#xhigh",
+        "opencode-go/muse-ember-1.1#max",
         "opencode-go/mimo-v2.6-flash"
       ],
       "agent": null,
@@ -298,15 +298,15 @@
 
     // Scoped UI/UX & frontend engineer with writeScope/worktree isolation (built-in skill: interface-design).
     "designer": {
-      "model": "opencode-go/muse-spark-1.3-contributor",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "variant": "high",
       "variantsByEffort": {
-        "fast": "medium",
+        "fast": "low",
         "balanced": "high",
-        "deep": "xhigh"
+        "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/deepseek-v4.1-flash#high",
+        "opencode-go/muse-ember-1.1#max",
         "opencode-go/mimo-v2.6-flash"
       ],
       "agent": null,
@@ -449,8 +449,8 @@
         "deep": "high"
       },
       "fallbacks": [
-        "opencode-go/beam-contributor#high",
-        "opencode-go/mimo-v2.6-flash"
+        "opencode-go/muse-ember-1.1#high",
+        "opencode-go/deepseek-v4.1-flash#low"
       ],
       "agent": null,
       "defaultSkills": [
@@ -481,7 +481,7 @@
         "deep": null
       },
       "fallbacks": [
-        "opencode-go/muse-spark-1.3-contributor#high",
+        "opencode-go/muse-ember-1.1#high",
         "opencode-go/hy4-flash#high"
       ],
       "agent": null,

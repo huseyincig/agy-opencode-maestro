@@ -108,13 +108,13 @@ describe("strict main+fallback policy, first-class config & deterministic task r
         variants: ["low", "high", "max"],
       },
       {
-        id: "opencode-go/muse-spark-1.3-contributor",
+        id: "opencode-go/muse-ember-1.1",
         providerID: "opencode-go",
-        modelID: "muse-spark-1.3-contributor",
-        name: "Muse Spark",
+        modelID: "muse-ember-1.1",
+        name: "Muse Ember",
         isFree: false,
         supportsTools: true,
-        variants: ["low", "medium", "high", "xhigh"],
+        variants: ["low", "medium", "high", "max"],
       },
     ];
     const fakeClient = {
@@ -146,12 +146,12 @@ describe("strict main+fallback policy, first-class config & deterministic task r
       modelID: "deepseek-v4.1-flash",
       variant: "max",
     });
-    // Fallback candidate (muse-spark#xhigh) does NOT support "max", so it MUST preserve its own configured "xhigh"
-    const fallbackCandidate = deepRes.candidates.find((c) => c.modelID === "muse-spark-1.3-contributor");
+    // Fallback candidate (muse-ember#max) preserves its own configured "max"
+    const fallbackCandidate = deepRes.candidates.find((c) => c.modelID === "muse-ember-1.1");
     expect(fallbackCandidate).toEqual({
       providerID: "opencode-go",
-      modelID: "muse-spark-1.3-contributor",
-      variant: "xhigh",
+      modelID: "muse-ember-1.1",
+      variant: "max",
     });
 
     // Explicit allowlisted model with custom variant is permitted
@@ -159,11 +159,11 @@ describe("strict main+fallback policy, first-class config & deterministic task r
       directory: workDir,
       role: "architect",
       config: cfg,
-      explicitModel: "opencode-go/muse-spark-1.3-contributor#medium",
+      explicitModel: "opencode-go/muse-ember-1.1#medium",
     });
     expect(allowlistedOverride.selected).toEqual({
       providerID: "opencode-go",
-      modelID: "muse-spark-1.3-contributor",
+      modelID: "muse-ember-1.1",
       variant: "medium",
     });
   });
@@ -201,7 +201,7 @@ describe("strict main+fallback policy, first-class config & deterministic task r
     expect(eff.allowAdHocModelOverride).toBe(false);
     expect(eff.autoRouting).toBe(false);
     expect(eff.roles.explorer.variant).toBe("high");
-    expect(eff.roles.explorer.model).toBe("opencode-go/beam-contributor#high");
+    expect(eff.roles.explorer.model).toBe("opencode-go/muse-ember-1.1#high");
     expect(eff.warnings.some((w) => w.includes("strictModelPolicy"))).toBe(true);
     expect(eff.warnings.some((w) => w.includes("allowAdHocModelOverride"))).toBe(true);
 
@@ -230,7 +230,7 @@ describe("strict main+fallback policy, first-class config & deterministic task r
     const rawSaved = JSON.parse(fs.readFileSync(first.configPath, "utf8"));
     expect(rawSaved.global.strictModelPolicy).toBe(true);
     expect(rawSaved.roles.architect.variantsByEffort.deep).toBe("max");
-    expect(rawSaved.roles.designer.variantsByEffort.deep).toBe("xhigh");
+    expect(rawSaved.roles.designer.variantsByEffort.deep).toBe("max");
     expect(rawSaved.roles.sentinel.defaultSkills).toEqual(["security-assessment"]);
   });
 
@@ -314,11 +314,11 @@ describe("strict main+fallback policy, first-class config & deterministic task r
           JSON.stringify({
             data: [
               {
-                id: "beam-contributor",
+                id: "muse-ember-1.1",
                 providerID: "opencode-go",
-                name: "Beam Contributor",
+                name: "Muse Ember",
                 capabilities: { tools: true },
-                variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} },
+                variants: { low: {}, medium: {}, high: {}, max: {} },
               },
               {
                 id: "deepseek-v4.1-flash",
@@ -340,13 +340,6 @@ describe("strict main+fallback policy, first-class config & deterministic task r
                 name: "MiMo Flash",
                 capabilities: { tools: true },
                 variants: {},
-              },
-              {
-                id: "muse-spark-1.3-contributor",
-                providerID: "opencode-go",
-                name: "Muse Spark",
-                capabilities: { tools: true },
-                variants: { low: {}, high: {}, xhigh: {} },
               },
               {
                 id: "claude-opus-5",
@@ -440,9 +433,9 @@ describe("strict main+fallback policy, first-class config & deterministic task r
       const rolesRes = await mcpClient.callTool({ name: "aom_list_roles", arguments: { cwd: workDir } });
       const roles = JSON.parse((rolesRes.content as Array<{ text: string }>)[0].text);
       expect(roles.configPaths.user).toBe(getUserConfigPath(dataDir));
-      expect(roles.roles.explorer.variantsByEffort).toEqual({ fast: "high", balanced: "xhigh", deep: "max" });
+      expect(roles.roles.explorer.variantsByEffort).toEqual({ fast: "medium", balanced: "high", deep: "max" });
 
-      // Omit role completely -> auto-routes security audit prompt to sentinel (deepseek-v4.1-flash#max) + deep effort
+      // Omit role completely -> auto-routes security audit prompt to sentinel (muse-ember-1.1#max) + deep effort
       const autoRes = await mcpClient.callTool({
         name: "aom_delegate_task",
         arguments: { prompt: "Perform a thorough security audit of our auth logic", cwd: workDir },
@@ -450,22 +443,22 @@ describe("strict main+fallback policy, first-class config & deterministic task r
       const autoBody = JSON.parse((autoRes.content as Array<{ text: string }>)[0].text);
       expect(autoBody.status).toBe("completed");
       expect(autoBody.role).toBe("sentinel");
-      expect(autoBody.modelUsed).toBe("opencode-go/deepseek-v4.1-flash#max");
+      expect(autoBody.modelUsed).toBe("opencode-go/muse-ember-1.1#max");
       expect(autoBody.routing.resolvedRole).toBe("sentinel");
       expect(autoBody.routing.resolvedEffort).toBe("deep");
       expect(createdSessions[0]).toEqual({
-        model: { providerID: "opencode-go", id: "deepseek-v4.1-flash", variant: "max" },
+        model: { providerID: "opencode-go", id: "muse-ember-1.1", variant: "max" },
         role: "sentinel",
       });
 
-      // Quick scan -> auto-routes to explorer + fast effort (high variant)
+      // Quick scan -> auto-routes to explorer + fast effort (medium variant)
       const fastRes = await mcpClient.callTool({
         name: "aom_delegate_task",
         arguments: { role: "auto", prompt: "Quick scan to list exported functions in src/", cwd: workDir },
       });
       const fastBody = JSON.parse((fastRes.content as Array<{ text: string }>)[0].text);
       expect(fastBody.role).toBe("explorer");
-      expect(fastBody.modelUsed).toBe("opencode-go/beam-contributor#high");
+      expect(fastBody.modelUsed).toBe("opencode-go/muse-ember-1.1#medium");
       expect(fastBody.routing.resolvedEffort).toBe("fast");
 
       // Ad-hoc unconfigured model is rejected

@@ -123,19 +123,19 @@ describe("batch DAG scheduling, coder scoping, logs & doctor checks", () => {
     const eff = loadEffectiveConfig({ dataDir, cwd: workDir });
     expect(eff.allowWorkspaceModelExpansion).toBe(false);
     expect(eff.maxFallbackAttempts).toBe(3); // clamped to user default cap
-    expect(eff.roles.explorer.model).toBe("opencode-go/beam-contributor#xhigh"); // external model rejected!
+    expect(eff.roles.explorer.model).toBe("opencode-go/muse-ember-1.1#high"); // external model rejected!
     expect(eff.roles.explorer.fallbacks).toEqual(["opencode-go/deepseek-v4.1-flash#high"]); // allowed pool member kept!
     expect(eff.warnings.some((w) => w.includes("anthropic/claude-opus-5"))).toBe(true);
 
-    // F15: Model-scoped cooldown on opencode-go/beam-contributor leaves opencode-go/deepseek-v4.1-flash ready on the SAME provider
+    // F15: Model-scoped cooldown on opencode-go/muse-ember-1.1 leaves opencode-go/deepseek-v4.1-flash ready on the SAME provider
     const models: ModelInfo[] = [
-      { id: "opencode-go/beam-contributor", providerID: "opencode-go", modelID: "beam-contributor", name: "Beam", isFree: false, supportsTools: true, variants: ["high", "xhigh", "max"] },
+      { id: "opencode-go/muse-ember-1.1", providerID: "opencode-go", modelID: "muse-ember-1.1", name: "Muse", isFree: false, supportsTools: true, variants: ["medium", "high", "max"] },
       { id: "opencode-go/deepseek-v4.1-flash", providerID: "opencode-go", modelID: "deepseek-v4.1-flash", name: "DeepSeek", isFree: false, supportsTools: true, variants: ["low", "high", "max"] },
     ];
     const cooldowns = new ProviderCooldownTracker();
-    cooldowns.markModelCooldown("opencode-go", "beam-contributor", 30_000);
+    cooldowns.markModelCooldown("opencode-go", "muse-ember-1.1", 30_000);
     expect(cooldowns.isCoolingDown("opencode-go")).toBe(false);
-    expect(cooldowns.isModelCoolingDown("opencode-go", "beam-contributor")).toBe(true);
+    expect(cooldowns.isModelCoolingDown("opencode-go", "muse-ember-1.1")).toBe(true);
     expect(cooldowns.isModelCoolingDown("opencode-go", "deepseek-v4.1-flash")).toBe(false);
 
     const svc = new ModelCatalogService({
@@ -148,7 +148,7 @@ describe("batch DAG scheduling, coder scoping, logs & doctor checks", () => {
     });
     const res = await svc.resolveModelChain({ directory: workDir, role: "explorer", config: eff });
     expect(res.selected.modelID).toBe("deepseek-v4.1-flash");
-    expect(res.fallbackReason).toContain('Model "opencode-go/beam-contributor"');
+    expect(res.fallbackReason).toContain('Model "opencode-go/muse-ember-1.1"');
   });
 
   it("streams paginated logs in bounded memory and protects active tasks during unified retention", () => {
@@ -290,7 +290,7 @@ describe("batch DAG scheduling, coder scoping, logs & doctor checks", () => {
         res.end(
           JSON.stringify({
             data: [
-              { id: "beam-contributor", providerID: "opencode-go", name: "Beam", capabilities: { tools: true }, variants: { high: {}, xhigh: {}, max: {} } },
+              { id: "muse-ember-1.1", providerID: "opencode-go", name: "Muse", capabilities: { tools: true }, variants: { medium: {}, high: {}, max: {} } },
               { id: "hy4-flash", providerID: "opencode-go", name: "HY4", capabilities: { tools: true }, variants: { none: {}, high: {} } },
               { id: "deepseek-v4.1-flash", providerID: "opencode-go", name: "DeepSeek", capabilities: { tools: true }, variants: { low: {}, high: {}, max: {} } },
             ],
@@ -446,7 +446,7 @@ describe("batch DAG scheduling, coder scoping, logs & doctor checks", () => {
       expect(doc.version).toBe(PLUGIN_VERSION);
       expect(doc.nativeAgents).toEqual([{ id: "build", name: "Build Agent", description: "Native build agent" }]);
       expect(doc.roleModelHealth.explorer.status).toBe("ok");
-      expect(doc.roleModelHealth.vision.status).toBe("fallback_only"); // deepseek-v4.1-flash fallback is live!
+      expect(doc.roleModelHealth.vision.status).toBe("fallback_only"); // muse-ember-1.1 fallback is live!
 
       // F21 + F18: needs_input detection + native agent forwarding
       const qRes = await mcpClient.callTool({

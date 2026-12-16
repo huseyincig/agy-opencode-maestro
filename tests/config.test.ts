@@ -31,7 +31,7 @@ describe("two-tier config & security boundary", () => {
         global: { maxConcurrency: 99 },
         roles: {
           writer: {
-            model: "opencode-go/beam-contributor",
+            model: "opencode-go/muse-ember-1.1",
             defaultSkills: ["project-skill"],
             allowedWriteGlobs: ["**/*"],
           },
@@ -43,7 +43,7 @@ describe("two-tier config & security boundary", () => {
 
     const eff = loadEffectiveConfig({ dataDir, cwd: workspaceDir });
     expect(eff.maxConcurrency).toBe(4);
-    expect(eff.roles.writer.model).toBe("opencode-go/beam-contributor");
+    expect(eff.roles.writer.model).toBe("opencode-go/muse-ember-1.1");
     expect(eff.roles.writer.defaultSkills).toEqual(["global-skill", "project-skill"]);
     expect(eff.roles.writer.allowedWriteGlobs).not.toContain("**/*");
     expect(eff.roles.coder.allowedShellPatterns).not.toContain("*");
@@ -91,7 +91,7 @@ describe("two-tier config & security boundary", () => {
       mode: "reset",
       patch: {},
     });
-    expect(reset.effective.roles.explorer.model).toBe("opencode-go/beam-contributor#xhigh");
+    expect(reset.effective.roles.explorer.model).toBe("opencode-go/muse-ember-1.1#high");
     expect(reset.effective.roles.explorer.defaultSkills).toEqual(["codebase-investigation"]);
 
     expect(() =>
@@ -114,7 +114,7 @@ describe("two-tier config & security boundary", () => {
     expect(fresh.stallThresholdMs).toBe(120_000);
     expect(fresh.allowAgentPolicyEscalation).toBe(false);
     expect(fresh.allowExternalCwd).toBe(false);
-    expect(fresh.roles.architect.variantsByEffort).toEqual({ fast: "high", balanced: "high", deep: "max" });
+    expect(fresh.roles.architect.variantsByEffort).toEqual({ fast: "low", balanced: "high", deep: "max" });
 
     const examplePath = path.join(repoRoot, "examples", "config.example.json");
     fs.copyFileSync(examplePath, path.join(dataDir, "config.json"));

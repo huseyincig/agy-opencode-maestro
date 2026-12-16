@@ -92,7 +92,7 @@ describe("OpenCode v2 wire protocol, writer locks & task steering", () => {
         res.end(
           JSON.stringify({
             data: [
-              { id: "beam-contributor", providerID: "opencode-go", name: "Beam", capabilities: { tools: true } },
+              { id: "muse-ember-1.1", providerID: "opencode-go", name: "Muse Ember", capabilities: { tools: true } },
               { id: "deepseek-v4.1-flash", providerID: "opencode-go", name: "DeepSeek", capabilities: { tools: true } },
               { id: "hy4-flash", providerID: "opencode-go", name: "HY4", capabilities: { tools: true } },
               { id: "mimo-v2.6-flash", providerID: "opencode-go", name: "MiMo", capabilities: { tools: true } },
@@ -248,7 +248,7 @@ describe("OpenCode v2 wire protocol, writer locks & task steering", () => {
       mode = "v2-events";
       const r1 = await runner.runSync({ role: "explorer", prompt: "Inspect", cwd: workDir, skills: ["MySkill"] });
       expect(r1.status).toBe("completed");
-      expect(capturedSessionModels[0]).toEqual({ providerID: "opencode-go", id: "beam-contributor" });
+      expect(capturedSessionModels[0]).toEqual({ providerID: "opencode-go", id: "muse-ember-1.1" });
       expect(instructionKeys).toContain("agy-skill.myskill");
       expect(capturedPermBodies).toEqual([
         expect.objectContaining({ decision: "reject" }),

@@ -68,13 +68,13 @@ describe("P05 F-10A + F-13A: event-driven progress, persisted telemetry, and fee
 
     const modelsList: ModelInfo[] = [
       {
-        id: "opencode-go/beam-contributor",
+        id: "opencode-go/muse-ember-1.1",
         providerID: "opencode-go",
-        modelID: "beam-contributor",
-        name: "Beam",
+        modelID: "muse-ember-1.1",
+        name: "Muse",
         isFree: false,
         supportsTools: true,
-        variants: ["high", "xhigh", "max"],
+        variants: ["medium", "high", "max"],
       },
     ];
 
@@ -100,8 +100,8 @@ describe("P05 F-10A + F-13A: event-driven progress, persisted telemetry, and fee
           role: "assistant",
           id: "msg_p05_1",
           providerID: "opencode-go",
-          modelID: "beam-contributor",
-          variant: "xhigh",
+          modelID: "muse-ember-1.1",
+          variant: "high",
           tokens: { input: 500, output: 100, cache: { read: 4500, write: 1200 } },
           content: [{ type: "text", text: "Done." }],
         },
@@ -137,7 +137,7 @@ describe("P05 F-10A + F-13A: event-driven progress, persisted telemetry, and fee
 
     // Check persisted telemetry fields on disk!
     const persisted = runLogs.getTaskRecord(res.taskId);
-    expect(persisted?.actualModelUsed).toBe("opencode-go/beam-contributor#xhigh");
+    expect(persisted?.actualModelUsed).toBe("opencode-go/muse-ember-1.1#high");
     expect(typeof persisted?.queueMs).toBe("number");
     expect(typeof persisted?.executionMs).toBe("number");
     expect(persisted?.permissionRejectionCount).toBe(2);

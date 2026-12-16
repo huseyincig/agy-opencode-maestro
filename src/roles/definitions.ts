@@ -150,11 +150,11 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     name: "explorer",
     description:
       "Read-only local and external research analyst for codebase exploration, dependency tracing, web research, official docs, and authorized research MCP lookups.",
-    defaultModel: "opencode-go/beam-contributor#xhigh",
-    defaultVariantsByEffort: { fast: "high", balanced: "xhigh", deep: "max" },
+    defaultModel: "opencode-go/muse-ember-1.1#high",
+    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
       "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/muse-spark-1.3-contributor#xhigh",
+      "opencode-go/hy4-flash#high",
     ],
     defaultSkills: ["codebase-investigation"],
     defaultWriteGlobs: [],
@@ -166,9 +166,9 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     description:
       "Read-only systems architect for technical solution design, component boundaries, algorithms, performance, scalability, trade-offs, and blind diff reviews.",
     defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
+    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#xhigh",
+      "opencode-go/muse-ember-1.1#max",
       "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["architecture-review"],
@@ -180,11 +180,11 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     name: "sentinel",
     description:
       "Read-only security specialist for threat modeling, trust boundary audits, vulnerability analysis, secret/permission checks, and security-focused diff reviews.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "high", balanced: "high", deep: "max" },
+    defaultModel: "opencode-go/muse-ember-1.1#max",
+    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
+      "opencode-go/deepseek-v4.1-flash#max",
       "opencode-go/mimo-v2.6-flash",
-      "opencode-go/beam-contributor#max",
     ],
     defaultSkills: ["security-assessment"],
     defaultWriteGlobs: [],
@@ -198,7 +198,7 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultModel: "opencode-go/deepseek-v4.1-flash#high",
     defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#xhigh",
+      "opencode-go/muse-ember-1.1#max",
       "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["implementation-verification"],
@@ -210,10 +210,10 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     name: "designer",
     description:
       "Scoped UI/UX and frontend engineering specialist authorized to design and implement interfaces, layouts, interactions, and accessibility within assigned writeScope or isolated git worktree.",
-    defaultModel: "opencode-go/muse-spark-1.3-contributor#high",
-    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "xhigh" },
+    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
+    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/deepseek-v4.1-flash#high",
+      "opencode-go/muse-ember-1.1#max",
       "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["interface-design"],
@@ -228,8 +228,8 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultModel: "opencode-go/hy4-flash#high",
     defaultVariantsByEffort: { fast: "none", balanced: "high", deep: "high" },
     defaultFallbacks: [
-      "opencode-go/beam-contributor#high",
-      "opencode-go/mimo-v2.6-flash",
+      "opencode-go/muse-ember-1.1#high",
+      "opencode-go/deepseek-v4.1-flash#low",
     ],
     defaultSkills: ["technical-writing"],
     defaultWriteGlobs: [...DEFAULT_WRITER_GLOBS],
@@ -243,7 +243,7 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultModel: "opencode-go/mimo-v2.6-flash",
     defaultVariantsByEffort: { fast: null, balanced: null, deep: null },
     defaultFallbacks: [
-      "opencode-go/muse-spark-1.3-contributor#high",
+      "opencode-go/muse-ember-1.1#high",
       "opencode-go/hy4-flash#high",
     ],
     defaultSkills: ["interface-inspection"],

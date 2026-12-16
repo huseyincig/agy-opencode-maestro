@@ -22,11 +22,11 @@ describe("roles & permission rulesets", () => {
 
   it("defines all 7 specialist roles with expected default models and 1:1 built-in worker skills", () => {
     expect(ROLE_NAMES).toEqual(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
-    expect(ROLE_DEFINITIONS.explorer.defaultModel).toBe("opencode-go/beam-contributor#xhigh");
+    expect(ROLE_DEFINITIONS.explorer.defaultModel).toBe("opencode-go/muse-ember-1.1#high");
     expect(ROLE_DEFINITIONS.architect.defaultModel).toBe("opencode-go/deepseek-v4.1-flash#high");
-    expect(ROLE_DEFINITIONS.sentinel.defaultModel).toBe("opencode-go/deepseek-v4.1-flash#high");
+    expect(ROLE_DEFINITIONS.sentinel.defaultModel).toBe("opencode-go/muse-ember-1.1#max");
     expect(ROLE_DEFINITIONS.coder.defaultModel).toBe("opencode-go/deepseek-v4.1-flash#high");
-    expect(ROLE_DEFINITIONS.designer.defaultModel).toBe("opencode-go/muse-spark-1.3-contributor#high");
+    expect(ROLE_DEFINITIONS.designer.defaultModel).toBe("opencode-go/deepseek-v4.1-flash#high");
     expect(ROLE_DEFINITIONS.writer.defaultModel).toBe("opencode-go/hy4-flash#high");
     expect(ROLE_DEFINITIONS.vision.defaultModel).toBe("opencode-go/mimo-v2.6-flash");
 

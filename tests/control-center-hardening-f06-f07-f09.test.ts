@@ -381,8 +381,8 @@ function setupRunner(opts: { failUnarchive?: boolean } = {}): { runner: TaskRunn
   let createCount = 0; let promptCount = 0;
   const messagesBySession = new Map<string, unknown[]>();
   const modelsList: ModelInfo[] = [{
-    id: "opencode-go/beam-contributor", providerID: "opencode-go", modelID: "beam-contributor", name: "Beam",
-    isFree: false, contextLimit: 100_000, supportsTools: true, variants: ["high", "xhigh", "max"],
+    id: "opencode-go/muse-ember-1.1", providerID: "opencode-go", modelID: "muse-ember-1.1", name: "Muse",
+    isFree: false, contextLimit: 100_000, supportsTools: true, variants: ["medium", "high", "max"],
   }];
   const client = {
     listModels: vi.fn(async () => modelsList), getDefaultModel: vi.fn(async () => null),

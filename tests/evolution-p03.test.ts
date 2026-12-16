@@ -160,14 +160,14 @@ describe("P03 F-08: verified session unarchive, native context saturation, and r
 
     const modelsList: ModelInfo[] = [
       {
-        id: "opencode-go/beam-contributor",
+        id: "opencode-go/muse-ember-1.1",
         providerID: "opencode-go",
-        modelID: "beam-contributor",
-        name: "Beam",
+        modelID: "muse-ember-1.1",
+        name: "Muse",
         isFree: false,
         contextLimit: opts.contextLimit ?? 100_000,
         supportsTools: true,
-        variants: ["high", "xhigh", "max"],
+        variants: ["medium", "high", "max"],
       },
     ];
 

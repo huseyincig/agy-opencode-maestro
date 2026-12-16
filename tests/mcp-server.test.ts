@@ -89,8 +89,8 @@ describe("MCP server (all 16 aom_* tools)", () => {
         res.end(
           JSON.stringify({
             data: [
-              { id: "beam-contributor", providerID: "opencode-go", name: "Beam Contributor", capabilities: { tools: true }, variants: [{ id: "low" }, { id: "high" }, { id: "xhigh" }] },
-              { id: "hy4-flash", providerID: "opencode-go", name: "HY4 Flash", capabilities: { tools: true }, variants: [{ id: "low" }] },
+              { id: "muse-ember-1.1", providerID: "opencode-go", name: "Muse Ember", capabilities: { tools: true }, variants: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "max" }] },
+              { id: "hy4-flash", providerID: "opencode-go", name: "HY4 Flash", capabilities: { tools: true }, variants: [{ id: "none" }, { id: "high" }] },
             ],
           }),
         );
@@ -227,8 +227,8 @@ describe("MCP server (all 16 aom_* tools)", () => {
 
       const roles = await callJson("aom_list_roles", { cwd: workDir });
       expect(Object.keys(roles.roles).sort()).toEqual(["architect", "coder", "designer", "explorer", "sentinel", "vision", "writer"]);
-      expect(roles.roles.explorer.variant).toBe("xhigh");
-      expect(roles.roles.explorer.availableVariants).toEqual(["low", "high", "xhigh"]);
+      expect(roles.roles.explorer.variant).toBe("high");
+      expect(roles.roles.explorer.availableVariants).toEqual(["low", "medium", "high", "max"]);
       expect(roles.roles.architect.variant).toBe("high");
       expect(roles.roles.designer.variant).toBe("high");
 
@@ -243,7 +243,7 @@ describe("MCP server (all 16 aom_* tools)", () => {
         role: "explorer",
         variant: "low",
       });
-      expect(cfgVariant.effective.roles.explorer.model).toBe("opencode-go/beam-contributor#low");
+      expect(cfgVariant.effective.roles.explorer.model).toBe("opencode-go/muse-ember-1.1#low");
 
       const cfg = await callJson("aom_configure_role", {
         scope: "user",

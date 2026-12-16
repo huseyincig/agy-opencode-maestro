@@ -112,7 +112,12 @@ Choose time budgets deliberately (milliseconds in tool inputs):
 - **Batch (`aom_delegate_batch`):** Overall deadline (default 240 s, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
 - **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
 
-Use `aom_start_task` without an explicit timeout for uncertain-duration work and collect with `aom_wait_tasks`. Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
+Use `aom_start_task` without an explicit timeout for uncertain-duration work. Keep user chat responsive while workers execute:
+
+- **Short / fast tasks (`< ~60 s`):** Collect with `aom_wait_tasks` using `mode: "any"` and a brief wait window (`30–60 s`).
+- **Multi-minute / parallel runs:** Do **not** lock the turn inside a 240–300 s blocking `aom_wait_tasks` call (which queues user messages in `sending...` until the call returns). Launch workers with `aom_start_task`, give a one-line status update, and — when running in Antigravity or another host with a non-blocking timer — schedule a `45–60 s` wakeup (`schedule` with `TimerCondition: "any"`) and end the turn so user messages are answered immediately while workers keep running in the background. On hosts without non-blocking timers, use `<= 60 s` `mode: "any"` `aom_wait_tasks` windows rather than 240–300 s blocks.
+
+Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
 
 ## 6. Continue, handoff, collaborate and accept
 
