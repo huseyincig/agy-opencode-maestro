@@ -207,6 +207,11 @@ export async function steerTask(
         'Wait until status="running" or cancel and re-submit.',
     );
   }
+  if (t.status === "queued") {
+    throw new Error(
+      `Cannot steer task "${taskId}" while it is queued waiting for execution slots. Wait until status="running" or cancel and re-submit.`,
+    );
+  }
   if (!t.sessionId) {
     throw new Error(`Cannot steer task "${taskId}": task or OpenCode session not found.`);
   }
@@ -330,19 +335,19 @@ export async function cancelTask(
     }
     return {
       taskId,
-      cancelled: true,
+      cancelled: t.status === "cancelled",
       status: t.status,
       ...(worktreeRemoved !== undefined ? { worktreeRemoved } : {}),
     };
   }
   return withTaskLifecycle(t, async () => {
-    let cancelled = false;
     if (isTaskCancellable(state, taskId, t)) {
       await cancelActiveTask(state, t);
-      cancelled = true;
+      if (t.status === "needs_input") {
+        await cancelNeedsInputTask(state, t);
+      }
     } else if (t.status === "needs_input") {
       await cancelNeedsInputTask(state, t);
-      cancelled = true;
     }
     let worktreeRemoved: boolean | undefined;
     if (opts.cleanupWorktree && t.worktreePath) {
@@ -350,7 +355,7 @@ export async function cancelTask(
     }
     return {
       taskId,
-      cancelled,
+      cancelled: t.status === "cancelled",
       status: t.status,
       ...(worktreeRemoved !== undefined ? { worktreeRemoved } : {}),
     };

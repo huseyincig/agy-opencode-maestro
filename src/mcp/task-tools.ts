@@ -306,8 +306,8 @@ async function handleWaitTasks(
   });
 }
 
-async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string }): Promise<ToolResult> {
-  return jsonResult(ctx.runner.getStatus(args.taskId));
+async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string; activeOnly?: boolean; taskIds?: string[]; limit?: number }): Promise<ToolResult> {
+  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit }));
 }
 
 async function handleTaskLogs(
@@ -352,7 +352,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 1. aom_delegate_task
   server.tool(
     "aom_delegate_task",
-    "Run one specialist OpenCode v2 worker synchronously and return a compact structured summary.",
+    "Run one specialist OpenCode v2 worker to completion (up to 30 min) and return a compact structured summary. Auto-backgrounds on hosts supporting per-tool backgrounding; on hosts without tool backgrounding, prefer aom_start_task for multi-minute work to keep chat responsive.",
     TaskPayloadFields,
     (args, extra) => runToolHandler(awaitRootsReady, () => handleDelegateTask(ctx, args as TaskInput, extra)),
   );
@@ -360,7 +360,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 2. aom_delegate_batch
   server.tool(
     "aom_delegate_batch",
-    "Run up to 10 specialist OpenCode v2 tasks in parallel, with optional topological dependsOn waves.",
+    "Run up to 10 specialist OpenCode v2 tasks in parallel (to completion, up to 30 min), with optional topological dependsOn waves. Auto-backgrounds on hosts supporting per-tool backgrounding; on hosts without tool backgrounding, prefer aom_start_task for multi-minute work to keep chat responsive.",
     {
       tasks: z.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
@@ -399,7 +399,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 4. aom_wait_tasks
   server.tool(
     "aom_wait_tasks",
-    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting.",
+    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode \"all\" and summaryMode \"full\"; window expiry never cancels workers. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode \"any\" with timeoutMs <= 60000.",
     {
       taskIds: z.array(z.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: z.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
@@ -415,9 +415,12 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 5. aom_task_status
   server.tool(
     "aom_task_status",
-    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks.",
+    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, and limit; on large histories use activeOnly: true or limit to avoid dumping every retained task.",
     {
-      taskId: z.string().optional().describe("Optional taskId; omit to list all active and recent tasks."),
+      taskId: z.string().min(1).max(128).optional().describe("Optional taskId; when set, returns the exact single snapshot object and ignores list filters (activeOnly/taskIds/limit). Omit to list tasks."),
+      activeOnly: z.boolean().optional().describe("When true, return only active/attention tasks (queued, running, needs_input)."),
+      taskIds: z.array(z.string().min(1).max(128)).min(1).max(50).optional().describe("Return only tasks matching these IDs (max 50; unknown IDs are ignored)."),
+      limit: z.number().int().min(1).max(200).optional().describe("Cap returned list to the newest N tasks (1–200)."),
     },
     (args) => runToolHandler(noRoots, () => handleTaskStatus(ctx, args)),
   );
@@ -438,7 +441,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 7. aom_steer_task
   server.tool(
     "aom_steer_task",
-    "Send a live course-correction, answer a worker's needs_input question, or resume a finished worker session.",
+    "Send a live course-correction, answer a worker's needs_input question, or resume a finished worker session. On a finished/needs_input task this returns immediately after resume preparation while the resumed turn runs asynchronously; collect the result via aom_wait_tasks or aom_task_status.",
     {
       taskId: z.string().describe("Task ID to steer, answer, or resume."),
       message: z.string().describe("Follow-up, answer, or steering instruction."),
@@ -450,7 +453,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
         .max(1_800_000)
         .optional()
         .describe(
-          "Optional hard timeout in ms (1000–1800000) when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
+          "Optional hard timeout in ms (1000–1800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
         ),
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args)),

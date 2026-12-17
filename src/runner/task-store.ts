@@ -131,16 +131,39 @@ function ensureHydratedWorktreeStatus(t: ManagedTask): void {
   }
 }
 
-export function getStatus(state: RunnerState, taskId?: string): TaskSnapshot | TaskSnapshot[] {
+export interface TaskStatusFilter {
+  activeOnly?: boolean;
+  taskIds?: string[];
+  limit?: number;
+}
+
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "needs_input"]);
+
+export function getStatus(
+  state: RunnerState,
+  taskId?: string,
+  filter: TaskStatusFilter = {},
+): TaskSnapshot | TaskSnapshot[] {
   if (taskId) {
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
     ensureHydratedWorktreeStatus(t);
     return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
   }
-  return Array.from(state.tasks.values())
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+  let tasks = Array.from(state.tasks.values());
+  if (filter.taskIds !== undefined) {
+    const wanted = new Set(filter.taskIds);
+    tasks = tasks.filter((t) => wanted.has(t.taskId));
+  }
+  if (filter.activeOnly === true) {
+    tasks = tasks.filter((t) => ACTIVE_STATUSES.has(state.resumingTasks.has(t.taskId) ? "queued" : t.status));
+  }
+  tasks.sort((a, b) => b.startedAt - a.startedAt);
+  if (filter.limit !== undefined) {
+    const limit = Math.max(0, Math.trunc(filter.limit));
+    tasks = tasks.slice(0, limit);
+  }
+  return tasks.map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
 }
 
 function formatCharCount(chars: number): string {

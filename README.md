@@ -1,7 +1,7 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.4.4](https://img.shields.io/badge/Version-v0.4.4-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![Version: v0.4.5](https://img.shields.io/badge/Version-v0.4.5-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
 [![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
@@ -22,9 +22,9 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 The project's recorded acceptance baseline on **11 December 2026** used **OpenCode v2.5.1** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 412/412 tests across 67 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution liveness watchdogs, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, protocol-first incomplete-turn recovery, whole-file reviewer diff packing, two-tier run retention, scoped verification evidence, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
-- **Static and package validation:** recorded passing results for `npm run typecheck`, `npm run validate`, reproducible `dist/server.mjs` build and `agy plugin validate . --strict`.
-- **Live MCP/OpenCode acceptance:** recorded checks of discovery tools (`aom_doctor` on OpenCode v2.5.1), end-to-end multimodal image inspection (`vision` role with native PNG `attachments[]`), unauthorized CWD rejection, native-agent permission behavior, writer and coder scopes, three concurrent non-overlapping coders, two serialized same-file coders, nested-directory worktree execution and asynchronous task lifecycle tools.
+- **Automated unit and regression suite:** 673/673 tests across 83 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution liveness watchdogs, Antigravity `mcp_config.json` per-tool `background: "always"` and validator contracts, `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`), `AbortSignal` cancellation propagation, Control Center SSE/auth/singleton locking, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, protocol-first incomplete-turn recovery, whole-file reviewer diff packing, two-tier run retention, scoped verification evidence, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
+- **Static and package validation:** passing results for `npm run typecheck`, `npm run validate`, reproducible 4-bundle build (`dist/server.mjs`, `dist/control-center.mjs`, `dist/control-center-ui.js`, `dist/control-center-ui.css`), examples parity, `npm audit` (0 vulnerabilities) and `agy plugin validate . --strict`.
+- **Live host & OpenCode acceptance:** recorded checks on OpenCode v2.5.1 (discovery, multimodal `vision` PNG attachments, CWD/permission/write-scope boundaries, parallel/serialized coders, worktrees, async lifecycle) plus live `agy 1.5.32` + OpenCode v2.6.0 checks confirming per-tool `background: "always"` reactive completion wakeup, non-blocking parallel ad-hoc dispatch, inline `aom_task_status({ activeOnly: true })`, and MCP cancellation propagation via `manage_task kill`.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
 
 | Component | Acceptance baseline | Interface |
@@ -48,6 +48,7 @@ Re-run the relevant checks below when changing the implementation or validating 
 - **Main-model preference and recovery:** configured model candidates, effort/variant mapping, model/provider cooldowns and optional native OpenCode Go account rotation.
 - **Skill discovery:** project, global, bundled and native OpenCode skill catalogs with bounded injection and separate injected/recommended/used reporting.
 - **Recoverable operational evidence:** persisted task records, redacted JSONL logs, bounded handoffs, reconciliation and optional live terminal statusline.
+- **Host-native background execution & compact status:** On Antigravity, `mcp_config.json` sets per-tool `background: "always"` for `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`, so multi-minute runs do not freeze the chat turn and completion wakes the coordinator reactively; `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`) inspects active/recent work without dumping full history.
 
 ---
 
@@ -80,6 +81,8 @@ Ask Antigravity:
 > Run `aom_doctor` and show me the active OpenCode models and Maestro roles.
 
 On first run, Maestro materializes its user configuration if needed. Use `configPaths.user` from `aom_doctor` or `aom_list_roles` to locate the actual file. Existing user configuration is not replaced merely by updating the examples.
+
+`mcp_config.json` configures Antigravity native `background: "always"` on `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks` (long-running calls stay non-blocking with reactive completion wakeup), while `aom_start_task`, `aom_steer_task`, `aom_task_status`, `aom_cancel_task` and `aom_doctor` stay immediate foreground tools. Non-Antigravity MCP hosts (e.g. Claude Code, Codex) have no per-tool backgrounding, so use `aom_start_task` plus short `mode: "any"` waits there instead of long synchronous calls.
 
 ### Rules and skills
 
@@ -192,13 +195,13 @@ The live tool schemas define supported arguments and limits. See the [operationa
 
 | Tool | Purpose |
 | :--- | :--- |
-| `aom_delegate_task` | Execute one task synchronously and return the result |
-| `aom_delegate_batch` | Execute up to 10 tasks with optional `id`, `dependsOn`, concurrency, batch deadline and optional collaboration group |
+| `aom_delegate_task` | Execute one task and return the result; auto-backgrounds on Antigravity (`background: "always"`), synchronous on foreground-only hosts (prefer `aom_start_task` for multi-minute work there) |
+| `aom_delegate_batch` | Execute up to 10 tasks with optional `id`, `dependsOn`, concurrency, batch deadline and optional collaboration group; auto-backgrounds on Antigravity (`background: "always"`), synchronous on foreground-only hosts |
 | `aom_start_task` | Start one task or up to 10 tasks asynchronously, with optional `dependsOnTaskIds` and collaboration group enrollment |
-| `aom_wait_tasks` | Wait for up to 20 task IDs, mode `all` or `any`, optional `summaryMode` (`full`, `excerpt`, `metadata`); return finished, running and missing tasks |
-| `aom_task_status` | Inspect task/session state, phase, dependency wait reason, progress, warnings and available results |
+| `aom_wait_tasks` | Wait for up to 20 task IDs, mode `all` or `any`, optional `summaryMode` (`full`, `excerpt`, `metadata`); return finished, running and missing tasks; auto-backgrounds on Antigravity (`background: "always"`), window expiry never cancels workers, and on foreground-only hosts prefer `mode: "any"` with `<= 60000` ms windows |
+| `aom_task_status` | Inspect task/session state, phase, dependency wait reason, progress, warnings and available results; optional `activeOnly`, `taskIds` (max 50, unknown IDs ignored) and `limit` (1–200, newest-first) filter the list view compactly, while a single `taskId` ignores the list filters and throws if unknown |
 | `aom_task_logs` | Inspect redacted JSONL logs using cursor, tail or limit |
-| `aom_steer_task` | Live steering, queued follow-up, answer `needs_input` or resume a prior task when supported |
+| `aom_steer_task` | Live steering, queued follow-up, answer `needs_input` or resume a prior task when supported; resuming a finished/`needs_input` task returns immediately after resume preparation while the resumed turn executes asynchronously (collect via `aom_wait_tasks` or `aom_task_status`) |
 | `aom_cancel_task` | Interrupt a task (including waiting or `needs_input`) and optionally clean up a worktree; force cleanup can discard changes |
 | `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group |
 | `aom_collab_read` | Read bounded, paginated entries, peer membership and unresolved blockers/questions from an authorized collaboration group |
@@ -212,7 +215,14 @@ The live tool schemas define supported arguments and limits. See the [operationa
 
 ### Choosing the execution shape
 
-Use synchronous delegation for a needed immediate result, batch for a bounded independent set or static DAG, and asynchronous start/wait for longer or uncertain-duration work. Both batch `dependsOn` (local item IDs) and async `dependsOnTaskIds` (up to 10 already-issued same-workspace task IDs) release on `completed` with no explicit failed structured verification; waiting async successors hold no execution slots, file locks or worktrees until ready. Worker-to-worker coordination remains manager-mediated via `aom_collab_publish` / `aom_collab_read` and `aom_steer_task`. See the operational skill for handoffs, multi-model consultation and recovery.
+Responsiveness follows a two-layer model:
+
+- **Antigravity native backgrounding:** `mcp_config.json` sets `background: "always"` on `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`, so long runs do not freeze the chat turn; completion (including `needs_input`) wakes the coordinator reactively, with no manual polling loop and with MCP cancellation propagated to the background call.
+- **Parallel ad-hoc work:** While workers run in the background, answer user questions immediately without cancelling or disturbing active work, and run extra independent requests concurrently — directly or via `aom_start_task` (immediate async launch, not host-backgrounded) with disjoint `writeScope` or `useWorktree: true`, leaving capacity headroom under `maxConcurrency`.
+
+On **foreground-only MCP hosts** (no native tool backgrounding, e.g. Claude Code or Codex) there is no host background layer: launch multi-minute or uncertain-duration work with `aom_start_task`, yield via a non-blocking host timer when available, and otherwise use short `mode: "any"` `aom_wait_tasks` windows (`<= 60000` ms); a wait-window expiry never cancels a worker.
+
+Use synchronous delegation for a needed immediate result, batch for a bounded independent set or static DAG, and asynchronous start/wait for longer work. Both batch `dependsOn` (local item IDs) and async `dependsOnTaskIds` (up to 10 already-issued same-workspace task IDs) release on `completed` with no explicit failed structured verification; waiting async successors hold no execution slots, file locks or worktrees until ready. Worker-to-worker coordination remains manager-mediated via `aom_collab_publish` / `aom_collab_read` and `aom_steer_task`. See the operational skill for handoffs, multi-model consultation and recovery.
 
 ### Timeouts and progress
 

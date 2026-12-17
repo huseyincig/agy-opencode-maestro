@@ -16,7 +16,7 @@ import path19 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.4";
+var PLUGIN_VERSION = "0.4.5";
 
 // src/security.ts
 import crypto from "node:crypto";

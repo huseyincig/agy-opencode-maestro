@@ -16,7 +16,7 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 | Small, clear change or quick lookup | Handle directly in Antigravity |
 | One bounded specialist task needed immediately | `aom_delegate_task` |
 | Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
-| Long, uncertain-duration or dynamically evolving work | `aom_start_task` + `aom_wait_tasks` |
+| Long, uncertain-duration, dynamically evolving, or parallel ad-hoc work alongside an active wave | `aom_start_task` (returns `taskId`s immediately) + `aom_wait_tasks` / `aom_task_status` |
 | Dependencies on already-launched async tasks | `aom_start_task` with `dependsOnTaskIds` |
 | Follow-up, fix or course-correction on an existing task | `aom_steer_task` |
 | Cooperating workers that need shared decisions/evidence | Opt-in collaboration group (`aom_collab_*`, `aom_team`) |
@@ -26,13 +26,13 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 
 | Tool | Purpose |
 |---|---|
-| `aom_delegate_task` | Synchronous single-task delegation when the result is needed before continuing. |
-| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves within one bounded deadline. |
-| `aom_start_task` | Async launch (1–10 tasks) supporting adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), and collaboration group enrollment. |
-| `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). An expired wait window never cancels workers. |
-| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Omit `taskId` to list tasks. |
+| `aom_delegate_task` | Single-task delegation. On Antigravity it runs as a host-native background task (non-blocking turn, reactive completion wakeup); elsewhere synchronous. |
+| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves within one bounded deadline. Host-native background task on Antigravity (see above). |
+| `aom_start_task` | Immediate async launch (not host-backgrounded; 1–10 tasks) returning `taskId`s immediately — for dynamic waves or parallel ad-hoc work alongside an active wave. Supports adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), and collaboration group enrollment. |
+| `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). Host-native background task on Antigravity. An expired wait window never cancels workers. |
+| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Optional filters `activeOnly`, `taskIds`, `limit` inspect active/recent work compactly instead of dumping full history; omit `taskId` to list tasks. A single `taskId` ignores the list filters and throws if unknown. |
 | `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
-| `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session. |
+| `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session. Returns immediately after resume preparation while the resumed turn executes asynchronously; collect via `aom_wait_tasks` or `aom_task_status`. |
 | `aom_cancel_task` | Stop unneeded or unsafe work (including queued, waiting or `needs_input`), with optional worktree cleanup. |
 | `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group. |
 | `aom_collab_read` | Read bounded paginated entries, peer membership and unresolved blockers/questions from an authorized group. |
@@ -112,10 +112,11 @@ Choose time budgets deliberately (milliseconds in tool inputs):
 - **Batch (`aom_delegate_batch`):** Overall deadline (default 240 s, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
 - **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
 
-Use `aom_start_task` without an explicit timeout for uncertain-duration work. Keep user chat responsive while workers execute:
+Keep user chat responsive while workers execute — two-layer model:
 
-- **Short / fast tasks (`< ~60 s`):** Collect with `aom_wait_tasks` using `mode: "any"` and a brief wait window (`30–60 s`).
-- **Multi-minute / parallel runs:** Do **not** lock the turn inside a 240–300 s blocking `aom_wait_tasks` call (which queues user messages in `sending...` until the call returns). Launch workers with `aom_start_task`, give a one-line status update, and — when running in Antigravity or another host with a non-blocking timer — schedule a `45–60 s` wakeup (`schedule` with `TimerCondition: "any"`) and end the turn so user messages are answered immediately while workers keep running in the background. On hosts without non-blocking timers, use `<= 60 s` `mode: "any"` `aom_wait_tasks` windows rather than 240–300 s blocks.
+- **Antigravity (native tool backgrounding):** `mcp_config.json` sets per-tool `background: "always"` on `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks`, so they automatically run as host-native background tasks — no turn freeze, no 45–60 s polling loop; completion and `needs_input` wake the coordinator reactively.
+- **Parallel ad-hoc user work during active waves:** Answer user questions immediately without touching running tasks; dispatch independent extra tasks via `aom_start_task` (read-only tasks skip write locks; concurrent writers should use disjoint `writeScope` or `useWorktree: true` for `coder`/`designer`, mindful of `maxConcurrency` capacity).
+- **Foreground-only MCP hosts (no native tool backgrounding):** Launch multi-minute work with `aom_start_task` (without an explicit timeout for uncertain-duration work) and use a non-blocking host timer if available, or short `<= 60 s` `mode: "any"` `aom_wait_tasks` windows (also for collecting short/fast tasks).
 
 Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
 

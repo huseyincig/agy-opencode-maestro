@@ -50365,14 +50365,28 @@ function ensureHydratedWorktreeStatus(t) {
     attachTaskWorktreeStatus(t, res);
   }
 }
-function getStatus(state, taskId) {
+var ACTIVE_STATUSES = /* @__PURE__ */ new Set(["queued", "running", "needs_input"]);
+function getStatus(state, taskId, filter = {}) {
   if (taskId) {
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
     ensureHydratedWorktreeStatus(t);
     return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
   }
-  return Array.from(state.tasks.values()).sort((a, b) => b.startedAt - a.startedAt).map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+  let tasks = Array.from(state.tasks.values());
+  if (filter.taskIds !== void 0) {
+    const wanted = new Set(filter.taskIds);
+    tasks = tasks.filter((t) => wanted.has(t.taskId));
+  }
+  if (filter.activeOnly === true) {
+    tasks = tasks.filter((t) => ACTIVE_STATUSES.has(state.resumingTasks.has(t.taskId) ? "queued" : t.status));
+  }
+  tasks.sort((a, b) => b.startedAt - a.startedAt);
+  if (filter.limit !== void 0) {
+    const limit = Math.max(0, Math.trunc(filter.limit));
+    tasks = tasks.slice(0, limit);
+  }
+  return tasks.map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
 }
 function formatCharCount(chars) {
   return chars >= 1e3 ? `${(chars / 1e3).toFixed(1)}k` : `${chars}c`;
@@ -51120,6 +51134,11 @@ async function steerTask(state, taskId, message, delivery = "steer", timeoutMsOv
       `Cannot steer task "${taskId}" while it is waiting for dependencies [${t.waitingForTaskIds.join(", ")}]. Wait until status="running" or cancel and re-submit.`
     );
   }
+  if (t.status === "queued") {
+    throw new Error(
+      `Cannot steer task "${taskId}" while it is queued waiting for execution slots. Wait until status="running" or cancel and re-submit.`
+    );
+  }
   if (!t.sessionId) {
     throw new Error(`Cannot steer task "${taskId}": task or OpenCode session not found.`);
   }
@@ -51228,19 +51247,19 @@ async function cancelTask(state, taskId, opts = {}) {
     }
     return {
       taskId,
-      cancelled: true,
+      cancelled: t.status === "cancelled",
       status: t.status,
       ...worktreeRemoved !== void 0 ? { worktreeRemoved } : {}
     };
   }
   return withTaskLifecycle(t, async () => {
-    let cancelled = false;
     if (isTaskCancellable(state, taskId, t)) {
       await cancelActiveTask(state, t);
-      cancelled = true;
+      if (t.status === "needs_input") {
+        await cancelNeedsInputTask(state, t);
+      }
     } else if (t.status === "needs_input") {
       await cancelNeedsInputTask(state, t);
-      cancelled = true;
     }
     let worktreeRemoved;
     if (opts.cleanupWorktree && t.worktreePath) {
@@ -51248,7 +51267,7 @@ async function cancelTask(state, taskId, opts = {}) {
     }
     return {
       taskId,
-      cancelled,
+      cancelled: t.status === "cancelled",
       status: t.status,
       ...worktreeRemoved !== void 0 ? { worktreeRemoved } : {}
     };
@@ -54628,8 +54647,8 @@ var TaskRunner = class {
   subscribeProgress(listener) {
     return subscribeTaskProgress(this.state, listener);
   }
-  getStatus(taskId) {
-    return getStatus(this.state, taskId);
+  getStatus(taskId, filter) {
+    return getStatus(this.state, taskId, filter);
   }
   async steerTask(taskId, message, delivery = "steer", timeoutMsOverride, liveMcpRoots, allowCwdFallback = true) {
     return steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
@@ -54644,7 +54663,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.4";
+var PLUGIN_VERSION = "0.4.5";
 
 // src/mcp/config-tools.ts
 import fs26 from "node:fs";
@@ -55931,7 +55950,7 @@ async function handleWaitTasks(ctx, args, extra) {
   });
 }
 async function handleTaskStatus(ctx, args) {
-  return jsonResult(ctx.runner.getStatus(args.taskId));
+  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit }));
 }
 async function handleTaskLogs(ctx, args) {
   return jsonResult(ctx.runLogs.readLogs(args.taskId, args));
@@ -55961,13 +55980,13 @@ function registerTaskTools(deps) {
   const ctx = { runner, runLogs, getMcpRoots, isRootsFailClosed, resolveToolCwd };
   server.tool(
     "aom_delegate_task",
-    "Run one specialist OpenCode v2 worker synchronously and return a compact structured summary.",
+    "Run one specialist OpenCode v2 worker to completion (up to 30 min) and return a compact structured summary. Auto-backgrounds on hosts supporting per-tool backgrounding; on hosts without tool backgrounding, prefer aom_start_task for multi-minute work to keep chat responsive.",
     TaskPayloadFields,
     (args, extra) => runToolHandler(awaitRootsReady, () => handleDelegateTask(ctx, args, extra))
   );
   server.tool(
     "aom_delegate_batch",
-    "Run up to 10 specialist OpenCode v2 tasks in parallel, with optional topological dependsOn waves.",
+    "Run up to 10 specialist OpenCode v2 tasks in parallel (to completion, up to 30 min), with optional topological dependsOn waves. Auto-backgrounds on hosts supporting per-tool backgrounding; on hosts without tool backgrounding, prefer aom_start_task for multi-minute work to keep chat responsive.",
     {
       tasks: external_exports.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: external_exports.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
@@ -55991,7 +56010,7 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_wait_tasks",
-    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting.",
+    'Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode "all" and summaryMode "full"; window expiry never cancels workers. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode "any" with timeoutMs <= 60000.',
     {
       taskIds: external_exports.array(external_exports.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: external_exports.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
@@ -56002,9 +56021,12 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_task_status",
-    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks.",
+    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, and limit; on large histories use activeOnly: true or limit to avoid dumping every retained task.",
     {
-      taskId: external_exports.string().optional().describe("Optional taskId; omit to list all active and recent tasks.")
+      taskId: external_exports.string().min(1).max(128).optional().describe("Optional taskId; when set, returns the exact single snapshot object and ignores list filters (activeOnly/taskIds/limit). Omit to list tasks."),
+      activeOnly: external_exports.boolean().optional().describe("When true, return only active/attention tasks (queued, running, needs_input)."),
+      taskIds: external_exports.array(external_exports.string().min(1).max(128)).min(1).max(50).optional().describe("Return only tasks matching these IDs (max 50; unknown IDs are ignored)."),
+      limit: external_exports.number().int().min(1).max(200).optional().describe("Cap returned list to the newest N tasks (1\u2013200).")
     },
     (args) => runToolHandler(noRoots, () => handleTaskStatus(ctx, args))
   );
@@ -56021,13 +56043,13 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_steer_task",
-    "Send a live course-correction, answer a worker's needs_input question, or resume a finished worker session.",
+    "Send a live course-correction, answer a worker's needs_input question, or resume a finished worker session. On a finished/needs_input task this returns immediately after resume preparation while the resumed turn runs asynchronously; collect the result via aom_wait_tasks or aom_task_status.",
     {
       taskId: external_exports.string().describe("Task ID to steer, answer, or resume."),
       message: external_exports.string().describe("Follow-up, answer, or steering instruction."),
       delivery: external_exports.enum(["steer", "queue"]).optional().describe("OpenCode V2 delivery mode (default steer)."),
       timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
-        "Optional hard timeout in ms (1000\u20131800000) when resuming a finished/needs_input task. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
+        "Optional hard timeout in ms (1000\u20131800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
       )
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args))
@@ -56102,7 +56124,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: "Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro."
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, or limit to avoid dumping large task histories. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

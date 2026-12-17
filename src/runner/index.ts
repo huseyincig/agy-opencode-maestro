@@ -34,7 +34,7 @@ import { notifyTaskProgress, subscribeTaskProgress } from "./helpers.js";
 import { captureResultEvidence, hydratePersistedTasks, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import { cancelAll, cancelTask, steerTask } from "./session-control.js";
 import type { SteerTaskResult } from "./resume-helpers.js";
-import { getStatus, pruneTaskMap, waitTasks } from "./task-store.js";
+import { getStatus, pruneTaskMap, waitTasks, type TaskStatusFilter } from "./task-store.js";
 import type { ManagedTask, ReconcileResult, RunnerState, RunSyncOptions, TaskInput, TaskSnapshot, WorktreeInfo } from "./types.js";
 import { buildWorktreeMetaLookup, cleanupWorktree, listWorktrees } from "./worktree.js";
 
@@ -435,8 +435,8 @@ export class TaskRunner {
     return subscribeTaskProgress(this.state, listener);
   }
 
-  getStatus(taskId?: string): TaskSnapshot | TaskSnapshot[] {
-    return getStatus(this.state, taskId);
+  getStatus(taskId?: string, filter?: TaskStatusFilter): TaskSnapshot | TaskSnapshot[] {
+    return getStatus(this.state, taskId, filter);
   }
 
   async steerTask(

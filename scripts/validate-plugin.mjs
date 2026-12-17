@@ -96,6 +96,14 @@ if (!fs.existsSync(pluginJsonPath)) {
 }
 
 // 2. Validate mcp_config.json
+const REGISTERED_AOM_TOOLS = new Set([
+  "aom_delegate_task", "aom_delegate_batch", "aom_start_task", "aom_wait_tasks",
+  "aom_task_status", "aom_task_logs", "aom_steer_task", "aom_cancel_task",
+  "aom_feedback", "aom_collab_publish", "aom_collab_read", "aom_team",
+  "aom_doctor", "aom_list_roles", "aom_list_models", "aom_find_skills", "aom_configure_role",
+]);
+const REQUIRED_BACKGROUND_TOOLS = ["aom_delegate_task", "aom_delegate_batch", "aom_wait_tasks"];
+const TOOL_CONFIG_KEYS = new Set(["background", "eager"]);
 const mcpConfigPath = path.join(root, "mcp_config.json");
 if (!fs.existsSync(mcpConfigPath)) {
   fail("Missing mcp_config.json at plugin root");
@@ -107,8 +115,8 @@ if (!fs.existsSync(mcpConfigPath)) {
   if (!srv) {
     fail('mcp_config.json must define mcpServers["aom"]');
   } else {
-    if (srv.eager === true) {
-      fail('mcp_config.json must NOT set "eager": true (Antigravity drops eager tools)');
+    if (srv.eager !== undefined && srv.eager !== false) {
+      fail('mcp_config.json "eager" must be omitted or false (Antigravity drops eager tools)');
     }
     if (srv.command !== "node") {
       fail(`Expected mcp_config command "node", got "${srv.command}"`);
@@ -120,8 +128,48 @@ if (!fs.existsSync(mcpConfigPath)) {
     if (!args.some((a) => String(a).includes("${PLUGIN_DATA}"))) {
       fail('mcp_config.json args must pass "${PLUGIN_DATA}"');
     }
-    if (typeof srv.timeoutSeconds !== "number" || srv.timeoutSeconds < 60) {
+    if (srv.timeoutSeconds === undefined) {
       warn("mcp_config.json should set timeoutSeconds >= 60 (recommended 3660)");
+    } else if (typeof srv.timeoutSeconds !== "number" || !Number.isFinite(srv.timeoutSeconds)) {
+      fail('mcp_config.json "timeoutSeconds" must be a finite number');
+    } else if (srv.timeoutSeconds < 60) {
+      warn("mcp_config.json should set timeoutSeconds >= 60 (recommended 3660)");
+    }
+    if (!srv.tools || typeof srv.tools !== "object" || Array.isArray(srv.tools)) {
+      fail('mcp_config.json "tools" must be a plain object configuring the required backgrounded tools');
+    } else {
+      for (const [toolName, toolCfg] of Object.entries(srv.tools)) {
+        if (!REGISTERED_AOM_TOOLS.has(toolName)) {
+          fail(`mcp_config.json tools["${toolName}"] is not a registered aom_* tool`);
+        }
+        if (!toolCfg || typeof toolCfg !== "object" || Array.isArray(toolCfg)) {
+          fail(`mcp_config.json tools["${toolName}"] must be a plain object`);
+          continue;
+        }
+        for (const key of Object.keys(toolCfg)) {
+          if (!TOOL_CONFIG_KEYS.has(key)) {
+            fail(`mcp_config.json tools["${toolName}"] has unknown key "${key}"`);
+          }
+        }
+        if (toolCfg.background !== undefined && toolCfg.background !== "always" && toolCfg.background !== "off") {
+          fail(`mcp_config.json tools["${toolName}"].background must be "always" or "off"`);
+        }
+        if (toolCfg.eager !== undefined) {
+          if (typeof toolCfg.eager !== "boolean") {
+            fail(`mcp_config.json tools["${toolName}"].eager must be a boolean`);
+          } else if (toolCfg.eager !== false) {
+            fail(`mcp_config.json tools["${toolName}"].eager must not be true (Antigravity drops eager tools)`);
+          }
+        }
+      }
+      for (const requiredTool of REQUIRED_BACKGROUND_TOOLS) {
+        const cfg = srv.tools[requiredTool];
+        if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+          fail(`mcp_config.json "tools" must configure required backgrounded tool "${requiredTool}"`);
+        } else if (cfg.background !== "always") {
+          fail(`mcp_config.json tools["${requiredTool}"].background must be "always"`);
+        }
+      }
     }
   }
 }

@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-17
+
+Host-native Antigravity background execution, compact `aom_task_status` filtering, and lifecycle/validation fixes.
+
+### Added
+
+- **Antigravity host-native per-tool backgrounding (`mcp_config.json`):** Per-tool `background: "always"` for `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`, eliminating multi-minute turn freezes and manual polling loops with reactive completion wakeup and MCP cancellation propagation (`aom_start_task`, `aom_steer_task`, `aom_task_status`, `aom_cancel_task` and `aom_doctor` stay immediate foreground tools).
+- **Backward-compatible `aom_task_status` filters:** Optional `activeOnly`, `taskIds` and `limit` with pre-snapshot filtering and input length bounds (`taskIds` max 50, unknown IDs ignored; `limit` 1–200, newest-first). A single `taskId` ignores the list filters and throws if unknown.
+- **Strict plugin validation for MCP tool backgrounding (`scripts/validate-plugin.mjs`):** Validates `mcpServers.aom.tools` — required background entries, tool-name/key allowlists, and an eager ban on unintended entries.
+
+### Changed
+
+- **Cross-host responsiveness alignment (`src/mcp/server.ts`, `src/mcp/task-tools.ts`, `rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `README.md`):** Aligned cross-host instructions, tool descriptions and project documentation to the two-layer responsiveness model (Antigravity native backgrounding plus parallel ad-hoc work via `aom_start_task`, with a foreground-only MCP host fallback using short `mode: "any"` waits), parallel ad-hoc task execution alongside active waves, and clarified the pre-existing async resume behavior of `aom_steer_task` (immediate return after resume preparation while the resumed turn executes asynchronously).
+
+### Fixed
+
+- **`cancelTask` false-positive cancellation report:** No longer falsely reports `{ cancelled: true }` when aborting a pre-commit resume preparation leaves the task in a non-cancelled terminal state.
+- **Empty single-task status lookup:** `aom_task_status({ taskId: "" })` now fails schema validation instead of dumping full history.
+- **Sessionless queued-task steering error:** `steerTask` now reports the queued-slot error instead of "not found" for sessionless queued tasks.
+
 ## [0.4.4] - 2026-12-16
 
 Updated built-in recommended specialist model defaults and non-blocking user responsiveness guidance during multi-minute worker runs.
@@ -285,7 +305,14 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.5...v0.4.0
+[0.3.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.3.1...v0.3.2

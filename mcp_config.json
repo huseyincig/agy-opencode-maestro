@@ -6,7 +6,18 @@
         "${PLUGIN_ROOT}/dist/server.mjs",
         "--data-dir=${PLUGIN_DATA}"
       ],
-      "timeoutSeconds": 3660
+      "timeoutSeconds": 3660,
+      "tools": {
+        "aom_delegate_task": {
+          "background": "always"
+        },
+        "aom_delegate_batch": {
+          "background": "always"
+        },
+        "aom_wait_tasks": {
+          "background": "always"
+        }
+      }
     }
   }
 }
