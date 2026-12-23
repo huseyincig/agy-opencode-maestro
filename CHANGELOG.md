@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+Deterministic primary-model protection, active-thinking cancel guard, and orchestration rule alignment preventing impatient cancellations or manual fallback overrides on healthy deep-reasoning models (`937/937` tests across `107` suites).
+
+### Added
+
+- **Deterministic primary-model fallback protection (`src/models.ts`):** While `allowAdHocModelOverride` is `false` (default), manually passing a configured fallback model via `model` is now deterministically rejected whenever the role's primary model is healthy in the live catalog, supports tools, and is not in cooldown — reserving configured fallbacks strictly for automatic runtime error, outage, or quota recovery (explicit `#variant` overrides on the primary model itself remain allowed, as does explicit fallback selection when the primary is unavailable/cooling down or `allowAdHocModelOverride: true`).
+- **Deterministic active-thinking cancel guard (`src/mcp/schemas.ts`, `src/mcp/task-tools.ts`):** `aom_cancel_task` now deterministically refuses cancelling a live actively-thinking/streaming worker (`status: "running"`, `stale: false`, phase `receiving_reasoning` / `streaming_output` / `compacting`, fresh event `< 30 s`, zero permission rejections) unless `confirmActiveCancel: true` is explicitly passed for a user-requested abort or obsolete objective.
+
+### Changed
+
+- **Unified deep-reasoning continuity guidance (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `src/mcp/server.ts`):** Removed the read-only wording loophole and clarified across Antigravity rules, operational skill (kept cleanly under the 24 KB loader ceiling with 0 warnings), and MCP server instructions that `receiving_reasoning` / `streaming_output` with growing chars and `stale: false` is active forward progress across all roles (including `coder`, `designer`, `writer`) even with `0` writes and `0` new tool calls across multiple wait windows.
+
 ## [0.5.1] - 2026-12-23
 
 End-to-end Control Center visual & UX polish (verified live across 1440px desktop and 390px mobile), idle MCP instance presence, and TDD verification accuracy (`933/933` tests across `106` suites).
@@ -388,7 +401,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...v0.4.6

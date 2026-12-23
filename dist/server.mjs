@@ -40815,6 +40815,17 @@ function assertExplicitModelAllowed(params) {
     `Model "${params.explicitTrimmed}" is blocked by strict model policy for role "${params.role}". Allowed configured main/fallbacks: [${allowedSummary}]. Edit ${params.configHint} or call aom_configure_role to add it.`
   );
 }
+function assertExplicitFallbackNotBypassingPrimary(params) {
+  if (!params.explicitRef || params.allowAdHoc) return;
+  const primaryBase = baseKey(params.rolePrimaryRef);
+  if (baseKey(params.explicitRef) === primaryBase) return;
+  const primaryInfo = params.catalogMap.get(primaryBase);
+  const primaryHealthy = Boolean(primaryInfo?.supportsTools) && !params.cooldowns.isModelCoolingDown(params.rolePrimaryRef.providerID, params.rolePrimaryRef.modelID);
+  if (!primaryHealthy) return;
+  throw new Error(
+    `Fallback model "${formatModelRef(params.explicitRef)}" cannot manually override healthy primary model "${formatModelRef(params.rolePrimaryRef)}" for role "${params.role}" while allowAdHocModelOverride is false. Configured fallbacks are reserved for automatic runtime error, outage, or quota recovery \u2014 omit \`model\` to run on the configured primary model, or enable allowAdHocModelOverride if manual model switching is intentionally desired.`
+  );
+}
 function indexCatalog(models) {
   const catalogMap = /* @__PURE__ */ new Map();
   for (const m of models) catalogMap.set(baseKey(m), m);
@@ -41102,12 +41113,12 @@ var ModelCatalogService = class {
       cooldowns: this.cooldowns
     });
     const routerPreferredVariant = !explicitRef?.variant ? opts.preferredVariant?.trim() || void 0 : void 0;
-    return { configHint, warnings, explicitRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
+    return { configHint, warnings, explicitRef, rolePrimaryRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
   }
   async resolveModelChain(opts) {
     let ctx = await this.buildResolveContext(opts, false);
     let resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
-    const needsHydrate = ctx.models.length === 0 || resolved.available.length === 0 || !ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap);
+    const needsHydrate = ctx.models.length === 0 || resolved.available.length === 0 || !ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap) || !ctx.catalogMap.has(baseKey(ctx.rolePrimaryRef)) && hasMissingConfiguredProvider([ctx.rolePrimaryRef], ctx.catalogMap);
     if (needsHydrate) {
       this.invalidate(opts.directory || void 0);
       ctx = await this.buildResolveContext(opts, true);
@@ -41121,6 +41132,14 @@ var ModelCatalogService = class {
       }
     }
     assertCatalogUsable(ctx.models, opts.directory, ctx.explicitRef, ctx.catalogMap);
+    assertExplicitFallbackNotBypassingPrimary({
+      explicitRef: ctx.explicitRef,
+      rolePrimaryRef: ctx.rolePrimaryRef,
+      catalogMap: ctx.catalogMap,
+      cooldowns: this.cooldowns,
+      role: opts.role,
+      allowAdHoc: opts.config.allowAdHocModelOverride
+    });
     assertAvailable(resolved.available, ctx.requestedRefs, resolved.incompatibleToolModels, opts.role, opts.config.strictModelPolicy, ctx.configHint);
     const ordered = this.filterReady(resolved.available, opts.role);
     const selected = ordered[0];
@@ -56547,7 +56566,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.1";
+var PLUGIN_VERSION = "0.5.2";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";
@@ -56654,7 +56673,7 @@ var TaskPayloadFields = {
   ),
   prompt: external_exports.string().describe("Clear, self-contained task instruction for the worker."),
   cwd: external_exports.string().optional().describe("Workspace root directory (defaults to MCP workspace root)."),
-  model: external_exports.string().optional().describe("Optional model in provider/model[#variant] format (must be in configured main/fallbacks unless allowAdHocModelOverride is enabled)."),
+  model: external_exports.string().optional().describe("Optional model in provider/model[#variant] format. While allowAdHocModelOverride is false, only the role's configured primary model (including explicit #variant) is allowed when primary is healthy; configured fallbacks are reserved for automatic runtime error, outage, or quota recovery."),
   strictExplicitModel: external_exports.boolean().optional().describe("When true with explicit model, disables runtime fallback to other configured models (default false: keeps configured fallbacks on retryable errors)."),
   agent: external_exports.string().optional().describe("Optional native OpenCode agent id/name (discovered via aom_doctor / aom_list_roles); Maestro permissions remain enforced."),
   skills: external_exports.array(external_exports.string()).optional().describe("Optional skill names from aom_find_skills to inject or recommend."),
@@ -56706,6 +56725,19 @@ function jsonResult(data, isError = false) {
 function errorResult(err) {
   const message = redactText(err instanceof Error ? err.message : String(err));
   return jsonResult({ error: message }, true);
+}
+var ACTIVE_STREAMING_PHASES = /* @__PURE__ */ new Set(["receiving_reasoning", "streaming_output", "compacting"]);
+var ACTIVE_CANCEL_GUARD_WINDOW_MS = 3e4;
+function assertActiveCancelAllowed(snapshot, confirmActiveCancel) {
+  if (confirmActiveCancel === true || !snapshot) return;
+  if (snapshot.status !== "running" || snapshot.stale === true) return;
+  if (!snapshot.phase || !ACTIVE_STREAMING_PHASES.has(snapshot.phase)) return;
+  if (typeof snapshot.lastEventAgeMs !== "number" || snapshot.lastEventAgeMs >= ACTIVE_CANCEL_GUARD_WINDOW_MS) return;
+  if (typeof snapshot.permissionRejectionCount === "number" && snapshot.permissionRejectionCount > 0) return;
+  const chars = snapshot.phase === "streaming_output" ? `outputChars=${snapshot.outputChars ?? 0}` : `reasoningChars=${snapshot.reasoningChars ?? 0}`;
+  throw new Error(
+    `Refused to cancel actively thinking/streaming task "${snapshot.taskId}" (${snapshot.role ?? "worker"}, model=${snapshot.modelUsed ?? "configured"}, phase=${snapshot.phase}, ${chars}, lastEventAgeMs=${snapshot.lastEventAgeMs}ms, stale=false). Active reasoning or streaming with stale=false is normal forward progress \u2014 even with 0 writes or 0 new tool calls across multiple wait windows. Continue waiting with aom_wait_tasks instead of cancelling, downgrading effort, or switching models. Pass confirmActiveCancel: true ONLY if the user explicitly requested cancellation or the task objective is obsolete.`
+  );
 }
 
 // src/mcp/config-tools.ts
@@ -57895,6 +57927,12 @@ async function handleSteerTask(ctx, args) {
   );
 }
 async function handleCancelTask(ctx, args) {
+  let snap;
+  try {
+    snap = ctx.runner.getStatus(args.taskId, { includeResult: false });
+  } catch {
+  }
+  assertActiveCancelAllowed(Array.isArray(snap) ? void 0 : snap, args.confirmActiveCancel);
   return jsonResult(
     await ctx.runner.cancelTask(args.taskId, {
       cleanupWorktree: args.cleanupWorktree,
@@ -57984,11 +58022,12 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_cancel_task",
-    "Interrupt a running OpenCode worker session, archive it, mark the task cancelled, and optionally clean up its worktree.",
+    "Interrupt a running OpenCode worker session, archive it, mark the task cancelled, and optionally clean up its worktree. Refuses to cancel a live actively-thinking/streaming worker (stale=false) unless confirmActiveCancel: true is explicitly set.",
     {
       taskId: external_exports.string().describe("Task ID to cancel."),
       cleanupWorktree: external_exports.boolean().optional().describe("Optional: also remove this task's preserved git worktree directory if clean (default false)."),
-      forceCleanupWorktree: external_exports.boolean().optional().describe("Optional: permanently remove the worktree even if it has uncommitted changes (requires cleanupWorktree=true).")
+      forceCleanupWorktree: external_exports.boolean().optional().describe("Optional: permanently remove the worktree even if it has uncommitted changes (requires cleanupWorktree=true)."),
+      confirmActiveCancel: external_exports.boolean().optional().describe("Required only to abort a live actively-thinking/streaming worker (stale=false); set true ONLY when the user explicitly requested cancellation or the task objective is obsolete \u2014 never for slow reasoning.")
     },
     (args) => runToolHandler(noRoots, () => handleCancelTask(ctx, args))
   );
@@ -58055,7 +58094,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks with mode: "any", timeoutMs: 60000 for periodic progress updates. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks with mode: "any", timeoutMs: 60000 for periodic progress updates. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

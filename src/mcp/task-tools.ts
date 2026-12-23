@@ -8,11 +8,7 @@ import type { TaskInput, TaskRunner } from "../runner.js";
 import { allocateSummaryBudgets } from "../runner/handoff.js";
 import { parseModelString, redactText, validateContextFiles } from "../security.js";
 import { runToolHandler, type ToolResult } from "./config-tools.js";
-import {
-  BatchItemSchema,
-  jsonResult,
-  TaskPayloadFields,
-} from "./schemas.js";
+import { assertActiveCancelAllowed, BatchItemSchema, jsonResult, TaskPayloadFields } from "./schemas.js";
 
 export interface TaskToolDeps {
   server: McpServer;
@@ -353,10 +349,15 @@ async function handleSteerTask(
   );
 }
 
-async function handleCancelTask(
+export async function handleCancelTask(
   ctx: TaskHandlerContext,
-  args: { taskId: string; cleanupWorktree?: boolean; forceCleanupWorktree?: boolean },
+  args: { taskId: string; cleanupWorktree?: boolean; forceCleanupWorktree?: boolean; confirmActiveCancel?: boolean },
 ): Promise<ToolResult> {
+  let snap: unknown;
+  try {
+    snap = ctx.runner.getStatus(args.taskId, { includeResult: false });
+  } catch { /* unknown or already pruned taskId falls through to cancelTask */ }
+  assertActiveCancelAllowed(Array.isArray(snap) ? undefined : (snap as never), args.confirmActiveCancel);
   return jsonResult(
     await ctx.runner.cancelTask(args.taskId, {
       cleanupWorktree: args.cleanupWorktree,
@@ -483,17 +484,12 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 8. aom_cancel_task
   server.tool(
     "aom_cancel_task",
-    "Interrupt a running OpenCode worker session, archive it, mark the task cancelled, and optionally clean up its worktree.",
+    "Interrupt a running OpenCode worker session, archive it, mark the task cancelled, and optionally clean up its worktree. Refuses to cancel a live actively-thinking/streaming worker (stale=false) unless confirmActiveCancel: true is explicitly set.",
     {
       taskId: z.string().describe("Task ID to cancel."),
-      cleanupWorktree: z
-        .boolean()
-        .optional()
-        .describe("Optional: also remove this task's preserved git worktree directory if clean (default false)."),
-      forceCleanupWorktree: z
-        .boolean()
-        .optional()
-        .describe("Optional: permanently remove the worktree even if it has uncommitted changes (requires cleanupWorktree=true)."),
+      cleanupWorktree: z.boolean().optional().describe("Optional: also remove this task's preserved git worktree directory if clean (default false)."),
+      forceCleanupWorktree: z.boolean().optional().describe("Optional: permanently remove the worktree even if it has uncommitted changes (requires cleanupWorktree=true)."),
+      confirmActiveCancel: z.boolean().optional().describe("Required only to abort a live actively-thinking/streaming worker (stale=false); set true ONLY when the user explicitly requested cancellation or the task objective is obsolete — never for slow reasoning."),
     },
     (args) => runToolHandler(noRoots, () => handleCancelTask(ctx, args)),
   );

@@ -36,7 +36,7 @@ export const TaskPayloadFields = {
   ),
   prompt: z.string().describe("Clear, self-contained task instruction for the worker."),
   cwd: z.string().optional().describe("Workspace root directory (defaults to MCP workspace root)."),
-  model: z.string().optional().describe("Optional model in provider/model[#variant] format (must be in configured main/fallbacks unless allowAdHocModelOverride is enabled)."),
+  model: z.string().optional().describe("Optional model in provider/model[#variant] format. While allowAdHocModelOverride is false, only the role's configured primary model (including explicit #variant) is allowed when primary is healthy; configured fallbacks are reserved for automatic runtime error, outage, or quota recovery."),
   strictExplicitModel: z
     .boolean()
     .optional()
@@ -130,4 +130,41 @@ export function jsonResult(data: unknown, isError = false) {
 export function errorResult(err: unknown) {
   const message = redactText(err instanceof Error ? err.message : String(err));
   return jsonResult({ error: message }, true);
+}
+
+const ACTIVE_STREAMING_PHASES = new Set(["receiving_reasoning", "streaming_output", "compacting"]);
+const ACTIVE_CANCEL_GUARD_WINDOW_MS = 30_000;
+
+export interface ActiveCancelGuardSnapshot {
+  taskId: string;
+  role?: string;
+  modelUsed?: string;
+  status: string;
+  phase?: string;
+  stale?: boolean;
+  lastEventAgeMs?: number;
+  reasoningChars?: number;
+  outputChars?: number;
+  permissionRejectionCount?: number;
+}
+
+/**
+ * Deterministic guard preventing accidental panic-cancellation of a worker that is
+ * actively streaming reasoning/output (stale=false, fresh event < 30s, zero permission rejections).
+ */
+export function assertActiveCancelAllowed(
+  snapshot: ActiveCancelGuardSnapshot | null | undefined,
+  confirmActiveCancel?: boolean,
+): void {
+  if (confirmActiveCancel === true || !snapshot) return;
+  if (snapshot.status !== "running" || snapshot.stale === true) return;
+  if (!snapshot.phase || !ACTIVE_STREAMING_PHASES.has(snapshot.phase)) return;
+  if (typeof snapshot.lastEventAgeMs !== "number" || snapshot.lastEventAgeMs >= ACTIVE_CANCEL_GUARD_WINDOW_MS) return;
+  if (typeof snapshot.permissionRejectionCount === "number" && snapshot.permissionRejectionCount > 0) return;
+  const chars = snapshot.phase === "streaming_output"
+    ? `outputChars=${snapshot.outputChars ?? 0}`
+    : `reasoningChars=${snapshot.reasoningChars ?? 0}`;
+  throw new Error(
+    `Refused to cancel actively thinking/streaming task "${snapshot.taskId}" (${snapshot.role ?? "worker"}, model=${snapshot.modelUsed ?? "configured"}, phase=${snapshot.phase}, ${chars}, lastEventAgeMs=${snapshot.lastEventAgeMs}ms, stale=false). Active reasoning or streaming with stale=false is normal forward progress — even with 0 writes or 0 new tool calls across multiple wait windows. Continue waiting with aom_wait_tasks instead of cancelling, downgrading effort, or switching models. Pass confirmActiveCancel: true ONLY if the user explicitly requested cancellation or the task objective is obsolete.`,
+  );
 }

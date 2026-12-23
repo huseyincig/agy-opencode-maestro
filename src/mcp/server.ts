@@ -98,6 +98,7 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
         "Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: \"any\" waits. " +
         "Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. " +
         "For multi-worker waves, repeat aom_wait_tasks with mode: \"any\", timeoutMs: 60000 for periodic progress updates. " +
+        "Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply — configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. " +
         "Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.",
     },
   );

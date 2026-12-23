@@ -51,6 +51,20 @@ describe("admission control, SSE resilience & filesystem safety", () => {
       mode: "replace",
       patch: { model: "mock/slow", fallbacks: ["mock/fast1", "mock/fast2"] },
     });
+    applyRoleConfigPatch({
+      dataDir,
+      scope: "user",
+      role: "architect",
+      mode: "replace",
+      patch: { model: "mock/fast1", fallbacks: [] },
+    });
+    applyRoleConfigPatch({
+      dataDir,
+      scope: "user",
+      role: "sentinel",
+      mode: "replace",
+      patch: { model: "mock/fast2", fallbacks: [] },
+    });
 
     const listeners = new Set<(ev: OpenCodeEvent) => void>();
     const emit = (ev: OpenCodeEvent) => {
@@ -103,8 +117,8 @@ describe("admission control, SSE resilience & filesystem safety", () => {
         { id: "A", role: "explorer", cwd: workDir, model: "mock/slow", prompt: "SLOW_A" },
         { id: "B", role: "explorer", cwd: workDir, model: "mock/slow", prompt: "SLOW_B" },
         { id: "C", role: "explorer", cwd: workDir, model: "mock/slow", prompt: "SLOW_C" },
-        { id: "D", role: "explorer", cwd: workDir, model: "mock/fast1", prompt: "FAST_D" },
-        { id: "E", role: "explorer", cwd: workDir, model: "mock/fast2", prompt: "FAST_E" },
+        { id: "D", role: "architect", cwd: workDir, model: "mock/fast1", prompt: "FAST_D" },
+        { id: "E", role: "sentinel", cwd: workDir, model: "mock/fast2", prompt: "FAST_E" },
       ],
     });
 

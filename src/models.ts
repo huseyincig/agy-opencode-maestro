@@ -30,7 +30,7 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 interface CatalogCacheEntry { fetchedAt: number; models: ModelInfo[]; defaultModel: ModelRef | null; }
 interface ResolveModelChainOptions { directory: string; role: RoleId; config: EffectiveConfig; explicitModel?: string; strictExplicitModel?: boolean; preferredVariant?: string; userConfigPath?: string; signal?: AbortSignal; }
 interface ResolveModelChainResult { selected: ModelRef; candidates: ModelRef[]; fallbackUsed: boolean; fallbackReason?: string; warnings: string[]; }
-interface ResolveContext { configHint: string; warnings: string[]; explicitRef?: ModelRef; models: ModelInfo[]; catalogMap: Map<string, ModelInfo>; primaryRef: ModelRef; requestedRefs: ModelRef[]; routerPreferredVariant: string | undefined; }
+interface ResolveContext { configHint: string; warnings: string[]; explicitRef?: ModelRef; rolePrimaryRef: ModelRef; models: ModelInfo[]; catalogMap: Map<string, ModelInfo>; primaryRef: ModelRef; requestedRefs: ModelRef[]; routerPreferredVariant: string | undefined; }
 interface ConfiguredRefs { refs: ModelRef[]; primary: ModelRef; allowedBaseKeys: Set<string>; }
 interface Candidate { ref: ModelRef; info: ModelInfo; isPrimary: boolean; }
 interface RequestedRefsParams { explicitRef?: ModelRef; rolePrimaryRef: ModelRef; configuredRefs: ModelRef[]; defaultModel: ModelRef | null; models: ModelInfo[]; strictModelPolicy: boolean; strictExplicitModel?: boolean; cooldowns: ProviderCooldownTracker; }
@@ -73,6 +73,23 @@ function assertExplicitModelAllowed(params: { explicitRef?: ModelRef; explicitTr
   const allowedSummary = params.configuredRefs.map(formatModelRef).join(", ");
   throw new Error(
     `Model "${params.explicitTrimmed}" is blocked by strict model policy for role "${params.role}". Allowed configured main/fallbacks: [${allowedSummary}]. Edit ${params.configHint} or call aom_configure_role to add it.`,
+  );
+}
+
+function assertExplicitFallbackNotBypassingPrimary(params: {
+  explicitRef?: ModelRef; rolePrimaryRef: ModelRef; catalogMap: Map<string, ModelInfo>;
+  cooldowns: ProviderCooldownTracker; role: RoleId; allowAdHoc: boolean;
+}): void {
+  if (!params.explicitRef || params.allowAdHoc) return;
+  const primaryBase = baseKey(params.rolePrimaryRef);
+  if (baseKey(params.explicitRef) === primaryBase) return;
+  const primaryInfo = params.catalogMap.get(primaryBase);
+  const primaryHealthy =
+    Boolean(primaryInfo?.supportsTools) &&
+    !params.cooldowns.isModelCoolingDown(params.rolePrimaryRef.providerID, params.rolePrimaryRef.modelID);
+  if (!primaryHealthy) return;
+  throw new Error(
+    `Fallback model "${formatModelRef(params.explicitRef)}" cannot manually override healthy primary model "${formatModelRef(params.rolePrimaryRef)}" for role "${params.role}" while allowAdHocModelOverride is false. Configured fallbacks are reserved for automatic runtime error, outage, or quota recovery — omit \`model\` to run on the configured primary model, or enable allowAdHocModelOverride if manual model switching is intentionally desired.`,
   );
 }
 
@@ -435,15 +452,16 @@ export class ModelCatalogService {
       strictModelPolicy: opts.config.strictModelPolicy, strictExplicitModel: opts.strictExplicitModel, cooldowns: this.cooldowns,
     });
     const routerPreferredVariant = !explicitRef?.variant ? opts.preferredVariant?.trim() || undefined : undefined;
-    return { configHint, warnings, explicitRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
+    return { configHint, warnings, explicitRef, rolePrimaryRef, models, catalogMap, primaryRef: explicitRef ?? rolePrimaryRef, requestedRefs, routerPreferredVariant };
   }
 
   async resolveModelChain(opts: ResolveModelChainOptions): Promise<ResolveModelChainResult> {
     let ctx = await this.buildResolveContext(opts, false);
     let resolved = resolveCandidates(ctx.requestedRefs, ctx.catalogMap, ctx.routerPreferredVariant, opts.role, ctx.warnings);
-    // Auto-hydrate once when the cached/cold catalog is empty, lacks all candidates, or is missing the primary provider (e.g. unhydrated opencode-go).
+    // Auto-hydrate once when the cached/cold catalog is empty, lacks all candidates, or is missing the primary/role-primary provider.
     const needsHydrate = ctx.models.length === 0 || resolved.available.length === 0
-      || (!ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap));
+      || (!ctx.catalogMap.has(baseKey(ctx.primaryRef)) && hasMissingConfiguredProvider([ctx.primaryRef], ctx.catalogMap))
+      || (!ctx.catalogMap.has(baseKey(ctx.rolePrimaryRef)) && hasMissingConfiguredProvider([ctx.rolePrimaryRef], ctx.catalogMap));
     if (needsHydrate) {
       this.invalidate(opts.directory || undefined);
       ctx = await this.buildResolveContext(opts, true);
@@ -457,6 +475,10 @@ export class ModelCatalogService {
       }
     }
     assertCatalogUsable(ctx.models, opts.directory, ctx.explicitRef, ctx.catalogMap);
+    assertExplicitFallbackNotBypassingPrimary({
+      explicitRef: ctx.explicitRef, rolePrimaryRef: ctx.rolePrimaryRef, catalogMap: ctx.catalogMap,
+      cooldowns: this.cooldowns, role: opts.role, allowAdHoc: opts.config.allowAdHocModelOverride,
+    });
     assertAvailable(resolved.available, ctx.requestedRefs, resolved.incompatibleToolModels, opts.role, opts.config.strictModelPolicy, ctx.configHint);
     const ordered = this.filterReady(resolved.available, opts.role);
     const selected = ordered[0];
