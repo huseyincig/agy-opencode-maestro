@@ -2,11 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { verifyOpencodeServeProcess } from "../../opencode/process.js";
-import { buildAuthHeaders } from "../../opencode/process-helpers.js";
+import { buildAuthHeaders, sanitizeAuthUsername } from "../../opencode/process-helpers.js";
 
 export interface VerifiedServiceRegistration {
   url: string;
   password?: string;
+  username?: string;
   pid?: number;
   startId?: string;
   version?: string;
@@ -138,8 +139,10 @@ function parseRegistration(rawText: string, includePassword: boolean): VerifiedS
   const pid =
     typeof rec.pid === "number" && Number.isInteger(rec.pid) && rec.pid > 1 ? rec.pid : undefined;
   const startIdRaw = typeof rec.startId === "string" ? rec.startId : typeof rec.pidStartTime === "string" ? rec.pidStartTime : undefined;
+  const username = sanitizeAuthUsername(rec.username);
   const reg: VerifiedServiceRegistration = {
     url,
+    ...(username ? { username } : {}),
     ...(pid !== undefined ? { pid } : {}),
     ...(startIdRaw && startIdRaw.trim() ? { startId: startIdRaw } : {}),
     ...(typeof rec.version === "string" && rec.version.trim() ? { version: rec.version } : {}),
@@ -236,7 +239,7 @@ export function readVerifiedServiceRegistration(opts: ServiceReadOptions = {}): 
 
 export function buildServiceAuthHeader(reg: VerifiedServiceRegistration | null | undefined): string | null {
   if (!reg?.password) return null;
-  const headers = buildAuthHeaders(reg.password);
+  const headers = buildAuthHeaders(reg.password, undefined, reg.username);
   return headers.authorization ?? null;
 }
 

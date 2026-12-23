@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_DIFF_MAX_CHARS } from "../config/schema.js";
 import { readonlyGitEnv } from "../git-env.js";
 import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
 import { matchesGlobPattern } from "../roles/permissions.js";
@@ -351,7 +352,7 @@ function assembleDiffBody(
 }
 
 export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenced: string; warning?: string } {
-  const maxChars = Math.max(4_000, Math.min(200_000, Math.trunc(scope.maxChars ?? 64_000)));
+  const maxChars = Math.max(4_000, Math.min(200_000, Math.trunc(scope.maxChars ?? DEFAULT_DIFF_MAX_CHARS)));
   const excludeSpecs = buildGitExcludePathspecs(buildExcludePatterns(scope));
   const realCwd = resolveCanonicalPath(cwd);
 

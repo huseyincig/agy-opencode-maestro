@@ -1,9 +1,9 @@
 import type { OpenCodeClient, OpenCodeEvent } from "../opencode/client.js";
-import { redactText } from "../security.js";
+import { redactExcerpt, redactText } from "../security.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
 import { extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload, isShellToolName, isWriteToolName, notifyTaskProgress } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
-import { extractEventMessageId, extractShellOutput, isToolEventFailed, normalizeToolErrorDetail, shellExitCode } from "./turn-helpers.js";
+import { extractEventMessageId, extractShellOutput, isToolEventFailed, normalizeToolErrorDetail, recordToolCount, shellExitCode } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { normalizeRelRepoPath } from "./write-audit.js";
 
@@ -235,6 +235,7 @@ function handleToolStarted(ctx: EventCtx, event: OpenCodeEvent, payload: Record<
   registerToolStart(ctx, callId, isDuplicate);
   const toolName = String(payload.tool ?? payload.name ?? (callId ? ctx.toolNameByCallId.get(callId) : undefined) ?? "");
   if (toolName) managed.lastTool = toolName;
+  if (!isDuplicate && toolName) recordToolCount(managed, toolName);
   const input = (payload.input && typeof payload.input === "object" ? payload.input : {}) as Record<string, unknown>;
   recordToolInputMeta(ctx, toolName, callId, input);
   const crumb = formatToolBreadcrumb(event, ctx.toolNameByCallId);
@@ -304,9 +305,9 @@ function recordShellCompletion(ctx: EventCtx, toolName: string, callId: string, 
   if (exitCode === undefined) return;
   const rawOut = extractShellOutput(payload);
   ctx.sseVerifiedCommands.push({
-    command: redactText(cmd).slice(0, 300), exitCode,
+    command: redactExcerpt(cmd, 300), exitCode,
     ...(callId ? { callID: callId } : {}),
-    ...(rawOut ? { outputExcerpt: redactText(rawOut).slice(0, 300) } : {}),
+    ...(rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}),
   });
 }
 

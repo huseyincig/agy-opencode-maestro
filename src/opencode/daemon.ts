@@ -265,6 +265,7 @@ export class OpenCodeDaemonManager {
     const headers = buildAuthHeaders(
       this.env.OPENCODE_PASSWORD || this.env.OPENCODE_SERVER_PASSWORD,
       this.env.OPENCODE_SERVER_TOKEN,
+      this.env.OPENCODE_SERVER_USERNAME || "opencode",
     );
     const check = await isEndpointHealthy(url, headers);
     if (!check.ok) {
@@ -277,7 +278,7 @@ export class OpenCodeDaemonManager {
   private async resolveServiceEndpoint(): Promise<DaemonEndpoint | null> {
     const reg = readServiceRegistration(this.env);
     if (!reg) return null;
-    const headers = buildAuthHeaders(reg.password);
+    const headers = buildAuthHeaders(reg.password, undefined, reg.username);
     const check = await isEndpointHealthy(reg.url, headers);
     if (!check.ok) return null;
     this.assertV2Version(check.version, `OpenCode service (${reg.url})`);
@@ -302,7 +303,7 @@ export class OpenCodeDaemonManager {
     const port = await findFreeNonReservedPort();
     const password = crypto.randomBytes(24).toString("hex");
     const url = `http://127.0.0.1:${port}`;
-    const headers = buildAuthHeaders(password);
+    const headers = buildAuthHeaders(password, undefined, "opencode");
     const spawned = this.spawnManagedServer(binary, port, password);
     return this.waitForManagedEndpoint(spawned, binary, url, headers);
   }

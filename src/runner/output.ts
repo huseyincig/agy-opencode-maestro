@@ -1,4 +1,4 @@
-import { formatModelRef, redactText } from "../security.js";
+import { formatModelRef, redactExcerpt } from "../security.js";
 import type { TokenUsage, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, isShellToolName, isWriteToolName, parseExitCodeFromUnknown } from "./helpers.js";
 import type { PersistedTokenPresence } from "../run-log-lock.js";
@@ -218,10 +218,10 @@ function buildVerifiedCommand(
     (candidate): candidate is string => typeof candidate === "string" && candidate.trim().length > 0,
   );
   return {
-    command: redactText(cmd).slice(0, 300),
+    command: redactExcerpt(cmd, 300),
     ...(exitCode !== undefined ? { exitCode } : {}),
     ...(callId ? { callID: callId.trim() } : {}),
-    ...(rawOut ? { outputExcerpt: redactText(rawOut).slice(0, 300) } : {}),
+    ...(rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}),
   };
 }
 

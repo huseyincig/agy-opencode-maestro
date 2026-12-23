@@ -16,7 +16,7 @@ import path19 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.5";
+var PLUGIN_VERSION = "0.4.6";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -23745,6 +23745,8 @@ var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
 var DEFAULT_MAX_RETAINED_RUNS = 200;
 var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
+var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
+var DEFAULT_DIFF_MAX_CHARS = 128e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -23798,6 +23800,8 @@ var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
   "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
+  "batchDefaultTimeoutMs",
+  "diffMaxChars",
   "modelConcurrency",
   "strictModelPolicy",
   "allowAdHocModelOverride",
@@ -23858,6 +23862,8 @@ var ConfigFileSchema = external_exports.object({
     maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
     maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
+    batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
+    diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
     allowAdHocModelOverride: external_exports.boolean().optional(),
@@ -24370,6 +24376,10 @@ function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
   }
   return dedupeStrings([...userCfg.global?.diffExcludePaths ?? [], ...wsDiffExcludePaths]);
 }
+function resolveIntInRange(value, fallback, min, max) {
+  const raw = value ?? fallback;
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
+}
 function resolveGlobalLimits(userCfg, wsCfg, warnings) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
@@ -24377,9 +24387,30 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
   );
   const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const batchDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.batchDefaultTimeoutMs ?? userCfg.global?.batchDefaultTimeoutMs,
+    DEFAULT_BATCH_TIMEOUT_MS,
+    1e4,
+    18e5
+  );
+  const diffMaxChars = resolveIntInRange(
+    wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
+    DEFAULT_DIFF_MAX_CHARS,
+    4e3,
+    2e5
+  );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+  return {
+    maxConcurrency,
+    maxOutputChars,
+    batchDefaultTimeoutMs,
+    diffMaxChars,
+    maxRetainedRuns,
+    maxFallbackAttempts,
+    stallThresholdMs,
+    modelConcurrency
+  };
 }
 function resolveUserGlobalPolicyFlags(userCfg) {
   const strictModelPolicy = userCfg.global?.strictModelPolicy ?? DEFAULT_STRICT_MODEL_POLICY;
@@ -24418,6 +24449,8 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
+    batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
     stallThresholdMs: limits.stallThresholdMs,
@@ -25920,10 +25953,18 @@ function resolveOpencodeBinary(env = process.env) {
   }
   return null;
 }
-function buildAuthHeaders(password, bearerToken) {
+function sanitizeAuthUsername(value) {
+  if (typeof value !== "string") return void 0;
+  if (value.includes(":") || /[\x00-\x1f\x7f]/.test(value)) return void 0;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return void 0;
+  return trimmed;
+}
+function buildAuthHeaders(password, bearerToken, username = "opencode") {
   if (bearerToken) return { authorization: `Bearer ${bearerToken}` };
   if (password) {
-    const encoded = Buffer.from(`opencode:${password}`, "utf8").toString("base64");
+    const safeUsername = sanitizeAuthUsername(username) ?? "opencode";
+    const encoded = Buffer.from(`${safeUsername}:${password}`, "utf8").toString("base64");
     return { authorization: `Basic ${encoded}` };
   }
   return {};
@@ -26049,8 +26090,10 @@ function parseRegistration(rawText, includePassword) {
   if (!url2) return null;
   const pid = typeof rec.pid === "number" && Number.isInteger(rec.pid) && rec.pid > 1 ? rec.pid : void 0;
   const startIdRaw = typeof rec.startId === "string" ? rec.startId : typeof rec.pidStartTime === "string" ? rec.pidStartTime : void 0;
+  const username = sanitizeAuthUsername(rec.username);
   const reg = {
     url: url2,
+    ...username ? { username } : {},
     ...pid !== void 0 ? { pid } : {},
     ...startIdRaw && startIdRaw.trim() ? { startId: startIdRaw } : {},
     ...typeof rec.version === "string" && rec.version.trim() ? { version: rec.version } : {}
@@ -26136,7 +26179,7 @@ function readVerifiedServiceRegistration(opts = {}) {
 }
 function buildServiceAuthHeader(reg) {
   if (!reg?.password) return null;
-  const headers = buildAuthHeaders(reg.password);
+  const headers = buildAuthHeaders(reg.password, void 0, reg.username);
   return headers.authorization ?? null;
 }
 async function fetchInfo(baseUrl, fetchFn, headers, timeoutMs) {

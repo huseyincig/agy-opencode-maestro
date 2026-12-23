@@ -28679,6 +28679,12 @@ function redactText(text) {
   }
   return out;
 }
+function redactExcerpt(text, maxOut = 300, scan = 2048) {
+  if (!text) return "";
+  const cappedScan = Math.max(scan, maxOut + 256);
+  const redacted = redactText(text.slice(0, cappedScan));
+  return redacted.slice(0, maxOut);
+}
 function redactValue(value, seen = /* @__PURE__ */ new WeakSet()) {
   if (typeof value === "string") {
     return redactText(value);
@@ -29037,6 +29043,8 @@ var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
 var DEFAULT_MAX_RETAINED_RUNS = 200;
 var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
+var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
+var DEFAULT_DIFF_MAX_CHARS = 128e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -29103,6 +29111,8 @@ var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
   "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
+  "batchDefaultTimeoutMs",
+  "diffMaxChars",
   "modelConcurrency",
   "strictModelPolicy",
   "allowAdHocModelOverride",
@@ -29163,6 +29173,8 @@ var ConfigFileSchema = external_exports.object({
     maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
     maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
+    batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
+    diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
     allowAdHocModelOverride: external_exports.boolean().optional(),
@@ -29847,6 +29859,8 @@ function buildDefaultConfigFile() {
     global: {
       maxConcurrency: DEFAULT_MAX_CONCURRENCY,
       maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
+      batchDefaultTimeoutMs: DEFAULT_BATCH_TIMEOUT_MS,
+      diffMaxChars: DEFAULT_DIFF_MAX_CHARS,
       maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
       maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
       stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
@@ -29966,6 +29980,10 @@ function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
   }
   return dedupeStrings([...userCfg.global?.diffExcludePaths ?? [], ...wsDiffExcludePaths]);
 }
+function resolveIntInRange(value, fallback, min, max) {
+  const raw = value ?? fallback;
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
+}
 function resolveGlobalLimits(userCfg, wsCfg, warnings) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
@@ -29973,9 +29991,30 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
   );
   const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const batchDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.batchDefaultTimeoutMs ?? userCfg.global?.batchDefaultTimeoutMs,
+    DEFAULT_BATCH_TIMEOUT_MS,
+    1e4,
+    18e5
+  );
+  const diffMaxChars = resolveIntInRange(
+    wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
+    DEFAULT_DIFF_MAX_CHARS,
+    4e3,
+    2e5
+  );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+  return {
+    maxConcurrency,
+    maxOutputChars,
+    batchDefaultTimeoutMs,
+    diffMaxChars,
+    maxRetainedRuns,
+    maxFallbackAttempts,
+    stallThresholdMs,
+    modelConcurrency
+  };
 }
 function resolveUserGlobalPolicyFlags(userCfg) {
   const strictModelPolicy = userCfg.global?.strictModelPolicy ?? DEFAULT_STRICT_MODEL_POLICY;
@@ -30014,6 +30053,8 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
+    batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
     stallThresholdMs: limits.stallThresholdMs,
@@ -30386,6 +30427,16 @@ function isPatternAllowedByGlobs(pattern, allowedWriteGlobs) {
   }
   return allowedWriteGlobs.some((rawAllow) => matchAllowPattern(normalizeGlob(rawAllow), clean));
 }
+function buildMarkdownScopeHint(rejected, allowedWriteGlobs) {
+  const allowsMarkdown = allowedWriteGlobs.some((g) => {
+    const normalized = normalizeGlob(g);
+    return normalized === "*.md" || normalized === "**/*.md";
+  });
+  if (!allowsMarkdown) return "";
+  const suggestions = rejected.map((p) => normalizeGlob(p)).filter((p) => p.endsWith("/**")).map((p) => `${p.slice(0, -3)}/**/*.md`);
+  if (suggestions.length === 0) return "";
+  return ` Hint: for Markdown-only roles, narrow directory globs to ${suggestions.map((s) => `"${s}"`).join(", ")}.`;
+}
 function intersectWriteScopes(allowedWriteGlobs, taskWriteScope) {
   if (!taskWriteScope || taskWriteScope.length === 0) {
     return allowedWriteGlobs;
@@ -30401,7 +30452,7 @@ function intersectWriteScopes(allowedWriteGlobs, taskWriteScope) {
   }
   if (rejected.length > 0) {
     throw new Error(
-      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.`
+      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.${buildMarkdownScopeHint(rejected, allowedWriteGlobs)}`
     );
   }
   return permitted;
@@ -30416,6 +30467,7 @@ var RESERVED_NON_MCP_ACTIONS = /* @__PURE__ */ new Set([
   "bash",
   "subagent",
   "task",
+  "agent",
   "external_directory"
 ]);
 function buildBaseRules() {
@@ -30498,6 +30550,32 @@ var NODE_PRE_VERIFY_FLAGS = [
   "--env-file=*",
   "--experimental-*"
 ];
+var PYTHON_VERIFY_PAT_RE = /^(python3?)\s+(-m\s+(?:pytest|unittest|py_compile)\*?)$/;
+var PYTHON_SAFE_PRE_FLAGS = ["-I", "-B", "-u", "-s", "-E"];
+var PYTHON_INLINE_DENY_PATTERNS = [
+  "python -c*",
+  "python3 -c*",
+  "*/python -c*",
+  "*/python3 -c*",
+  "python * -c*",
+  "python3 * -c*",
+  "*/python * -c*",
+  "*/python3 * -c*",
+  "python -*c *",
+  "python3 -*c *",
+  "python -*c'*",
+  "python3 -*c'*",
+  'python -*c"*',
+  'python3 -*c"*'
+];
+function pythonPreFlagPairs() {
+  const pairs = [];
+  for (const flag of PYTHON_SAFE_PRE_FLAGS) {
+    if (flag === "-I") continue;
+    pairs.push(`-I ${flag}`, `${flag} -I`);
+  }
+  return pairs;
+}
 function expandShellPatternVariants(rawPattern) {
   const pat = rawPattern.trim();
   if (!pat || pat === "*") return [];
@@ -30508,6 +30586,16 @@ function expandShellPatternVariants(rawPattern) {
     const suffix = star || "*";
     for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
       base.add(`${bin} ${preFlag} ${flag}${suffix}`);
+    }
+  }
+  const pythonMatch = pat.match(PYTHON_VERIFY_PAT_RE);
+  if (pythonMatch) {
+    const [, bin, verify] = pythonMatch;
+    for (const preFlag of PYTHON_SAFE_PRE_FLAGS) {
+      base.add(`${bin} ${preFlag} ${verify}`);
+    }
+    for (const pair of pythonPreFlagPairs()) {
+      base.add(`${bin} ${pair} ${verify}`);
     }
   }
   if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
@@ -30572,7 +30660,7 @@ function pushFloorAndDenyRules(rules) {
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
-  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
+  for (const cmd of /* @__PURE__ */ new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS])) {
     for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
       rules.push({ action: "shell", resource: form, effect: "deny" });
       rules.push({ action: "bash", resource: form, effect: "deny" });
@@ -30589,6 +30677,7 @@ function pushFloorAndDenyRules(rules) {
   rules.push(
     { action: "subagent", resource: "*", effect: "deny" },
     { action: "task", resource: "*", effect: "deny" },
+    { action: "agent", resource: "*", effect: "deny" },
     { action: "external_directory", resource: "*", effect: "deny" }
   );
 }
@@ -40928,7 +41017,7 @@ var ModelCatalogService = class {
 // src/opencode/events.ts
 var INITIAL_BACKOFF_MS = 200;
 var MAX_BACKOFF_MS = 5e3;
-var MAX_SSE_BUFFER_CHARS = 1048576;
+var MAX_SSE_BUFFER_CHARS = 4 * 1024 * 1024;
 var FRAME_SEPARATOR = /\r?\n\r?\n/;
 function abortableSleep(ms, signal) {
   if (signal?.aborted) return Promise.resolve();
@@ -41082,7 +41171,7 @@ var SseEventHub = class {
       attempt.receivedValidFrame = this.dispatchFrames(frames, gen, hubAbort, attempt.receivedValidFrame);
       if (buffer.length > MAX_SSE_BUFFER_CHARS) {
         await reader.cancel().catch(() => void 0);
-        throw new Error("SSE frame buffer exceeded 1 MiB limit");
+        throw new Error(`SSE frame buffer exceeded ${MAX_SSE_BUFFER_CHARS} chars (>4 MiB) limit`);
       }
     }
     if (this.isGenActive(gen, hubAbort)) {
@@ -41251,25 +41340,33 @@ function parseMajorVersion(versionOutput) {
 function isSupportedV2Major(major) {
   return major === 2;
 }
-function resolveServiceHome(env) {
-  return env.HOME || os.homedir();
+function sanitizeAuthUsername(value) {
+  if (typeof value !== "string") return void 0;
+  if (value.includes(":") || /[\x00-\x1f\x7f]/.test(value)) return void 0;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return void 0;
+  return trimmed;
 }
-function resolveXdgStateHome(env, home) {
-  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0 ? env.XDG_STATE_HOME.trim() : path5.join(home, ".local", "state");
+function resolveServiceHome(env) {
+  return env.HOME?.trim() || os.homedir();
 }
 function serviceRegistrationCandidates(env) {
-  const home = resolveServiceHome(env);
-  const xdgState = resolveXdgStateHome(env, home);
-  return [path5.join(xdgState, "opencode", "service.json"), path5.join(home, ".local", "state", "opencode", "service.json")];
+  const xdg = env.XDG_STATE_HOME?.trim();
+  if (xdg && path5.isAbsolute(xdg)) {
+    return [path5.join(xdg, "opencode", "service.json")];
+  }
+  return [path5.join(resolveServiceHome(env), ".local", "state", "opencode", "service.json")];
 }
 function parseServiceRegistration(filePath) {
   if (!fs7.existsSync(filePath)) return null;
   try {
     const parsed = JSON.parse(fs7.readFileSync(filePath, "utf8"));
     if (typeof parsed.url !== "string" || !parsed.url.startsWith("http")) return null;
+    const username = sanitizeAuthUsername(parsed.username);
     return {
       url: parsed.url.replace(/\/+$/, ""),
       password: typeof parsed.password === "string" ? parsed.password : void 0,
+      ...username ? { username } : {},
       pid: typeof parsed.pid === "number" ? parsed.pid : void 0,
       version: typeof parsed.version === "string" ? parsed.version : void 0
     };
@@ -41284,10 +41381,11 @@ function readServiceRegistration(env = process.env) {
   }
   return null;
 }
-function buildAuthHeaders(password, bearerToken) {
+function buildAuthHeaders(password, bearerToken, username = "opencode") {
   if (bearerToken) return { authorization: `Bearer ${bearerToken}` };
   if (password) {
-    const encoded = Buffer.from(`opencode:${password}`, "utf8").toString("base64");
+    const safeUsername = sanitizeAuthUsername(username) ?? "opencode";
+    const encoded = Buffer.from(`${safeUsername}:${password}`, "utf8").toString("base64");
     return { authorization: `Basic ${encoded}` };
   }
   return {};
@@ -42159,7 +42257,8 @@ var OpenCodeDaemonManager = class {
     const url2 = envUrl.replace(/\/+$/, "");
     const headers = buildAuthHeaders(
       this.env.OPENCODE_PASSWORD || this.env.OPENCODE_SERVER_PASSWORD,
-      this.env.OPENCODE_SERVER_TOKEN
+      this.env.OPENCODE_SERVER_TOKEN,
+      this.env.OPENCODE_SERVER_USERNAME || "opencode"
     );
     const check2 = await isEndpointHealthy(url2, headers);
     if (!check2.ok) {
@@ -42172,7 +42271,7 @@ var OpenCodeDaemonManager = class {
   async resolveServiceEndpoint() {
     const reg = readServiceRegistration(this.env);
     if (!reg) return null;
-    const headers = buildAuthHeaders(reg.password);
+    const headers = buildAuthHeaders(reg.password, void 0, reg.username);
     const check2 = await isEndpointHealthy(reg.url, headers);
     if (!check2.ok) return null;
     this.assertV2Version(check2.version, `OpenCode service (${reg.url})`);
@@ -42197,7 +42296,7 @@ var OpenCodeDaemonManager = class {
     const port = await findFreeNonReservedPort();
     const password = crypto5.randomBytes(24).toString("hex");
     const url2 = `http://127.0.0.1:${port}`;
-    const headers = buildAuthHeaders(password);
+    const headers = buildAuthHeaders(password, void 0, "opencode");
     const spawned = this.spawnManagedServer(binary, port, password);
     return this.waitForManagedEndpoint(spawned, binary, url2, headers);
   }
@@ -43309,11 +43408,11 @@ ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
       parts.push(
-        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; use read/glob/grep for file inspection and list instead of ls/grep in shell): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope \u2014 a denial on one command does NOT mean shell is disabled."
+        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; prefer native `read`/`grep`/`glob`/`list` tools instead of shell `rg`/`grep`/`ls`, and run verification commands as separate shell calls rather than `&&` chains): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope \u2014 a denial on one command does NOT mean shell is disabled."
       );
     } else if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection and list instead of ls/grep in shell; safe env prefixes like KEY=VAL and reordered node test flags like \`node --import ... --test\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials \u2014 a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`python3 -I -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials \u2014 a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):
 ${pats.join(", ")}`
       );
     } else {
@@ -43321,7 +43420,11 @@ ${pats.join(", ")}`
         "Tool boundary (enforced by host): Shell execution is disabled for this role by configuration (`bash` and `shell` tools are unavailable \u2014 never call `bash` or `shell`); report verification commands as NOT_RUN for the orchestrator."
       );
     }
-  } else if (!isCodeWriteRole(role)) {
+  } else if (isCodeWriteRole(role)) {
+    parts.push(
+      "Prefer native `read`/`grep`/`glob`/`list` tools instead of shell `rg`/`grep`/`ls`, and run verification commands as separate shell calls rather than `&&` chains so allowlist matching succeeds on the first try."
+    );
+  } else {
     parts.push(
       `Tool boundary (enforced by host): \`bash\` and \`shell\` tools are disabled and unavailable in the ${role} role \u2014 never call \`bash\` or \`shell\` (any call fails immediately). Use native tools directly: ${describeNonShellTools(role)}.`
     );
@@ -46316,12 +46419,13 @@ function snapshotTaskProgress(managed, now = Date.now()) {
     ...managed.budgetExtensions ? { budgetExtensions: managed.budgetExtensions } : {}
   };
 }
-function isInFlightToolOrJob(managed) {
-  return managed.phase === "compacting" || (managed.activeToolCalls ?? 0) > 0 || (managed.activeBackgroundJobs ?? 0) > 0;
+function effectiveStallWindowMs(baseStallMs, phase, activeTools, activeBackgroundJobs) {
+  const extended2 = phase === "receiving_reasoning" || phase === "streaming_output" || phase === "compacting" || activeTools > 0 || activeBackgroundJobs > 0;
+  return extended2 ? baseStallMs * 3 : baseStallMs;
 }
 function computeActiveWindowMs(managed) {
   const base = Math.max(10, managed.stallThresholdMs || 12e4);
-  return isInFlightToolOrJob(managed) ? base * 3 : base;
+  return effectiveStallWindowMs(base, managed.phase, managed.activeToolCalls ?? 0, managed.activeBackgroundJobs ?? 0);
 }
 function createExecutionDeadline(opts) {
   const { managed, baseTimeoutMs, explicitTimeout } = opts;
@@ -47579,11 +47683,46 @@ function isToolEventFailed(type, payload, evStatus) {
   }
   return false;
 }
+var MAX_SHELL_OUTPUT_CHARS = 65536;
 function extractShellOutput(payload) {
-  if (typeof payload.output === "string") return payload.output;
+  if (typeof payload.output === "string") return payload.output.slice(0, MAX_SHELL_OUTPUT_CHARS);
   if (!Array.isArray(payload.content)) return void 0;
-  const parts = payload.content.filter((c) => Boolean(c && typeof c === "object" && typeof c.text === "string")).map((c) => String(c.text));
-  return parts.length > 0 ? parts.join("\n") : void 0;
+  let out = "";
+  let count = 0;
+  for (const part of payload.content) {
+    if (!part || typeof part !== "object") continue;
+    const text = part.text;
+    if (typeof text !== "string") continue;
+    if (out.length < MAX_SHELL_OUTPUT_CHARS && count > 0) out += "\n";
+    if (out.length < MAX_SHELL_OUTPUT_CHARS) {
+      out += text.slice(0, MAX_SHELL_OUTPUT_CHARS - out.length);
+    }
+    count++;
+  }
+  return count > 0 ? out : void 0;
+}
+var READ_TOOL_NAMES = /* @__PURE__ */ new Set([
+  "read",
+  "view_file",
+  "glob",
+  "grep",
+  "list",
+  "ls",
+  "lsp",
+  "webfetch",
+  "websearch",
+  "skill",
+  "find_by_name",
+  "grep_search",
+  "list_dir"
+]);
+function recordToolCount(t, toolName) {
+  t.toolCounts ??= { read: 0, write: 0, shell: 0, other: 0 };
+  const lower = toolName.trim().toLowerCase();
+  if (READ_TOOL_NAMES.has(lower)) t.toolCounts.read++;
+  else if (isWriteToolName(lower)) t.toolCounts.write++;
+  else if (isShellToolName(lower)) t.toolCounts.shell++;
+  else t.toolCounts.other++;
 }
 function shellExitCode(payload) {
   const meta3 = payload.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
@@ -48321,10 +48460,10 @@ function buildVerifiedCommand(cmd, exitCode, state, part, outputObj) {
     (candidate) => typeof candidate === "string" && candidate.trim().length > 0
   );
   return {
-    command: redactText(cmd).slice(0, 300),
+    command: redactExcerpt(cmd, 300),
     ...exitCode !== void 0 ? { exitCode } : {},
     ...callId ? { callID: callId.trim() } : {},
-    ...rawOut ? { outputExcerpt: redactText(rawOut).slice(0, 300) } : {}
+    ...rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}
   };
 }
 function processShellToolPart(state, part, toolInput, acc) {
@@ -49599,6 +49738,7 @@ function handleToolStarted(ctx, event, payload, now) {
   registerToolStart(ctx, callId, isDuplicate);
   const toolName = String(payload.tool ?? payload.name ?? (callId ? ctx.toolNameByCallId.get(callId) : void 0) ?? "");
   if (toolName) managed.lastTool = toolName;
+  if (!isDuplicate && toolName) recordToolCount(managed, toolName);
   const input2 = payload.input && typeof payload.input === "object" ? payload.input : {};
   recordToolInputMeta(ctx, toolName, callId, input2);
   const crumb = formatToolBreadcrumb(event, ctx.toolNameByCallId);
@@ -49654,10 +49794,10 @@ function recordShellCompletion(ctx, toolName, callId, payload) {
   if (exitCode === void 0) return;
   const rawOut = extractShellOutput(payload);
   ctx.sseVerifiedCommands.push({
-    command: redactText(cmd).slice(0, 300),
+    command: redactExcerpt(cmd, 300),
     exitCode,
     ...callId ? { callID: callId } : {},
-    ...rawOut ? { outputExcerpt: redactText(rawOut).slice(0, 300) } : {}
+    ...rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}
   });
 }
 function handleToolCompleted(ctx, event, payload, now) {
@@ -50266,10 +50406,6 @@ async function runSessionTurn(state, params) {
 }
 
 // src/runner/task-store.ts
-var IN_FLIGHT_PHASES = /* @__PURE__ */ new Set(["receiving_reasoning", "streaming_output", "compacting"]);
-function isInFlightWork(t) {
-  return IN_FLIGHT_PHASES.has(t.phase) || (t.activeToolCalls ?? 0) > 0 || (t.activeBackgroundJobs ?? 0) > 0;
-}
 function formatStallDetails(t, activeTools, activeBg) {
   const counters = [
     ["reasoningChars", t.reasoningChars ?? 0],
@@ -50285,7 +50421,12 @@ function formatStallDetails(t, activeTools, activeBg) {
 function computeStallState(t, now) {
   if (t.status !== "running") return { stale: false };
   const age = now - t.lastEventAt;
-  const effectiveThreshold = isInFlightWork(t) ? t.stallThresholdMs * 3 : t.stallThresholdMs;
+  const effectiveThreshold = effectiveStallWindowMs(
+    t.stallThresholdMs,
+    t.phase,
+    t.activeToolCalls ?? 0,
+    t.activeBackgroundJobs ?? 0
+  );
   if (age >= effectiveThreshold) {
     const details = formatStallDetails(t, t.activeToolCalls ?? 0, t.activeBackgroundJobs ?? 0);
     return {
@@ -50308,9 +50449,40 @@ function computeSnapshotTiming(t, now) {
   const executionMs = t.execStartedAt !== void 0 ? Math.max(0, endRef - t.execStartedAt) : 0;
   return { endRef, elapsedMs: Math.max(0, endRef - t.startedAt), queueMs, executionMs };
 }
+function compactResultSummary(result) {
+  const summary = result.summary ?? "";
+  const excerpt = redactExcerpt(summary.replace(/\s+/g, " ").trim(), 240);
+  const filesChangedCount = result.filesChanged?.length ?? 0;
+  return {
+    status: result.status,
+    summaryChars: summary.length,
+    ...excerpt ? { summaryExcerpt: excerpt } : {},
+    ...filesChangedCount > 0 ? { filesChangedCount } : {}
+  };
+}
+function isSafeTouchedPath(raw) {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+function projectTouchedPaths(paths) {
+  const safe = [];
+  for (const path24 of paths ?? []) {
+    const trimmed = path24.trim();
+    if (!trimmed || !isSafeTouchedPath(trimmed)) continue;
+    safe.push(redactExcerpt(trimmed, 120));
+  }
+  if (safe.length === 0) return {};
+  return { touchedFiles: safe.slice(0, 8), touchedCount: safe.length };
+}
+function projectToolCounts(counts) {
+  if (!counts) return void 0;
+  const total = counts.read + counts.write + counts.shell + counts.other;
+  return total > 0 ? { ...counts } : void 0;
+}
 function toSnapshot(t, opts = {}) {
   const now = Date.now();
   const resuming = opts.resuming === true;
+  const includeResult = opts.includeResult !== false;
   const stall = computeStallState(t, now);
   const timing = computeSnapshotTiming(t, now);
   return {
@@ -50332,6 +50504,9 @@ function toSnapshot(t, opts = {}) {
       pendingQuestion: redactOptional2(t.pendingQuestion)
     }),
     toolCount: t.toolCount,
+    ...compactFields({ lastTool: t.lastTool ? redactExcerpt(t.lastTool, 64, 256) : void 0 }),
+    ...projectTouchedPaths(t.confirmedTouchedPaths),
+    ...compactFields({ toolCounts: projectToolCounts(t.toolCounts) }),
     ...t.permissionRejectionCount !== void 0 ? { permissionRejectionCount: t.permissionRejectionCount } : {},
     ...compactFields({
       reasoningChars: t.reasoningChars,
@@ -50346,7 +50521,12 @@ function toSnapshot(t, opts = {}) {
       dependencyWaitMs: t.dependencyWaitMs
     }),
     // F63: A task mid-resume must not expose its previous terminal result as the current outcome.
-    ...compactFields({ result: resuming ? void 0 : t.result })
+    ...compactFields({
+      result: includeResult && !resuming ? t.result : void 0
+    }),
+    ...compactFields({
+      resultSummary: !includeResult && !resuming && t.result ? compactResultSummary(t.result) : void 0
+    })
   };
 }
 function pruneTaskMap(state) {
@@ -50371,7 +50551,7 @@ function getStatus(state, taskId, filter = {}) {
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
     ensureHydratedWorktreeStatus(t);
-    return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
+    return toSnapshot(t, { resuming: state.resumingTasks.has(taskId), includeResult: filter.includeResult });
   }
   let tasks = Array.from(state.tasks.values());
   if (filter.taskIds !== void 0) {
@@ -50386,7 +50566,9 @@ function getStatus(state, taskId, filter = {}) {
     const limit = Math.max(0, Math.trunc(filter.limit));
     tasks = tasks.slice(0, limit);
   }
-  return tasks.map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+  return tasks.map(
+    (t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId), includeResult: filter.includeResult })
+  );
 }
 function formatCharCount(chars) {
   return chars >= 1e3 ? `${(chars / 1e3).toFixed(1)}k` : `${chars}c`;
@@ -50405,7 +50587,8 @@ function formatStaleTag(t, now) {
 function formatActiveCrumb(t, now) {
   const lastCrumb = t.recentBreadcrumbs.at(-1);
   const suffix = lastCrumb ? ` ${lastCrumb}` : "";
-  return `${t.taskId}(${t.role}:${t.phase}${formatStreamTag(t)}${formatStaleTag(t, now)}${suffix})`;
+  const toolTag = t.toolCount > 0 ? ` ${t.toolCount}t` : "";
+  return `${t.taskId}(${t.role}:${t.phase}${toolTag}${formatStreamTag(t)}${formatStaleTag(t, now)}${suffix})`;
 }
 function sleepUntilSignal(ms, signal) {
   if (signal.aborted) return Promise.resolve();
@@ -53187,10 +53370,33 @@ function runBatchExecution(ctx) {
     checkDone();
   });
 }
+function resolveBatchDefaultTimeoutMs(runner, opts) {
+  const withConfig = runner;
+  let configured;
+  try {
+    const cfg = withConfig.getConfig?.();
+    configured = cfg?.global?.batchDefaultTimeoutMs ?? cfg?.batchDefaultTimeoutMs;
+  } catch {
+    configured = void 0;
+  }
+  if (typeof configured !== "number" || !Number.isFinite(configured)) {
+    try {
+      const dataDir = runner.state?.dataDir;
+      if (dataDir) {
+        const cwd = resolveBatchWorkspaceRoot(opts.tasks, opts.mcpRoots);
+        configured = loadEffectiveConfig({ dataDir, cwd }).batchDefaultTimeoutMs;
+      }
+    } catch {
+      configured = void 0;
+    }
+  }
+  return typeof configured === "number" && Number.isFinite(configured) ? configured : DEFAULT_BATCH_TIMEOUT_MS;
+}
 async function executeBatch(runner, opts) {
   const startedAt = Date.now();
   const { waves, idMap } = validateBatchDag(opts.tasks);
-  const overallTimeoutMs = Math.max(50, Math.min(18e5, Math.trunc(opts.timeoutMs ?? 24e4)));
+  const defaultTimeoutMs = resolveBatchDefaultTimeoutMs(runner, opts);
+  const overallTimeoutMs = Math.max(50, Math.min(18e5, Math.trunc(opts.timeoutMs ?? defaultTimeoutMs)));
   const deadline = startedAt + overallTimeoutMs;
   const failFast = opts.failFast === true;
   const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));
@@ -53812,7 +54018,7 @@ function assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateF
   return { combined: `${finalKept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
 }
 function captureReviewerGitDiff(cwd, scope) {
-  const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? 64e3)));
+  const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? DEFAULT_DIFF_MAX_CHARS)));
   const excludeSpecs = buildGitExcludePathspecs(buildExcludePatterns(scope));
   const realCwd = resolveCanonicalPath(cwd);
   try {
@@ -53919,6 +54125,7 @@ function prepareInputContexts(ctx) {
     const mergedExcludePaths = Array.from(/* @__PURE__ */ new Set([...config2.diffExcludePaths, ...input2.gitDiffScope.excludePaths ?? []]));
     const captured = captureReviewerGitDiff(managed.cwd, {
       ...input2.gitDiffScope,
+      maxChars: input2.gitDiffScope.maxChars ?? config2.diffMaxChars,
       ...mergedExcludePaths.length > 0 ? { excludePaths: mergedExcludePaths } : {}
     });
     ctx.fencedDiff = captured.fenced;
@@ -54663,7 +54870,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.5";
+var PLUGIN_VERSION = "0.4.6";
 
 // src/mcp/config-tools.ts
 import fs26 from "node:fs";
@@ -54970,6 +55177,8 @@ function summarizeDoctorState(ctx, state) {
     endpointSource: state.probe.endpoint?.source ?? null,
     modelCount: state.modelCount,
     nativeAgents: state.nativeAgents,
+    batchDefaultTimeoutMs: state.cfg.batchDefaultTimeoutMs,
+    diffMaxChars: state.cfg.diffMaxChars,
     ...state.opencodeGoAccounts.length > 0 ? { opencodeGoAccounts: state.opencodeGoAccounts } : {},
     roleModelHealth: state.roleModelHealth,
     ...state.suggestedLiveModels.length > 0 ? { suggestedLiveModels: state.suggestedLiveModels } : {},
@@ -55793,7 +56002,11 @@ async function withLiveProgress(runner, extra, run) {
     ticks++;
     const summary = active.slice(0, 4).map((s) => {
       const q = s.status === "needs_input" && s.pendingQuestion ? ` \u2014 ${redactText(s.pendingQuestion).replace(/\s+/g, " ").slice(0, 80)}` : "";
-      return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1e3)}s${q})`;
+      const lastCrumb = s.recentBreadcrumbs.at(-1);
+      const cleanCrumb = lastCrumb ? redactText(lastCrumb).replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      const crumb = cleanCrumb ? ` ${cleanCrumb}` : "";
+      const toolTag = s.toolCount > 0 ? `, ${s.toolCount}t` : "";
+      return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1e3)}s${toolTag}${crumb}${q})`;
     }).join(", ");
     void sendNotification({
       method: "notifications/progress",
@@ -55950,7 +56163,7 @@ async function handleWaitTasks(ctx, args, extra) {
   });
 }
 async function handleTaskStatus(ctx, args) {
-  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit }));
+  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit, includeResult: args.includeResult }));
 }
 async function handleTaskLogs(ctx, args) {
   return jsonResult(ctx.runLogs.readLogs(args.taskId, args));
@@ -55990,7 +56203,7 @@ function registerTaskTools(deps) {
     {
       tasks: external_exports.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: external_exports.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
-      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe("Overall batch deadline in ms (1000\u20131800000, default 240000)."),
+      timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe("Overall batch deadline in ms (1000\u20131800000, default 1800000 or configured batchDefaultTimeoutMs)."),
       failFast: external_exports.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
       enableCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
       collaborationGroupId: external_exports.string().min(1).optional().describe("Apply an existing collaboration group to every item instead of creating a new one.")
@@ -56010,7 +56223,7 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_wait_tasks",
-    'Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode "all" and summaryMode "full"; window expiry never cancels workers. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode "any" with timeoutMs <= 60000.',
+    'Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode "all" and summaryMode "full"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: "any", timeoutMs: 60000. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode "any" with timeoutMs <= 60000.',
     {
       taskIds: external_exports.array(external_exports.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: external_exports.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
@@ -56021,12 +56234,13 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_task_status",
-    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, and limit; on large histories use activeOnly: true or limit to avoid dumping every retained task.",
+    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, limit, and includeResult (default true; set includeResult: false to omit full result bodies and return compact redacted resultSummary); on large histories use activeOnly: true or limit to avoid dumping every retained task.",
     {
       taskId: external_exports.string().min(1).max(128).optional().describe("Optional taskId; when set, returns the exact single snapshot object and ignores list filters (activeOnly/taskIds/limit). Omit to list tasks."),
       activeOnly: external_exports.boolean().optional().describe("When true, return only active/attention tasks (queued, running, needs_input)."),
       taskIds: external_exports.array(external_exports.string().min(1).max(128)).min(1).max(50).optional().describe("Return only tasks matching these IDs (max 50; unknown IDs are ignored)."),
-      limit: external_exports.number().int().min(1).max(200).optional().describe("Cap returned list to the newest N tasks (1\u2013200).")
+      limit: external_exports.number().int().min(1).max(200).optional().describe("Cap returned list to the newest N tasks (1\u2013200)."),
+      includeResult: external_exports.boolean().optional().describe("Include full TaskResult bodies (default true). Set false to omit result and return compact resultSummary instead.")
     },
     (args) => runToolHandler(noRoots, () => handleTaskStatus(ctx, args))
   );
@@ -56124,7 +56338,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, or limit to avoid dumping large task histories. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks with mode: "any", timeoutMs: 60000 for periodic progress updates. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

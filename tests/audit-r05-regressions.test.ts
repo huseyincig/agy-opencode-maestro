@@ -24,7 +24,7 @@ it('N48 shutting down one private daemon preserves another owner record in share
  try{const first=await a.ensureEndpoint();b=manager(d,bin);const second=await b.ensureEndpoint();expect(first.pid).not.toBe(second.pid);const file=path.join(d,'daemon.json');expect(JSON.parse(fs.readFileSync(file,'utf8')).pid).toBe(second.pid);await a.shutdown();expect(fs.existsSync(file)).toBe(true);expect(JSON.parse(fs.readFileSync(file,'utf8')).pid).toBe(second.pid);}finally{await a.shutdown();await b?.shutdown();}
 },12000);
 it('N49 SSE enforces the per-frame cap when the final chunk completes an oversized frame',async()=>{
- const big='X'.repeat(1048576);const payload=`data: {"type":"normal"}\n\ndata: ${JSON.stringify({type:'oversized',text:big})}\n\n`;
+ const big='X'.repeat(4 * 1024 * 1024);const payload=`data: {"type":"normal"}\n\ndata: ${JSON.stringify({type:'oversized',text:big})}\n\n`;
  vi.stubGlobal('fetch',vi.fn(async()=>new Response(new ReadableStream({start(c){const bytes=new TextEncoder().encode(payload);for(let i=0;i<bytes.length;i+=65536)c.enqueue(bytes.subarray(i,i+65536));c.close();}}),{headers:{'content-type':'text/event-stream'}})));
  const hub=new SseEventHub({getUrl:()=> 'http://fixture.invalid',getHeaders:()=>({})});const received:string[]=[];const unsub=hub.subscribe(e=>received.push(e.type));
  try{await vi.waitFor(()=>expect(received).toContain('normal'));expect(received).not.toContain('oversized');}finally{unsub();hub.close();}

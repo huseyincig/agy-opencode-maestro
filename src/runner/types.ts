@@ -56,6 +56,20 @@ export interface TaskInput {
   batchWave?: number;
 }
 
+export interface ToolCounts {
+  read: number;
+  write: number;
+  shell: number;
+  other: number;
+}
+
+export interface CompactTaskResultSummary {
+  status: TaskStatus;
+  summaryChars: number;
+  summaryExcerpt?: string;
+  filesChangedCount?: number;
+}
+
 export interface TaskSnapshot {
   taskId: string;
   sessionId?: string;
@@ -73,6 +87,11 @@ export interface TaskSnapshot {
   staleWarning?: string;
   pendingQuestion?: string;
   toolCount: number;
+  lastTool?: string;
+  touchedFiles?: string[];
+  touchedCount?: number;
+  toolCounts?: ToolCounts;
+  resultSummary?: CompactTaskResultSummary;
   permissionRejectionCount?: number;
   reasoningChars?: number;
   outputChars?: number;
@@ -157,6 +176,7 @@ export interface ManagedTask extends PersistedLineageFields {
   timeoutExtendedMs?: number;
   budgetExtensions?: number;
   lastTool?: string;
+  toolCounts?: ToolCounts;
   recentBreadcrumbs: string[];
   abortController: AbortController;
   resumePrepPromise?: Promise<unknown>;

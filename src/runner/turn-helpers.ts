@@ -4,7 +4,8 @@ import { redactText } from "../security.js";
 import { classifyErrorCategory, extractStructuredOutput } from "../structured.js";
 import type { RoleName, StructuredTaskOutput, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
 import type { PersistedTokenPresence, TokenField } from "../run-log-lock.js";
-import { parseExitCodeFromUnknown } from "./helpers.js";
+import { isShellToolName, isWriteToolName, parseExitCodeFromUnknown } from "./helpers.js";
+import type { ManagedTask } from "./types.js";
 
 export type { PersistedTokenPresence, TokenField } from "../run-log-lock.js";
 export const TOKEN_FIELDS: readonly TokenField[] = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
@@ -57,14 +58,38 @@ export function isToolEventFailed(
   return false;
 }
 
+const MAX_SHELL_OUTPUT_CHARS = 65_536;
+
 export function extractShellOutput(payload: Record<string, unknown>): string | undefined {
-  if (typeof payload.output === "string") return payload.output;
+  if (typeof payload.output === "string") return payload.output.slice(0, MAX_SHELL_OUTPUT_CHARS);
   if (!Array.isArray(payload.content)) return undefined;
-  const parts = payload.content
-    .filter((c): c is Record<string, unknown> =>
-      Boolean(c && typeof c === "object" && typeof (c as Record<string, unknown>).text === "string"))
-    .map((c) => String(c.text));
-  return parts.length > 0 ? parts.join("\n") : undefined;
+  let out = "";
+  let count = 0;
+  for (const part of payload.content) {
+    if (!part || typeof part !== "object") continue;
+    const text = (part as Record<string, unknown>).text;
+    if (typeof text !== "string") continue;
+    if (out.length < MAX_SHELL_OUTPUT_CHARS && count > 0) out += "\n";
+    if (out.length < MAX_SHELL_OUTPUT_CHARS) {
+      out += text.slice(0, MAX_SHELL_OUTPUT_CHARS - out.length);
+    }
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+const READ_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "read", "view_file", "glob", "grep", "list", "ls", "lsp", "webfetch", "websearch", "skill",
+  "find_by_name", "grep_search", "list_dir",
+]);
+
+export function recordToolCount(t: ManagedTask, toolName: string): void {
+  t.toolCounts ??= { read: 0, write: 0, shell: 0, other: 0 };
+  const lower = toolName.trim().toLowerCase();
+  if (READ_TOOL_NAMES.has(lower)) t.toolCounts.read++;
+  else if (isWriteToolName(lower)) t.toolCounts.write++;
+  else if (isShellToolName(lower)) t.toolCounts.shell++;
+  else t.toolCounts.other++;
 }
 
 export function shellExitCode(payload: Record<string, unknown>): number | undefined {

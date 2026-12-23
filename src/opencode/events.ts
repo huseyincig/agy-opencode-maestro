@@ -7,7 +7,7 @@ export interface OpenCodeEvent {
 
 const INITIAL_BACKOFF_MS = 200;
 const MAX_BACKOFF_MS = 5_000;
-const MAX_SSE_BUFFER_CHARS = 1_048_576; // A15: 1 MiB cap prevents unbounded buffer growth
+const MAX_SSE_BUFFER_CHARS = 4 * 1024 * 1024; // S4: 4 MiB headroom for v2.6.7 1 MiB tools.shell outputs + envelope
 const FRAME_SEPARATOR = /\r?\n\r?\n/;
 
 /**
@@ -190,7 +190,7 @@ export class SseEventHub {
       attempt.receivedValidFrame = this.dispatchFrames(frames, gen, hubAbort, attempt.receivedValidFrame);
       if (buffer.length > MAX_SSE_BUFFER_CHARS) {
         await reader.cancel().catch(() => undefined);
-        throw new Error("SSE frame buffer exceeded 1 MiB limit");
+        throw new Error(`SSE frame buffer exceeded ${MAX_SSE_BUFFER_CHARS} chars (>4 MiB) limit`);
       }
     }
     // D036: Only flush trailing bytes if this stream generation is still active.
@@ -214,7 +214,7 @@ export class SseEventHub {
     let received = alreadyReceived;
     for (const frame of frames) {
       if (!this.isGenActive(gen, hubAbort)) break;
-      // N49: Enforce the 1 MiB per-frame cap even when the final chunk completes an oversized frame.
+      // N49: Enforce the 4 MiB per-frame cap even when the final chunk completes an oversized frame.
       if (frame.length > MAX_SSE_BUFFER_CHARS) continue;
       if (this.dispatchFrame(frame)) received = true;
     }

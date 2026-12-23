@@ -117,18 +117,22 @@ export function buildRoleInstructions(
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
       parts.push(
-        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; use read/glob/grep for file inspection and list instead of ls/grep in shell): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope — a denial on one command does NOT mean shell is disabled.",
+        "Workspace-safe shell profile (trusted-workstation opt-in with best-effort command denylist; prefer native `read`/`grep`/`glob`/`list` tools instead of shell `rg`/`grep`/`ls`, and run verification commands as separate shell calls rather than `&&` chains): local workspace build, typecheck, lint, test, and env-prefixed verification commands are permitted while common network, git-mutation, publishing, privilege, secret-path, inline-interpreter, and dangerous loader env patterns are denied. Never use shell to modify files outside your assigned writeScope — a denial on one command does NOT mean shell is disabled.",
       );
     } else if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection and list instead of ls/grep in shell; safe env prefixes like KEY=VAL and reordered node test flags like \`node --import ... --test\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials — a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection — prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`python3 -I -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials — a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
       );
     } else {
       parts.push(
         "Tool boundary (enforced by host): Shell execution is disabled for this role by configuration (`bash` and `shell` tools are unavailable — never call `bash` or `shell`); report verification commands as NOT_RUN for the orchestrator.",
       );
     }
-  } else if (!isCodeWriteRole(role)) {
+  } else if (isCodeWriteRole(role)) {
+    parts.push(
+      "Prefer native `read`/`grep`/`glob`/`list` tools instead of shell `rg`/`grep`/`ls`, and run verification commands as separate shell calls rather than `&&` chains so allowlist matching succeeds on the first try.",
+    );
+  } else {
     parts.push(
       `Tool boundary (enforced by host): \`bash\` and \`shell\` tools are disabled and unavailable in the ${role} role — never call \`bash\` or \`shell\` (any call fails immediately). Use native tools directly: ${describeNonShellTools(role)}.`,
     );

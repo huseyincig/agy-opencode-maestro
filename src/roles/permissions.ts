@@ -125,6 +125,20 @@ export function isPatternAllowedByGlobs(pattern: string, allowedWriteGlobs: stri
   return allowedWriteGlobs.some((rawAllow) => matchAllowPattern(normalizeGlob(rawAllow), clean));
 }
 
+function buildMarkdownScopeHint(rejected: string[], allowedWriteGlobs: string[]): string {
+  const allowsMarkdown = allowedWriteGlobs.some((g) => {
+    const normalized = normalizeGlob(g);
+    return normalized === "*.md" || normalized === "**/*.md";
+  });
+  if (!allowsMarkdown) return "";
+  const suggestions = rejected
+    .map((p) => normalizeGlob(p))
+    .filter((p) => p.endsWith("/**"))
+    .map((p) => `${p.slice(0, -3)}/**/*.md`);
+  if (suggestions.length === 0) return "";
+  return ` Hint: for Markdown-only roles, narrow directory globs to ${suggestions.map((s) => `"${s}"`).join(", ")}.`;
+}
+
 /**
  * M12: Effective write permission = User allowedWriteGlobs ∩ Task writeScope.
  * A task writeScope may ONLY narrow user permissions, never widen them.
@@ -144,7 +158,7 @@ export function intersectWriteScopes(allowedWriteGlobs: string[], taskWriteScope
   }
   if (rejected.length > 0) {
     throw new Error(
-      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.`,
+      `Task writeScope [${rejected.join(", ")}] exceeds user allowedWriteGlobs [${allowedWriteGlobs.join(", ")}]. Task scope may only narrow user permissions.${buildMarkdownScopeHint(rejected, allowedWriteGlobs)}`,
     );
   }
   return permitted;
@@ -160,6 +174,7 @@ const RESERVED_NON_MCP_ACTIONS = new Set([
   "bash",
   "subagent",
   "task",
+  "agent",
   "external_directory",
 ]);
 
@@ -266,6 +281,24 @@ const NODE_PRE_VERIFY_FLAGS = [
   "--env-file=*",
   "--experimental-*",
 ] as const;
+const PYTHON_VERIFY_PAT_RE = /^(python3?)\s+(-m\s+(?:pytest|unittest|py_compile)\*?)$/;
+const PYTHON_SAFE_PRE_FLAGS = ["-I", "-B", "-u", "-s", "-E"] as const;
+const PYTHON_INLINE_DENY_PATTERNS = [
+  "python -c*", "python3 -c*", "*/python -c*", "*/python3 -c*",
+  "python * -c*", "python3 * -c*", "*/python * -c*", "*/python3 * -c*",
+  "python -*c *", "python3 -*c *",
+  "python -*c'*", "python3 -*c'*",
+  "python -*c\"*", "python3 -*c\"*",
+] as const;
+
+function pythonPreFlagPairs(): string[] {
+  const pairs: string[] = [];
+  for (const flag of PYTHON_SAFE_PRE_FLAGS) {
+    if (flag === "-I") continue;
+    pairs.push(`-I ${flag}`, `${flag} -I`);
+  }
+  return pairs;
+}
 
 export function expandShellPatternVariants(rawPattern: string): string[] {
   const pat = rawPattern.trim();
@@ -277,6 +310,16 @@ export function expandShellPatternVariants(rawPattern: string): string[] {
     const suffix = star || "*";
     for (const preFlag of NODE_PRE_VERIFY_FLAGS) {
       base.add(`${bin} ${preFlag} ${flag}${suffix}`);
+    }
+  }
+  const pythonMatch = pat.match(PYTHON_VERIFY_PAT_RE);
+  if (pythonMatch) {
+    const [, bin, verify] = pythonMatch;
+    for (const preFlag of PYTHON_SAFE_PRE_FLAGS) {
+      base.add(`${bin} ${preFlag} ${verify}`);
+    }
+    for (const pair of pythonPreFlagPairs()) {
+      base.add(`${bin} ${pair} ${verify}`);
     }
   }
   if (LOCAL_JS_BIN_TOOL_RE.test(pat)) {
@@ -353,7 +396,7 @@ function pushFloorAndDenyRules(rules: PermissionRule[]): void {
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
-  for (const cmd of SHELL_SAFETY_DENY_COMMANDS) {
+  for (const cmd of new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS])) {
     for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
       rules.push({ action: "shell", resource: form, effect: "deny" });
       rules.push({ action: "bash", resource: form, effect: "deny" });
@@ -370,6 +413,7 @@ function pushFloorAndDenyRules(rules: PermissionRule[]): void {
   rules.push(
     { action: "subagent", resource: "*", effect: "deny" },
     { action: "task", resource: "*", effect: "deny" },
+    { action: "agent", resource: "*", effect: "deny" },
     { action: "external_directory", resource: "*", effect: "deny" },
   );
 }

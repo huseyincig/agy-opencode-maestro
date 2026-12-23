@@ -295,17 +295,17 @@ interface ExecutionDeadlineOptions {
   onWrapUp?: (info: { remainingMs: number; phase: TaskPhase }) => void;
 }
 
-function isInFlightToolOrJob(managed: ManagedTask): boolean {
-  return (
-    managed.phase === "compacting" ||
-    (managed.activeToolCalls ?? 0) > 0 ||
-    (managed.activeBackgroundJobs ?? 0) > 0
-  );
+export function effectiveStallWindowMs(
+  baseStallMs: number, phase: string, activeTools: number, activeBackgroundJobs: number,
+): number {
+  const extended = phase === "receiving_reasoning" || phase === "streaming_output" ||
+    phase === "compacting" || activeTools > 0 || activeBackgroundJobs > 0;
+  return extended ? baseStallMs * 3 : baseStallMs;
 }
 
 function computeActiveWindowMs(managed: ManagedTask): number {
   const base = Math.max(10, managed.stallThresholdMs || 120_000);
-  return isInFlightToolOrJob(managed) ? base * 3 : base;
+  return effectiveStallWindowMs(base, managed.phase, managed.activeToolCalls ?? 0, managed.activeBackgroundJobs ?? 0);
 }
 
 export function createExecutionDeadline(opts: ExecutionDeadlineOptions): ExecutionDeadlineController {

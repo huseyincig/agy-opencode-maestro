@@ -1,8 +1,8 @@
 # <img src="assets/logo.svg" alt="Antigravity OpenCode Maestro" width="36" align="absmiddle" /> Antigravity OpenCode Maestro
 
 [![CI](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml/badge.svg)](https://github.com/huseyincig/agy-opencode-maestro/actions/workflows/ci.yml)
-[![Version: v0.4.5](https://img.shields.io/badge/Version-v0.4.5-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
-[![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.5.1%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
+[![Version: v0.4.6](https://img.shields.io/badge/Version-v0.4.6-3b82f6?logo=github&logoColor=white)](https://github.com/huseyincig/agy-opencode-maestro)
+[![OpenCode: v2.x](https://img.shields.io/badge/OpenCode-v2.x%20(v2.6.7%20verified)-10b981?logo=terminal&logoColor=white)](https://opencode.ai)
 [![MCP Tools: 17 aom_*](https://img.shields.io/badge/MCP%20Tools-17%20aom__*-8b5cf6?logo=modelcontextprotocol&logoColor=white)](#-mcp-tool-reference-17-aom_-tools)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
@@ -18,20 +18,20 @@ A native Antigravity plugin that bridges **Antigravity** to **OpenCode v2** over
 
 ## 📊 Verification & Live Acceptance
 
-![Recorded verification and live OpenCode v2.5.1 acceptance results](assets/verification-overview.svg)
+![Recorded verification and live OpenCode v2.6.7 acceptance results](assets/verification-overview.svg)
 
-The project's recorded acceptance baseline on **11 December 2026** used **OpenCode v2.5.1** and **Node.js 26.13.1**. These are historical recorded results, not a guarantee for every model, future host version or local configuration.
+The project's recorded acceptance checks span **OpenCode v2.5.1–v2.6.7**, **Antigravity CLI 1.6.3**, and **Node.js 26.13.1** (most recently recorded on **23 December 2026**). These are historical recorded results, not a guarantee for every model, future host version or local configuration.
 
-- **Automated unit and regression suite:** 673/673 tests across 83 test files, covering role permissions, bundled skills, terminal status, streaming progress and queue/execution liveness watchdogs, Antigravity `mcp_config.json` per-tool `background: "always"` and validator contracts, `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`), `AbortSignal` cancellation propagation, Control Center SSE/auth/singleton locking, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, protocol-first incomplete-turn recovery, whole-file reviewer diff packing, two-tier run retention, scoped verification evidence, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, SSE handling, secret redaction, Go account recovery and approval-gated `aom_feedback`.
+- **Automated unit and regression suite:** 712/712 tests across 88 test files, covering role permissions (including `agent` deny floor and safe pre-`-m` Python verification flags), bundled skills, terminal status, streaming progress and unified `3×` reasoning/streaming/compacting/active-work liveness watchdogs, configurable `batchDefaultTimeoutMs` / `diffMaxChars`, Antigravity `mcp_config.json` per-tool `background: "always"` and validator contracts, `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`, `includeResult: false`) and live `TaskSnapshot` activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`), `AbortSignal` cancellation propagation, Control Center SSE/auth/singleton locking, in-process and cross-process file ownership leases, worktree integration visibility, native multimodal and skill attachments, deterministic session/message idempotency IDs, revision- and fingerprint-aware structured handoff, verified session reuse and context-saturation rotation, protocol-first incomplete-turn recovery, whole-file reviewer diff packing, two-tier run retention, scoped verification evidence, DAG scheduling, optional collaboration groups and `aom_team` lifecycle management, async dependencies, restart reconciliation, model/config policy, 4 MiB SSE handling and bounded redaction, OpenCode `username` / `XDG_STATE_HOME` parity, Go account recovery and approval-gated `aom_feedback`.
 - **Static and package validation:** passing results for `npm run typecheck`, `npm run validate`, reproducible 4-bundle build (`dist/server.mjs`, `dist/control-center.mjs`, `dist/control-center-ui.js`, `dist/control-center-ui.css`), examples parity, `npm audit` (0 vulnerabilities) and `agy plugin validate . --strict`.
-- **Live host & OpenCode acceptance:** recorded checks on OpenCode v2.5.1 (discovery, multimodal `vision` PNG attachments, CWD/permission/write-scope boundaries, parallel/serialized coders, worktrees, async lifecycle) plus live `agy 1.5.32` + OpenCode v2.6.0 checks confirming per-tool `background: "always"` reactive completion wakeup, non-blocking parallel ad-hoc dispatch, inline `aom_task_status({ activeOnly: true })`, and MCP cancellation propagation via `manage_task kill`.
+- **Live host & OpenCode acceptance:** recorded checks on OpenCode v2.5.1 (discovery, multimodal `vision` PNG attachments, CWD/permission/write-scope boundaries, parallel/serialized coders, worktrees, async lifecycle), live `agy 1.5.32` + OpenCode v2.6.0 checks (per-tool `background: "always"` reactive completion wakeup, non-blocking parallel ad-hoc dispatch, inline `aom_task_status({ activeOnly: true })`, MCP cancellation propagation via `manage_task kill`), and live `agy 1.6.3` + OpenCode v2.6.7 checks confirming `aom_doctor({ controlCenter: "open" })`, live `/api/health`, session creation with `{ action: "agent", resource: "*", effect: "deny" }`, and compact `aom_task_status({ includeResult: false })` with live `lastTool`/`toolCounts`.
 - **Live Go account recovery:** recorded recovery from an exhausted monthly quota to another healthy configured credential, completing on the same primary model without exposing API keys.
 
 | Component | Acceptance baseline | Interface |
 | :--- | :--- | :--- |
-| OpenCode | v2.5.1 | Native `/api/*` HTTP and SSE, model/agent/skill/session discovery, native `files[]`/`skills[]` attachments, credential activation |
-| Antigravity CLI | `agy` | Plugin validation and installation, MCP Stdio |
-| Runtime and toolchain | Node.js >=22 | Single-file ESM bundle, TypeScript, Vitest |
+| OpenCode | v2.6.7 (v2.5.1+ verified) | Native `/api/*` HTTP and SSE, model/agent/skill/session discovery, native `files[]`/`skills[]` attachments, credential activation |
+| Antigravity CLI | `agy` (1.6.3 verified) | Plugin validation and installation, MCP Stdio, per-tool `background: "always"` |
+| Runtime and toolchain | Node.js >=22 | 4 reproducible ESM/UI bundles, TypeScript, Vitest |
 
 Re-run the relevant checks below when changing the implementation or validating a new environment. Multimodal attachment support depends on the actual host version and target model's declared input modalities.
 
@@ -44,11 +44,11 @@ Re-run the relevant checks below when changing the implementation or validating 
 - **Parallel work with ownership:** independent workers can run concurrently; overlapping shared-tree writers are serialized both in-process and across concurrent local Maestro processes via repository-root write leases with dead-process OpenCode session reconciliation. Coder and designer can use optional separate Git worktrees with explicit integration status visibility (`active`, `clean_empty`, `isolated_changes_pending`, `unintegrated_commits`, `unknown`).
 - **Native multimodal & skill attachments:** `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` support local image (`.png`/`.jpg`/`.jpeg`/`.webp`/`.gif`) and `.pdf` attachments with distinct per-modality model validation and fail-closed host enforcement, plus native OpenCode prompt `skills[]` attachment for OpenCode-only skills without double-sending injected skill bodies.
 - **Ready-queue DAGs, revision-aware handoff and asynchronous execution:** batch `dependsOn` and async `dependsOnTaskIds` release on the runtime success predicate; unified structured handoff transfers bounded, redacted, nonce-fenced evidence with revision and file-fingerprint freshness tags (`valid`, `stale`, `missing`, `isolated`, `unverified`); optional single-process collaboration groups (`aom_team`, `aom_collab_publish`, `aom_collab_read`) support manager-mediated shared context with explicit open-idle and automatic batch closure semantics.
-- **Liveness-driven execution:** queue and execution budgets are separate; default standalone tasks use a pure liveness/stall watchdog up to a 30-minute safety cap with zero budget-extension noise while actively progressing. Explicit timeouts and batch deadlines remain binding.
+- **Liveness-driven execution:** queue and execution budgets are separate; default standalone tasks use a pure liveness/stall watchdog up to a 30-minute safety cap with unified `3×` stall windows for reasoning, streaming, compaction, active tools, and active background jobs, and zero budget-extension noise while actively progressing. Batch default deadline (`global.batchDefaultTimeoutMs`, default 1,800 s) and reviewer diff cap (`global.diffMaxChars`, default 128,000) are declarative; explicit timeouts remain binding.
 - **Main-model preference and recovery:** configured model candidates, effort/variant mapping, model/provider cooldowns and optional native OpenCode Go account rotation.
 - **Skill discovery:** project, global, bundled and native OpenCode skill catalogs with bounded injection and separate injected/recommended/used reporting.
 - **Recoverable operational evidence:** persisted task records, redacted JSONL logs, bounded handoffs, reconciliation and optional live terminal statusline.
-- **Host-native background execution & compact status:** On Antigravity, `mcp_config.json` sets per-tool `background: "always"` for `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`, so multi-minute runs do not freeze the chat turn and completion wakes the coordinator reactively; `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`) inspects active/recent work without dumping full history.
+- **Host-native background execution & compact live status:** On Antigravity, `mcp_config.json` sets per-tool `background: "always"` for `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`, so multi-minute runs do not freeze the chat turn and completion wakes the coordinator reactively; `aom_task_status` filtering (`activeOnly`, `taskIds`, `limit`, `includeResult: false`) and live `TaskSnapshot` activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`) inspect active and recent work compactly without dumping large result bodies.
 
 ---
 
@@ -199,7 +199,7 @@ The live tool schemas define supported arguments and limits. See the [operationa
 | `aom_delegate_batch` | Execute up to 10 tasks with optional `id`, `dependsOn`, concurrency, batch deadline and optional collaboration group; auto-backgrounds on Antigravity (`background: "always"`), synchronous on foreground-only hosts |
 | `aom_start_task` | Start one task or up to 10 tasks asynchronously, with optional `dependsOnTaskIds` and collaboration group enrollment |
 | `aom_wait_tasks` | Wait for up to 20 task IDs, mode `all` or `any`, optional `summaryMode` (`full`, `excerpt`, `metadata`); return finished, running and missing tasks; auto-backgrounds on Antigravity (`background: "always"`), window expiry never cancels workers, and on foreground-only hosts prefer `mode: "any"` with `<= 60000` ms windows |
-| `aom_task_status` | Inspect task/session state, phase, dependency wait reason, progress, warnings and available results; optional `activeOnly`, `taskIds` (max 50, unknown IDs ignored) and `limit` (1–200, newest-first) filter the list view compactly, while a single `taskId` ignores the list filters and throws if unknown |
+| `aom_task_status` | Inspect task/session state, phase, dependency wait reason, live activity (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`), warnings and available results; optional `activeOnly`, `taskIds` (max 50, unknown IDs ignored), `limit` (1–200, newest-first), and `includeResult: false` (returns compact `resultSummary` instead of full `result` bodies; default `true`) keep status views compact, while a single `taskId` ignores list filters and throws if unknown |
 | `aom_task_logs` | Inspect redacted JSONL logs using cursor, tail or limit |
 | `aom_steer_task` | Live steering, queued follow-up, answer `needs_input` or resume a prior task when supported; resuming a finished/`needs_input` task returns immediately after resume preparation while the resumed turn executes asynchronously (collect via `aom_wait_tasks` or `aom_task_status`) |
 | `aom_cancel_task` | Interrupt a task (including waiting or `needs_input`) and optionally clean up a worktree; force cleanup can discard changes |
@@ -228,9 +228,9 @@ Use synchronous delegation for a needed immediate result, batch for a bounded in
 
 | Execution method | Current behavior |
 | :--- | :--- |
-| Standalone task, `timeoutMs` omitted | Pure liveness/stall watchdog with separate queue guard: stays alive without extension warnings while progress continues within `stallThresholdMs` (default 120 s; 3x during active tools/jobs/compaction), aborts promptly if stalled, and enforces a 1800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1920 s total) while `streaming_output` grows |
+| Standalone task, `timeoutMs` omitted | Pure liveness/stall watchdog with separate queue guard: stays alive without extension warnings while progress continues within `stallThresholdMs` (default 120 s; 3x during `receiving_reasoning`, `streaming_output`, `compacting`, active tools, or active background jobs), aborts promptly if stalled, and enforces a 1800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1920 s total) while `streaming_output` grows |
 | Explicit task/resume `timeoutMs` | Fixed execution budget (1,000–1,800,000 ms) with separate queue/preparation guards; no speculative 60 s extensions, while real-scale tasks (`>= 90 s`) still receive a pre-deadline wrap-up cue and tasks (`>= 60 s`) receive bounded streaming finish grace in 30 s steps (up to +120 s) only while actively streaming growing output |
-| Batch | Overall deadline, default 240 s and maximum 1800 s, including dependencies and queueing; items receive explicit remaining-budget limits |
+| Batch | Overall deadline, default 1800 s (configurable via `global.batchDefaultTimeoutMs`, 10–1800 s), including dependencies and queueing; items receive explicit remaining-budget limits |
 | Wait | Observation window, default 60 s and maximum 300 s; expiry does not cancel the underlying worker |
 
 Extensions are conditional on recent observed progress and active work. A long task is not guaranteed ten minutes. Use asynchronous tasks with omitted task timeouts when adaptive execution is desired and no binding shorter deadline exists. All methods remain subject to host availability, configured concurrency and actual runtime limits.
@@ -297,6 +297,7 @@ Choose the profile that fits the environment. Do not replace an existing user co
 | Variable | Purpose |
 | :--- | :--- |
 | `OPENCODE_SERVER_URL` | Connect to a specified OpenCode server rather than auto-discover the local service |
+| `OPENCODE_SERVER_USERNAME` | Basic Auth username for a custom/remote OpenCode server (default `opencode`) |
 | `OPENCODE_PASSWORD` / `OPENCODE_SERVER_TOKEN` | Authentication for a custom/remote OpenCode server |
 | `OPENCODE_BIN` | Explicit OpenCode executable path |
 | `AGY_OPENCODE_DEBUG=1` | Debug diagnostics on stderr |

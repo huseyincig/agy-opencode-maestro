@@ -1,14 +1,8 @@
-import { redactText } from "../security.js";
-import type { TaskPhase, TaskResult } from "../types.js";
-import { awaitResumeChange, subscribeTaskProgress } from "./helpers.js";
-import type { ManagedTask, RunnerState, TaskSnapshot } from "./types.js";
+import { redactExcerpt, redactText } from "../security.js";
+import type { TaskResult } from "../types.js";
+import { awaitResumeChange, effectiveStallWindowMs, subscribeTaskProgress } from "./helpers.js";
+import type { CompactTaskResultSummary, ManagedTask, RunnerState, ToolCounts, TaskSnapshot } from "./types.js";
 import { attachTaskWorktreeStatus } from "./worktree-status.js";
-
-const IN_FLIGHT_PHASES: ReadonlySet<TaskPhase> = new Set(["receiving_reasoning", "streaming_output", "compacting"]);
-
-function isInFlightWork(t: ManagedTask): boolean {
-  return IN_FLIGHT_PHASES.has(t.phase) || (t.activeToolCalls ?? 0) > 0 || (t.activeBackgroundJobs ?? 0) > 0;
-}
 
 function formatStallDetails(t: ManagedTask, activeTools: number, activeBg: number): string {
   const counters: ReadonlyArray<readonly [string, number]> = [
@@ -26,7 +20,9 @@ function formatStallDetails(t: ManagedTask, activeTools: number, activeBg: numbe
 export function computeStallState(t: ManagedTask, now: number): { stale: boolean; staleWarning?: string } {
   if (t.status !== "running") return { stale: false };
   const age = now - t.lastEventAt;
-  const effectiveThreshold = isInFlightWork(t) ? t.stallThresholdMs * 3 : t.stallThresholdMs;
+  const effectiveThreshold = effectiveStallWindowMs(
+    t.stallThresholdMs, t.phase, t.activeToolCalls ?? 0, t.activeBackgroundJobs ?? 0,
+  );
   if (age >= effectiveThreshold) {
     const details = formatStallDetails(t, t.activeToolCalls ?? 0, t.activeBackgroundJobs ?? 0);
     return {
@@ -63,9 +59,47 @@ function computeSnapshotTiming(t: ManagedTask, now: number): SnapshotTiming {
   return { endRef, elapsedMs: Math.max(0, endRef - t.startedAt), queueMs, executionMs };
 }
 
-export function toSnapshot(t: ManagedTask, opts: { resuming?: boolean } = {}): TaskSnapshot {
+function compactResultSummary(result: TaskResult): CompactTaskResultSummary {
+  const summary = result.summary ?? "";
+  const excerpt = redactExcerpt(summary.replace(/\s+/g, " ").trim(), 240);
+  const filesChangedCount = result.filesChanged?.length ?? 0;
+  return {
+    status: result.status,
+    summaryChars: summary.length,
+    ...(excerpt ? { summaryExcerpt: excerpt } : {}),
+    ...(filesChangedCount > 0 ? { filesChangedCount } : {}),
+  };
+}
+
+function isSafeTouchedPath(raw: string): boolean {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+function projectTouchedPaths(paths: Iterable<string> | undefined): { touchedFiles?: string[]; touchedCount?: number } {
+  const safe: string[] = [];
+  for (const path of paths ?? []) {
+    const trimmed = path.trim();
+    if (!trimmed || !isSafeTouchedPath(trimmed)) continue;
+    safe.push(redactExcerpt(trimmed, 120));
+  }
+  if (safe.length === 0) return {};
+  return { touchedFiles: safe.slice(0, 8), touchedCount: safe.length };
+}
+
+function projectToolCounts(counts: ToolCounts | undefined): ToolCounts | undefined {
+  if (!counts) return undefined;
+  const total = counts.read + counts.write + counts.shell + counts.other;
+  return total > 0 ? { ...counts } : undefined;
+}
+
+export function toSnapshot(
+  t: ManagedTask,
+  opts: { resuming?: boolean; includeResult?: boolean } = {},
+): TaskSnapshot {
   const now = Date.now();
   const resuming = opts.resuming === true;
+  const includeResult = opts.includeResult !== false;
   const stall = computeStallState(t, now);
   const timing = computeSnapshotTiming(t, now);
   return {
@@ -87,6 +121,9 @@ export function toSnapshot(t: ManagedTask, opts: { resuming?: boolean } = {}): T
       pendingQuestion: redactOptional(t.pendingQuestion),
     }),
     toolCount: t.toolCount,
+    ...compactFields({ lastTool: t.lastTool ? redactExcerpt(t.lastTool, 64, 256) : undefined }),
+    ...projectTouchedPaths(t.confirmedTouchedPaths),
+    ...compactFields({ toolCounts: projectToolCounts(t.toolCounts) }),
     ...(t.permissionRejectionCount !== undefined ? { permissionRejectionCount: t.permissionRejectionCount } : {}),
     ...compactFields({
       reasoningChars: t.reasoningChars,
@@ -101,7 +138,12 @@ export function toSnapshot(t: ManagedTask, opts: { resuming?: boolean } = {}): T
       dependencyWaitMs: t.dependencyWaitMs,
     }),
     // F63: A task mid-resume must not expose its previous terminal result as the current outcome.
-    ...compactFields({ result: resuming ? undefined : t.result }),
+    ...compactFields({
+      result: includeResult && !resuming ? t.result : undefined,
+    }),
+    ...compactFields({
+      resultSummary: !includeResult && !resuming && t.result ? compactResultSummary(t.result) : undefined,
+    }),
   };
 }
 
@@ -135,6 +177,7 @@ export interface TaskStatusFilter {
   activeOnly?: boolean;
   taskIds?: string[];
   limit?: number;
+  includeResult?: boolean;
 }
 
 const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "needs_input"]);
@@ -148,7 +191,7 @@ export function getStatus(
     const t = state.tasks.get(taskId);
     if (!t) throw new Error(`Unknown taskId: "${taskId}"`);
     ensureHydratedWorktreeStatus(t);
-    return toSnapshot(t, { resuming: state.resumingTasks.has(taskId) });
+    return toSnapshot(t, { resuming: state.resumingTasks.has(taskId), includeResult: filter.includeResult });
   }
   let tasks = Array.from(state.tasks.values());
   if (filter.taskIds !== undefined) {
@@ -163,7 +206,9 @@ export function getStatus(
     const limit = Math.max(0, Math.trunc(filter.limit));
     tasks = tasks.slice(0, limit);
   }
-  return tasks.map((t) => toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId) }));
+  return tasks.map((t) =>
+    toSnapshot(t, { resuming: state.resumingTasks.has(t.taskId), includeResult: filter.includeResult }),
+  );
 }
 
 function formatCharCount(chars: number): string {
@@ -183,10 +228,11 @@ function formatStaleTag(t: ManagedTask, now: number): string {
   return computeStallState(t, now).stale ? ` [UNRESPONSIVE ${Math.round((now - t.lastEventAt) / 1000)}s]` : "";
 }
 
-function formatActiveCrumb(t: ManagedTask, now: number): string {
+export function formatActiveCrumb(t: ManagedTask, now: number): string {
   const lastCrumb = t.recentBreadcrumbs.at(-1);
   const suffix = lastCrumb ? ` ${lastCrumb}` : "";
-  return `${t.taskId}(${t.role}:${t.phase}${formatStreamTag(t)}${formatStaleTag(t, now)}${suffix})`;
+  const toolTag = t.toolCount > 0 ? ` ${t.toolCount}t` : "";
+  return `${t.taskId}(${t.role}:${t.phase}${toolTag}${formatStreamTag(t)}${formatStaleTag(t, now)}${suffix})`;
 }
 
 function sleepUntilSignal(ms: number, signal: AbortSignal): Promise<void> {

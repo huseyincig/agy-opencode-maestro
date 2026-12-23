@@ -29,8 +29,8 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 | `aom_delegate_task` | Single-task delegation. On Antigravity it runs as a host-native background task (non-blocking turn, reactive completion wakeup); elsewhere synchronous. |
 | `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves within one bounded deadline. Host-native background task on Antigravity (see above). |
 | `aom_start_task` | Immediate async launch (not host-backgrounded; 1–10 tasks) returning `taskId`s immediately — for dynamic waves or parallel ad-hoc work alongside an active wave. Supports adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), and collaboration group enrollment. |
-| `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). Host-native background task on Antigravity. An expired wait window never cancels workers. |
-| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Optional filters `activeOnly`, `taskIds`, `limit` inspect active/recent work compactly instead of dumping full history; omit `taskId` to list tasks. A single `taskId` ignores the list filters and throws if unknown. |
+| `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). Host-native background task on Antigravity. An expired wait window never cancels workers. Returned `TaskSnapshot`s expose live activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`) useful for crisp one-line progress updates and concrete stall/repetition diagnosis. |
+| `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Optional filters `activeOnly`, `taskIds`, `limit` inspect active/recent work compactly instead of dumping full history; omit `taskId` to list tasks. A single `taskId` ignores the list filters and throws if unknown. Pass `includeResult: false` on mixed `taskIds`/list peeks to return compact `resultSummary` instead of full `result` bodies (default `true` preserved). Live `TaskSnapshot` activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`) support crisp one-line progress updates and concrete stall/repetition diagnosis. |
 | `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
 | `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session. Returns immediately after resume preparation while the resumed turn executes asynchronously; collect via `aom_wait_tasks` or `aom_task_status`. |
 | `aom_cancel_task` | Stop unneeded or unsafe work (including queued, waiting or `needs_input`), with optional worktree cleanup. |
@@ -57,7 +57,7 @@ Use a configured custom role when it fits better. `role: "auto"` assists classif
 ### Capability boundaries & attachments
 
 - **Read/search & LSP:** All roles have local read/search and native skill access. `explorer` adds LSP, web and configured research MCP access; `architect`, `sentinel`, `coder` and `designer` have LSP.
-- **Write scope:** `explorer`, `architect`, `sentinel` and `vision` are read-only. `coder` and `designer` share the same code-write and allowed-shell profile (task intent determines the role). `writer` is scoped to documentation writes (default Markdown/MDX/text; source extensions denied).
+- **Write scope:** `explorer`, `architect`, `sentinel` and `vision` are read-only. `coder` and `designer` share the same code-write and allowed-shell profile (task intent determines the role). `writer` is scoped to documentation writes (default Markdown/MDX/text; source extensions denied). For Markdown-only `writer` scopes, use `dir/**/*.md` rather than `dir/**`.
 - **Native attachments (`attachments[]`):** Supported on `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` for up to 8 authorized local workspace `.png`/`.jpg`/`.jpeg`/`.webp`/`.gif` or `.pdf` files (`<=10 MB` each, `<=20 MB` total). Maestro checks image vs. PDF model modalities separately, warns when a model omits modality metadata, re-validates files at dispatch after queue waits, and fails closed if the host rejects `files[]`. Browser control or live UI rendering depends on actual host tooling.
 
 ## 3. Prepare and dispatch work
@@ -101,15 +101,15 @@ Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrift
 
 ### Independent diff review
 
-Use `architect` or `sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}`. Supply requirements without steering the reviewer toward the implementer's conclusion. Account for diff exclusions, truncation, current revision and uninspected paths.
+Use `architect` or `sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}`. Reviewer `gitDiffScope` defaults to a 128,000-character cap (configurable via `diffMaxChars`). Supply requirements without steering the reviewer toward the implementer's conclusion. Account for diff exclusions, truncation, current revision and uninspected paths.
 
 ## 5. Time, progress and main-model continuity
 
 Choose time budgets deliberately (milliseconds in tool inputs):
 
-- **Default standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** Pure liveness/stall watchdog with separate queue waiting — stays alive without arbitrary step extensions or warning noise while progress continues within `stallThresholdMs` (default 120 s; 3x during active tools/jobs/compaction), aborts promptly if stalled, and enforces a 1,800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows.
+- **Default standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** Pure liveness/stall watchdog with separate queue waiting — stays alive without arbitrary step extensions or warning noise while progress continues within `stallThresholdMs` (default 120 s; 3× during `receiving_reasoning`, `streaming_output`, `compacting`, active tools or background jobs), aborts promptly if stalled, and enforces a 1,800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows.
 - **Explicit `timeoutMs` (1,000–1,800,000 ms):** Enforces a strict wall-clock execution cap. Tasks `>= 90 s` still send one pre-deadline wrap-up steer, and tasks `>= 60 s` still receive bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
-- **Batch (`aom_delegate_batch`):** Overall deadline (default 240 s, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
+- **Batch (`aom_delegate_batch`):** Overall deadline (default 1,800 s; configurable via `batchDefaultTimeoutMs`, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
 - **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
 
 Keep user chat responsive while workers execute — two-layer model:
@@ -117,6 +117,13 @@ Keep user chat responsive while workers execute — two-layer model:
 - **Antigravity (native tool backgrounding):** `mcp_config.json` sets per-tool `background: "always"` on `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks`, so they automatically run as host-native background tasks — no turn freeze, no 45–60 s polling loop; completion and `needs_input` wake the coordinator reactively.
 - **Parallel ad-hoc user work during active waves:** Answer user questions immediately without touching running tasks; dispatch independent extra tasks via `aom_start_task` (read-only tasks skip write locks; concurrent writers should use disjoint `writeScope` or `useWorktree: true` for `coder`/`designer`, mindful of `maxConcurrency` capacity).
 - **Foreground-only MCP hosts (no native tool backgrounding):** Launch multi-minute work with `aom_start_task` (without an explicit timeout for uncertain-duration work) and use a non-blocking host timer if available, or short `<= 60 s` `mode: "any"` `aom_wait_tasks` windows (also for collecting short/fast tasks).
+
+**Canonical Antigravity multi-worker monitoring cadence:**
+
+1. Launch the wave with `aom_start_task`.
+2. Call background `aom_wait_tasks({ taskIds, mode: "any", timeoutMs: 60000, summaryMode: "excerpt" })`.
+3. On each wake (completion, `needs_input`, or 60 s heartbeat), emit one concise user-facing progress line naming each worker's concrete activity (e.g. finished result status, active `lastTool`/breadcrumb, `touchedFiles`/`touchedCount`, `toolCounts`/`toolCount`), never interrupt or steer merely for high `toolCount`, long reasoning, or `0` writes on read-only/investigation phases — intervene only on concrete pathology (repeated identical failing calls, rising `permissionRejectionCount`, or `stale: true` with zero delta across consecutive wakes), and re-wait remaining tasks.
+4. Avoid silent `mode: "all", timeoutMs: 300000` waits on active waves and avoid manual `schedule`+status polling loops when host-native background `aom_wait_tasks` is available.
 
 Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
 

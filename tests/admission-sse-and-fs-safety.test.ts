@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeBatch } from "../src/batch.js";
 import { applyRoleConfigPatch, loadEffectiveConfig } from "../src/config.js";
 import { FileOwnershipLockManager, scopesConflict, validateWriteScope } from "../src/locks.js";
@@ -289,7 +289,7 @@ describe("admission control, SSE resilience & filesystem safety", () => {
     expect(removed).toBe(1);
 
     let sseHits = 0;
-    let sseMode: "eof" | "oversized" = "eof";
+    let sseMode: "eof" | "oversized" | "large" = "eof";
     let activeMode: "bad" | "empty" | "map_empty" | "map_running" = "bad";
     let diffMode: "bad" | "ok" = "bad";
 
@@ -344,8 +344,17 @@ describe("admission control, SSE resilience & filesystem safety", () => {
         res.writeHead(200, { "content-type": "text/event-stream" });
         if (sseMode === "eof") {
           res.end(); // immediate clean EOF (A13)
+        } else if (sseMode === "large") {
+          // S4: ~1.2 MiB tools.shell output frame (OpenCode v2.6.7) fits within the 4 MiB cap.
+          const frame = {
+            type: "session.tool.completed",
+            sessionID: "ses_large",
+            properties: { id: "call_large", tool: "shell", output: "z".repeat(1_200_000) },
+          };
+          res.write(`data: ${JSON.stringify(frame)}\n\n`);
+          res.end();
         } else {
-          res.write(`data: ${"x".repeat(1_100_000)}`); // > 1 MiB without delimiter (A15)
+          res.write(`data: ${"x".repeat(4_300_000)}`); // > 4 MiB without delimiter (S4)
           res.end();
         }
         return;
@@ -388,14 +397,22 @@ describe("admission control, SSE resilience & filesystem safety", () => {
       unsub();
       expect(sseHits).toBeLessThanOrEqual(3);
 
-      // A15 + D054: Oversized SSE frame (>1 MiB without delimiter) is safely rejected/reconnected without delivering garbage
+      // S4: ~1.2 MiB session.tool.completed frame is accepted and delivered cleanly
+      sseMode = "large";
+      const largeEvents: OpenCodeEvent[] = [];
+      const unsubLarge = client.subscribeEvents((ev) => largeEvents.push(ev));
+      await vi.waitFor(() => expect(largeEvents).toHaveLength(1), { timeout: 3000 });
+      unsubLarge();
+      expect(largeEvents[0]?.type).toBe("session.tool.completed");
+      expect((largeEvents[0]?.properties as { output?: string } | undefined)?.output).toHaveLength(1_200_000);
+
+      // A15 + D054 + S4: Oversized SSE frame (>4 MiB without delimiter) is safely rejected/reconnected without delivering garbage
       const oversizedEvents: unknown[] = [];
       sseMode = "oversized";
       const hitsBeforeOversized = sseHits;
       const unsubBig = client.subscribeEvents((ev) => oversizedEvents.push(ev));
-      await new Promise((r) => setTimeout(r, 150));
+      await vi.waitFor(() => expect(sseHits).toBeGreaterThanOrEqual(hitsBeforeOversized + 2), { timeout: 6000 });
       unsubBig();
-      expect(sseHits).toBeGreaterThan(hitsBeforeOversized);
       expect(oversizedEvents).toEqual([]);
     } finally {
       client.close();

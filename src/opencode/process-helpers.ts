@@ -157,24 +157,29 @@ export function isSupportedV2Major(major: number | null): boolean {
 export interface ServiceRegistration {
   url: string;
   password?: string;
+  username?: string;
   pid?: number;
   version?: string;
 }
 
-function resolveServiceHome(env: NodeJS.ProcessEnv): string {
-  return env.HOME || os.homedir();
+export function sanitizeAuthUsername(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (value.includes(":") || /[\x00-\x1f\x7f]/.test(value)) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return undefined;
+  return trimmed;
 }
 
-function resolveXdgStateHome(env: NodeJS.ProcessEnv, home: string): string {
-  return env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0
-    ? env.XDG_STATE_HOME.trim()
-    : path.join(home, ".local", "state");
+function resolveServiceHome(env: NodeJS.ProcessEnv): string {
+  return env.HOME?.trim() || os.homedir();
 }
 
 function serviceRegistrationCandidates(env: NodeJS.ProcessEnv): string[] {
-  const home = resolveServiceHome(env);
-  const xdgState = resolveXdgStateHome(env, home);
-  return [path.join(xdgState, "opencode", "service.json"), path.join(home, ".local", "state", "opencode", "service.json")];
+  const xdg = env.XDG_STATE_HOME?.trim();
+  if (xdg && path.isAbsolute(xdg)) {
+    return [path.join(xdg, "opencode", "service.json")];
+  }
+  return [path.join(resolveServiceHome(env), ".local", "state", "opencode", "service.json")];
 }
 
 function parseServiceRegistration(filePath: string): ServiceRegistration | null {
@@ -182,9 +187,11 @@ function parseServiceRegistration(filePath: string): ServiceRegistration | null 
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
     if (typeof parsed.url !== "string" || !parsed.url.startsWith("http")) return null;
+    const username = sanitizeAuthUsername(parsed.username);
     return {
       url: parsed.url.replace(/\/+$/, ""),
       password: typeof parsed.password === "string" ? parsed.password : undefined,
+      ...(username ? { username } : {}),
       pid: typeof parsed.pid === "number" ? parsed.pid : undefined,
       version: typeof parsed.version === "string" ? parsed.version : undefined,
     };
@@ -201,10 +208,11 @@ export function readServiceRegistration(env: NodeJS.ProcessEnv = process.env): S
   return null;
 }
 
-export function buildAuthHeaders(password?: string, bearerToken?: string): Record<string, string> {
+export function buildAuthHeaders(password?: string, bearerToken?: string, username = "opencode"): Record<string, string> {
   if (bearerToken) return { authorization: `Bearer ${bearerToken}` };
   if (password) {
-    const encoded = Buffer.from(`opencode:${password}`, "utf8").toString("base64");
+    const safeUsername = sanitizeAuthUsername(username) ?? "opencode";
+    const encoded = Buffer.from(`${safeUsername}:${password}`, "utf8").toString("base64");
     return { authorization: `Basic ${encoded}` };
   }
   return {};

@@ -17,7 +17,7 @@ import {
 
 const tmpDirs: string[] = [];
 const POSIX = process.platform !== "win32";
-const MAX_BUFFER = 1_048_576;
+const MAX_BUFFER = 4 * 1024 * 1024;
 
 function makeTmp(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -137,10 +137,10 @@ describe("audit wave 6: OpenCode SSE, daemon ownership, HTTP client hardening", 
     expect(cancels).toBeGreaterThanOrEqual(1);
   });
 
-  it("F48 dispatches a >1MiB chunk of complete frames but rejects an oversized incomplete residual", async () => {
+  it("F48 dispatches a >4MiB chunk of complete frames but rejects an oversized incomplete residual", async () => {
     const encoder = new TextEncoder();
     let chunk = "";
-    for (let i = 0; i < 1800; i++) {
+    for (let i = 0; i < 6500; i++) {
       chunk += `data: ${JSON.stringify({ type: "bulk", n: i, pad: "a".repeat(700) })}\n\n`;
     }
     expect(chunk.length).toBeGreaterThan(MAX_BUFFER);
@@ -162,10 +162,10 @@ describe("audit wave 6: OpenCode SSE, daemon ownership, HTTP client hardening", 
     const unsub = hub.subscribe((event) => {
       if (event.type === "bulk") seen.push(event.n as number);
     });
-    await sleep(100);
+    await sleep(150);
     unsub();
     hub.close();
-    expect(seen).toHaveLength(1800);
+    expect(seen).toHaveLength(6500);
 
     let cancels = 0;
     let fetches = 0;
@@ -174,7 +174,7 @@ describe("audit wave 6: OpenCode SSE, daemon ownership, HTTP client hardening", 
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode(`data: ${"x".repeat(1_100_000)}`));
+            controller.enqueue(encoder.encode(`data: ${"x".repeat(4_300_000)}`));
           },
           cancel() {
             cancels++;

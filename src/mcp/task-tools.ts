@@ -107,7 +107,11 @@ export async function withLiveProgress<T>(
         const q = s.status === "needs_input" && s.pendingQuestion
           ? ` — ${redactText(s.pendingQuestion).replace(/\s+/g, " ").slice(0, 80)}`
           : "";
-        return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1000)}s${q})`;
+        const lastCrumb = s.recentBreadcrumbs.at(-1);
+        const cleanCrumb = lastCrumb ? redactText(lastCrumb).replace(/\s+/g, " ").trim().slice(0, 60) : "";
+        const crumb = cleanCrumb ? ` ${cleanCrumb}` : "";
+        const toolTag = s.toolCount > 0 ? `, ${s.toolCount}t` : "";
+        return `${s.role}(${s.phase}, ${Math.round(s.elapsedMs / 1000)}s${toolTag}${crumb}${q})`;
       })
       .join(", ");
     void sendNotification({
@@ -306,8 +310,8 @@ async function handleWaitTasks(
   });
 }
 
-async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string; activeOnly?: boolean; taskIds?: string[]; limit?: number }): Promise<ToolResult> {
-  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit }));
+async function handleTaskStatus(ctx: TaskHandlerContext, args: { taskId?: string; activeOnly?: boolean; taskIds?: string[]; limit?: number; includeResult?: boolean }): Promise<ToolResult> {
+  return jsonResult(ctx.runner.getStatus(args.taskId, { activeOnly: args.activeOnly, taskIds: args.taskIds, limit: args.limit, includeResult: args.includeResult }));
 }
 
 async function handleTaskLogs(
@@ -364,7 +368,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
     {
       tasks: z.array(BatchItemSchema).min(1).max(10).describe("Batch of 1..10 tasks with optional id and dependsOn."),
       maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
-      timeoutMs: z.number().int().min(1000).max(1_800_000).optional().describe("Overall batch deadline in ms (1000–1800000, default 240000)."),
+      timeoutMs: z.number().int().min(1000).max(1_800_000).optional().describe("Overall batch deadline in ms (1000–1800000, default 1800000 or configured batchDefaultTimeoutMs)."),
       failFast: z.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
       enableCollaborationGroup: z
         .boolean()
@@ -399,7 +403,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 4. aom_wait_tasks
   server.tool(
     "aom_wait_tasks",
-    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode \"all\" and summaryMode \"full\"; window expiry never cancels workers. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode \"any\" with timeoutMs <= 60000.",
+    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode \"all\" and summaryMode \"full\"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: \"any\", timeoutMs: 60000. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode \"any\" with timeoutMs <= 60000.",
     {
       taskIds: z.array(z.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: z.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
@@ -415,12 +419,13 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 5. aom_task_status
   server.tool(
     "aom_task_status",
-    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, and limit; on large histories use activeOnly: true or limit to avoid dumping every retained task.",
+    "Side-effect-free live peek at status, phase, elapsed time, and recent tool breadcrumbs for one or all tasks. Supports activeOnly, taskIds, limit, and includeResult (default true; set includeResult: false to omit full result bodies and return compact redacted resultSummary); on large histories use activeOnly: true or limit to avoid dumping every retained task.",
     {
       taskId: z.string().min(1).max(128).optional().describe("Optional taskId; when set, returns the exact single snapshot object and ignores list filters (activeOnly/taskIds/limit). Omit to list tasks."),
       activeOnly: z.boolean().optional().describe("When true, return only active/attention tasks (queued, running, needs_input)."),
       taskIds: z.array(z.string().min(1).max(128)).min(1).max(50).optional().describe("Return only tasks matching these IDs (max 50; unknown IDs are ignored)."),
       limit: z.number().int().min(1).max(200).optional().describe("Cap returned list to the newest N tasks (1–200)."),
+      includeResult: z.boolean().optional().describe("Include full TaskResult bodies (default true). Set false to omit result and return compact resultSummary instead."),
     },
     (args) => runToolHandler(noRoots, () => handleTaskStatus(ctx, args)),
   );

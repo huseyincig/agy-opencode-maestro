@@ -65,6 +65,13 @@ export function redactText(text: string): string {
   return out;
 }
 
+export function redactExcerpt(text: string, maxOut = 300, scan = 2048): string {
+  if (!text) return "";
+  const cappedScan = Math.max(scan, maxOut + 256);
+  const redacted = redactText(text.slice(0, cappedScan));
+  return redacted.slice(0, maxOut);
+}
+
 export function redactValue<T>(value: T, seen = new WeakSet<object>()): T {
   if (typeof value === "string") {
     return redactText(value) as T;

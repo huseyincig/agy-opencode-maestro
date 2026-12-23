@@ -1,3 +1,4 @@
+import { DEFAULT_BATCH_TIMEOUT_MS, loadEffectiveConfig } from "./config.js";
 import type { TaskInput, TaskRunner } from "./runner.js";
 import { computeBatchStatus, createSyntheticBatchResult, isBatchTaskSuccess, orderBatchResults } from "./batch-result.js";
 import { normalizeWorkspaceRoot, projectTaskResultToHandoffSource, type HandoffSource } from "./runner/handoff.js";
@@ -373,13 +374,41 @@ function runBatchExecution(ctx: BatchRunContext): Promise<void> {
   });
 }
 
+function resolveBatchDefaultTimeoutMs(runner: TaskRunner, opts: BatchOptions): number {
+  const withConfig = runner as unknown as {
+    getConfig?: () => { global?: { batchDefaultTimeoutMs?: number }; batchDefaultTimeoutMs?: number } | undefined;
+  };
+  let configured: number | undefined;
+  try {
+    const cfg = withConfig.getConfig?.();
+    configured = cfg?.global?.batchDefaultTimeoutMs ?? cfg?.batchDefaultTimeoutMs;
+  } catch {
+    configured = undefined;
+  }
+  if (typeof configured !== "number" || !Number.isFinite(configured)) {
+    try {
+      const dataDir = (runner as unknown as { state?: { dataDir?: string } }).state?.dataDir;
+      if (dataDir) {
+        const cwd = resolveBatchWorkspaceRoot(opts.tasks, opts.mcpRoots);
+        configured = loadEffectiveConfig({ dataDir, cwd }).batchDefaultTimeoutMs;
+      }
+    } catch {
+      configured = undefined;
+    }
+  }
+  return typeof configured === "number" && Number.isFinite(configured)
+    ? configured
+    : DEFAULT_BATCH_TIMEOUT_MS;
+}
+
 export async function executeBatch(
   runner: TaskRunner,
   opts: BatchOptions,
 ): Promise<BatchResult> {
   const startedAt = Date.now();
   const { waves, idMap } = validateBatchDag(opts.tasks);
-  const overallTimeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(opts.timeoutMs ?? 240_000)));
+  const defaultTimeoutMs = resolveBatchDefaultTimeoutMs(runner, opts);
+  const overallTimeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(opts.timeoutMs ?? defaultTimeoutMs)));
   const deadline = startedAt + overallTimeoutMs;
   const failFast = opts.failFast === true;
   const batchConcurrency = Math.max(1, Math.min(10, Math.trunc(opts.maxConcurrency ?? 5)));

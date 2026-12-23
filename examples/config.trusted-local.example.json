@@ -5,6 +5,8 @@
     "maxRetainedRuns": 200,
     "maxFallbackAttempts": 3,
     "stallThresholdMs": 120000,
+    "batchDefaultTimeoutMs": 1800000,
+    "diffMaxChars": 128000,
     "modelConcurrency": {},
     "strictModelPolicy": true,
     "allowAdHocModelOverride": false,

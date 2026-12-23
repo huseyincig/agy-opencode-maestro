@@ -88,7 +88,9 @@ function prepareInputContexts(ctx: ExecCtx): void {
   if (isDiffReviewRole(ctx.baseRole) && input.gitDiffScope) {
     const mergedExcludePaths = Array.from(new Set([...config.diffExcludePaths, ...(input.gitDiffScope.excludePaths ?? [])]));
     const captured = captureReviewerGitDiff(managed.cwd, {
-      ...input.gitDiffScope, ...(mergedExcludePaths.length > 0 ? { excludePaths: mergedExcludePaths } : {}),
+      ...input.gitDiffScope,
+      maxChars: input.gitDiffScope.maxChars ?? config.diffMaxChars,
+      ...(mergedExcludePaths.length > 0 ? { excludePaths: mergedExcludePaths } : {}),
     });
     ctx.fencedDiff = captured.fenced;
     if (captured.warning) ctx.warnings.push(captured.warning);

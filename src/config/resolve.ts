@@ -5,7 +5,8 @@ import {
   buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampRetainedRuns, clampStallThreshold, combineModelAndVariant, dedupeStrings,
   DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE, DEFAULT_ALLOW_AGENT_POLICY_ESCALATION, DEFAULT_ALLOW_EXTERNAL_CWD,
   DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION, DEFAULT_AUTO_ROTATE_GO_ACCOUNTS, DEFAULT_AUTO_START_CONTROL_CENTER, DEFAULT_AUTO_ROUTING, DEFAULT_AUTO_SELECT_SKILLS, DEFAULT_CONTROL_CENTER_PORT,
-  DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_MAX_RETAINED_RUNS, DEFAULT_STALL_THRESHOLD_MS,
+  DEFAULT_MAX_CONCURRENCY, DEFAULT_BATCH_TIMEOUT_MS, DEFAULT_DIFF_MAX_CHARS, DEFAULT_MAX_FALLBACK_ATTEMPTS,
+  DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_MAX_RETAINED_RUNS, DEFAULT_STALL_THRESHOLD_MS,
   DEFAULT_STRICT_MODEL_POLICY, getModelBaseKey, isBuiltinRole, isValidCustomRoleName, mergeVariantsByEffort,
   normalizeInstructions, normalizeOptionalString, PRIVILEGE_KEYS, readConfigFile, USER_ONLY_GLOBAL_KEYS,
   type ConfigFile, type CustomRoleConfigOverride, type EffectiveConfig, type EffectiveRoleConfig, type RoleConfigOverride,
@@ -110,6 +111,11 @@ function resolveDiffExcludePaths(userCfg: ConfigFile, wsCfg: ConfigFile, warning
   return dedupeStrings([...(userCfg.global?.diffExcludePaths ?? []), ...wsDiffExcludePaths]);
 }
 
+function resolveIntInRange(value: number | undefined, fallback: number, min: number, max: number): number {
+  const raw = value ?? fallback;
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
+}
+
 function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: string[]) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
@@ -117,9 +123,18 @@ function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: s
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS,
   );
   const maxOutputChars = wsCfg.global?.maxOutputChars ?? userCfg.global?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  const batchDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.batchDefaultTimeoutMs ?? userCfg.global?.batchDefaultTimeoutMs, DEFAULT_BATCH_TIMEOUT_MS, 10_000, 1_800_000,
+  );
+  const diffMaxChars = resolveIntInRange(
+    wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars, DEFAULT_DIFF_MAX_CHARS, 4_000, 200_000,
+  );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
-  return { maxConcurrency, maxOutputChars, maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency };
+  return {
+    maxConcurrency, maxOutputChars, batchDefaultTimeoutMs, diffMaxChars,
+    maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency,
+  };
 }
 
 function resolveUserGlobalPolicyFlags(userCfg: ConfigFile) {
@@ -157,6 +172,8 @@ function resolveGlobalSettings(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
+    batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
     stallThresholdMs: limits.stallThresholdMs,

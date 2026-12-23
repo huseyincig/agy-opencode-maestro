@@ -214,8 +214,11 @@ describe("Pure liveness/stall watchdog with zero extension noise & accurate stal
     expect(extendCalls).toBe(0);
     expect(snapshotTaskProgress(managed).budgetExtensions).toBeUndefined();
 
-    // Stop progressing: watchdog aborts promptly and records actual elapsed duration (< 1000ms), NOT 1800000ms
+    // Stop progressing: receiving_reasoning gets a 3x stall window (180ms), so it must NOT abort at 95ms,
+    // then aborts promptly after 3x and records actual elapsed duration (< 1000ms), NOT 1800000ms
     await new Promise((r) => setTimeout(r, 95));
+    expect(managed.abortController.signal.aborted).toBe(false);
+    await new Promise((r) => setTimeout(r, 125));
     deadline.clear();
     expect(managed.abortController.signal.aborted).toBe(true);
     expect(managed.abortController.signal.reason).toBe("timeout");

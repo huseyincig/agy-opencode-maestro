@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-23
+
+OpenCode `v2.6.0–v2.6.7` runtime alignment, compact live task-progress UX, and removal of premature knife-edge limits.
+
+### Added
+
+- **Compact `aom_task_status` summaries (`includeResult: false`):** Optional `includeResult` flag (default `true` preserved) omits bulky finished `result` bodies on mixed active+finished status peeks and returns a compact, redacted `resultSummary` (`status`, `summaryChars`, `summaryExcerpt`) instead.
+- **Additive live `TaskSnapshot` activity fields:** Active and completed snapshots now expose `lastTool`, `touchedFiles` (up to 8 safe workspace-relative paths) + `touchedCount`, and deduplicated `toolCounts: { read, write, shell, other }`, enabling crisp one-line progress updates and concrete stall/loop diagnosis across `aom_wait_tasks` and `aom_task_status`.
+- **Declarative batch and reviewer-diff caps (`global.batchDefaultTimeoutMs`, `global.diffMaxChars`):** Replaced hardcoded `240 s` batch and `64,000`-char reviewer diff defaults with schema-validated user config defaults (`1_800_000` ms / `10_000..1_800_000` and `128_000` chars / `4_000..200_000`), surfaced in `aom_doctor` and documented across `examples/config.example.json*`.
+- **OpenCode `v2.6.x` Basic Auth `username` support:** Daemon discovery, `service.json` resolution, Control Center native service attachment, and `OPENCODE_SERVER_USERNAME` now support custom server usernames (defaulting to `"opencode"`).
+
+### Changed
+
+- **Unified `3×` stall window across watchdog and `stale` telemetry (`effectiveStallWindowMs`):** Both the execution liveness watchdog (`src/runner/helpers.ts`) and `computeStallState()` (`src/runner/task-store.ts`) now apply the same `3×` (`360 s`) window during `receiving_reasoning`, `streaming_output`, `compacting`, active tool calls, and active background jobs, preventing premature stalls on deep-thinking models (e.g. `#high`/`#max` reasoning).
+- **Pathology-only monitoring & live progress guidance (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `src/mcp/server.ts`):** Removed knife-edge "high toolCount / long thinking / 0 writes → steer" heuristics in favor of concrete pathology checks (repeating identical failing targets, rising `permissionRejectionCount`, consecutive `stale: true` with zero delta) and canonical repeating background `aom_wait_tasks({ mode: "any", timeoutMs: 60000 })` one-line progress reporting.
+- **4 MiB SSE buffer & bounded secret redaction (`src/opencode/events.ts`, `src/security.ts`, `src/runner/turn-helpers.ts`, `src/runner/output.ts`):** Raised `MAX_SSE_BUFFER_CHARS` from `1 MiB` to `4 MiB` for OpenCode `v2.6.7`'s `1 MiB` `tools.shell` cap and added `redactExcerpt()` / bounded `extractShellOutput()` to prevent secret truncation leaks across excerpt boundaries.
+- **Worker ergonomics (`src/roles/instructions.ts`, `src/roles/permissions.ts`):** Clarified native `read`/`grep`/`glob`/`list` and separate-command guidance for `coder`, added a `/**` → `/**/*.md` hint for `writer`, and allowed safe pre-`-m` Python verification flags (`-I`, `-B`, `-u`, `-s`, `-E`, excluding `-O`) while reinforcing the inline `python* -c*` deny floor.
+
+### Security
+
+- **OpenCode `v2.6.0+` recursive subagent deny floor (`src/roles/permissions.ts`):** Added `{ action: "agent", resource: "*", effect: "deny" }` to the final permission floor and reserved `"agent"` in `RESERVED_NON_MCP_ACTIONS` (verified live on OpenCode `v2.6.7`).
+- **Transitive audit maintenance (`package-lock.json`):** Updated transitive `hono` to `4.13.28` (`GHSA-fchq-xxfc-3c5m`), preserving `0 vulnerabilities` in `npm audit` and `npm audit --omit=dev` with 2 declared runtime dependencies.
+
+### Fixed
+
+- **Daemon vs. Control Center `XDG_STATE_HOME` parity:** Aligned absolute-path validation and `HOME.trim()` normalization across `src/opencode/process-helpers.ts` and `src/control-center/native/service.ts`.
+- **Progress formatting parity:** Fixed `withLiveProgress` and `formatActiveCrumb` to include live tool counts (`Nt`) while omitting noisy `0t`, and prevented duplicate tool-call events from double-counting `toolCounts`.
+
 ## [0.4.5] - 2026-12-17
 
 Host-native Antigravity background execution, compact `aom_task_status` filtering, and lifecycle/validation fixes.
@@ -305,7 +333,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.2...v0.4.3

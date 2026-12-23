@@ -90,7 +90,8 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
       instructions:
         "Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. " +
         "Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: \"any\" waits. " +
-        "Use aom_task_status({ activeOnly: true }), taskIds, or limit to avoid dumping large task histories. " +
+        "Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. " +
+        "For multi-worker waves, repeat aom_wait_tasks with mode: \"any\", timeoutMs: 60000 for periodic progress updates. " +
         "Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.",
     },
   );

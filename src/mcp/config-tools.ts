@@ -226,6 +226,7 @@ function summarizeDoctorState(ctx: ConfigHandlerContext, state: DoctorState): To
     version: PLUGIN_VERSION, opencodeVersion: state.probe.version, binary: state.probe.binary, v2Compatible: state.probe.v2Compatible,
     endpointUrl: state.probe.endpoint?.url ?? null, endpointSource: state.probe.endpoint?.source ?? null,
     modelCount: state.modelCount, nativeAgents: state.nativeAgents,
+    batchDefaultTimeoutMs: state.cfg.batchDefaultTimeoutMs, diffMaxChars: state.cfg.diffMaxChars,
     ...(state.opencodeGoAccounts.length > 0 ? { opencodeGoAccounts: state.opencodeGoAccounts } : {}),
     roleModelHealth: state.roleModelHealth, ...(state.suggestedLiveModels.length > 0 ? { suggestedLiveModels: state.suggestedLiveModels } : {}),
     ...buildGlobalSettings(state.cfg, false), customRoleCount: Object.keys(state.cfg.customRoles).length,
