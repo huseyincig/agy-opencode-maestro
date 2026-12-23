@@ -42602,9 +42602,370 @@ var OpenCodeDaemonManager = class {
   }
 };
 
-// src/run-log.ts
+// src/live-status.ts
 import fs10 from "node:fs";
 import path7 from "node:path";
+function sanitizeLiveRuntimeSnapshot(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const slots = raw.globalSlots;
+  if (!slots || typeof slots !== "object") return void 0;
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0;
+  const cooldowns = Array.isArray(raw.activeCooldowns) ? raw.activeCooldowns : [];
+  return {
+    globalSlots: { active: num(slots.active), limit: num(slots.limit), waiting: num(slots.waiting) },
+    activeCooldowns: cooldowns.filter((c) => c && (c.scope === "provider" || c.scope === "model") && typeof c.key === "string" && typeof c.untilMs === "number").slice(0, 20).map((c) => ({ scope: c.scope, key: c.key.slice(0, 128), untilMs: Math.trunc(c.untilMs) }))
+  };
+}
+function isProcessAlive2(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+var STALE_INSTANCE_MS = 10 * 60 * 1e3;
+var MIN_THROTTLE_MS = 150;
+var LIVE_FILE_RE = /^live-.*\.json$/;
+var LEGACY_FILE_NAME = "live-status.json";
+function safeInstanceId(instanceId) {
+  const safe = (instanceId ?? "").replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[.-]+/, "").slice(0, 96);
+  if (!safe || safe === "status") return safe ? `${safe}-instance` : "instance";
+  return safe;
+}
+function getLiveStatusPath(dataDir, instanceId) {
+  if (instanceId) {
+    return path7.join(dataDir, "runs", `live-${safeInstanceId(instanceId)}.json`);
+  }
+  return path7.join(dataDir, "runs", LEGACY_FILE_NAME);
+}
+function isLiveStatus(status) {
+  return status === "queued" || status === "running" || status === "needs_input";
+}
+function hasPendingInputTask(tasks) {
+  if (!Array.isArray(tasks)) return false;
+  return tasks.some(
+    (t) => Boolean(t) && typeof t === "object" && t.status === "needs_input"
+  );
+}
+function legacyHasLiveInstance(parsed, now) {
+  if (!parsed || typeof parsed !== "object") return false;
+  const instances = parsed.instances;
+  if (!instances || typeof instances !== "object") return false;
+  for (const rec of Object.values(instances)) {
+    if (!rec || typeof rec !== "object") continue;
+    if (typeof rec.pid !== "number" || !Array.isArray(rec.tasks) || rec.tasks.length === 0) continue;
+    if (!isProcessAlive2(rec.pid)) continue;
+    const fresh = now - (typeof rec.updatedAt === "number" ? rec.updatedAt : 0) <= STALE_INSTANCE_MS;
+    if (fresh || hasPendingInputTask(rec.tasks)) return true;
+  }
+  return false;
+}
+function isDeadInstanceFile(parsed, now) {
+  if (!parsed || typeof parsed !== "object") return false;
+  const rec = parsed;
+  if (typeof rec.pid !== "number") return false;
+  if (!isProcessAlive2(rec.pid)) return true;
+  if (hasPendingInputTask(rec.tasks)) return false;
+  return now - (typeof rec.updatedAt === "number" ? rec.updatedAt : 0) > STALE_INSTANCE_MS;
+}
+function cleanLiveText(text, maxLen) {
+  if (!text) return void 0;
+  return redactText(text).replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+function cleanNonNegInt(value) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : void 0;
+}
+function cleanLiveToolCounts(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const rec = raw;
+  const counts = {
+    read: cleanNonNegInt(rec.read) ?? 0,
+    write: cleanNonNegInt(rec.write) ?? 0,
+    shell: cleanNonNegInt(rec.shell) ?? 0,
+    other: cleanNonNegInt(rec.other) ?? 0
+  };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : void 0;
+}
+function isSafeLiveTouchedPath(raw) {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+function cleanLiveTouchedPaths(raw) {
+  if (!raw || typeof raw === "string") return {};
+  const safe = [];
+  const seen = /* @__PURE__ */ new Set();
+  try {
+    for (const value of raw) {
+      if (typeof value !== "string") continue;
+      const trimmed = value.trim();
+      if (!trimmed || !isSafeLiveTouchedPath(trimmed)) continue;
+      const cleaned = redactExcerpt(trimmed, 120);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      safe.push(cleaned);
+    }
+  } catch {
+    return {};
+  }
+  if (safe.length === 0) return {};
+  return { touchedFiles: safe.slice(0, 8), touchedCount: safe.length };
+}
+function toLiveTaskEntry(t) {
+  const cleanTool = cleanLiveText(t.lastTool, 48);
+  const cleanQ = cleanLiveText(t.pendingQuestion, 80);
+  const toolCounts = cleanLiveToolCounts(t.toolCounts);
+  const touched = cleanLiveTouchedPaths(t.touchedFiles ?? t.confirmedTouchedPaths);
+  const explicitTouchedCount = cleanNonNegInt(t.touchedCount);
+  const touchedCount = Math.max(touched.touchedCount ?? 0, explicitTouchedCount ?? 0);
+  const latestBreadcrumb = t.lastBreadcrumb || t.recentBreadcrumbs?.at(-1);
+  const cleanBreadcrumb = cleanLiveText(latestBreadcrumb, 120);
+  return {
+    taskId: t.taskId,
+    role: t.role,
+    baseRole: t.baseRole,
+    modelUsed: t.modelUsed,
+    status: t.status,
+    phase: t.phase,
+    startedAt: t.startedAt,
+    ...t.execStartedAt !== void 0 ? { execStartedAt: t.execStartedAt } : {},
+    lastEventAt: t.lastEventAt,
+    toolCount: t.toolCount,
+    ...t.reasoningChars ? { reasoningChars: t.reasoningChars } : {},
+    ...t.outputChars ? { outputChars: t.outputChars } : {},
+    ...t.activeBackgroundJobs ? { activeBackgroundJobs: t.activeBackgroundJobs } : {},
+    ...cleanTool ? { lastTool: cleanTool } : {},
+    ...toolCounts ? { toolCounts } : {},
+    ...touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {},
+    ...touchedCount > 0 ? { touchedCount } : {},
+    ...cleanBreadcrumb ? { lastBreadcrumb: cleanBreadcrumb } : {},
+    ...cleanQ ? { pendingQuestion: cleanQ } : {},
+    cwd: t.cwd,
+    ...t.mcpRoots && t.mcpRoots.length > 0 ? { mcpRoots: [...t.mcpRoots] } : {}
+  };
+}
+function collectActiveTasks(tasks) {
+  const active = [];
+  for (const t of tasks) {
+    if (t.hydratedFromDisk) continue;
+    if (isLiveStatus(t.status)) active.push(toLiveTaskEntry(t));
+  }
+  return active;
+}
+function computeLiveSignature(active, runtime) {
+  return JSON.stringify([
+    runtime ?? null,
+    active.map((a) => [
+      a.taskId,
+      a.role,
+      a.modelUsed,
+      a.status,
+      a.phase,
+      a.toolCount,
+      Math.floor((a.reasoningChars ?? 0) / 500),
+      Math.floor((a.outputChars ?? 0) / 200),
+      a.activeBackgroundJobs ?? 0,
+      a.lastTool ?? "",
+      a.toolCounts ? [a.toolCounts.read, a.toolCounts.write, a.toolCounts.shell, a.toolCounts.other] : null,
+      a.touchedFiles ?? [],
+      a.touchedCount ?? 0,
+      a.lastBreadcrumb ?? "",
+      a.pendingQuestion ?? ""
+    ])
+  ]);
+}
+function shouldThrottleWrite(lastSignature, lastWriteAt, sig, now) {
+  if (sig === lastSignature && now - lastWriteAt < 1e3) return true;
+  return now - lastWriteAt < MIN_THROTTLE_MS;
+}
+function sweepSiblingFile(dir, name, now) {
+  const siblingPath = path7.join(dir, name);
+  let fd = null;
+  try {
+    let stat;
+    let raw;
+    try {
+      fd = fs10.openSync(siblingPath, fs10.constants.O_RDONLY);
+      stat = fs10.fstatSync(fd);
+      raw = fs10.readFileSync(fd, "utf8");
+    } catch {
+      return;
+    } finally {
+      if (fd !== null) {
+        try {
+          fs10.closeSync(fd);
+        } catch {
+        }
+      }
+    }
+    let dead = false;
+    try {
+      const parsed = JSON.parse(raw);
+      dead = name === LEGACY_FILE_NAME ? !legacyHasLiveInstance(parsed, now) : isDeadInstanceFile(parsed, now);
+    } catch {
+      dead = now - stat.mtimeMs > STALE_INSTANCE_MS;
+    }
+    if (!dead) return;
+    const current = fs10.lstatSync(siblingPath);
+    if (current.dev !== stat.dev || current.ino !== stat.ino) return;
+    fs10.rmSync(siblingPath, { force: true });
+  } catch {
+  }
+}
+var LiveStatusWriter = class {
+  filePath;
+  instanceId;
+  lastWriteAt = 0;
+  lastSignature = "";
+  runtimeProvider;
+  pidStartTime;
+  currentActive = [];
+  presence = false;
+  heartbeatTimer = null;
+  workspaceRoots = [];
+  constructor(dataDir, instanceId, runtimeProviderOrOptions) {
+    this.instanceId = instanceId;
+    this.filePath = getLiveStatusPath(dataDir, instanceId);
+    if (typeof runtimeProviderOrOptions === "function") this.runtimeProvider = runtimeProviderOrOptions;
+    else if (runtimeProviderOrOptions) {
+      this.runtimeProvider = runtimeProviderOrOptions.runtimeProvider;
+      this.pidStartTime = runtimeProviderOrOptions.pidStartTime;
+    }
+    if (!this.pidStartTime) {
+      try {
+        this.pidStartTime = readProcessStartTime(process.pid);
+      } catch {
+        this.pidStartTime = void 0;
+      }
+    }
+  }
+  setRuntimeProvider(provider) {
+    this.runtimeProvider = provider;
+  }
+  getRuntimeSnapshot() {
+    if (!this.runtimeProvider) return void 0;
+    try {
+      return sanitizeLiveRuntimeSnapshot(this.runtimeProvider());
+    } catch {
+      return void 0;
+    }
+  }
+  getPath() {
+    return this.filePath;
+  }
+  sync(tasks, opts = {}) {
+    const now = Date.now();
+    const active = collectActiveTasks(tasks);
+    active.sort((a, b) => a.startedAt - b.startedAt);
+    this.currentActive = active;
+    if (active.length === 0 && !this.presence) {
+      this.syncIdle(now);
+      return;
+    }
+    if (active.length === 0) {
+      if (this.lastSignature === "[]" && !opts.immediate) return;
+      this.writeSnapshot([], now);
+      this.lastWriteAt = now;
+      this.lastSignature = "[]";
+      return;
+    }
+    const sig = computeLiveSignature(active, this.getRuntimeSnapshot());
+    if (!opts.immediate && shouldThrottleWrite(this.lastSignature, this.lastWriteAt, sig, now)) {
+      return;
+    }
+    this.writeSnapshot(active, now);
+    this.lastWriteAt = now;
+    this.lastSignature = sig;
+  }
+  syncIdle(now) {
+    if (this.lastSignature === "[]" && this.lastWriteAt !== 0) return;
+    this.writeSnapshot([], now);
+    this.lastWriteAt = now;
+    this.lastSignature = "[]";
+  }
+  startPresence(opts = {}) {
+    this.setPresenceWorkspaceRoots(opts.workspaceRoots);
+    this.presence = true;
+    this.publishPresence();
+    if (this.heartbeatTimer) return;
+    const every = Math.max(10, Math.trunc(opts.intervalMs ?? 3e4));
+    this.heartbeatTimer = setInterval(() => this.publishPresence(), every);
+    this.heartbeatTimer.unref?.();
+  }
+  setPresenceWorkspaceRoots(roots) {
+    this.workspaceRoots = Array.isArray(roots) ? [...new Set(roots.filter((r) => typeof r === "string" && r.trim().length > 0).map((r) => r.trim()))].slice(0, 32) : [];
+    if (this.presence) this.publishPresence();
+  }
+  publishPresence() {
+    if (!this.presence) return;
+    const now = Date.now();
+    this.writeSnapshot(this.currentActive, now);
+    this.lastWriteAt = now;
+    this.lastSignature = this.currentActive.length === 0 ? "[]" : computeLiveSignature(this.currentActive, this.getRuntimeSnapshot());
+  }
+  stopHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+  clear() {
+    this.stopHeartbeat();
+    this.presence = false;
+    this.currentActive = [];
+    this.writeSnapshot([], Date.now());
+    this.lastSignature = "[]";
+    this.lastWriteAt = Date.now();
+  }
+  buildSnapshotPayload(active, now) {
+    const runtime = this.getRuntimeSnapshot();
+    const record2 = {
+      version: 1,
+      instanceId: this.instanceId,
+      pid: process.pid,
+      ...this.pidStartTime ? { pidStartTime: this.pidStartTime } : {},
+      updatedAt: now,
+      tasks: active,
+      ...this.workspaceRoots.length > 0 ? { workspaceRoots: [...this.workspaceRoots] } : {},
+      ...runtime ? { runtime } : {}
+    };
+    return `${JSON.stringify(record2)}
+`;
+  }
+  writeSnapshot(active, now) {
+    try {
+      if (active.length === 0 && !this.presence) {
+        fs10.rmSync(this.filePath, { force: true });
+      } else {
+        writeFileAtomicPrivate(this.filePath, this.buildSnapshotPayload(active, now));
+      }
+    } catch {
+    }
+    this.sweepSiblings(now);
+  }
+  /**
+   * Best-effort removal of stale/dead sibling snapshots. A file is only removed when its
+   * PID is dead or its timestamp is stale, except that a live PID's pending-input snapshot
+   * is preserved so its question stays visible. Live, freshly updated peers are never touched.
+   */
+  sweepSiblings(now) {
+    const dir = path7.dirname(this.filePath);
+    const ownName = path7.basename(this.filePath);
+    let entries;
+    try {
+      entries = fs10.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (!LIVE_FILE_RE.test(name) || name === ownName) continue;
+      sweepSiblingFile(dir, name, now);
+    }
+  }
+};
+
+// src/run-log.ts
+import fs11 from "node:fs";
+import path8 from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 // src/run-log-compact.ts
@@ -42789,7 +43150,7 @@ function pruneUnindexedLogs(files, opts) {
       continue;
     }
     try {
-      fs10.unlinkSync(file2.full);
+      fs11.unlinkSync(file2.full);
     } catch {
     }
   }
@@ -42802,13 +43163,13 @@ function readLogsParams(opts) {
   return { limit, isTail, tailCount, startCursor };
 }
 function streamLogLines(logPath, onLine) {
-  const fd = fs10.openSync(logPath, "r");
+  const fd = fs11.openSync(logPath, "r");
   try {
     const buf = Buffer.allocUnsafe(LOG_READ_CHUNK_BYTES);
     const decoder = new StringDecoder("utf8");
     let leftover = "";
     while (true) {
-      const bytesRead = fs10.readSync(fd, buf, 0, LOG_READ_CHUNK_BYTES, null);
+      const bytesRead = fs11.readSync(fd, buf, 0, LOG_READ_CHUNK_BYTES, null);
       if (bytesRead <= 0) break;
       const chunk = leftover + decoder.write(buf.subarray(0, bytesRead));
       const parts = chunk.split("\n");
@@ -42819,7 +43180,7 @@ function streamLogLines(logPath, onLine) {
     }
     decoder.end();
   } finally {
-    fs10.closeSync(fd);
+    fs11.closeSync(fd);
   }
 }
 function collectLogLine(rawLine, state, params) {
@@ -42854,7 +43215,7 @@ var RunLogStore = class {
   hotLogLimit;
   getActiveTaskIds;
   constructor(dataDir, maxRetainedRuns = 200, hotLogLimit = DEFAULT_HOT_LOG_RUNS) {
-    this.runsDir = path7.join(dataDir, "runs");
+    this.runsDir = path8.join(dataDir, "runs");
     this.maxRetainedRuns = Math.max(1, maxRetainedRuns);
     this.hotLogLimit = Math.max(1, Math.trunc(hotLogLimit));
   }
@@ -42868,10 +43229,10 @@ var RunLogStore = class {
     if (!SAFE_TASK_ID_RE2.test(taskId)) {
       throw new Error(`Invalid taskId for run log: "${taskId}"`);
     }
-    return path7.join(this.runsDir, `${taskId}.jsonl`);
+    return path8.join(this.runsDir, `${taskId}.jsonl`);
   }
   getIndexPath() {
-    return path7.join(this.runsDir, "index.json");
+    return path8.join(this.runsDir, "index.json");
   }
   // F31: Delegate lock acquisition (owner token + stale reclamation) and token/inode-checked
   // release to run-log-lock so a contender can never delete a lock it does not own.
@@ -42888,7 +43249,7 @@ var RunLogStore = class {
     const indexPath = this.getIndexPath();
     let rawText;
     try {
-      rawText = fs10.readFileSync(indexPath, "utf8");
+      rawText = fs11.readFileSync(indexPath, "utf8");
     } catch (err) {
       if (err?.code === "ENOENT") return [];
       if (opts.strict) {
@@ -42907,7 +43268,7 @@ var RunLogStore = class {
       if (isProtectedRecord(item, activeIds)) continue;
       try {
         const p = this.getLogPath(item.taskId);
-        if (fs10.existsSync(p)) fs10.unlinkSync(p);
+        if (fs11.existsSync(p)) fs11.unlinkSync(p);
       } catch {
       }
     }
@@ -42938,7 +43299,7 @@ var RunLogStore = class {
   append(taskId, entry) {
     ensurePrivateDir(this.runsDir);
     const filePath = this.getLogPath(taskId);
-    const isNewFile = !fs10.existsSync(filePath);
+    const isNewFile = !fs11.existsSync(filePath);
     const sanitized = {
       ts: entry.ts,
       type: entry.type,
@@ -42947,11 +43308,11 @@ var RunLogStore = class {
     };
     const line = `${JSON.stringify(sanitized)}
 `;
-    fs10.appendFileSync(filePath, line, { encoding: "utf8", mode: 384 });
+    fs11.appendFileSync(filePath, line, { encoding: "utf8", mode: 384 });
     if (isNewFile) {
       if (process.platform !== "win32") {
         try {
-          fs10.chmodSync(filePath, 384);
+          fs11.chmodSync(filePath, 384);
         } catch {
         }
       }
@@ -42960,10 +43321,10 @@ var RunLogStore = class {
     return filePath;
   }
   listLogFiles(protectTaskId) {
-    return fs10.readdirSync(this.runsDir).filter((f) => f.endsWith(".jsonl") && !f.startsWith("collab-")).map((f) => {
-      const full = path7.join(this.runsDir, f);
+    return fs11.readdirSync(this.runsDir).filter((f) => f.endsWith(".jsonl") && !f.startsWith("collab-")).map((f) => {
+      const full = path8.join(this.runsDir, f);
       const taskId = f.slice(0, -".jsonl".length);
-      return { full, taskId, mtimeMs: fs10.statSync(full).mtimeMs };
+      return { full, taskId, mtimeMs: fs11.statSync(full).mtimeMs };
     }).sort((a, b) => {
       if (protectTaskId && a.taskId === protectTaskId) return -1;
       if (protectTaskId && b.taskId === protectTaskId) return 1;
@@ -42972,7 +43333,7 @@ var RunLogStore = class {
   }
   pruneOldRuns(protectTaskId) {
     try {
-      if (!fs10.existsSync(this.runsDir)) return;
+      if (!fs11.existsSync(this.runsDir)) return;
       const activeIds = this.getActiveTaskIds?.() ?? /* @__PURE__ */ new Set();
       const indexed = this.loadIndex({ strict: true });
       const effectiveHot = Math.max(1, Math.min(this.hotLogLimit, this.maxRetainedRuns));
@@ -43001,7 +43362,7 @@ var RunLogStore = class {
       throw new Error(`Invalid taskId "${taskId}": collaboration group logs must be read through aom_collab_read.`);
     }
     const logPath = this.getLogPath(taskId);
-    if (!fs10.existsSync(logPath)) {
+    if (!fs11.existsSync(logPath)) {
       return { entries: [], nextCursor: 0, totalLines: 0, logPath };
     }
     const params = readLogsParams(opts);
@@ -43089,327 +43450,6 @@ function appendPreviousSession(target, sessionId, rotationReason) {
 
 // src/runner/state.ts
 import crypto14 from "node:crypto";
-
-// src/live-status.ts
-import fs11 from "node:fs";
-import path8 from "node:path";
-function sanitizeLiveRuntimeSnapshot(raw) {
-  if (!raw || typeof raw !== "object") return void 0;
-  const slots = raw.globalSlots;
-  if (!slots || typeof slots !== "object") return void 0;
-  const num = (v) => typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0;
-  const cooldowns = Array.isArray(raw.activeCooldowns) ? raw.activeCooldowns : [];
-  return {
-    globalSlots: { active: num(slots.active), limit: num(slots.limit), waiting: num(slots.waiting) },
-    activeCooldowns: cooldowns.filter((c) => c && (c.scope === "provider" || c.scope === "model") && typeof c.key === "string" && typeof c.untilMs === "number").slice(0, 20).map((c) => ({ scope: c.scope, key: c.key.slice(0, 128), untilMs: Math.trunc(c.untilMs) }))
-  };
-}
-function isProcessAlive2(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === "EPERM";
-  }
-}
-var STALE_INSTANCE_MS = 10 * 60 * 1e3;
-var MIN_THROTTLE_MS = 150;
-var LIVE_FILE_RE = /^live-.*\.json$/;
-var LEGACY_FILE_NAME = "live-status.json";
-function safeInstanceId(instanceId) {
-  const safe = (instanceId ?? "").replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[.-]+/, "").slice(0, 96);
-  if (!safe || safe === "status") return safe ? `${safe}-instance` : "instance";
-  return safe;
-}
-function getLiveStatusPath(dataDir, instanceId) {
-  if (instanceId) {
-    return path8.join(dataDir, "runs", `live-${safeInstanceId(instanceId)}.json`);
-  }
-  return path8.join(dataDir, "runs", LEGACY_FILE_NAME);
-}
-function isLiveStatus(status) {
-  return status === "queued" || status === "running" || status === "needs_input";
-}
-function hasPendingInputTask(tasks) {
-  if (!Array.isArray(tasks)) return false;
-  return tasks.some(
-    (t) => Boolean(t) && typeof t === "object" && t.status === "needs_input"
-  );
-}
-function legacyHasLiveInstance(parsed, now) {
-  if (!parsed || typeof parsed !== "object") return false;
-  const instances = parsed.instances;
-  if (!instances || typeof instances !== "object") return false;
-  for (const rec of Object.values(instances)) {
-    if (!rec || typeof rec !== "object") continue;
-    if (typeof rec.pid !== "number" || !Array.isArray(rec.tasks) || rec.tasks.length === 0) continue;
-    if (!isProcessAlive2(rec.pid)) continue;
-    const fresh = now - (typeof rec.updatedAt === "number" ? rec.updatedAt : 0) <= STALE_INSTANCE_MS;
-    if (fresh || hasPendingInputTask(rec.tasks)) return true;
-  }
-  return false;
-}
-function isDeadInstanceFile(parsed, now) {
-  if (!parsed || typeof parsed !== "object") return false;
-  const rec = parsed;
-  if (typeof rec.pid !== "number") return false;
-  if (!isProcessAlive2(rec.pid)) return true;
-  if (hasPendingInputTask(rec.tasks)) return false;
-  return now - (typeof rec.updatedAt === "number" ? rec.updatedAt : 0) > STALE_INSTANCE_MS;
-}
-function cleanLiveText(text, maxLen) {
-  if (!text) return void 0;
-  return redactText(text).replace(/\s+/g, " ").trim().slice(0, maxLen);
-}
-function cleanNonNegInt(value) {
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : void 0;
-}
-function cleanLiveToolCounts(raw) {
-  if (!raw || typeof raw !== "object") return void 0;
-  const rec = raw;
-  const counts = {
-    read: cleanNonNegInt(rec.read) ?? 0,
-    write: cleanNonNegInt(rec.write) ?? 0,
-    shell: cleanNonNegInt(rec.shell) ?? 0,
-    other: cleanNonNegInt(rec.other) ?? 0
-  };
-  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : void 0;
-}
-function isSafeLiveTouchedPath(raw) {
-  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
-  return !raw.split(/[\\/]/).some((segment) => segment === "..");
-}
-function cleanLiveTouchedPaths(raw) {
-  if (!raw || typeof raw === "string") return {};
-  const safe = [];
-  const seen = /* @__PURE__ */ new Set();
-  try {
-    for (const value of raw) {
-      if (typeof value !== "string") continue;
-      const trimmed = value.trim();
-      if (!trimmed || !isSafeLiveTouchedPath(trimmed)) continue;
-      const cleaned = redactExcerpt(trimmed, 120);
-      if (!cleaned || seen.has(cleaned)) continue;
-      seen.add(cleaned);
-      safe.push(cleaned);
-    }
-  } catch {
-    return {};
-  }
-  if (safe.length === 0) return {};
-  return { touchedFiles: safe.slice(0, 8), touchedCount: safe.length };
-}
-function toLiveTaskEntry(t) {
-  const cleanTool = cleanLiveText(t.lastTool, 48);
-  const cleanQ = cleanLiveText(t.pendingQuestion, 80);
-  const toolCounts = cleanLiveToolCounts(t.toolCounts);
-  const touched = cleanLiveTouchedPaths(t.touchedFiles ?? t.confirmedTouchedPaths);
-  const explicitTouchedCount = cleanNonNegInt(t.touchedCount);
-  const touchedCount = Math.max(touched.touchedCount ?? 0, explicitTouchedCount ?? 0);
-  const latestBreadcrumb = t.lastBreadcrumb || t.recentBreadcrumbs?.at(-1);
-  const cleanBreadcrumb = cleanLiveText(latestBreadcrumb, 120);
-  return {
-    taskId: t.taskId,
-    role: t.role,
-    baseRole: t.baseRole,
-    modelUsed: t.modelUsed,
-    status: t.status,
-    phase: t.phase,
-    startedAt: t.startedAt,
-    ...t.execStartedAt !== void 0 ? { execStartedAt: t.execStartedAt } : {},
-    lastEventAt: t.lastEventAt,
-    toolCount: t.toolCount,
-    ...t.reasoningChars ? { reasoningChars: t.reasoningChars } : {},
-    ...t.outputChars ? { outputChars: t.outputChars } : {},
-    ...t.activeBackgroundJobs ? { activeBackgroundJobs: t.activeBackgroundJobs } : {},
-    ...cleanTool ? { lastTool: cleanTool } : {},
-    ...toolCounts ? { toolCounts } : {},
-    ...touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {},
-    ...touchedCount > 0 ? { touchedCount } : {},
-    ...cleanBreadcrumb ? { lastBreadcrumb: cleanBreadcrumb } : {},
-    ...cleanQ ? { pendingQuestion: cleanQ } : {},
-    cwd: t.cwd,
-    ...t.mcpRoots && t.mcpRoots.length > 0 ? { mcpRoots: [...t.mcpRoots] } : {}
-  };
-}
-function collectActiveTasks(tasks) {
-  const active = [];
-  for (const t of tasks) {
-    if (t.hydratedFromDisk) continue;
-    if (isLiveStatus(t.status)) active.push(toLiveTaskEntry(t));
-  }
-  return active;
-}
-function computeLiveSignature(active, runtime) {
-  return JSON.stringify([
-    runtime ?? null,
-    active.map((a) => [
-      a.taskId,
-      a.role,
-      a.modelUsed,
-      a.status,
-      a.phase,
-      a.toolCount,
-      Math.floor((a.reasoningChars ?? 0) / 500),
-      Math.floor((a.outputChars ?? 0) / 200),
-      a.activeBackgroundJobs ?? 0,
-      a.lastTool ?? "",
-      a.toolCounts ? [a.toolCounts.read, a.toolCounts.write, a.toolCounts.shell, a.toolCounts.other] : null,
-      a.touchedFiles ?? [],
-      a.touchedCount ?? 0,
-      a.lastBreadcrumb ?? "",
-      a.pendingQuestion ?? ""
-    ])
-  ]);
-}
-function shouldThrottleWrite(lastSignature, lastWriteAt, sig, now) {
-  if (sig === lastSignature && now - lastWriteAt < 1e3) return true;
-  return now - lastWriteAt < MIN_THROTTLE_MS;
-}
-function sweepSiblingFile(dir, name, now) {
-  const siblingPath = path8.join(dir, name);
-  let fd = null;
-  try {
-    let stat;
-    let raw;
-    try {
-      fd = fs11.openSync(siblingPath, fs11.constants.O_RDONLY);
-      stat = fs11.fstatSync(fd);
-      raw = fs11.readFileSync(fd, "utf8");
-    } catch {
-      return;
-    } finally {
-      if (fd !== null) {
-        try {
-          fs11.closeSync(fd);
-        } catch {
-        }
-      }
-    }
-    let dead = false;
-    try {
-      const parsed = JSON.parse(raw);
-      dead = name === LEGACY_FILE_NAME ? !legacyHasLiveInstance(parsed, now) : isDeadInstanceFile(parsed, now);
-    } catch {
-      dead = now - stat.mtimeMs > STALE_INSTANCE_MS;
-    }
-    if (!dead) return;
-    const current = fs11.lstatSync(siblingPath);
-    if (current.dev !== stat.dev || current.ino !== stat.ino) return;
-    fs11.rmSync(siblingPath, { force: true });
-  } catch {
-  }
-}
-var LiveStatusWriter = class {
-  filePath;
-  instanceId;
-  lastWriteAt = 0;
-  lastSignature = "";
-  runtimeProvider;
-  pidStartTime;
-  constructor(dataDir, instanceId, runtimeProviderOrOptions) {
-    this.instanceId = instanceId;
-    this.filePath = getLiveStatusPath(dataDir, instanceId);
-    if (typeof runtimeProviderOrOptions === "function") this.runtimeProvider = runtimeProviderOrOptions;
-    else if (runtimeProviderOrOptions) {
-      this.runtimeProvider = runtimeProviderOrOptions.runtimeProvider;
-      this.pidStartTime = runtimeProviderOrOptions.pidStartTime;
-    }
-    if (!this.pidStartTime) {
-      try {
-        this.pidStartTime = readProcessStartTime(process.pid);
-      } catch {
-        this.pidStartTime = void 0;
-      }
-    }
-  }
-  setRuntimeProvider(provider) {
-    this.runtimeProvider = provider;
-  }
-  getRuntimeSnapshot() {
-    if (!this.runtimeProvider) return void 0;
-    try {
-      return sanitizeLiveRuntimeSnapshot(this.runtimeProvider());
-    } catch {
-      return void 0;
-    }
-  }
-  getPath() {
-    return this.filePath;
-  }
-  sync(tasks, opts = {}) {
-    const now = Date.now();
-    const active = collectActiveTasks(tasks);
-    active.sort((a, b) => a.startedAt - b.startedAt);
-    if (active.length === 0) {
-      this.syncIdle(now);
-      return;
-    }
-    const sig = computeLiveSignature(active, this.getRuntimeSnapshot());
-    if (!opts.immediate && shouldThrottleWrite(this.lastSignature, this.lastWriteAt, sig, now)) {
-      return;
-    }
-    this.writeSnapshot(active, now);
-    this.lastWriteAt = now;
-    this.lastSignature = sig;
-  }
-  syncIdle(now) {
-    if (this.lastSignature === "[]" && this.lastWriteAt !== 0) return;
-    this.writeSnapshot([], now);
-    this.lastWriteAt = now;
-    this.lastSignature = "[]";
-  }
-  clear() {
-    this.writeSnapshot([], Date.now());
-    this.lastSignature = "[]";
-    this.lastWriteAt = Date.now();
-  }
-  buildSnapshotPayload(active, now) {
-    const runtime = this.getRuntimeSnapshot();
-    const record2 = {
-      version: 1,
-      instanceId: this.instanceId,
-      pid: process.pid,
-      ...this.pidStartTime ? { pidStartTime: this.pidStartTime } : {},
-      updatedAt: now,
-      tasks: active,
-      ...runtime ? { runtime } : {}
-    };
-    return `${JSON.stringify(record2)}
-`;
-  }
-  writeSnapshot(active, now) {
-    try {
-      if (active.length === 0) {
-        fs11.rmSync(this.filePath, { force: true });
-      } else {
-        writeFileAtomicPrivate(this.filePath, this.buildSnapshotPayload(active, now));
-      }
-    } catch {
-    }
-    this.sweepSiblings(now);
-  }
-  /**
-   * Best-effort removal of stale/dead sibling snapshots. A file is only removed when its
-   * PID is dead or its timestamp is stale, except that a live PID's pending-input snapshot
-   * is preserved so its question stays visible. Live, freshly updated peers are never touched.
-   */
-  sweepSiblings(now) {
-    const dir = path8.dirname(this.filePath);
-    const ownName = path8.basename(this.filePath);
-    let entries;
-    try {
-      entries = fs11.readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (!LIVE_FILE_RE.test(name) || name === ownName) continue;
-      sweepSiblingFile(dir, name, now);
-    }
-  }
-};
 
 // src/locks.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
@@ -46508,6 +46548,39 @@ function collectFailingTests(text) {
   }
   return failingTests;
 }
+var HISTORICAL_RED_RE = /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b/i;
+function hasPassingSignal(text) {
+  return PASSED_PATTERNS.some((re) => re.test(text)) || /\bGREEN\b[^\r\n]*\b(?:pass(?:ed|ing)?|ok|clean)\b/i.test(text);
+}
+function isGreenEvidenceLine(line) {
+  if (/\b(?:failed|failing|errors?)\b/i.test(line)) return false;
+  return /\bGREEN\b/i.test(line) || PASSED_PATTERNS.some((re) => re.test(line));
+}
+function isFailureEvidenceLine(line) {
+  const trimmed = line.trim();
+  return FAIL_LINE_RE.test(trimmed) || hasFailedSuiteSummary(line) || FAILED_PATTERNS.some((re) => re.test(line));
+}
+function stripHistoricalRedEvidence(text) {
+  const lines = text.split(/\r?\n/);
+  const remove = /* @__PURE__ */ new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!HISTORICAL_RED_RE.test(lines[i] ?? "")) continue;
+    remove.add(i);
+    let green = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (isGreenEvidenceLine(lines[j] ?? "")) {
+        green = j;
+        break;
+      }
+    }
+    if (green === -1) continue;
+    for (let j = i + 1; j < green; j++) {
+      if (isFailureEvidenceLine(lines[j] ?? "")) remove.add(j);
+    }
+  }
+  if (remove.size === 0) return text;
+  return lines.filter((_, idx) => !remove.has(idx)).join("\n");
+}
 function hasFailedSuiteSummary(text) {
   const suiteLines = text.split(/\r?\n/).filter((l) => /^\s*test\s+(?:files?|suites?)\b/i.test(l) && /\b(?:failed|errors?)\b/i.test(l));
   const suiteFailed = aggregateSummaryCounts(suiteLines, FAILED_PATTERNS);
@@ -46519,7 +46592,7 @@ function resolveVerificationOk(failed, failingTests, passed, suiteFailed) {
   if (typeof passed === "number" && passed > 0) return true;
   return void 0;
 }
-function parseVerifierSummary(text) {
+function parseVerifierSummaryText(text) {
   const summaryLines = findTestsSummaryLines(text);
   const sources = summaryLines.length > 0 ? summaryLines : [text];
   const passed = aggregateSummaryCounts(sources, PASSED_PATTERNS);
@@ -46539,9 +46612,16 @@ function parseVerifierSummary(text) {
     failingTests: failingTests.slice(0, 30)
   };
 }
-function resolveWorkerOk(textVerification, summary) {
+function parseVerifierSummary(text) {
+  const stripped = stripHistoricalRedEvidence(text);
+  const source = stripped !== text && hasPassingSignal(stripped) ? stripped : text;
+  return parseVerifierSummaryText(source);
+}
+function resolveWorkerOk(textVerification, summary, historicalOnlyFailure = false) {
   if (summary.anyFailed) return false;
-  if (summary.complete && summary.hasVerificationCommand && textVerification?.ok === void 0) return true;
+  const toolPass = summary.complete && summary.hasVerificationCommand;
+  if (toolPass && summary.intermediateFailures > 0 && textVerification?.ok === false && historicalOnlyFailure) return true;
+  if (toolPass && textVerification?.ok === void 0) return true;
   return textVerification?.ok;
 }
 function selectBoundedVerifiedCommands(cmds, limit = 30) {
@@ -46569,8 +46649,8 @@ function selectBoundedVerifiedCommands(cmds, limit = 30) {
   }
   return selected.map(compactVerifiedCommand);
 }
-function buildVerification(textVerification, cmds, summary, hasToolEvents) {
-  const ok = resolveWorkerOk(textVerification, summary);
+function buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure = false) {
+  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure);
   return {
     ...ok !== void 0 ? { ok } : {},
     ...textVerification?.passed !== void 0 ? { passed: textVerification.passed } : {},
@@ -46594,7 +46674,9 @@ function buildWorkerOutput(text, verifiedCommands) {
   const hasToolEvents = cmds.length > 0;
   if (!textVerification && !hasToolEvents) return void 0;
   const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
-  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents) };
+  const stripped = text.trim() ? stripHistoricalRedEvidence(text) : text;
+  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok !== false;
+  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure) };
 }
 function extractStructuredOutput(baseRole, text, verifiedCommands) {
   if (REVIEW_ROLES.has(baseRole)) return buildReviewerOutput(text);
@@ -56465,7 +56547,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.0";
+var PLUGIN_VERSION = "0.5.1";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";
@@ -57964,6 +58046,9 @@ function createMaestroServer(opts) {
     cooldowns,
     runLogs
   });
+  const runnerLive = runner.state?.liveStatus;
+  const livePresence = runnerLive && typeof runnerLive.startPresence === "function" ? runnerLive : new LiveStatusWriter(opts.dataDir, `mcp-${process.pid}`);
+  livePresence.startPresence({ workspaceRoots: mcpRoots.length > 0 ? [...mcpRoots] : void 0 });
   const server = new McpServer(
     {
       name: "agy-opencode-maestro",
@@ -57990,11 +58075,13 @@ function createMaestroServer(opts) {
       mcpRoots = (res.roots ?? []).map((r) => r.uri).filter(Boolean);
       rootsCommittedGeneration = generation;
       rootsFailed = false;
+      livePresence.setPresenceWorkspaceRoots(mcpRoots);
     } catch {
       if (isStaleRootsGeneration(generation)) return;
       if (rootsSupported) {
         mcpRoots = [];
         rootsFailed = true;
+        livePresence.setPresenceWorkspaceRoots(mcpRoots);
       }
     }
   };
@@ -58074,6 +58161,10 @@ function createMaestroServer(opts) {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       await runner.cancelAll().catch(() => void 0);
+      try {
+        livePresence.clear();
+      } catch {
+      }
       if (cachedClient && !opts.client) {
         cachedClient.close();
         cachedClient = null;

@@ -89,6 +89,7 @@ const READONLY_HINTS = ["git status --short --branch", "git log --oneline -5"];
 export function RecoveryContent(props: RecoveryContentProps): JSX.Element {
   const { vm, snapshot, leasesLoading, leasesError, leasesPayload, copied } = props;
   const nowMs = snapshot?.asOf ?? Date.now();
+  const [expandedClusters, setExpandedClusters] = useState<Record<string, boolean>>({});
   return (
     <section aria-label="Recovery">
       <div class="cc-section-head">
@@ -101,32 +102,49 @@ export function RecoveryContent(props: RecoveryContentProps): JSX.Element {
         <h2 class="cc-card-title">Failure triage by error category</h2>
         {vm.failureClusters.length === 0 ? <EmptyState title="No failures" body="No failed or timed-out tasks in this scope." /> : (
           <ul class="cc-attention-list">
-            {vm.failureClusters.map((cluster) => (
-              <li key={cluster.errorCategory} class="cc-attention-item cc-tone-failed" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                  <strong>{cluster.errorCategoryLabel}</strong>
-                  <span class="cc-badge cc-badge-error">{`${cluster.count} task${cluster.count === 1 ? "" : "s"}`}</span>
-                  {cluster.boundaryViolationCount > 0 ? <span class="cc-badge cc-badge-warn">{`${cluster.boundaryViolationCount} boundary`}</span> : null}
-                </div>
-                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "4px" }}>
-                  {cluster.tasks.map((task) => (
-                    <li key={task.taskId} style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "baseline" }}>
-                      <button
-                        type="button"
-                        class="cc-btn cc-btn-small cc-btn-ghost"
-                        onClick={() => props.onSelectTask(task.taskId)}
-                      >
-                        <span class="cc-mono">{task.taskId}</span>
-                      </button>
-                      <span class="cc-muted">{task.role}</span>
-                      <span class="cc-mono cc-muted">{task.modelUsed}</span>
-                      <span class="cc-muted cc-time">{formatAgo(task.finishedAt ?? task.startedAt, nowMs)}</span>
-                      {task.errorExcerpt !== null ? <span class="cc-cell-sub">{task.errorExcerpt}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
+            {vm.failureClusters.map((cluster) => {
+              const isLong = cluster.tasks.length > 5;
+              const expanded = expandedClusters[cluster.errorCategory] === true;
+              const visibleTasks = isLong && !expanded ? cluster.tasks.slice(0, 5) : cluster.tasks;
+              return (
+                <li key={cluster.errorCategory} class="cc-attention-item cc-tone-failed" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                    <strong>{cluster.errorCategoryLabel}</strong>
+                    <span class="cc-badge cc-badge-error">{`${cluster.count} task${cluster.count === 1 ? "" : "s"}`}</span>
+                    {cluster.boundaryViolationCount > 0 ? <span class="cc-badge cc-badge-warn">{`${cluster.boundaryViolationCount} boundary`}</span> : null}
+                  </div>
+                  <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "4px" }}>
+                    {visibleTasks.map((task) => (
+                      <li key={task.taskId} style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "baseline" }}>
+                        <button
+                          type="button"
+                          class="cc-btn cc-btn-small cc-btn-ghost"
+                          onClick={() => props.onSelectTask(task.taskId)}
+                        >
+                          <span class="cc-mono">{task.taskId}</span>
+                        </button>
+                        <span class="cc-muted">{task.role}</span>
+                        <span class="cc-mono cc-muted">{task.modelUsed}</span>
+                        <span class="cc-muted cc-time">{formatAgo(task.finishedAt ?? task.startedAt, nowMs)}</span>
+                        {task.boundaryViolation ? <span class="cc-badge cc-badge-warn">Boundary violation</span> : null}
+                        {task.errorExcerpt !== null ? <span class="cc-cell-sub">{task.errorExcerpt}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {isLong ? (
+                    <button
+                      type="button"
+                      class="cc-btn cc-btn-small cc-btn-ghost"
+                      style={{ alignSelf: "flex-start", marginTop: "6px" }}
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedClusters((prev) => ({ ...prev, [cluster.errorCategory]: !expanded }))}
+                    >
+                      {expanded ? "Show fewer" : `Show all ${cluster.tasks.length} tasks`}
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

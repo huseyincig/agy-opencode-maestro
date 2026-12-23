@@ -48,6 +48,7 @@ const ATTENTION_LABELS: Record<AttentionKind, string> = {
   needs_input: "Needs input", boundary_violation: "Boundary violation",
   needsReconciliation: "Needs reconciliation", failed: "Failed", timed_out: "Timed out", stale: "Stale live task",
 };
+const ATTENTION_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 type AnyRecord = Record<string, any>;
 const TOKEN_NAMES = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
 const SAFE_TASK_ID = /^[A-Za-z0-9._-]{1,100}$/;
@@ -287,7 +288,7 @@ function synthesizeFromLive(lt: SnapshotLiveTask): SnapshotTaskSummary {
     rotationReason: null, liveStatus: lt.status, livePhase: lt.phase, lastEventAt: lt.lastEventAt, source: "live",
   };
 }
-function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readonly SnapshotLiveTask[]): AttentionItem[] {
+function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readonly SnapshotLiveTask[], nowMs: number): AttentionItem[] {
   const byTask = new Map<string, Omit<AttentionItem, "rank">>();
   const consider = (item: Omit<AttentionItem, "rank">) => {
     const existing = byTask.get(item.taskId);
@@ -297,11 +298,14 @@ function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readon
     consider({ taskId: t.taskId, kind, label: ATTENTION_LABELS[kind], priority: ATTENTION_PRIORITY[kind], workspaceId: t.workspaceId, instanceId: t.instanceId, status: t.status, at, message: message ?? null });
   for (const t of tasks) {
     const at = t.updatedAt ?? t.finishedAt ?? t.startedAt;
+    const terminalAt = t.finishedAt ?? t.updatedAt ?? t.startedAt;
+    const recentTerminal = typeof terminalAt === "number" && Number.isFinite(terminalAt)
+      && nowMs - terminalAt <= ATTENTION_TERMINAL_WINDOW_MS;
     if (t.status === "needs_input") add(t, "needs_input", at, t.pendingQuestion);
-    if (t.boundaryViolation === true) add(t, "boundary_violation", at, t.error);
     if (t.needsReconciliation === true) add(t, "needsReconciliation", at, t.error);
-    if (t.status === "failed") add(t, "failed", t.finishedAt ?? at, t.error);
-    if (t.status === "timed_out") add(t, "timed_out", t.finishedAt ?? at, t.error);
+    if (recentTerminal && t.boundaryViolation === true) add(t, "boundary_violation", terminalAt, t.error);
+    if (recentTerminal && t.status === "failed") add(t, "failed", terminalAt, t.error);
+    if (recentTerminal && t.status === "timed_out") add(t, "timed_out", terminalAt, t.error);
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });
@@ -457,7 +461,7 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
   }
   for (const ws of workspaceMap.values()) ws.instanceIds.sort();
   const workspaces = [...workspaceMap.values()].sort((a, b) => a.workspaceId.localeCompare(b.workspaceId));
-  const attention = buildAttention(tasks, liveTasks);
+  const attention = buildAttention(tasks, liveTasks, nowMs);
   const hotCount = tasks.filter((t) => t.storageTier === "hot").length;
   return {
     seq: opts.seq ?? 0, asOf: nowMs, degraded: index.degraded, workspaces, instances, tasks, taskSummaries: tasks,

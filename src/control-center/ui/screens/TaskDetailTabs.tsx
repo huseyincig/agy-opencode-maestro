@@ -13,6 +13,9 @@ import {
 } from "../components/States.js";
 
 import { ContractSummary } from "../components/ContractSummary.js";
+import { TasksLink } from "../components/Links.js";
+import type { ScopeParams } from "../router.js";
+import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { DetailAttempt, DetailTask } from "../detail-types.js";
 export type { DetailAttempt, DetailTask };
 export {
@@ -40,7 +43,22 @@ function LinkIds(props: { ids: string[]; onSelectTask: (id: string) => void }): 
 
 const MAX_FILES = 20;
 
-export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: string) => void }): JSX.Element {
+export function resolveWorkspaceLabel(
+  workspaces: ReadonlyArray<{ workspaceId: string; label?: string }> | null | undefined,
+  workspaceId: string | null | undefined,
+): string | null {
+  if (workspaceId === null || workspaceId === undefined || workspaceId === "") return null;
+  const label = workspaces?.find((ws) => ws.workspaceId === workspaceId)?.label?.trim();
+  return label && label.length > 0 ? label : workspaceId;
+}
+
+export function SummaryPanel(props: {
+  task: DetailTask;
+  onSelectTask: (id: string) => void;
+  scope?: ScopeParams;
+  snapshot?: ControlCenterSnapshot | null;
+  workspaceLabel?: string | null;
+}): JSX.Element {
   const t = props.task;
   const omitted = t.tokenPresence?.omitted ?? [];
   const reported = t.tokenPresence?.reported ?? [];
@@ -62,6 +80,10 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
     (t.handoffFromTaskIds ?? []).length > 0 || (t.previousSessionIds ?? []).length > 0 || Boolean(t.rotationReason);
   const tokenCachePct = computeCacheHitRate(t.tokens?.input, t.tokens?.cacheRead, omitted);
   const toolMix = formatToolMix(t.toolCounts);
+  const workspaceLabel = props.workspaceLabel
+    ?? resolveWorkspaceLabel(props.snapshot?.workspaces ?? null, t.workspaceId)
+    ?? "Not recorded";
+  const skillScope = props.scope ?? {};
   return (
     <div>
       {t.error ? (
@@ -96,14 +118,22 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
               </p>
               {(verification.commands ?? []).length > 0 ? (
                 <div style={{ margin: "0 0 6px" }}>
-                  <span class="cc-muted">Commands: </span>
-                  {(verification.commands ?? []).map((cmd, i) => <code key={i} class="cc-mono cc-hint-code">{cmd}</code>)}
+                  <span class="cc-muted">Commands:</span>
+                  <ul class="cc-cmd-list">
+                    {(verification.commands ?? []).map((cmd, i) => (
+                      <li key={i} class="cc-cmd-item"><code class="cc-mono">{cmd}</code></li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
               {(verification.failedTests ?? []).length > 0 ? (
                 <div>
-                  <span class="cc-muted">Failed tests: </span>
-                  {(verification.failedTests ?? []).map((test, i) => <code key={i} class="cc-mono cc-hint-code">{test}</code>)}
+                  <span class="cc-muted">Failed tests:</span>
+                  <ul class="cc-cmd-list">
+                    {(verification.failedTests ?? []).map((test, i) => (
+                      <li key={i} class="cc-cmd-item"><code class="cc-mono">{test}</code></li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
             </div>
@@ -117,7 +147,7 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
         <div class="cc-kpi-grid">
           <div><div class="cc-muted">Role</div><div>{t.role} ({t.baseRole})</div></div>
           <div><div class="cc-muted">Model</div><div class="cc-mono">{t.actualModelUsed ?? t.modelUsed}</div></div>
-          <div><div class="cc-muted">Workspace</div><div>{t.workspaceId ?? <ValueMissing label="Not recorded" />}</div></div>
+          <div><div class="cc-muted">Workspace</div><div title={t.workspaceId ?? undefined}>{t.workspaceId === null || t.workspaceId === undefined ? <ValueMissing label="Not recorded" /> : workspaceLabel}</div></div>
           <div><div class="cc-muted">Cost</div><div><CostBadge costUsd={t.costUsd ?? null} provenance={t.costProvenance} /></div></div>
           <div><div class="cc-muted">Queue</div><div>{t.queueMs == null ? <ValueMissing /> : formatDuration(t.queueMs)}</div></div>
           <div><div class="cc-muted">Execution</div><div>{t.executionMs == null ? <ValueMissing /> : formatDuration(t.executionMs)}</div></div>
@@ -149,7 +179,17 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
             ? <ValueMissing label="Not reported" />
             : <span>{`${tokenCachePct}% cache (strictly from reported cacheRead and input, never session reuse)`}</span>}
         </p>
-        <p style={{ margin: 0 }}><span class="cc-muted">Presence: </span>{reported.length === 0 && omitted.length === 0 ? <ValueMissing /> : <span class="cc-muted">{`reported [${reported.join(", ")}] · omitted [${omitted.join(", ")}]`}</span>}</p>
+        <p
+          style={{ margin: 0 }}
+          title={reported.length > 0 || omitted.length > 0 ? `reported [${reported.join(", ")}] · omitted [${omitted.join(", ")}]` : undefined}
+        >
+          <span class="cc-muted">Token fields: </span>
+          {reported.length === 0 && omitted.length === 0
+            ? <ValueMissing />
+            : omitted.length > 0
+              ? <span>{`Omitted by provider: ${omitted.join(", ")}`}</span>
+              : <span>All reported fields present</span>}
+        </p>
       </div>
 
       <div class="cc-card">
@@ -157,9 +197,22 @@ export function SummaryPanel(props: { task: DetailTask; onSelectTask: (id: strin
         {filledStages.length === 0 ? (
           <p class="cc-muted" style={{ margin: 0 }}>No skills recorded</p>
         ) : (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          <div style={{ display: "grid", gap: "6px" }}>
             {filledStages.map(([stage, skills]) => (
-              <span key={stage} class="cc-badge cc-badge-info">{`${stage}: ${(skills ?? []).join(", ")}`}</span>
+              <div key={stage} class="cc-completion-meta">
+                <span class="cc-muted">{`${stage}:`}</span>
+                {(skills ?? []).map((skill) => (
+                  <TasksLink
+                    key={`${stage}:${skill}`}
+                    scope={skillScope}
+                    patch={{ skill }}
+                    class="cc-chip cc-skill-chip"
+                    title={`${stage}: ${skill} — show matching tasks`}
+                  >
+                    {skill}
+                  </TasksLink>
+                ))}
+              </div>
             ))}
           </div>
         )}
@@ -201,7 +254,7 @@ export function TimelinePanel(props: { task: DetailTask }): JSX.Element {
                   <td class="cc-mono" data-label="Model">{a.model}</td>
                   <td data-label="Credential">{a.credentialLabel ? <span class="cc-mono">{a.credentialLabel}</span> : <ValueMissing label="Not recorded" />}</td>
                   <td data-label="Status">{a.status}</td>
-                  <td data-label="Error">{a.errorCategory ?? <ValueMissing label="Not reported" />}</td>
+                  <td data-label="Error">{a.errorCategory ?? <span class="cc-muted">—</span>}</td>
                   <td data-label="Duration">{a.durationMs === null ? <ValueMissing /> : <ZeroValue value={formatDuration(a.durationMs)} />}</td>
                   <td data-label="Retry of">{typeof a.retryOfSeq === "number" ? <ZeroValue value={a.retryOfSeq} /> : <ValueMissing label="—" />}</td>
                 </tr>

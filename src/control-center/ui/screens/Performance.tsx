@@ -9,14 +9,14 @@ import type { ScopeParams } from "../router.js";
 import { buildPerformanceViewModel } from "../viewmodel/performance.js";
 import { scopeCutoffMs, taskMatchesScope } from "../viewmodel/overview.js";
 import { createThrottledRefresh } from "../live-refresh.js";
-import type { GoUsageWindowRow, PerformanceViewModel } from "../viewmodel/performance.js";
+import type { GoAccountRow, GoUsageWindowRow, PerformanceViewModel } from "../viewmodel/performance.js";
 import type {
   ControlCenterSnapshot,
   PerformanceReport,
 } from "../../snapshot/types.js";
 import { Banner, EmptyState, ErrorBox, SkeletonRows } from "../components/States.js";
 import { TasksLink } from "../components/Links.js";
-import { formatClock } from "../format.js";
+import { formatClock, formatTokens } from "../format.js";
 
 interface PerformanceScreenProps {
   snapshot: ControlCenterSnapshot | null;
@@ -62,6 +62,21 @@ function costCell(row: { costKind: string; costLabel: string }): JSX.Element {
     : <span class="cc-badge cc-badge-cost-unknown">Subscription / Unknown</span>;
 }
 
+const SKILL_PREVIEW_LIMIT = 12;
+
+function formatTokenTotal(total: number): string {
+  const raw = total.toLocaleString("en-US");
+  const compact = formatTokens(total);
+  return compact === raw ? raw : `${raw} (${compact})`;
+}
+
+function accountRateLimited(account: GoAccountRow): boolean {
+  if (account.bottleneckPercent !== null && account.bottleneckPercent >= 100) return true;
+  return [account.rolling, account.weekly, account.monthly].some(
+    (win) => win !== null && (win.status === "rate-limited" || win.percent >= 100),
+  );
+}
+
 function QuotaWindow(props: { label: string; win: GoUsageWindowRow }): JSX.Element {
   const { label, win } = props;
   const percent = Math.max(0, Math.min(100, win.percent));
@@ -93,9 +108,20 @@ function QuotaWindow(props: { label: string; win: GoUsageWindowRow }): JSX.Eleme
 
 export function PerformanceReportView(props: PerformanceReportViewProps): JSX.Element {
   const { vm, scope } = props;
+  const [showAllSkills, setShowAllSkills] = useState(false);
   const showCost = vm.costMeasuredCount > 0;
   const hasMultiModelFallback = vm.models.some((row) => row.multiModelTaskCount > 0);
   const costMeasured = vm.costKind === "measured" || vm.costKind === "measured_zero";
+  const sortedSkills = useMemo(
+    () => [...vm.skillFunnel].sort((a, b) =>
+      b.usedCount - a.usedCount ||
+      b.injectedCount - a.injectedCount ||
+      b.requestedCount - a.requestedCount ||
+      b.recommendedCount - a.recommendedCount ||
+      a.skill.localeCompare(b.skill)),
+    [vm.skillFunnel],
+  );
+  const visibleSkills = showAllSkills ? sortedSkills : sortedSkills.slice(0, SKILL_PREVIEW_LIMIT);
   return (
     <>
       <div class="cc-card" aria-label="Performance summary">
@@ -141,9 +167,12 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
                         ? <TasksLink scope={scope} patch={{ model: row.model, status: "failed" }} title="Show failed and timed-out tasks"><span class="cc-value-zero">{row.failedCount + row.timedOutCount}</span></TasksLink>
                         : <span class="cc-value-zero">0</span>}</td>
                       {showCost ? <td data-label="Cost">{costCell(row)}</td> : null}
-                      <td data-label="Inspect">{failed !== null
-                        ? <button type="button" class="cc-btn cc-btn-small" onClick={() => props.onSelectTask(failed)}>Failed task</button>
-                        : <span class="cc-muted">—</span>}</td>
+                      <td data-label="Inspect">
+                        <TasksLink scope={scope} patch={{ model: row.model }} title="Show this model's tasks">Tasks</TasksLink>
+                        {failed !== null ? (
+                          <button type="button" class="cc-btn cc-btn-small" onClick={() => props.onSelectTask(failed)} title="Open the first failed task">Failed</button>
+                        ) : null}
+                      </td>
                     </tr>
                   );
                 })}
@@ -228,7 +257,7 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
             <table class="cc-table cc-table-responsive">
               <thead><tr><th>Skill</th><th>Requested</th><th>Injected</th><th>Recommended</th><th>Used</th></tr></thead>
               <tbody>
-                {vm.skillFunnel.map((row) => (
+                {visibleSkills.map((row) => (
                   <tr key={row.skill}>
                     <td class="cc-mono" data-label="Skill"><TasksLink scope={scope} patch={{ skill: row.skill }} title="Show tasks that requested, received or used this skill">{row.skill}</TasksLink></td>
                     <td data-label="Requested"><span class="cc-value-zero">{row.requestedCount}</span></td>
@@ -239,6 +268,11 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
                 ))}
               </tbody>
             </table>
+            {sortedSkills.length > SKILL_PREVIEW_LIMIT ? (
+              <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => setShowAllSkills((v) => !v)}>
+                {showAllSkills ? `Show top ${SKILL_PREVIEW_LIMIT}` : `Show all ${sortedSkills.length} skills`}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -257,7 +291,7 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
                   <td data-label="Known (K/N)">{row.sampleDenominator}</td>
                   <td data-label="Total">{row.total === null
                     ? <span class="cc-value-missing">Not reported by provider</span>
-                    : <span class="cc-value-zero">{row.total}</span>}</td>
+                    : <span class="cc-value-zero">{formatTokenTotal(row.total)}</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -284,6 +318,8 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
               {` · `}
               {!account.usageAvailable ? (
                 <span class="cc-badge cc-badge-neutral">Quota unavailable</span>
+              ) : accountRateLimited(account) ? (
+                <span class="cc-badge cc-badge-warn">Rate-limited</span>
               ) : (
                 <span class={account.healthy ? "cc-badge cc-badge-ok" : "cc-badge cc-badge-warn"}>
                   {account.healthy ? "Healthy" : "Degraded"}

@@ -39,6 +39,13 @@ const NAV: Array<{ id: Section; label: string }> = [
   { id: "system", label: "System" },
 ];
 
+const RANGE_LABELS: Record<string, string> = {
+  all: "All time",
+  "1h": "Last 1h",
+  "24h": "Last 24h",
+  "7d": "Last 7d",
+};
+
 function badgeClass(connection: ConnectionState): string {
   if (connection === "live") return "cc-live-badge cc-is-live";
   if (connection === "reconnecting") return "cc-live-badge cc-is-reconnecting";
@@ -147,7 +154,7 @@ export function Shell(props: ShellProps): JSX.Element {
             value={route.scope.instance ?? ""}
             onChange={(e) => props.onScopeChange({ instance: (e.target as HTMLSelectElement).value || undefined })}
           >
-            <option value="">All sessions</option>
+            <option value="">All AGY sessions</option>
             {props.instances.map((i) => (
               <option key={i} value={i}>{props.instanceLabels?.[i] ?? shortId(i)}</option>
             ))}
@@ -160,7 +167,7 @@ export function Shell(props: ShellProps): JSX.Element {
             onChange={(e) => props.onScopeChange({ range: (e.target as HTMLSelectElement).value || undefined })}
           >
             {props.ranges.map((r) => (
-              <option key={r} value={r}>{r}</option>
+              <option key={r} value={r}>{RANGE_LABELS[r] ?? r}</option>
             ))}
           </select>
         </div>

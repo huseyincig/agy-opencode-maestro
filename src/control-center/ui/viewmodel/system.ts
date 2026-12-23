@@ -43,6 +43,7 @@ export interface SystemRoleRow {
   isCustom: boolean;
   model: string;
   variant: string | null;
+  variantExplicitNull: boolean;
   fallbacks: string[];
   defaultSkills: string[];
   hasInstructions: boolean;
@@ -106,6 +107,7 @@ export interface SystemViewModel {
     indexBytes: number | null;
     indexBytesLabel: string;
     indexSizeLabel: string;
+    indexSizeHumanLabel: string;
     hotLabel: string;
     coldLabel: string;
   };
@@ -117,6 +119,7 @@ export interface SystemViewModel {
     indexBytes: number | null;
     indexBytesLabel: string;
     indexSizeLabel: string;
+    indexSizeHumanLabel: string;
     hotLabel: string;
     coldLabel: string;
   };
@@ -219,6 +222,19 @@ function toRuntimePolicy(config: unknown): SystemRuntimePolicy {
   };
 }
 
+export function formatByteSize(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes)) return "Not reported";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"] as const;
+  let value = bytes;
+  let unit = -1;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
 function toRoleRows(config: unknown): SystemRoleRow[] {
   const rec = asRecord(config);
   if (rec === null) return [];
@@ -240,11 +256,12 @@ function toRoleRows(config: unknown): SystemRoleRow[] {
       isCustom: role.isCustom === true,
       model: str(role.model) ?? "Not reported",
       variant: typeof role.variant === "string" ? role.variant : null,
+      variantExplicitNull: Object.prototype.hasOwnProperty.call(role, "variant") && role.variant === null,
       fallbacks: strList(role.fallbacks),
       defaultSkills: strList(role.defaultSkills),
       hasInstructions,
       instructionsChars,
-      instructionsBadge: hasInstructions ? `Instructions set (${instructionsChars} chars)` : "No instructions",
+      instructionsBadge: hasInstructions ? `Instructions set (${instructionsChars} chars)` : "Built-in default",
     });
   }
   return rows;
@@ -359,6 +376,7 @@ export function buildSystemViewModel(
     indexBytes,
     indexBytesLabel: indexBytes === null ? "Not reported" : String(indexBytes),
     indexSizeLabel: indexBytes === null ? "Not reported" : `${indexBytes} bytes`,
+    indexSizeHumanLabel: formatByteSize(indexBytes),
     hotLabel: hotCount === null ? "Not reported" : String(hotCount),
     coldLabel: coldCount === null ? "Not reported" : String(coldCount),
   };

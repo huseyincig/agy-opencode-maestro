@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
+End-to-end Control Center visual & UX polish (verified live across 1440px desktop and 390px mobile), idle MCP instance presence, and TDD verification accuracy (`933/933` tests across `106` suites).
+
+### Added
+
+- **Idle MCP instance presence (`src/live-status.ts`, `src/mcp/server.ts`):** The MCP server now maintains a lightweight live presence heartbeat (`startPresence`, `setPresenceWorkspaceRoots`, `clear`) with an unref'd timer and clean shutdown removal so Control Center's status bar and `System → Maestro instances` report active idle servers accurately while keeping `scripts/statusline.mjs` completely silent when no tasks are running.
+
+### Changed
+
+- **Control Center navigation, readability & drawers (`Shell.tsx`, `Drawers.tsx`, `styles.css`, `Overview.tsx`, `Tasks.tsx`, `TaskDetail*.tsx`, `Performance.tsx`, `Recovery.tsx`, `System.tsx`):**
+  - Clarified topbar labels (`All AGY sessions`, `All time` / `Last 1h` / `Last 24h` / `Last 7d`), prevented 390px mobile nav clipping of `System`, prevented mid-word role splitting (`.cc-role`), collapsed long workspace strips to top 5 + `+N more`, and removed misplaced billing disclaimers from `Tasks` and `Recent Completions` headers.
+  - Added 30-row client-side pagination on `Tasks` (`Show 30 more` / `Show all`), left-aligned prose task titles, deduplicated `Group by batch` cards when a `Batch Manifest` is present, and updated Export drawer actions to plain-language labels.
+  - Standardized `Task Detail` tabs to Title Case (`Summary`, `Timeline`, `Logs`, `Native`, `Worktree`, `Collab`), moved the full `Completion milestones` and `Read-only command hints` blocks into `Summary` with a compact 1-line header across other tabs, replaced raw single-line JSON dumps on `Native` and `Worktree` tabs with structured `.cc-kv-grid` cards (with collapsible `Raw JSON` details), resolved readable workspace names, split skill pills into individual clickable chips, formatted `Logs` timestamps in local time, and used `—` for error-free attempts in `Timeline`.
+  - Formatted `Performance` token totals (`43,610,369 (43.6M)`), collapsed `Skills funnel` to top 12 active skills + `Show all`, added `Tasks` alongside `Failed` inspect links, labeled 100%-exhausted Go accounts as `Rate-limited`, added inline `Boundary violation` badges and >5 collapse toggles in `Recovery`, and updated `System` to show `Built-in default` instructions, `—` for explicit-null variants (`vision`), and human-readable KiB retention sizes.
+
+### Fixed
+
+- **Semantic Milestone badges & separated verification commands (`States.tsx`, `TaskDetailTabs.tsx`, `Overview.tsx`):** `Verification: failed` now renders red (`.cc-ms-err`) instead of fixed green, `Integration: unknown` is omitted for read-only/non-worktree tasks, repeated per-row `Acceptance` boxes are replaced with a single table footer note, and verification `Commands:` render as cleanly separated items instead of concatenating without spaces.
+- **TDD RED→GREEN `verification.ok` false alarms (`src/structured.ts`):** Historical TDD RED-phase failure lines in worker summaries no longer override authoritative passing final verification tool exit codes (`ok: true`) when passing GREEN evidence supersedes them.
+- **Gantt right-edge clipping & DAG readability (`GanttView.tsx`, `DagView.tsx`, `layout/dag.ts`):** Subtracted `LABEL_WIDTH + 24` from Gantt track width so 100% zoom fits inside the viewport without clipping the newest task bars; defaulted DAG view to connected/batch nodes with a toggle for standalone tasks and fanned edge spacing.
+- **Invisible `Open GitHub issue` button & `OpenCode version: unknown` in Feedback draft (`styles.css`, `Drawers.tsx`, `router.ts`):** Restored high-contrast white-on-blue text for `a.cc-btn-primary` and resolved live `opencodeVersion` in `/api/feedback/draft`.
+- **24-hour Attention recency & summary Markdown cleanup (`snapshot/build.ts`, `ui/format.ts`):** Scoped terminal failure/boundary attention items to the last 24 hours with relative timestamps (keeping `needs_input`, `needsReconciliation`, and `stale` age-independent) and stripped stray `**` / code-fence artifacts from `summaryLine()`.
+
 ## [0.5.0] - 2026-12-23
 
 Control Center Cockpit redesign, persisted Batch/DAG history, zero-dependency `outputContract` JSON-Schema validation, refreshed single-fallback role defaults, and a 3-round full-system security, concurrency, and UI reliability audit (`901/901` tests across `103` suites).
@@ -364,7 +388,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.4...v0.4.5

@@ -205,6 +205,44 @@ function collectFailingTests(text: string): string[] {
   return failingTests;
 }
 
+const HISTORICAL_RED_RE =
+  /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b/i;
+
+function hasPassingSignal(text: string): boolean {
+  return PASSED_PATTERNS.some((re) => re.test(text)) ||
+    /\bGREEN\b[^\r\n]*\b(?:pass(?:ed|ing)?|ok|clean)\b/i.test(text);
+}
+
+function isGreenEvidenceLine(line: string): boolean {
+  if (/\b(?:failed|failing|errors?)\b/i.test(line)) return false;
+  return /\bGREEN\b/i.test(line) || PASSED_PATTERNS.some((re) => re.test(line));
+}
+
+function isFailureEvidenceLine(line: string): boolean {
+  const trimmed = line.trim();
+  return FAIL_LINE_RE.test(trimmed) || hasFailedSuiteSummary(line) ||
+    FAILED_PATTERNS.some((re) => re.test(line));
+}
+
+function stripHistoricalRedEvidence(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const remove = new Set<number>();
+  for (let i = 0; i < lines.length; i++) {
+    if (!HISTORICAL_RED_RE.test(lines[i] ?? "")) continue;
+    remove.add(i);
+    let green = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (isGreenEvidenceLine(lines[j] ?? "")) { green = j; break; }
+    }
+    if (green === -1) continue;
+    for (let j = i + 1; j < green; j++) {
+      if (isFailureEvidenceLine(lines[j] ?? "")) remove.add(j);
+    }
+  }
+  if (remove.size === 0) return text;
+  return lines.filter((_, idx) => !remove.has(idx)).join("\n");
+}
+
 function hasFailedSuiteSummary(text: string): boolean {
   const suiteLines = text
     .split(/\r?\n/)
@@ -226,7 +264,7 @@ function resolveVerificationOk(
   return undefined;
 }
 
-export function parseVerifierSummary(text: string): StructuredVerification | undefined {
+function parseVerifierSummaryText(text: string): StructuredVerification | undefined {
   const summaryLines = findTestsSummaryLines(text);
   const sources = summaryLines.length > 0 ? summaryLines : [text];
   const passed = aggregateSummaryCounts(sources, PASSED_PATTERNS);
@@ -249,12 +287,21 @@ export function parseVerifierSummary(text: string): StructuredVerification | und
   };
 }
 
+export function parseVerifierSummary(text: string): StructuredVerification | undefined {
+  const stripped = stripHistoricalRedEvidence(text);
+  const source = stripped !== text && hasPassingSignal(stripped) ? stripped : text;
+  return parseVerifierSummaryText(source);
+}
+
 function resolveWorkerOk(
   textVerification: StructuredVerification | undefined,
   summary: ExitEvidenceSummary,
+  historicalOnlyFailure = false,
 ): boolean | undefined {
   if (summary.anyFailed) return false;
-  if (summary.complete && summary.hasVerificationCommand && textVerification?.ok === undefined) return true;
+  const toolPass = summary.complete && summary.hasVerificationCommand;
+  if (toolPass && summary.intermediateFailures > 0 && textVerification?.ok === false && historicalOnlyFailure) return true;
+  if (toolPass && textVerification?.ok === undefined) return true;
   return textVerification?.ok;
 }
 
@@ -289,8 +336,9 @@ function buildVerification(
   cmds: VerifiedCommandRecord[],
   summary: ExitEvidenceSummary,
   hasToolEvents: boolean,
+  historicalOnlyFailure = false,
 ): StructuredVerification {
-  const ok = resolveWorkerOk(textVerification, summary);
+  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure);
   return {
     ...(ok !== undefined ? { ok } : {}),
     ...(textVerification?.passed !== undefined ? { passed: textVerification.passed } : {}),
@@ -322,7 +370,9 @@ function buildWorkerOutput(
   // M18 + B15.3 + D044: Distinguish complete vs partial vs none exit-code tool evidence;
   // verifiedByToolEvents=true only when EVERY recorded command has an observed numeric exitCode.
   const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
-  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents) };
+  const stripped = text.trim() ? stripHistoricalRedEvidence(text) : text;
+  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok !== false;
+  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure) };
 }
 
 export function extractStructuredOutput(

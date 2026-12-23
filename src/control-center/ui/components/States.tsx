@@ -112,21 +112,52 @@ export function CostBadge({
   return <span class="cc-badge cc-badge-cost-unknown">Subscription / Unknown</span>;
 }
 
+function milestoneValue(label: string): string {
+  const index = label.indexOf(":");
+  return (index >= 0 ? label.slice(index + 1) : label).trim().toLowerCase();
+}
+
+function verifyTone(label: string): string {
+  const value = milestoneValue(label);
+  if (value.includes("fail")) return "cc-ms-err";
+  if (/^(verified|passed|pass)\b/.test(value)) return "cc-ms-ok";
+  return "cc-ms-muted";
+}
+
+function execTone(label: string): string {
+  const value = milestoneValue(label).replace(/[\s-]+/g, "_");
+  if (value === "failed" || value === "timed_out" || value.includes("failed")) return "cc-ms-err";
+  if (value === "needs_input" || value === "cancelled" || value === "canceled") return "cc-ms-warn";
+  if (value === "completed" || value.startsWith("completed")) return "cc-ms-ok";
+  if (value === "running" || value === "queued") return "cc-ms-exec";
+  return "cc-ms-muted";
+}
+
+function integrateTone(label: string): string {
+  const value = milestoneValue(label).replace(/[\s_-]+/g, " ");
+  if (value.includes("unintegrated") || value.includes("not integrated") || value.includes("pending")) return "cc-ms-warn";
+  if (value === "integrated" || value.startsWith("integrated")) return "cc-ms-ok";
+  return "cc-ms-muted";
+}
+
 export function MilestoneBadges({
   execLabel,
   verifyLabel,
   integrateLabel,
+  showAcceptance = true,
 }: {
   execLabel: string;
   verifyLabel: string;
-  integrateLabel: string;
+  integrateLabel?: string | null;
+  showAcceptance?: boolean;
 }): JSX.Element {
+  const hasIntegrate = typeof integrateLabel === "string" && integrateLabel.trim().length > 0;
   return (
     <div class="cc-milestones">
-      <span class="cc-milestone cc-ms-exec">{execLabel}</span>
-      <span class="cc-milestone cc-ms-verify">{verifyLabel}</span>
-      <span class="cc-milestone cc-ms-integrate">{integrateLabel}</span>
-      <span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span>
+      <span class={`cc-milestone ${execTone(execLabel)}`}>{execLabel}</span>
+      <span class={`cc-milestone ${verifyTone(verifyLabel)}`}>{verifyLabel}</span>
+      {hasIntegrate ? <span class={`cc-milestone ${integrateTone(integrateLabel)}`}>{integrateLabel}</span> : null}
+      {showAcceptance ? <span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span> : null}
     </div>
   );
 }

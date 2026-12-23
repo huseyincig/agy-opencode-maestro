@@ -57,6 +57,52 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
   let worktreeInspectorLazy: ReturnType<typeof createWorktreeInspector> | null = null;
   let collabReaderLazy: ReturnType<typeof createCollabReader> | null = null;
 
+  const cleanVersion = (value: unknown): string | null => {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed && trimmed.toLowerCase() !== "unknown" ? trimmed : null;
+  };
+  const doctorVersion = (raw: unknown): string | null => {
+    if (!isRecord(raw)) return null;
+    return cleanVersion(raw.opencodeVersion) ?? cleanVersion(raw.openCodeVersion)
+      ?? (isRecord(raw.probe) ? cleanVersion(raw.probe.version) : null);
+  };
+  const withSoftTimeout = async <T>(promise: Promise<T>): Promise<T | null> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise.catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 100);
+          (timer as { unref?: () => void }).unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const resolveFeedbackOpencodeVersion = async (): Promise<string | null> => {
+    const direct = cleanVersion(deps.opencodeVersion) ?? cleanVersion(deps.openCodeVersion);
+    if (direct) return direct;
+    const viaDoctor = await withSoftTimeout(
+      callFirstDefinedFn(
+        [deps.getDoctor, deps.doctor, ctx.getConfigReader()],
+        ["getDoctorSnapshot", "getDoctor", "readDoctor", "doctor"],
+        [{ refresh: false }],
+      ).then((result) => (result.found ? doctorVersion(result.value) : null)),
+    );
+    if (viaDoctor) return viaDoctor;
+    const native = ctx.getNativeResolver();
+    if (native) {
+      const viaNative = await withSoftTimeout(
+        callFirstMethod(native, ["probeHealth", "getHealth", "health"], [])
+          .then((raw) => (isRecord(raw) ? cleanVersion(raw.version) : null)),
+      );
+      if (viaNative) return viaNative;
+    }
+    return null;
+  };
+
   const handleEvents = async (req: any, res: any): Promise<void> => {
     const watcher = ctx.getWatcher();
     const countFn = watcher ? findMethod(watcher, ["clientCount", "getClientCount"]) : null;
@@ -171,7 +217,7 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
       }
       const common = {
         runLogs: deps.runLogs ?? (dataDir ? new RunLogStore(dataDir) : undefined), dataDir,
-        opencodeVersion: deps.opencodeVersion ?? null,
+        opencodeVersion: await resolveFeedbackOpencodeVersion(),
         taskIds,
         recordFilter: recordFilter as ((record: PersistedTaskRecord) => boolean) | undefined,
         limit: parseIntQuery(url, "limit"), sinceHours: parseIntQuery(url, "sinceHours"),

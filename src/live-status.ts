@@ -73,6 +73,7 @@ export interface LiveInstanceRecord {
   pidStartTime?: string;
   updatedAt: number;
   tasks: LiveTaskEntry[];
+  workspaceRoots?: string[];
   runtime?: LiveRuntimeSnapshot;
 }
 
@@ -336,6 +337,10 @@ export class LiveStatusWriter {
   private lastSignature = "";
   private runtimeProvider?: LiveRuntimeProvider;
   private pidStartTime?: string;
+  private currentActive: LiveTaskEntry[] = [];
+  private presence = false;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private workspaceRoots: string[] = [];
 
   constructor(
     dataDir: string,
@@ -372,10 +377,18 @@ export class LiveStatusWriter {
     const now = Date.now();
     const active = collectActiveTasks(tasks);
     active.sort((a, b) => a.startedAt - b.startedAt);
+    this.currentActive = active;
 
-    // Idle: remove our own snapshot promptly and passively sweep dead siblings.
-    if (active.length === 0) {
+    // Idle: remove our own snapshot unless presence keeps an idle instance visible.
+    if (active.length === 0 && !this.presence) {
       this.syncIdle(now);
+      return;
+    }
+    if (active.length === 0) {
+      if (this.lastSignature === "[]" && !opts.immediate) return;
+      this.writeSnapshot([], now);
+      this.lastWriteAt = now;
+      this.lastSignature = "[]";
       return;
     }
 
@@ -396,7 +409,40 @@ export class LiveStatusWriter {
     this.lastSignature = "[]";
   }
 
+  startPresence(opts: { workspaceRoots?: string[]; intervalMs?: number } = {}): void {
+    this.setPresenceWorkspaceRoots(opts.workspaceRoots);
+    this.presence = true;
+    this.publishPresence();
+    if (this.heartbeatTimer) return;
+    const every = Math.max(10, Math.trunc(opts.intervalMs ?? 30_000));
+    this.heartbeatTimer = setInterval(() => this.publishPresence(), every);
+    this.heartbeatTimer.unref?.();
+  }
+
+  setPresenceWorkspaceRoots(roots?: string[]): void {
+    this.workspaceRoots = Array.isArray(roots)
+      ? [...new Set(roots.filter((r): r is string => typeof r === "string" && r.trim().length > 0).map((r) => r.trim()))].slice(0, 32)
+      : [];
+    if (this.presence) this.publishPresence();
+  }
+
+  private publishPresence(): void {
+    if (!this.presence) return;
+    const now = Date.now();
+    this.writeSnapshot(this.currentActive, now);
+    this.lastWriteAt = now;
+    this.lastSignature = this.currentActive.length === 0 ? "[]" : computeLiveSignature(this.currentActive, this.getRuntimeSnapshot());
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
   clear(): void {
+    this.stopHeartbeat();
+    this.presence = false;
+    this.currentActive = [];
     this.writeSnapshot([], Date.now());
     this.lastSignature = "[]";
     this.lastWriteAt = Date.now();
@@ -411,6 +457,7 @@ export class LiveStatusWriter {
       ...(this.pidStartTime ? { pidStartTime: this.pidStartTime } : {}),
       updatedAt: now,
       tasks: active,
+      ...(this.workspaceRoots.length > 0 ? { workspaceRoots: [...this.workspaceRoots] } : {}),
       ...(runtime ? { runtime } : {}),
     };
     return `${JSON.stringify(record)}\n`;
@@ -418,7 +465,7 @@ export class LiveStatusWriter {
 
   private writeSnapshot(active: LiveTaskEntry[], now: number): void {
     try {
-      if (active.length === 0) {
+      if (active.length === 0 && !this.presence) {
         fs.rmSync(this.filePath, { force: true });
       } else {
         writeFileAtomicPrivate(this.filePath, this.buildSnapshotPayload(active, now));

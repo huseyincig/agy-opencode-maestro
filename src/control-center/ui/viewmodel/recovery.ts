@@ -27,6 +27,7 @@ export interface FailureTaskRow {
   href: string;
   error: string | null;
   errorExcerpt: string | null;
+  boundaryViolation: boolean;
 }
 
 export interface FailureCluster {
@@ -154,6 +155,7 @@ export function buildRecoveryViewModel(
       href: taskHref(task.taskId, scope),
       error: task.error ?? null,
       errorExcerpt: summaryLine(task.error ?? null, 140),
+      boundaryViolation: task.boundaryViolation === true || task.errorCategory === "boundary_violation",
     };
     if (existing) {
       existing.count += 1;

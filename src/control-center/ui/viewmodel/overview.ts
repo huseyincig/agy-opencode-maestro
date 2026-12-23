@@ -169,6 +169,7 @@ export interface OverviewCompletionRow {
   durationLabel: string; costLabel: string; costKind: string;
   tokensTotal: number | null; cacheHitPct: number | null; filesChangedCount: number;
   verifiedOk: boolean | null; verifiedCommandsCount: number;
+  integrationState: string | null; worktreeTracked: boolean;
   milestones: MilestoneView[]; executionMilestone: MilestoneView; verificationMilestone: MilestoneView;
   integrationMilestone: MilestoneView; acceptanceMilestone: MilestoneView; href: string;
 }
@@ -194,6 +195,7 @@ export interface OverviewViewModel {
   recentCompletions: OverviewCompletionRow[]; completions: OverviewCompletionRow[];
   tokenSummary: OverviewTokenSummary; workspaces: OverviewWorkspaceRow[];
   isEmpty: boolean; hasActive: boolean; asOf: number; seq: number;
+  historicalFailureCount: number;
 }
 
 const EMPTY_TOKEN_SUMMARY: OverviewTokenSummary = {
@@ -281,7 +283,7 @@ export function buildOverviewViewModel(
       attentionStack: [], attentionItems: [], attention: [],
       activeWorkers: [], workers: [], recentCompletions: [], completions: [],
       tokenSummary: EMPTY_TOKEN_SUMMARY, workspaces: [],
-      isEmpty: true, hasActive: false, asOf: 0, seq: 0,
+      isEmpty: true, hasActive: false, asOf: 0, seq: 0, historicalFailureCount: 0,
     };
   }
   const cutoff = scopeCutoffMs(snapshot, scope);
@@ -335,7 +337,7 @@ export function buildOverviewViewModel(
       workspaceId: item.workspaceId ?? taskById.get(item.taskId)?.workspaceId ?? null,
       instanceId: item.instanceId ?? taskById.get(item.taskId)?.instanceId ?? null,
       status: item.status ?? taskById.get(item.taskId)?.status ?? null,
-      at: item.at ?? taskById.get(item.taskId)?.updatedAt ?? null,
+      at: item.at ?? taskById.get(item.taskId)?.finishedAt ?? taskById.get(item.taskId)?.updatedAt ?? null,
       message: item.message ?? null,
       href: taskHref(item.taskId, scope),
     }));
@@ -430,6 +432,8 @@ export function buildOverviewViewModel(
         filesChangedCount: filesChanged === null ? (task.filesChanged?.length ?? 0) : Math.max(0, Math.trunc(filesChanged)),
         verifiedOk: verification === null || verification === undefined ? null : verification.ok === true ? true : verification.ok === false ? false : null,
         verifiedCommandsCount: Array.isArray(verification?.commands) ? verification.commands.length : 0,
+        integrationState: task.integrationState ?? task.worktreeStatus?.integrationState ?? null,
+        worktreeTracked: task.worktreeStatus != null || typeof (task as { worktreePath?: unknown }).worktreePath === "string",
         milestones,
         executionMilestone: milestones[0] as MilestoneView,
         verificationMilestone: milestones[1] as MilestoneView,
@@ -472,5 +476,6 @@ export function buildOverviewViewModel(
     hasActive: activeWorkers.length > 0,
     asOf: snapshot.asOf,
     seq: snapshot.seq,
+    historicalFailureCount: tasks.filter((t) => t.status === "failed" || t.status === "timed_out").length,
   };
 }

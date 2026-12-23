@@ -44,10 +44,10 @@ export function GanttView({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const layout = useMemo(
-    () => computeGanttLayout(items, { width: Math.round(baseWidth * zoom), rowHeight: ROW_H, ...(formatTick ? { formatTick } : {}) }),
-    [items, zoom, baseWidth, formatTick],
-  );
+  const layout = useMemo(() => {
+    const trackWidth = Math.max(240, baseWidth - LABEL_WIDTH - 24);
+    return computeGanttLayout(items, { width: Math.round(trackWidth * zoom), rowHeight: ROW_H, ...(formatTick ? { formatTick } : {}) });
+  }, [items, zoom, baseWidth, formatTick]);
 
   if (layout.isEmpty || layout.rows.length === 0) {
     return <div class="cc-empty">No timed tasks to chart yet.</div>;

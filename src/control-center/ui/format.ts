@@ -77,17 +77,63 @@ export function shortId(id: string | null | undefined, keep = 6): string {
   return id.length <= keep + 6 ? id : `${id.slice(0, 4)}…${id.slice(-keep)}`;
 }
 
+const SUMMARY_LANGS = new Set([
+  "json", "jsonc", "ts", "tsx", "js", "jsx", "mjs", "cjs", "bash", "sh", "shell", "zsh", "fish",
+  "python", "py", "go", "rust", "rs", "java", "kotlin", "kt", "swift", "c", "cpp", "cs", "php",
+  "ruby", "rb", "html", "xml", "css", "scss", "sql", "yaml", "yml", "toml", "ini", "md", "markdown",
+  "text", "txt", "plaintext", "console", "output", "diff", "patch", "dockerfile", "makefile", "env",
+]);
+const SUMMARY_CODE_LIKE_RE = /^(?:[{[\]}]|(?:import|export)\s|(?:const|let|var)\s+[\w$]+\s*=|(?:function|class|interface)\s+[\w$]+|(?:def|fn)\s+[\w$]+\s*\()/i;
+
+function cleanSummaryLine(raw: string): string {
+  let out = raw.trim();
+  let prev = "";
+  while (out !== prev) {
+    prev = out;
+    out = out
+      .replace(/^>\s*/, "")
+      .replace(/^#{1,6}(?:\s+|$)/, "")
+      .replace(/^(?:[-*+]\s+|\d+[.)]\s+)/, "")
+      .trim()
+      .replace(/^(?:\*\*|__|`+)+/, "")
+      .replace(/(?:\*\*|__|`+)+$/, "")
+      .trim();
+  }
+  return out.replace(/\*\*|__|`/g, "").trim();
+}
+
 /**
- * First meaningful line of a summary, clipped for table cells. Markdown
- * headings ("## Outcome") are skipped in favour of the first real sentence;
- * a heading is used only when nothing else exists.
+ * First meaningful prose line of a summary, clipped for table cells. Fenced
+ * code blocks, fence language markers and code-like lines are skipped; raw
+ * Markdown emphasis/heading/bullet markers are stripped. Markdown headings
+ * ("## Outcome") are skipped in favour of the first real sentence; a heading
+ * is used only when nothing else exists.
  */
 export function summaryLine(text: string | null | undefined, max = 120): string | null {
   if (typeof text !== "string") return null;
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
-  const clean = (l: string): string => l.replace(/^[#>*\-\s`]+/, "").trim();
-  const body = lines.find((l) => !l.startsWith("#") && clean(l).length > 0);
-  const picked = clean(body ?? lines[0] ?? "");
+  const candidates: Array<{ heading: boolean; value: string }> = [];
+  let inFence = false;
+  let fenceChar = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const fence = line.match(/^([`~]{3,})(.*)$/);
+    if (fence) {
+      const marker = fence[1]!;
+      const info = (fence[2] ?? "").trim();
+      if (!inFence) { inFence = true; fenceChar = marker[0]!; }
+      else if (marker[0] === fenceChar && info.length === 0) inFence = false;
+      continue;
+    }
+    if (inFence) continue;
+    const heading = /^#{1,6}(?:\s+|$)/.test(line);
+    const cleaned = cleanSummaryLine(line);
+    if (!cleaned) continue;
+    if (SUMMARY_LANGS.has(cleaned.toLowerCase())) continue;
+    if (SUMMARY_CODE_LIKE_RE.test(line) || SUMMARY_CODE_LIKE_RE.test(cleaned)) continue;
+    candidates.push({ heading, value: cleaned });
+  }
+  const picked = (candidates.find((c) => !c.heading) ?? candidates[0])?.value ?? "";
   if (!picked) return null;
   return picked.length > max ? `${picked.slice(0, max - 1)}…` : picked;
 }

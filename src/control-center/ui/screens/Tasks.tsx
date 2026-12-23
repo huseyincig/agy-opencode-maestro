@@ -1,7 +1,7 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
-import { navigate, withScope } from "../router.js";
+import { navigate, scopeToParams, withScope } from "../router.js";
 import type { ScopeParams } from "../router.js";
 import {
   buildTasksViewModel,
@@ -36,6 +36,14 @@ interface TasksScreenProps {
 }
 
 type Mode = "list" | "gantt" | "dag";
+
+export const PAGE_SIZE = 30;
+
+/** Hide task groups already rendered as Batch Manifest cards at the top of the list. */
+export function dedupeManifestGroups<T extends { key?: string }>(groups: T[], manifestIds: readonly string[]): T[] {
+  const seen = new Set(manifestIds);
+  return groups.filter((g) => !g.key || !seen.has(g.key));
+}
 
 const STATUS_OPTIONS: Array<[string, string]> = [
   ["active", "Active (running + queued)"],
@@ -132,6 +140,7 @@ function BatchManifestItemRow(props: {
 
 function BatchManifestCard(props: {
   card: BatchHistoryCardView;
+  scope: ScopeParams;
   onSelectTask: (taskId: string) => void;
 }): JSX.Element {
   const card = props.card;
@@ -145,6 +154,7 @@ function BatchManifestCard(props: {
         <span class="cc-group-span">
           {`${waves} wave${waves === 1 ? "" : "s"} · ${items} item${items === 1 ? "" : "s"} · ${manifestCountsLine(card)}`}
         </span>
+        <a class="cc-link" href={scopeHref("tasks", props.scope, { batch: card.batchId })}>Show only this</a>
       </h2>
       <p class="cc-muted" style={{ margin: "0 0 8px" }}>
         {`Created ${formatDateTime(card.createdAt)}${card.finishedAt !== null ? ` · finished ${formatDateTime(card.finishedAt)}` : ""} · persisted batch history (read-only)`}
@@ -199,7 +209,7 @@ function TaskRowView(props: {
         <span class="cc-cell-sub">{formatAgo(r.startedAt, props.nowMs)}</span>
       </td>
       <td data-label="Task">
-        <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => props.onSelectTask(r.taskId)}>
+        <button type="button" class="cc-task-title-link" onClick={() => props.onSelectTask(r.taskId)}>
           {r.summary ?? r.taskId}
         </button>
         <div class="cc-cell-sub">
@@ -209,7 +219,7 @@ function TaskRowView(props: {
           {r.storageTier === "cold" ? <span class="cc-badge cc-badge-cold">Cold — ledger only</span> : null}
         </div>
       </td>
-      <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: r.baseRole }} title={`Show all ${r.baseRole} tasks`}>{r.role}</TasksLink></td>
+      <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: r.baseRole }} class="cc-link cc-role" title={`Show all ${r.baseRole} tasks`}>{r.role}</TasksLink></td>
       <td data-label="Status"><span class={statusTone(r.status)}>{r.status}</span></td>
       <td class="cc-mono cc-truncate" data-label="Model">
         <TasksLink scope={props.scope} patch={{ model: r.modelUsed.split("#")[0] ?? r.modelUsed }} title={`Show all tasks on ${r.modelUsed}`}>
@@ -241,6 +251,9 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
   const [mode, setMode] = useState<Mode>("list");
   const [groupMode, setGroupMode] = useState<TaskGroupMode>("day");
   const [windowKey, setWindowKey] = useState<GanttWindowKey>("auto");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const filterKey = scopeToParams(scope).toString();
+  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [filterKey, groupMode]);
 
   const vm = useMemo(() => buildTasksViewModel(props.snapshot, scope), [props.snapshot, scope]);
   // Option lists come from the scope *without* attribute filters so options never disappear.
@@ -250,7 +263,8 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
   );
   const roles = useMemo(() => [...new Set(optionVm.rows.map((r) => r.baseRole))].sort(), [optionVm]);
   const nowMs = props.snapshot?.asOf ?? Date.now();
-  const groups = useMemo(() => groupTaskRows(vm.rows, groupMode, nowMs), [vm, groupMode, nowMs]);
+  const pagedRows = useMemo(() => vm.rows.slice(0, visibleCount), [vm.rows, visibleCount]);
+  const groups = useMemo(() => groupTaskRows(pagedRows, groupMode, nowMs), [pagedRows, groupMode, nowMs]);
 
   const focused = useMemo(() => focusGanttItems(vm.ganttItems, windowKey, nowMs), [vm, windowKey, nowMs]);
   const focusedIds = useMemo(() => new Set(focused.map((g) => g.taskId)), [focused]);
@@ -285,6 +299,9 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
   const hasManifestHistory = vm.batchManifests.length > 0;
   const showBatchManifests =
     hasManifestHistory && (groupMode === "batch" || Boolean(scope.batch) || vm.rows.length === 0);
+  const displayGroups = groupMode === "batch" && showBatchManifests && mode === "list"
+    ? dedupeManifestGroups(groups, vm.batchManifests.map((c) => c.batchId))
+    : groups;
 
   if (vm.isEmpty && !hasFilters) {
     return (
@@ -304,7 +321,6 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
     <div>
       <div class="cc-section-head">
         <h1 class="cc-page-title">Tasks</h1>
-        {!vm.hasMeasuredCost ? <span class="cc-muted">Subscription / unbilled usage</span> : null}
         <span class="cc-muted">{vm.hasAttemptFilter ? `${vm.distinctTaskCount} distinct tasks shown` : `${vm.total} shown`}</span>
       </div>
 
@@ -379,7 +395,7 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
       {showBatchManifests && mode !== "dag" ? (
         <div class="cc-tab-panel">
           {vm.batchManifests.map((card) => (
-            <BatchManifestCard key={card.batchId} card={card} onSelectTask={props.onSelectTask} />
+            <BatchManifestCard key={card.batchId} card={card} scope={scope} onSelectTask={props.onSelectTask} />
           ))}
         </div>
       ) : null}
@@ -418,7 +434,7 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
         )
       ) : (
         <div class="cc-tab-panel">
-          {groups.map((g) => (
+          {displayGroups.map((g) => (
             <div key={g.key || "none"} class="cc-card">
               <h2 class="cc-card-title cc-group-head">
                 <span>{g.label}</span>
@@ -443,6 +459,20 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
               </div>
             </div>
           ))}
+          <div class="cc-completion-meta" aria-label="Task pagination">
+            <span class="cc-muted">{`Showing ${pagedRows.length} of ${vm.total} tasks`}</span>
+            {pagedRows.length < vm.total ? (
+              <>
+                <button type="button" class="cc-btn cc-btn-small" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
+                  {`Show ${PAGE_SIZE} more`}
+                </button>
+                <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => setVisibleCount(vm.total)}>
+                  Show all
+                </button>
+              </>
+            ) : null}
+          </div>
+          {!vm.hasMeasuredCost ? <p class="cc-token-note">{"Subscription / unbilled usage — cost is not measured in this scope."}</p> : null}
         </div>
       )}
     </div>

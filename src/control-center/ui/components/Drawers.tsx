@@ -301,12 +301,12 @@ export function ExportDrawer(props: { onClose: () => void; scope?: ScopeParams }
   // view filters applied. attemptModel/attemptStatus are the recorded-attempt
   // drill-down (R02), forwarded explicitly below alongside SCOPE_KEYS.
   const formats = [
-    { format: "json", includeT2: "0", scopeMode: "filtered", label: "JSON (T0/T1 only) — current view" },
-    { format: "json", includeT2: "1", scopeMode: "filtered", label: "JSON with redacted T2 — current view" },
-    { format: "html", includeT2: "0", scopeMode: "filtered", label: "HTML (T0/T1 only) — current view" },
-    { format: "json", includeT2: "0", scopeMode: "all", label: "All authorized data — JSON (T0/T1 only)" },
-    { format: "json", includeT2: "1", scopeMode: "all", label: "All authorized data — JSON with redacted T2" },
-    { format: "html", includeT2: "0", scopeMode: "all", label: "All authorized data — HTML (T0/T1 only)" },
+    { format: "json", includeT2: "0", scopeMode: "filtered", label: "Download JSON — summary & metrics (current view)" },
+    { format: "json", includeT2: "1", scopeMode: "filtered", label: "Download JSON — include redacted logs (current view)" },
+    { format: "html", includeT2: "0", scopeMode: "filtered", label: "Download HTML report (current view)" },
+    { format: "json", includeT2: "0", scopeMode: "all", label: "Download JSON — summary & metrics (all authorized data)" },
+    { format: "json", includeT2: "1", scopeMode: "all", label: "Download JSON — include redacted logs (all authorized data)" },
+    { format: "html", includeT2: "0", scopeMode: "all", label: "Download HTML report (all authorized data)" },
   ] as const;
   const hrefFor = (format: string, includeT2: string, scopeMode: "filtered" | "all"): string => {
     const params = new URLSearchParams({ format, scope: scopeMode, includeT2 });
@@ -332,7 +332,7 @@ export function ExportDrawer(props: { onClose: () => void; scope?: ScopeParams }
         {formats.map((option) => (
           <li key={option.label}>
             <a class="cc-btn" href={hrefFor(option.format, option.includeT2, option.scopeMode)} download>
-              {`Download ${option.label}`}
+              {option.label}
             </a>
           </li>
         ))}

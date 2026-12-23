@@ -44,7 +44,20 @@ function normalizeTab(tab: string | undefined): TabId {
   return (TABS as readonly string[]).includes(tab ?? "") ? (tab as TabId) : "summary";
 }
 
+const TAB_TITLES: Record<TabId, string> = {
+  summary: "Summary", timeline: "Timeline", logs: "Logs", native: "Native", worktree: "Worktree", collab: "Collab",
+};
+
+export function tabTitle(tab: TabId, detail: DetailTask | null): string {
+  if (tab === "timeline" && detail) {
+    const count = (detail.attempts ?? []).length;
+    if (count > 0) return `Timeline (${count})`;
+  }
+  return TAB_TITLES[tab];
+}
+
 export function tabLabel(tab: TabId, detail: DetailTask | null): string {
+  if (detail && typeof (detail as { taskId?: unknown }).taskId === "string") return tabTitle(tab, detail);
   if (tab === "timeline" && detail) {
     const count = (detail.attempts ?? []).length;
     if (count > 0) return `timeline (${count})`;
@@ -227,23 +240,19 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
       </div>
 
       {detail ? (
-        <div class="cc-card">
-          <p style={{ margin: 0 }}>
-            <strong>{summaryLine(detail.summaryExcerpt) ?? "No summary recorded"}</strong>
-          </p>
-          <p class="cc-muted" style={{ margin: "6px 0 0" }}>
-            {`Started ${formatDateTimeSeconds(detail.startedAt)} (${formatAgo(detail.startedAt, Date.now())})`}
-            {detail.finishedAt ? ` · finished ${formatDateTimeSeconds(detail.finishedAt)}` : ""}
-            {detail.durationMs != null ? ` · took ${formatDuration(detail.durationMs)}` : ""}
-            {" · local time · "}
-            <TasksLink scope={props.scope} patch={{ role: detail.baseRole }}>{detail.role}</TasksLink>
-            {" · "}
-            <TasksLink scope={props.scope} patch={{ model: detail.actualModelUsed ?? detail.modelUsed }}>
-              <span class="cc-mono">{detail.actualModelUsed ?? detail.modelUsed}</span>
-            </TasksLink>
-            {" · "}
-            <a class="cc-link" href={scopeHref("tasks", props.scope, {})}>All tasks</a>
-          </p>
+        <div class="cc-notice cc-compact-row" style={{ marginBottom: "10px" }}>
+          <strong>{summaryLine(detail.summaryExcerpt) ?? "No summary recorded"}</strong>
+          <span class="cc-muted">{`Started ${formatDateTimeSeconds(detail.startedAt)}`}</span>
+          {detail.durationMs != null ? <span class="cc-muted">{`· ${formatDuration(detail.durationMs)}`}</span> : null}
+          <TasksLink scope={props.scope} patch={{ role: detail.baseRole }} class="cc-link cc-role">{detail.role}</TasksLink>
+          <TasksLink scope={props.scope} patch={{ model: detail.actualModelUsed ?? detail.modelUsed }}>
+            <span class="cc-mono">{detail.actualModelUsed ?? detail.modelUsed}</span>
+          </TasksLink>
+          {detail.sessionId ? (
+            <a class="cc-link cc-mono" href={buildHash({ section: "tasks", taskId: detail.taskId, tab: "native", scope: props.scope })} title="Open the Native session tab">
+              {detail.sessionId}
+            </a>
+          ) : <span class="cc-muted">No session</span>}
         </div>
       ) : null}
 
@@ -253,11 +262,12 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
             key={t}
             type="button"
             role="tab"
+            data-tab={t}
             aria-selected={activeTab === t}
             class={["cc-tab", activeTab === t ? "cc-is-active" : "", tabIsEmpty(t, detail) ? "cc-tab-empty" : ""].filter(Boolean).join(" ")}
             onClick={() => props.onChangeTab(t)}
           >
-            {tabLabel(t, detail)}
+            {tabTitle(t, detail)}
           </button>
         ))}
       </div>
@@ -294,53 +304,57 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
           {detail.needsReconciliation ? <Banner tone="warn">Restart recovery: this run needs reconciliation — interrupted state is never labeled clean.</Banner> : null}
           {detail.pendingQuestion ? <Banner tone="info">{`Needs input: ${detail.pendingQuestion}`}</Banner> : null}
 
-          <div class="cc-card">
-            <h2 class="cc-card-title">Completion milestones</h2>
-            {milestones ? (
-              <MilestoneBadges
-                execLabel={milestones.execLabel}
-                verifyLabel={milestones.verifyLabel}
-                integrateLabel={milestones.integrateLabel}
-              />
-            ) : null}
-            <p style={{ margin: "8px 0 0" }}>
-              <span class="cc-muted">Cost: </span>
-              <CostBadge costUsd={detail.costUsd ?? null} provenance={detail.costProvenance} />
-            </p>
-            <p style={{ margin: "8px 0 0" }}>
-              <span class="cc-muted">OpenCode session: </span>
-              {detail.sessionId ? (
-                <a class="cc-link cc-mono" href={buildHash({ section: "tasks", taskId: detail.taskId, tab: "native", scope: props.scope })} title="Open the Native session tab">{detail.sessionId}</a>
-              ) : <ValueMissing label="Not recorded" />}
-              {detail.sessionReused ? <span class="cc-muted"> · reused (continuity only, not cache proof)</span> : null}
-            </p>
-            <p style={{ margin: "8px 0 0" }}>
-              <span class="cc-muted">Antigravity session: </span>
-              {detail.instanceId
-                ? <TasksLink scope={props.scope} patch={{ instance: detail.instanceId }} title="All tasks from this session"><span class="cc-mono">{shortId(detail.instanceId)}</span></TasksLink>
-                : <ValueMissing label="Not recorded" />}
-              {detail.batchId ? <span class="cc-muted"> · batch </span> : null}
-              {detail.batchId ? <TasksLink scope={props.scope} patch={{ batch: detail.batchId }} title="All tasks in this batch"><span class="cc-mono">{shortId(detail.batchId)}</span></TasksLink> : null}
-            </p>
-          </div>
-
-          <div class="cc-card">
-            <h2 class="cc-card-title">Read-only command hints</h2>
-            <p class="cc-muted" style={{ margin: "0 0 8px" }}>Copy into your MCP client — Control Center never executes them.</p>
-            {hints.map((h, i) => (
-              <div key={`${h.tool}-${i}`} class="cc-hint">
-                <div><strong>{h.label}</strong> <span class="cc-muted">{h.description}</span></div>
-                <div class="cc-hint-row">
-                  <code class="cc-mono cc-hint-code">{h.command}</code>
-                  <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => void copyHint(h.command, i)}>
-                    {copied === i ? "Copied" : "Copy"}
-                  </button>
-                </div>
+          {activeTab === "summary" ? (
+            <>
+              <div class="cc-card">
+                <h2 class="cc-card-title">Completion milestones</h2>
+                {milestones ? (
+                  <MilestoneBadges
+                    execLabel={milestones.execLabel}
+                    verifyLabel={milestones.verifyLabel}
+                    integrateLabel={milestones.integrateLabel}
+                  />
+                ) : null}
+                <p style={{ margin: "8px 0 0" }}>
+                  <span class="cc-muted">Cost: </span>
+                  <CostBadge costUsd={detail.costUsd ?? null} provenance={detail.costProvenance} />
+                </p>
+                <p style={{ margin: "8px 0 0" }}>
+                  <span class="cc-muted">OpenCode session: </span>
+                  {detail.sessionId ? (
+                    <a class="cc-link cc-mono" href={buildHash({ section: "tasks", taskId: detail.taskId, tab: "native", scope: props.scope })} title="Open the Native session tab">{detail.sessionId}</a>
+                  ) : <ValueMissing label="Not recorded" />}
+                  {detail.sessionReused ? <span class="cc-muted"> · reused (continuity only, not cache proof)</span> : null}
+                </p>
+                <p style={{ margin: "8px 0 0" }}>
+                  <span class="cc-muted">Antigravity session: </span>
+                  {detail.instanceId
+                    ? <TasksLink scope={props.scope} patch={{ instance: detail.instanceId }} title="All tasks from this session"><span class="cc-mono">{shortId(detail.instanceId)}</span></TasksLink>
+                    : <ValueMissing label="Not recorded" />}
+                  {detail.batchId ? <span class="cc-muted"> · batch </span> : null}
+                  {detail.batchId ? <TasksLink scope={props.scope} patch={{ batch: detail.batchId }} title="All tasks in this batch"><span class="cc-mono">{shortId(detail.batchId)}</span></TasksLink> : null}
+                </p>
               </div>
-            ))}
-          </div>
 
-          {activeTab === "summary" ? <SummaryPanel task={detail} onSelectTask={props.onSelectTask} /> : null}
+              <div class="cc-card">
+                <h2 class="cc-card-title">Read-only command hints</h2>
+                <p class="cc-muted" style={{ margin: "0 0 8px" }}>Copy into your MCP client — Control Center never executes them.</p>
+                {hints.map((h, i) => (
+                  <div key={`${h.tool}-${i}`} class="cc-hint">
+                    <div><strong>{h.label}</strong> <span class="cc-muted">{h.description}</span></div>
+                    <div class="cc-hint-row">
+                      <code class="cc-mono cc-hint-code">{h.command}</code>
+                      <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => void copyHint(h.command, i)}>
+                        {copied === i ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <SummaryPanel task={detail} onSelectTask={props.onSelectTask} scope={props.scope} snapshot={props.snapshot} />
+            </>
+          ) : null}
           {activeTab === "timeline" ? <TimelinePanel task={detail} /> : null}
           {activeTab === "logs" ? <LogsPanel taskId={detail.taskId} storageTier={detail.storageTier ?? null} /> : null}
           {activeTab === "native" ? <NativePanel taskId={detail.taskId} sessionId={detail.sessionId ?? null} /> : null}

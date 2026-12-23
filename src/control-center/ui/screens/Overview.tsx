@@ -57,11 +57,29 @@ function Kpi(props: { label: string; href: string | null; children: JSX.Element;
   );
 }
 
+const WRITE_ROLES = new Set(["writer", "coder", "designer"]);
+
+function completionIntegrateLabel(c: {
+  baseRole: string;
+  integrationState: string | null;
+  worktreeTracked: boolean;
+  integrationMilestone: { label: string };
+}): string | null {
+  if (!WRITE_ROLES.has(c.baseRole)) return null;
+  const state = (c.integrationState ?? "").toLowerCase();
+  if ((state === "" || state === "unknown") && !c.worktreeTracked) return null;
+  return c.integrationMilestone.label;
+}
+
 function WorkspaceStrip(props: { workspaces: OverviewWorkspaceRow[]; scope: ScopeParams }): JSX.Element | null {
+  const [expanded, setExpanded] = useState(false);
   if (props.workspaces.length <= 1) return null;
+  const sorted = [...props.workspaces].sort((a, b) => b.taskCount - a.taskCount || a.label.localeCompare(b.label));
+  const visible = expanded ? sorted : sorted.slice(0, 5);
+  const hidden = sorted.length - visible.length;
   return (
     <nav class="cc-ws-strip" aria-label="Workspace quick filters">
-      {props.workspaces.map((ws) => {
+      {visible.map((ws) => {
         const isActive = props.scope.ws === ws.workspaceId;
         return (
           <a
@@ -75,6 +93,11 @@ function WorkspaceStrip(props: { workspaces: OverviewWorkspaceRow[]; scope: Scop
           </a>
         );
       })}
+      {sorted.length > 5 ? (
+        <button type="button" class="cc-ws-chip cc-btn cc-btn-ghost cc-btn-small" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? "Show fewer" : `+${hidden} more`}
+        </button>
+      ) : null}
     </nav>
   );
 }
@@ -221,13 +244,23 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
 
       <h2 class="cc-card-title">Attention</h2>
       {vm.attentionStack.length === 0 ? (
-        <Notice>Nothing needs attention right now.</Notice>
+        vm.historicalFailureCount > 0 ? (
+          <EmptyState
+            title="No active attention items"
+            body={`${vm.historicalFailureCount} historical failed or timed-out run${vm.historicalFailureCount === 1 ? "" : "s"} in scope. Review them in Recovery when triaging.`}
+            href={scopeHref("recovery", props.scope, {})}
+            linkLabel="Open Recovery"
+          />
+        ) : <Notice>Nothing needs attention right now.</Notice>
       ) : (
         <ul class="cc-attention-list">
           {vm.attentionStack.map((item) => (
             <li key={item.taskId} class={toneClass(item.tone)}>
               <strong>{item.label}</strong>
               <span class="cc-mono cc-truncate">{item.taskId}</span>
+              {item.at !== null ? (
+                <span class="cc-muted cc-time" title={formatDateTime(item.at)}>{formatAgo(item.at, vm.asOf)}</span>
+              ) : null}
               {item.message ? <span class="cc-muted">{item.message}</span> : null}
               <button type="button" class="cc-btn cc-btn-small" onClick={() => props.onSelectTask(item.taskId)}>
                 Open task
@@ -260,7 +293,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                           <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(w.taskId)}>{w.taskId}</button>
                           {w.summary !== null ? <span class="cc-cell-sub" title={w.summary}>{w.summary}</span> : null}
                         </td>
-                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: w.baseRole }}>{w.role}</TasksLink></td>
+                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: w.baseRole }} class="cc-link cc-role">{w.role}</TasksLink></td>
                         <td class="cc-mono cc-truncate" data-label="Model"><TasksLink scope={props.scope} patch={{ model: w.modelUsed.split("#")[0] ?? w.modelUsed }}>{w.modelUsed}</TasksLink></td>
                         <td data-label="Phase">
                           <span class="cc-badge cc-badge-info">{w.phase}</span>
@@ -286,10 +319,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
       </div>
 
       <div class="cc-card">
-        <h2 class="cc-card-title">
-          Recent Completions
-          {!showCost ? <span class="cc-card-title-note">{"Subscription / unbilled usage"}</span> : null}
-        </h2>
+        <h2 class="cc-card-title">Recent Completions</h2>
         {vm.recentCompletions.length === 0 ? (
           <p class="cc-muted" style={{ margin: 0 }}>No completed runs in scope yet.</p>
         ) : (
@@ -317,7 +347,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                           </button>
                           <span class="cc-task-id-sub" title={c.taskId}>{c.taskId}</span>
                         </td>
-                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: c.baseRole }}>{c.role}</TasksLink></td>
+                        <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: c.baseRole }} class="cc-link cc-role">{c.role}</TasksLink></td>
                         <td class="cc-mono cc-truncate" data-label="Model"><TasksLink scope={props.scope} patch={{ model: c.modelUsed.split("#")[0] ?? c.modelUsed }}>{c.modelUsed}</TasksLink></td>
                         <td class="cc-time" data-label="Duration">{c.durationMs === null ? <ValueMissing label="Not recorded" /> : formatDuration(c.durationMs)}</td>
                         {showCost ? (
@@ -332,7 +362,8 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                           <MilestoneBadges
                             execLabel={c.executionMilestone.label}
                             verifyLabel={c.verificationMilestone.label}
-                            integrateLabel={c.integrationMilestone.label}
+                            integrateLabel={completionIntegrateLabel(c)}
+                            showAcceptance={false}
                           />
                           <div class="cc-completion-meta">
                             {c.verifiedOk === true ? (
@@ -357,6 +388,12 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
             </div>
           </div>
         )}
+        {vm.recentCompletions.length > 0 ? (
+          <>
+            {!showCost ? <p class="cc-token-note">{"Subscription / unbilled usage — cost is not measured in this scope."}</p> : null}
+            <p class="cc-token-note" title="Acceptance: Unobservable">Acceptance is unobservable by automation — human verification required</p>
+          </>
+        ) : null}
       </div>
 
       {props.snapshot.degraded ? <Banner tone="warn">Snapshot degraded — some sources unavailable. Values shown are last-known.</Banner> : null}

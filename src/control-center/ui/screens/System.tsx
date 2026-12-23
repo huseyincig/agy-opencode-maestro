@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { ApiError, apiFetch } from "../api.js";
 import type { ScopeParams } from "../router.js";
-import { buildSystemViewModel } from "../viewmodel/system.js";
+import { buildSystemViewModel, formatByteSize } from "../viewmodel/system.js";
 import type { SystemViewModel } from "../viewmodel/system.js";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { ControlCenterCapabilities } from "../store.js";
@@ -55,7 +55,7 @@ export function SystemSummaryGrid(props: { vm: SystemViewModel }): JSX.Element {
           <span class="cc-badge cc-badge-hot">{`Hot ${vm.retention.hotLabel}`}</span>{` `}
           <span class="cc-badge cc-badge-cold">{`Cold ${vm.retention.coldLabel}`}</span>
         </p>
-        <p style={{ margin: 0 }}>{`Index: ${vm.retention.indexSizeLabel} · retained ${vm.retention.totalRetainedLabel} tasks`}</p>
+        <p style={{ margin: 0 }}>{`Index: ${vm.retention.indexSizeHumanLabel ?? (typeof vm.retention.indexBytes === "number" ? formatByteSize(vm.retention.indexBytes) : vm.retention.indexSizeLabel)} · retained ${vm.retention.totalRetainedLabel} tasks`}</p>
       </div>
       <div class="cc-card" aria-label="Runtime policy">
         <h2 class="cc-card-title">Runtime Policy</h2>
@@ -178,10 +178,12 @@ export function SystemScreen(props: SystemScreenProps): JSX.Element {
                   <tr key={role.role}>
                     <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: role.role }} title="Show this role's tasks">{role.role}</TasksLink>{role.isCustom ? <span class="cc-badge cc-badge-neutral">custom</span> : null}</td>
                     <td class="cc-mono" data-label="Model">{role.model}</td>
-                    <td data-label="Variant">{role.variant ?? <span class="cc-value-missing">Not reported</span>}</td>
+                    <td data-label="Variant">{role.variantExplicitNull
+                      ? <span class="cc-muted" title="None configured">—</span>
+                      : role.variant ?? <span class="cc-value-missing">Not reported</span>}</td>
                     <td data-label="Instructions">{role.hasInstructions
-                      ? <span class="cc-badge cc-badge-info">{`Instructions set (${role.instructionsChars} chars)`}</span>
-                      : <span class="cc-muted">No instructions</span>}</td>
+                      ? <span class="cc-badge cc-badge-info">{role.instructionsBadge}</span>
+                      : <span class="cc-muted">Built-in default</span>}</td>
                   </tr>
                 ))}
               </tbody>

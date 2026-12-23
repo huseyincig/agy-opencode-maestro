@@ -82,8 +82,8 @@ export interface DagLayoutOptions {
 
 const DEFAULT_NODE_WIDTH = 160;
 const DEFAULT_NODE_HEIGHT = 48;
-const DEFAULT_COL_GAP = 64;
-const DEFAULT_ROW_GAP = 24;
+const DEFAULT_COL_GAP = 96;
+const DEFAULT_ROW_GAP = 36;
 
 function cleanPositive(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -199,10 +199,28 @@ function assignLayers(parsed: ParsedNode[], present: Set<string>): { layers: Map
 }
 
 function edgePath(x1: number, y1: number, x2: number, y2: number): string {
-  const bend = Math.max(24, Math.abs(x2 - x1) / 2);
+  const dx = x2 - x1;
+  const bend = Math.max(28, Math.abs(dx) * 0.5);
   const c1x = round2(x1 + bend);
   const c2x = round2(x2 - bend);
-  return `M ${round2(x1)} ${round2(y1)} C ${c1x} ${round2(y1)}, ${c2x} ${round2(y2)}, ${round2(x2)} ${round2(y2)}`;
+  if (dx >= 0) {
+    return `M ${round2(x1)} ${round2(y1)} C ${c1x} ${round2(y1)}, ${c2x} ${round2(y2)}, ${round2(x2)} ${round2(y2)}`;
+  }
+  // Back edges (cycle fallback) bow out cleanly instead of collapsing onto a line.
+  const lift = round2(Math.max(24, Math.min(90, Math.abs(dx) * 0.3 + Math.abs(y2 - y1) * 0.25)));
+  return `M ${round2(x1)} ${round2(y1)} C ${c1x} ${round2(y1 + lift)}, ${c2x} ${round2(y2 + lift)}, ${round2(x2)} ${round2(y2)}`;
+}
+
+interface EdgeSpec {
+  fromTaskId: string;
+  toTaskId: string;
+  kind: DagEdgeKind;
+}
+
+function edgePortY(node: DagLayoutNode, list: EdgeSpec[], edge: EdgeSpec): number {
+  const index = Math.max(0, list.indexOf(edge));
+  const count = Math.max(1, list.length);
+  return round2(node.y + (node.height * (index + 1)) / (count + 1));
 }
 
 /** Pure DAG layout: layered left-to-right; nodes preserve input order within a layer. */
@@ -297,26 +315,54 @@ export function computeDagLayout(
   const width = (maxLayer + 1) * nodeWidth + maxLayer * colGap;
   const height = maxRows * nodeHeight + Math.max(0, maxRows - 1) * rowGap;
 
-  const edges: DagEdge[] = [];
+  const edgeSpecs: EdgeSpec[] = [];
   const seenEdges = new Set<string>();
-  const addEdge = (fromTaskId: string, toTaskId: string, kind: DagEdgeKind): void => {
+  const addSpec = (fromTaskId: string, toTaskId: string, kind: DagEdgeKind): void => {
     if (fromTaskId === toTaskId) return; // self-loop: flagged via hasCycle, not drawn
     if (!present.has(fromTaskId)) return; // missing parent: reported, not drawn
     const key = `${kind}:${fromTaskId}->${toTaskId}`;
     if (seenEdges.has(key)) return;
     seenEdges.add(key);
-    const from = byId.get(fromTaskId);
-    const to = byId.get(toTaskId);
-    if (!from || !to) return;
+    if (!byId.has(fromTaskId) || !byId.has(toTaskId)) return;
+    edgeSpecs.push({ fromTaskId, toTaskId, kind });
+  };
+  for (const entry of parsed) {
+    for (const fromTaskId of entry.dependsOn) addSpec(fromTaskId, entry.input.taskId, "dependency");
+    for (const fromTaskId of entry.handoffFrom) addSpec(fromTaskId, entry.input.taskId, "handoff");
+  }
+
+  // Distribute shared endpoints along the node side so multiple edges fan out
+  // cleanly instead of piling into a single overlapping black bundle.
+  const outgoing = new Map<string, EdgeSpec[]>();
+  const incoming = new Map<string, EdgeSpec[]>();
+  for (const spec of edgeSpecs) {
+    const out = outgoing.get(spec.fromTaskId) ?? [];
+    out.push(spec);
+    outgoing.set(spec.fromTaskId, out);
+    const inc = incoming.get(spec.toTaskId) ?? [];
+    inc.push(spec);
+    incoming.set(spec.toTaskId, inc);
+  }
+  const nodeY = (id: string): number => byId.get(id)?.y ?? 0;
+  for (const list of outgoing.values()) {
+    list.sort((a, b) => nodeY(a.toTaskId) - nodeY(b.toTaskId) || a.kind.localeCompare(b.kind) || a.toTaskId.localeCompare(b.toTaskId));
+  }
+  for (const list of incoming.values()) {
+    list.sort((a, b) => nodeY(a.fromTaskId) - nodeY(b.fromTaskId) || a.kind.localeCompare(b.kind) || a.fromTaskId.localeCompare(b.fromTaskId));
+  }
+
+  const edges: DagEdge[] = edgeSpecs.map((spec) => {
+    const from = byId.get(spec.fromTaskId) as DagLayoutNode;
+    const to = byId.get(spec.toTaskId) as DagLayoutNode;
     const x1 = round2(from.x + from.width);
-    const y1 = round2(from.y + from.height / 2);
+    const y1 = edgePortY(from, outgoing.get(spec.fromTaskId) ?? [spec], spec);
     const x2 = round2(to.x);
-    const y2 = round2(to.y + to.height / 2);
+    const y2 = edgePortY(to, incoming.get(spec.toTaskId) ?? [spec], spec);
     const path = edgePath(x1, y1, x2, y2);
-    edges.push({
-      fromTaskId,
-      toTaskId,
-      kind,
+    return {
+      fromTaskId: spec.fromTaskId,
+      toTaskId: spec.toTaskId,
+      kind: spec.kind,
       path,
       d: path,
       points: [
@@ -327,12 +373,8 @@ export function computeDagLayout(
       y1,
       x2,
       y2,
-    });
-  };
-  for (const entry of parsed) {
-    for (const fromTaskId of entry.dependsOn) addEdge(fromTaskId, entry.input.taskId, "dependency");
-    for (const fromTaskId of entry.handoffFrom) addEdge(fromTaskId, entry.input.taskId, "handoff");
-  }
+    };
+  });
 
   return {
     width: round2(width),

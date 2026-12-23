@@ -4,6 +4,7 @@ import { ensureUserConfigFile, loadEffectiveConfig } from "../config.js";
 import { ModelCatalogService, ProviderCooldownTracker } from "../models.js";
 import { OpenCodeClient } from "../opencode/client.js";
 import { OpenCodeDaemonManager } from "../opencode/daemon.js";
+import { LiveStatusWriter } from "../live-status.js";
 import { RunLogStore } from "../run-log.js";
 import { TaskRunner } from "../runner.js";
 import { resolveSafeCwd } from "../security.js";
@@ -80,6 +81,11 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
     cooldowns,
     runLogs,
   });
+  const runnerLive = (runner as unknown as { state?: { liveStatus?: unknown } }).state?.liveStatus;
+  const livePresence = runnerLive && typeof (runnerLive as LiveStatusWriter).startPresence === "function"
+    ? runnerLive as LiveStatusWriter
+    : new LiveStatusWriter(opts.dataDir, `mcp-${process.pid}`);
+  livePresence.startPresence({ workspaceRoots: mcpRoots.length > 0 ? [...mcpRoots] : undefined });
 
   const server = new McpServer(
     {
@@ -117,12 +123,14 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
       mcpRoots = (res.roots ?? []).map((r) => r.uri).filter(Boolean);
       rootsCommittedGeneration = generation;
       rootsFailed = false;
+      livePresence.setPresenceWorkspaceRoots(mcpRoots);
     } catch {
       if (isStaleRootsGeneration(generation)) return;
       // Fail closed after roots were previously supported; a newer successful refresh restores roots.
       if (rootsSupported) {
         mcpRoots = [];
         rootsFailed = true;
+        livePresence.setPresenceWorkspaceRoots(mcpRoots);
       }
     }
   };
@@ -215,6 +223,7 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
       await runner.cancelAll().catch(() => undefined);
+      try { livePresence.clear(); } catch { /* best effort */ }
       if (cachedClient && !opts.client) {
         cachedClient.close();
         cachedClient = null;

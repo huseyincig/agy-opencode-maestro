@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.0";
+var PLUGIN_VERSION = "0.5.1";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -26113,6 +26113,7 @@ var ATTENTION_LABELS = {
   timed_out: "Timed out",
   stale: "Stale live task"
 };
+var ATTENTION_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1e3;
 var TOKEN_NAMES = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
 var SAFE_TASK_ID = /^[A-Za-z0-9._-]{1,100}$/;
 function finiteNum3(v3) {
@@ -26465,7 +26466,7 @@ function synthesizeFromLive(lt) {
     source: "live"
   };
 }
-function buildAttention(tasks, liveTasks) {
+function buildAttention(tasks, liveTasks, nowMs) {
   const byTask = /* @__PURE__ */ new Map();
   const consider = (item) => {
     const existing = byTask.get(item.taskId);
@@ -26474,11 +26475,13 @@ function buildAttention(tasks, liveTasks) {
   const add = (t2, kind, at, message) => consider({ taskId: t2.taskId, kind, label: ATTENTION_LABELS[kind], priority: ATTENTION_PRIORITY[kind], workspaceId: t2.workspaceId, instanceId: t2.instanceId, status: t2.status, at, message: message ?? null });
   for (const t2 of tasks) {
     const at = t2.updatedAt ?? t2.finishedAt ?? t2.startedAt;
+    const terminalAt = t2.finishedAt ?? t2.updatedAt ?? t2.startedAt;
+    const recentTerminal = typeof terminalAt === "number" && Number.isFinite(terminalAt) && nowMs - terminalAt <= ATTENTION_TERMINAL_WINDOW_MS;
     if (t2.status === "needs_input") add(t2, "needs_input", at, t2.pendingQuestion);
-    if (t2.boundaryViolation === true) add(t2, "boundary_violation", at, t2.error);
     if (t2.needsReconciliation === true) add(t2, "needsReconciliation", at, t2.error);
-    if (t2.status === "failed") add(t2, "failed", t2.finishedAt ?? at, t2.error);
-    if (t2.status === "timed_out") add(t2, "timed_out", t2.finishedAt ?? at, t2.error);
+    if (recentTerminal && t2.boundaryViolation === true) add(t2, "boundary_violation", terminalAt, t2.error);
+    if (recentTerminal && t2.status === "failed") add(t2, "failed", terminalAt, t2.error);
+    if (recentTerminal && t2.status === "timed_out") add(t2, "timed_out", terminalAt, t2.error);
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });
@@ -26648,7 +26651,7 @@ function buildSnapshot(opts) {
   }
   for (const ws of workspaceMap.values()) ws.instanceIds.sort();
   const workspaces = [...workspaceMap.values()].sort((a3, b2) => a3.workspaceId.localeCompare(b2.workspaceId));
-  const attention = buildAttention(tasks, liveTasks);
+  const attention = buildAttention(tasks, liveTasks, nowMs);
   const hotCount = tasks.filter((t2) => t2.storageTier === "hot").length;
   return {
     seq: opts.seq ?? 0,
@@ -29989,6 +29992,49 @@ function createControlCenterRouter(deps = {}) {
   const { runsDir, dataDir } = ctx;
   let worktreeInspectorLazy = null;
   let collabReaderLazy = null;
+  const cleanVersion = (value) => {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed && trimmed.toLowerCase() !== "unknown" ? trimmed : null;
+  };
+  const doctorVersion = (raw) => {
+    if (!isRecord2(raw)) return null;
+    return cleanVersion(raw.opencodeVersion) ?? cleanVersion(raw.openCodeVersion) ?? (isRecord2(raw.probe) ? cleanVersion(raw.probe.version) : null);
+  };
+  const withSoftTimeout = async (promise2) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise2.catch(() => null),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(null), 100);
+          timer.unref?.();
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const resolveFeedbackOpencodeVersion = async () => {
+    const direct = cleanVersion(deps.opencodeVersion) ?? cleanVersion(deps.openCodeVersion);
+    if (direct) return direct;
+    const viaDoctor = await withSoftTimeout(
+      callFirstDefinedFn(
+        [deps.getDoctor, deps.doctor, ctx.getConfigReader()],
+        ["getDoctorSnapshot", "getDoctor", "readDoctor", "doctor"],
+        [{ refresh: false }]
+      ).then((result) => result.found ? doctorVersion(result.value) : null)
+    );
+    if (viaDoctor) return viaDoctor;
+    const native = ctx.getNativeResolver();
+    if (native) {
+      const viaNative = await withSoftTimeout(
+        callFirstMethod(native, ["probeHealth", "getHealth", "health"], []).then((raw) => isRecord2(raw) ? cleanVersion(raw.version) : null)
+      );
+      if (viaNative) return viaNative;
+    }
+    return null;
+  };
   const handleEvents = async (req, res) => {
     const watcher = ctx.getWatcher();
     const countFn = watcher ? findMethod(watcher, ["clientCount", "getClientCount"]) : null;
@@ -30123,7 +30169,7 @@ function createControlCenterRouter(deps = {}) {
       const common = {
         runLogs: deps.runLogs ?? (dataDir ? new RunLogStore(dataDir) : void 0),
         dataDir,
-        opencodeVersion: deps.opencodeVersion ?? null,
+        opencodeVersion: await resolveFeedbackOpencodeVersion(),
         taskIds,
         recordFilter,
         limit: parseIntQuery(url2, "limit"),
