@@ -3,6 +3,7 @@
 // badge only — raw instructions are never copied), instances, retention,
 // and the native tier label. Unknown values stay "Not reported".
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
+import { formatDuration, formatTokens } from "../format.js";
 import { toGoAccountRows } from "./performance.js";
 import type { GoAccountRow } from "./performance.js";
 
@@ -65,6 +66,20 @@ export interface SystemInstanceRow {
   runtimeLabel: string;
 }
 
+export interface SystemRuntimePolicy {
+  available: boolean;
+  maxConcurrency: number | null;
+  stallThresholdMs: number | null;
+  batchDefaultTimeoutMs: number | null;
+  diffMaxChars: number | null;
+  maxRetainedRuns: number | null;
+  maxConcurrencyLabel: string;
+  stallThresholdLabel: string;
+  batchDefaultTimeoutLabel: string;
+  diffMaxCharsLabel: string;
+  maxRetainedRunsLabel: string;
+}
+
 export interface SystemViewModel {
   doctor: SystemDoctorView;
   health: SystemDoctorView;
@@ -86,18 +101,22 @@ export interface SystemViewModel {
   retention: {
     hot: number;
     cold: number;
-    totalRetained: number;
-    indexBytes: number;
+    totalRetained: number | null;
+    totalRetainedLabel: string;
+    indexBytes: number | null;
     indexBytesLabel: string;
+    indexSizeLabel: string;
     hotLabel: string;
     coldLabel: string;
   };
   retentionStats: {
     hot: number;
     cold: number;
-    totalRetained: number;
-    indexBytes: number;
+    totalRetained: number | null;
+    totalRetainedLabel: string;
+    indexBytes: number | null;
     indexBytesLabel: string;
+    indexSizeLabel: string;
     hotLabel: string;
     coldLabel: string;
   };
@@ -112,6 +131,7 @@ export interface SystemViewModel {
     versionLabel: string;
     experimental: Array<{ key: string; available: boolean; label: string }>;
   };
+  runtimePolicy: SystemRuntimePolicy;
   warnings: string[];
   acceptance: "unobservable";
 }
@@ -165,16 +185,52 @@ function resolveTier(capabilities: unknown, doctor: unknown): number | null {
   return null;
 }
 
+function toRuntimePolicy(config: unknown): SystemRuntimePolicy {
+  const rec = asRecord(config);
+  const sources = [asRecord(rec?.globalSettings), asRecord(rec?.global), rec];
+  const pick = (key: string): number | null => {
+    for (const source of sources) {
+      if (source === null) continue;
+      const value = num(source[key]);
+      if (value !== null) return Math.trunc(value);
+    }
+    return null;
+  };
+  const maxConcurrency = pick("maxConcurrency");
+  const stallThresholdMs = pick("stallThresholdMs");
+  const batchDefaultTimeoutMs = pick("batchDefaultTimeoutMs");
+  const diffMaxChars = pick("diffMaxChars");
+  const maxRetainedRuns = pick("maxRetainedRuns");
+  const countLabel = (value: number | null): string => (value === null ? "Not reported" : String(value));
+  const durationLabel = (value: number | null): string => (value === null ? "Not reported" : formatDuration(value));
+  const charsLabel = (value: number | null): string => (value === null ? "Not reported" : `${formatTokens(value)} chars`);
+  return {
+    available: [maxConcurrency, stallThresholdMs, batchDefaultTimeoutMs, diffMaxChars, maxRetainedRuns].some((v) => v !== null),
+    maxConcurrency,
+    stallThresholdMs,
+    batchDefaultTimeoutMs,
+    diffMaxChars,
+    maxRetainedRuns,
+    maxConcurrencyLabel: countLabel(maxConcurrency),
+    stallThresholdLabel: durationLabel(stallThresholdMs),
+    batchDefaultTimeoutLabel: durationLabel(batchDefaultTimeoutMs),
+    diffMaxCharsLabel: charsLabel(diffMaxChars),
+    maxRetainedRunsLabel: countLabel(maxRetainedRuns),
+  };
+}
+
 function toRoleRows(config: unknown): SystemRoleRow[] {
   const rec = asRecord(config);
   if (rec === null) return [];
-  const rawRoles = [...asArray(rec.roles), ...asArray(rec.customRoles).filter((c) => !asArray(rec.roles).includes(c))];
   const rows: SystemRoleRow[] = [];
-  for (const entry of rawRoles) {
+  const seenRoleNames = new Set<string>();
+  for (const entry of [...asArray(rec.roles), ...asArray(rec.customRoles)]) {
     const role = asRecord(entry);
     if (role === null) continue;
     const roleName = str(role.role) ?? str(role.name);
     if (roleName === null) continue;
+    if (seenRoleNames.has(roleName)) continue;
+    seenRoleNames.add(roleName);
     // Whitelist only: raw `instructions` text is deliberately never copied.
     const hasInstructions = role.hasInstructions === true;
     const instructionsChars = num(role.instructionsChars) ?? 0;
@@ -291,14 +347,20 @@ export function buildSystemViewModel(
   }));
 
   const retentionSource = snapshot?.retentionStats;
+  const totalRetained = num(retentionSource?.totalRetained);
+  const indexBytes = num(retentionSource?.indexBytes);
+  const hotCount = num(retentionSource?.hotCount);
+  const coldCount = num(retentionSource?.coldCount);
   const retention = {
-    hot: retentionSource?.hotCount ?? 0,
-    cold: retentionSource?.coldCount ?? 0,
-    totalRetained: retentionSource?.totalRetained ?? 0,
-    indexBytes: retentionSource?.indexBytes ?? 0,
-    indexBytesLabel: retentionSource ? String(retentionSource.indexBytes) : "Not reported",
-    hotLabel: retentionSource ? String(retentionSource.hotCount) : "Not reported",
-    coldLabel: retentionSource ? String(retentionSource.coldCount) : "Not reported",
+    hot: hotCount ?? 0,
+    cold: coldCount ?? 0,
+    totalRetained,
+    totalRetainedLabel: totalRetained === null ? "Not reported" : String(totalRetained),
+    indexBytes,
+    indexBytesLabel: indexBytes === null ? "Not reported" : String(indexBytes),
+    indexSizeLabel: indexBytes === null ? "Not reported" : `${indexBytes} bytes`,
+    hotLabel: hotCount === null ? "Not reported" : String(hotCount),
+    coldLabel: coldCount === null ? "Not reported" : String(coldCount),
   };
 
   const tier = resolveTier(capabilities, doctor);
@@ -344,6 +406,7 @@ export function buildSystemViewModel(
       versionLabel: valLabel(str(capRec?.version) ?? str(doctorRec?.opencodeVersion)),
       experimental,
     },
+    runtimePolicy: toRuntimePolicy(config),
     warnings,
     acceptance: "unobservable",
   };

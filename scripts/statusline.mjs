@@ -102,9 +102,11 @@ function pathsOverlap(a, b) {
   if (normA === normB) return true;
   if (normA === path.parse(normA).root || normB === path.parse(normB).root) return false;
   const relAB = path.relative(normA, normB);
-  if (relAB && !relAB.startsWith("..") && !path.isAbsolute(relAB)) return true;
+  const absFromA = relAB === ".." || relAB.startsWith(".." + path.sep);
+  if (relAB && !absFromA && !path.isAbsolute(relAB)) return true;
   const relBA = path.relative(normB, normA);
-  return Boolean(relBA && !relBA.startsWith("..") && !path.isAbsolute(relBA));
+  const absFromB = relBA === ".." || relBA.startsWith(".." + path.sep);
+  return Boolean(relBA && !absFromB && !path.isAbsolute(relBA));
 }
 function taskMatchesScope(task, scopeRoots) {
   if (!scopeRoots || scopeRoots.length === 0) return true;

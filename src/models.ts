@@ -150,7 +150,7 @@ function assertCatalogUsable(models: ModelInfo[], directory: string, explicitRef
   }
 }
 
-function toToolCapableCandidate(ref: ModelRef, idx: number, catalogMap: Map<string, ModelInfo>, role: RoleId, warnings: string[], incompatibleToolModels: string[]): Candidate | null {
+function toToolCapableCandidate(ref: ModelRef, catalogMap: Map<string, ModelInfo>, role: RoleId, warnings: string[], incompatibleToolModels: string[]): Candidate | null {
   const key = baseKey(ref);
   const info = catalogMap.get(key);
   if (!info) return null;
@@ -159,7 +159,7 @@ function toToolCapableCandidate(ref: ModelRef, idx: number, catalogMap: Map<stri
     warnings.push(`Skipped model "${key}" for role "${role}" because OpenCode reports supportsTools=false.`);
     return null;
   }
-  return { ref, info, isPrimary: idx === 0 };
+  return { ref, info, isPrimary: false };
 }
 
 function applyPreferredVariant(ref: ModelRef, info: ModelInfo, key: string, preferred: string, warnings: string[]): ModelRef {
@@ -208,13 +208,14 @@ function resolveCandidates(
   role: RoleId,
   warnings: string[],
 ): { available: ModelRef[]; incompatibleToolModels: string[] } {
-  // M15 + A10: Apply routerPreferredVariant ONLY to the primary candidate; filter out models without tool support.
+  // M15 + A10 + E2-06: Apply routerPreferredVariant to the first surviving tool-capable
+  // candidate after unavailable/non-tool refs are filtered out.
   const incompatibleToolModels: string[] = [];
   const candidates = requestedRefs
-    .map((ref, idx) => toToolCapableCandidate(ref, idx, catalogMap, role, warnings, incompatibleToolModels))
+    .map((ref) => toToolCapableCandidate(ref, catalogMap, role, warnings, incompatibleToolModels))
     .filter((c): c is Candidate => c !== null);
-  const mapped = candidates.map(({ ref, info, isPrimary }) =>
-    normalizeCandidateVariant(ref, info, isPrimary, routerPreferredVariant, warnings),
+  const mapped = candidates.map(({ ref, info }, idx) =>
+    normalizeCandidateVariant(ref, info, idx === 0, routerPreferredVariant, warnings),
   );
   return { available: dedupeRefs(mapped), incompatibleToolModels };
 }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { redactText } from "../../security.js";
 import { ApiError } from "../security/project.js";
+import { openRegularFile } from "./safe-read.js";
 
 // Bounded, lock-free task-log reader (P03 §3.1): reads at most one 256 KiB
 // window per page, never loads a whole multi-MB log into memory, and never
@@ -168,11 +169,9 @@ export function readTaskLogPage(
     throw new ApiError("validation", "Invalid taskId");
   }
   const filePath = path.join(runsDir, `${taskId}.jsonl`);
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(filePath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+  const opened = openRegularFile(filePath, { maxBytes: MAX_LOG_BYTES });
+  if (!opened.ok) {
+    if (opened.reason === "not_found") {
       return {
         entries: [],
         nextCursor: null,
@@ -182,29 +181,22 @@ export function readTaskLogPage(
         storageTier: "cold",
       };
     }
+    if (opened.reason === "too_large") throw new LogTooLargeError(opened.size ?? 0);
     throw new ApiError("source_unavailable", "Task log is unavailable");
   }
-  if (!stat.isFile()) {
-    throw new ApiError("source_unavailable", "Task log is unavailable");
-  }
-  const totalSizeBytes = stat.size;
-  if (totalSizeBytes > MAX_LOG_BYTES) throw new LogTooLargeError(totalSizeBytes);
-
-  const limit = clampLimit(opts.limit);
-  const typeFilter =
-    opts.types && opts.types.length > 0 ? new Set(opts.types.map((t) => String(t))) : null;
-  const cursorOffset = decodeCursor(opts.cursor, totalSizeBytes);
-  const isTail = opts.tail === true;
-
-  const windowEnd = isTail ? (cursorOffset ?? totalSizeBytes) : totalSizeBytes;
-  const windowStart = isTail
-    ? Math.max(0, windowEnd - LOG_PAGE_MAX_BYTES)
-    : (cursorOffset ?? 0);
-  const readLength = Math.min(LOG_PAGE_MAX_BYTES, Math.max(0, windowEnd - windowStart));
-
-  let fd: number | null = null;
+  const totalSizeBytes = opened.stat.size;
+  const fd = opened.fd;
   try {
-    fd = fs.openSync(filePath, "r");
+    const limit = clampLimit(opts.limit);
+    const typeFilter =
+      opts.types && opts.types.length > 0 ? new Set(opts.types.map((t) => String(t))) : null;
+    const cursorOffset = decodeCursor(opts.cursor, totalSizeBytes);
+    const isTail = opts.tail === true;
+    const windowEnd = isTail ? (cursorOffset ?? totalSizeBytes) : totalSizeBytes;
+    const windowStart = isTail
+      ? Math.max(0, windowEnd - LOG_PAGE_MAX_BYTES)
+      : (cursorOffset ?? 0);
+    const readLength = Math.min(LOG_PAGE_MAX_BYTES, Math.max(0, windowEnd - windowStart));
     const buf = readWindow(fd, windowStart, readLength);
     const firstComplete = windowStart === 0 || byteBefore(fd, windowStart) === 10;
     const lines = splitWindowLines(buf, windowStart);
@@ -213,6 +205,7 @@ export function readTaskLogPage(
     const matches: Array<{ start: number; end: number; entry: Record<string, unknown> }> = [];
     let pageEnd = windowStart;
     let lastScannedEnd = windowStart;
+    let firstCompleteStart: number | null = null;
     if (
       !isTail &&
       firstComplete &&
@@ -228,6 +221,7 @@ export function readTaskLogPage(
       const line = lines[i] as WindowLine;
       if (i === 0 && !firstComplete) continue; // fragment of a previous line
       if (!line.terminated && !atEof) continue; // cut off by the byte budget
+      if (firstCompleteStart === null) firstCompleteStart = line.start;
       lastScannedEnd = line.end;
       const entry = parseEntry(line.raw);
       if (!entry) continue;
@@ -240,7 +234,10 @@ export function readTaskLogPage(
     if (isTail) {
       const page = matches.slice(-limit);
       const first = page[0];
-      const prevCursor = first && first.start > 0 ? encodeCursor(first.start) : null;
+      const reachedLimit = matches.length >= limit;
+      const fallbackBoundary = firstCompleteStart ?? windowStart;
+      const boundary = reachedLimit && first ? first.start : fallbackBoundary;
+      const prevCursor = boundary > 0 && boundary < windowEnd ? encodeCursor(boundary) : null;
       const nextCursor = windowEnd < totalSizeBytes ? encodeCursor(windowEnd) : null;
       return {
         entries: page.map((m) => m.entry),
@@ -270,8 +267,6 @@ export function readTaskLogPage(
     if (err instanceof ApiError) throw err;
     throw new ApiError("source_unavailable", "Task log is unavailable");
   } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
+    try { fs.closeSync(fd); } catch { /* ignore */ }
   }
 }

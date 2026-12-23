@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+Control Center Cockpit redesign, persisted Batch/DAG history, zero-dependency `outputContract` JSON-Schema validation, refreshed single-fallback role defaults, and a 3-round full-system security, concurrency, and UI reliability audit (`901/901` tests across `103` suites).
+
+### Added
+
+- **Control Center Cockpit redesign (`QuotaStrip`, workspace-first cards, live activity):** Redesigned the Control Center overview and task surfaces around workspace-first cards, live active-worker telemetry, and an adaptive OpenCode Go `QuotaStrip` (`src/control-center/ui/components/QuotaStrip.tsx`) that renders compact rolling/weekly/monthly usage bars when the active credential exposes quota windows and an honest single-line unavailable status for restricted/model-only API keys (never fabricating `0%` bars).
+- **Persisted Batch manifests & Control Center Batch/DAG history (`src/runner/batch-manifest.ts`, `src/runner/batch-manifest-prune.ts`, `src/control-center/readers/batches.ts`, `src/control-center/ui/viewmodel/batches.ts`):** `aom_delegate_batch` now writes lock-coordinated, redacted batch manifests under `runs/batches/<batchId>.json` (bounded retention and size), streamed into Control Center snapshots and `SnapshotDelta` updates for live and historical wave/DAG inspection.
+- **Zero-dependency `outputContract` JSON-Schema validation (`src/output-contract.ts`, `src/control-center/ui/components/ContractSummary.tsx`):** `aom_delegate_task`, `aom_delegate_batch`, and `aom_start_task` accept an optional bounded JSON-Schema subset (`type: "object"` root; strict keyword allowlist, depth/node/size bounds, contradiction detection, prototype-key blocking). Validated at preflight before dispatch, injected into role guidance, evaluated against the worker's final fenced ` ```json ` block, surfaced under `structured.contract`, and rendered in Control Center's `ContractSummary`.
+- **Symlink- and TOCTOU-safe Control Center disk reader (`src/control-center/readers/safe-read.ts`):** Consolidated Control Center file readers onto a shared `lstat` + `O_NOFOLLOW` + `fstat` regular-file reader with size bounds.
+- **`aom_configure_role` declarative timeout/diff controls (`src/mcp/config-tools.ts`):** Exposed `batchDefaultTimeoutMs` (`10,000..1,800,000` ms) and `diffMaxChars` (`4,000..200,000` chars) on `aom_configure_role` under existing configuration policy.
+
+### Changed
+
+- **Refreshed 7-role single-fallback model defaults & adaptive effort variants (`src/roles/definitions.ts`, `examples/config.example.json*`):** Streamlined built-in recommended role defaults to focused primary + single-fallback pairs (`explorer`: `muse-ember-1.1#high` → `deepseek-v4.1-flash#high`; `architect`/`sentinel`: `muse-ember-1.1#max` → `deepseek-v4.1-flash#max`; `coder`/`designer`: `deepseek-v4.1-flash#high` → `muse-ember-1.1#max`; `writer`: `hy4-flash#high` → `muse-ember-1.1#high`; `vision`: `mimo-v2.6-flash` → `muse-ember-1.1#high`) with aligned adaptive effort variants and 3-way example config parity.
+- **Modularized Control Center Task Detail live tabs (`src/control-center/ui/screens/TaskDetailLiveTabs.tsx`, `src/control-center/ui/live-refresh.ts`):** Split live log/native/worktree/collab tabs and sequence-guarded background refresh coordination into cohesive modules within the 500-line ceiling.
+
+### Security
+
+- **Hardened workspace config override boundaries (`src/config/resolve.ts`, `src/config/update.ts`):** Enforced strict gating on untrusted workspace overrides of `agent`, `instructions`, `routingKeywords`, and workspace-only write `customRoles` while preserving documented additive workspace `defaultSkills`.
+- **Symlink, traversal, and redaction hardening (`src/control-center/readers/*`, `src/control-center/auth.ts`, `src/control-center/security/project.ts`, `src/runner/reviewer-diff.ts`, `src/runner/write-audit.ts`, `src/feedback.ts`):** Prevented symlink/TOCTOU escapes across Control Center JSON/JSONL/batch/lock/collab readers, tightened workspace containment and secret redaction across batch manifests, diff excerpts, feedback drafts, and projected API payloads.
+- **Atomic multi-task launch rollback (`src/mcp/task-tools.ts`):** `handleStartTask` now cancels already-started tasks and closes any newly created collaboration group if a subsequent item in a multi-task `aom_start_task` call fails during launch.
+
+### Fixed
+
+- **3-round full-system audit fixes (+87 TDD regression tests across `tests/audit-loop-*.test.ts`):**
+  - **OpenCode, Go-quota, and lock concurrency:** Isolated caller `AbortSignal`s from shared Go-quota single-flight probes while bypassing stale in-flight cache reuse on `forceRefresh: true`; hardened daemon/launcher ownership verification, lock reclamation, and restart reconciliation so stale write leases cannot resurrect after recovery.
+  - **Runner, batch, and session lifecycle:** Preserved real `taskId`s on batch cancellation/abort, hardened session resume/event handling, dependency handoff freshness, reviewer diff boundaries, and write-audit detection.
+  - **Control Center SSE and backend readers:** Fixed null-snapshot client connect crash in `SnapshotWatcher`, replaced single-pass `if` refresh coalescing with a `while (refreshQueued && !closed)` loop, emitted `resync: true` on fresh SSE connections without `Last-Event-ID` so restarted servers reset monotonic UI `seq` counters cleanly, included `batches`/`degraded`/`sources` in `SnapshotDelta`, and repaired `logs.ts` `tail=1` + `prevCursor` backward pagination (including >256 KiB sparse-filter windows with zero matches).
+  - **Control Center UI reliability:** Fixed broken Logs tab query/field contract (`tail=1`, `summary`, `prevCursor`), Collab `[object Object]` rendering, Skip-link hash hijack, global search space-key interception, inverted Gantt zoom controls, SSE `401` session-expiry handling, Overview doctor live refresh, and `TaskDetail` background refresh failure recovery (with inline warning banner and manual Retry).
+
 ## [0.4.6] - 2026-12-23
 
 OpenCode `v2.6.0–v2.6.7` runtime alignment, compact live task-progress UX, and removal of premature knife-edge limits.
@@ -333,7 +364,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.3...v0.4.4

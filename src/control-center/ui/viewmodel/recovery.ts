@@ -8,6 +8,7 @@ import type {
   SnapshotTaskSummary,
 } from "../../snapshot/types.js";
 import type { ScopeParams } from "../router.js";
+import { summaryLine } from "../format.js";
 import {
   buildMilestones,
   scopeCutoffMs,
@@ -16,13 +17,25 @@ import {
 } from "./overview.js";
 import type { MilestoneView } from "./overview.js";
 
+export interface FailureTaskRow {
+  taskId: string;
+  status: string;
+  role: string;
+  modelUsed: string;
+  startedAt: number;
+  finishedAt: number | null;
+  href: string;
+  error: string | null;
+  errorExcerpt: string | null;
+}
+
 export interface FailureCluster {
   errorCategory: string;
   errorCategoryLabel: string;
   count: number;
   taskIds: string[];
   boundaryViolationCount: number;
-  tasks: Array<{ taskId: string; status: string; role: string; href: string; error: string | null }>;
+  tasks: FailureTaskRow[];
   hrefs: string[];
 }
 
@@ -135,8 +148,12 @@ export function buildRecoveryViewModel(
       taskId: task.taskId,
       status: task.status,
       role: task.role,
+      modelUsed: task.modelUsed || "Not reported",
+      startedAt: task.startedAt,
+      finishedAt: task.finishedAt ?? null,
       href: taskHref(task.taskId, scope),
       error: task.error ?? null,
+      errorExcerpt: summaryLine(task.error ?? null, 140),
     };
     if (existing) {
       existing.count += 1;

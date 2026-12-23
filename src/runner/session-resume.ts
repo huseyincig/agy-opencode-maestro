@@ -3,13 +3,13 @@ import { getEffectiveRoleConfig, getUserConfigPath, isBuiltinRole, loadEffective
 import type { OpenCodeClient, PromptSkillAttachment } from "../opencode/client.js";
 import { buildRoleInstructions, compileRolePermissions, isWriteRole } from "../roles.js";
 import { formatModelRef, parseModelString, redactText, resolveSafeCwd } from "../security.js";
-import { beginAttempt, credentialLabelForModel, finishAttempt, recordSkippedAttempt, statusFromTaskStatus } from "./attempt-ledger.js";
+import { beginAttempt, cloneAttempts, credentialLabelForModel, finishAttempt, recordSkippedAttempt, statusFromTaskStatus } from "./attempt-ledger.js";
 import { appendPreviousSession } from "./lineage.js";
 import { extractStructuredOutput } from "../structured.js";
 import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
 import {
-  buildSessionIdempotencyId, buildTerminalFailureResult, computePermissionHash, createExecutionDeadline, emptyTokens,
+  buildSessionIdempotencyId, computePermissionHash, createExecutionDeadline,
   extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
 } from "./helpers.js";
 import { fenceRawUpstreamContext } from "./handoff.js";
@@ -20,7 +20,8 @@ import {
   isPrevModelCoolingDown, isResumeModelAuthorized, isStateTaskActive, planResumedSkills, raceResumePrepWithAbort,
   reserveRotatedTurnGeneration, resumePrepTimeout, verifySessionReusable, type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
-import { handleResumeFailure } from "./resume-failure.js";
+import { handleResumeFailure, buildResumePriorFailureResult, captureResumePriorEvidence, type ResumePriorEvidence } from "./resume-failure.js";
+import { clearPendingTaskEvidence, setPendingTaskEvidence } from "./persisted-record.js";
 import { runSessionTurn } from "./session-turn.js";
 import { pruneTaskMap } from "./task-store.js";
 import type { ManagedTask, RunnerState } from "./types.js";
@@ -37,6 +38,7 @@ export interface PrepState {
   resumedSessionId?: string; resumedModelUsed?: string; rotatedSession: boolean; rotationReason?: RotationReason;
   createdFreshSessionId?: string; prepWarnings: string[]; effectiveAgent?: string;
   configCapturedAtMs?: number; skillsInjected: string[]; skillsRecommended: string[]; nativeSkillAttachments: PromptSkillAttachment[];
+  priorEvidence?: ResumePriorEvidence;
 }
 
 export interface TurnRunState {
@@ -225,6 +227,8 @@ function commitResumeState(prep: PrepState): void {
     execStartedAt: t.execStartedAt, turnStartedAt: t.turnStartedAt, hydratedFromDisk: t.hydratedFromDisk,
     previousSessionIds: t.previousSessionIds, rotationReason: t.rotationReason, sessionReused: t.sessionReused,
   };
+  prep.priorEvidence = prep.priorEvidence ?? captureResumePriorEvidence(t);
+  if (prep.priorEvidence) setPendingTaskEvidence(t, prep.priorEvidence);
   t.baseRole = baseRole!;
   t.agent = effectiveAgent;
   t.stallThresholdMs = config!.stallThresholdMs;
@@ -245,8 +249,6 @@ function commitResumeState(prep: PrepState): void {
   t.finishedAt = undefined;
   t.pendingQuestion = undefined;
   t.result = undefined;
-  t.sourceRevision = undefined;
-  t.fileFingerprints = undefined;
   // F13: A resumed turn starts fresh; keep the prior turn's execution boundary out of its queue metric.
   t.execStartedAt = undefined;
   t.turnStartedAt = Date.now();
@@ -255,6 +257,7 @@ function commitResumeState(prep: PrepState): void {
     persistTask(state, t, undefined, { strict: true });
   } catch (persistErr) {
     Object.assign(t, snapshot);
+    clearPendingTaskEvidence(t);
     throw persistErr;
   }
 }
@@ -285,6 +288,9 @@ async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promis
     onPreDirtySnapshot: (snap) => { run.capturedPreDirty = snap; },
     onPartialEvidence: (ev) => { run.ssePartial = ev; },
     onBaselineSnapshot: (b) => { run.capturedBaseline = b; },
+    priorModifiedFiles: prep.priorEvidence ? new Set(prep.priorEvidence.filesChanged) : undefined,
+    priorSkillsUsed: prep.priorEvidence?.skillsUsed,
+    priorVerifiedCommands: prep.priorEvidence?.verifiedCommands,
   });
 }
 
@@ -372,7 +378,7 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
       ...(finalResult.errorCategory ? { errorCategory: finalResult.errorCategory } : {}),
     });
     const ext = finalResult as TaskResult & { attempts?: import("../run-log-lock.js").PersistedAttemptRecord[] };
-    if (t.attempts) ext.attempts = [...t.attempts];
+    if (t.attempts) ext.attempts = cloneAttempts(t.attempts);
   }
   // Archive BEFORE publishing terminal status so a follow-up resume's archived:false cannot race this turn's archived:true.
   cleanupResumeWorktreeIfComplete(state, t, finalResult.status, run.warnings);
@@ -381,11 +387,13 @@ async function runResumedTurnAndFinalize(prep: PrepState, turnStartMs: number): 
   if (!t.needsReconciliation && t.confirmedSessionTerminal !== false) {
     await prep.client!.updateSession(prep.resumedSessionId!, { archived: true }).catch(() => undefined);
   }
-  finalizeResumedBookkeeping(state, t, finalResult);
+  finalizeResumedBookkeeping(state, t, finalResult, prep.priorEvidence);
   return finalResult;
 }
 
-function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalResult: TaskResult): void {
+function finalizeResumedBookkeeping(
+  state: RunnerState, t: ManagedTask, finalResult: TaskResult, prior?: ResumePriorEvidence,
+): void {
   if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
   t.result = finalResult;
   t.status = finalResult.status;
@@ -394,10 +402,17 @@ function finalizeResumedBookkeeping(state: RunnerState, t: ManagedTask, finalRes
   t.activeBackgroundJobs = 0;
   t.finishedAt = Date.now();
   try {
-    captureResultEvidence(t, finalResult);
+    const failed = finalResult.status === "failed" || finalResult.status === "cancelled" || finalResult.status === "timed_out";
+    if (prior && failed) {
+      t.sourceRevision = prior.sourceRevision;
+      t.fileFingerprints = prior.fileFingerprints ? { ...prior.fileFingerprints } : undefined;
+    } else {
+      captureResultEvidence(t, finalResult);
+    }
     persistTask(state, t, finalResult);
     pruneTaskMap(state);
   } catch { /* In-memory terminal state remains authoritative if local persistence fails. */ }
+  finally { clearPendingTaskEvidence(t); }
   try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 
@@ -447,13 +462,8 @@ export async function resumeTask(
   // F13: Scope queue/execution metrics to this resumed turn, not the original (possibly hours-old) start.
   t.turnStartedAt = turnStartMs;
   t.promise = runResumedTurnAndFinalize(prep, turnStartMs).catch((err) => {
-    const { result } = buildTerminalFailureResult({
-      taskId: t.taskId, sessionId: t.sessionId, role: t.role, baseRole: t.baseRole, modelUsed: t.modelUsed,
-      fallbackUsed: false, startedAt: turnStartMs, timeoutMs: timeoutMsOverride ?? 120_000,
-      signal: t.abortController.signal, err, logPath: state.runLogs.getLogPath(t.taskId), toolCount: t.toolCount,
-      tokens: emptyTokens(), costUsd: 0, filesChanged: [], warnings: prep.prepWarnings,
-    });
-    finalizeResumedBookkeeping(state, t, result);
+    const result = buildResumePriorFailureResult(prep, err, turnStartMs);
+    finalizeResumedBookkeeping(state, t, result, prep.priorEvidence);
     return result;
   });
   return {

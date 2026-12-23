@@ -1,4 +1,5 @@
 import { redactExcerpt, redactText } from "../security.js";
+import type { LiveTaskLike } from "../live-status.js";
 import type { TaskResult } from "../types.js";
 import { awaitResumeChange, effectiveStallWindowMs, subscribeTaskProgress } from "./helpers.js";
 import type { CompactTaskResultSummary, ManagedTask, RunnerState, ToolCounts, TaskSnapshot } from "./types.js";
@@ -145,6 +146,44 @@ export function toSnapshot(
       resultSummary: !includeResult && !resuming && t.result ? compactResultSummary(t.result) : undefined,
     }),
   };
+}
+
+function toLiveTaskInput(t: ManagedTask): LiveTaskLike {
+  const touched = t.confirmedTouchedPaths instanceof Set ? Array.from(t.confirmedTouchedPaths) : [];
+  const crumbs = t.recentBreadcrumbs ?? [];
+  const latestCrumb = crumbs.length > 0 ? crumbs[crumbs.length - 1] : undefined;
+  return {
+    taskId: t.taskId,
+    role: t.role,
+    baseRole: t.baseRole,
+    modelUsed: t.modelUsed,
+    status: t.status,
+    phase: t.phase,
+    startedAt: t.startedAt,
+    ...(t.execStartedAt !== undefined ? { execStartedAt: t.execStartedAt } : {}),
+    lastEventAt: t.lastEventAt,
+    toolCount: t.toolCount,
+    ...(t.reasoningChars ? { reasoningChars: t.reasoningChars } : {}),
+    ...(t.outputChars ? { outputChars: t.outputChars } : {}),
+    ...(t.activeBackgroundJobs ? { activeBackgroundJobs: t.activeBackgroundJobs } : {}),
+    ...(t.lastTool ? { lastTool: t.lastTool } : {}),
+    ...(t.toolCounts ? { toolCounts: t.toolCounts } : {}),
+    ...(touched.length > 0 ? { touchedFiles: touched, touchedCount: touched.length } : {}),
+    ...(latestCrumb ? { lastBreadcrumb: latestCrumb } : {}),
+    ...(t.pendingQuestion ? { pendingQuestion: t.pendingQuestion } : {}),
+    ...(t.hydratedFromDisk ? { hydratedFromDisk: true } : {}),
+    cwd: t.cwd,
+    ...(t.mcpRoots && t.mcpRoots.length > 0 ? { mcpRoots: [...t.mcpRoots] } : {}),
+  };
+}
+
+/**
+ * Project current managed tasks into the advisory live-status file. Touched
+ * paths and the latest breadcrumb are bounded/redacted by LiveStatusWriter.
+ */
+export function syncLiveStatus(state: RunnerState, opts: { immediate?: boolean } = {}): void {
+  const liveTasks = Array.from(state.tasks.values(), toLiveTaskInput);
+  state.liveStatus.sync(liveTasks, opts);
 }
 
 export function pruneTaskMap(state: RunnerState): void {

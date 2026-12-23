@@ -112,9 +112,13 @@ export function validateAsyncDependencies(
 }
 
 function sourceSuccess(source: HandoffSource): boolean {
+  const structured = {
+    ...(source.verification ? { verification: source.verification } : {}),
+    ...(source.contract ? { contract: source.contract } : {}),
+  };
   return isBatchTaskSuccess({
     status: source.status,
-    ...(source.verification ? { structured: { verification: source.verification } } : {}),
+    ...(Object.keys(structured).length > 0 ? { structured } : {}),
   });
 }
 
@@ -196,11 +200,12 @@ async function resolveDependency(
 function failureMessage(id: string, detail: DependencyDetail): string {
   const source = detail.source, bits = [`status=${source.status}`];
   if (source.verification?.ok === false) bits.push("verification.ok=false");
+  if (source.contract?.ok === false) bits.push("contract.ok=false");
   if (source.pendingQuestion) bits.push("pendingQuestion=true");
   if (source.error) bits.push(`error=${redactText(source.error).slice(0, 300)}`);
   return (
     `Blocked because upstream dependency "${id}" did not complete successfully (${bits.join(", ")}). ` +
-    "Dependency tasks must finish with status=completed and passing verification before this task can start."
+    "Dependency tasks must finish with status=completed and passing verification and output contract before this task can start."
   );
 }
 

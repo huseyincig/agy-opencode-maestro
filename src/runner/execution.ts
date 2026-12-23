@@ -1,5 +1,5 @@
 import type { BatchSlotLimiter } from "../batch.js";
-import { beginAttempt, credentialLabelForModel, finishAttempt, recordSkippedAttempt, statusFromTaskStatus } from "./attempt-ledger.js";
+import { beginAttempt, cloneAttempts, credentialLabelForModel, finishAttempt, recordSkippedAttempt, statusFromTaskStatus } from "./attempt-ledger.js";
 import { getEffectiveRoleConfig } from "../config.js";
 import { classifyErrorCategory } from "../structured.js";
 import { validateWriteScope } from "../locks.js";
@@ -19,6 +19,7 @@ import {
   buildTerminalFailureResult, buildTurnParams, cooldownAction, prepareModelsAndSkills,
   preparePermissionsAndInstructions, safeRunLogAppend, type ExecCtx,
 } from "./execution-helpers.js";
+import { buildOutputContractPromptGuidance, validateOutputContractSchema } from "../output-contract.js";
 import { awaitDependencies, buildDependencyFailureResult, type AwaitDependenciesResult } from "./dependencies.js";
 import { buildHandoffContext, fenceRawUpstreamContext } from "./handoff.js";
 import { buildPartialStructured, collectPartialAttemptEvidence } from "./output.js";
@@ -163,6 +164,7 @@ async function runAttemptWithSlots(
     if (managed.needsReconciliation) throw err;
     // F05: A detected partial boundary violation is terminal — never dispatch another retry session.
     if (ctx.priorBoundaryViolation) throw err;
+    ctx.deadline.pauseStall();
     const recovery = await decideAttemptRecovery({
       err, client: ctx.client, cooldowns: state.cooldowns, goQuotaRotator: state.goQuotaRotator,
       chosenModel, attempt, attemptCandidates: ctx.attemptCandidates, goAccountRotations: ctx.goAccountRotations,
@@ -271,10 +273,14 @@ async function runTurnForAttempt(
   try {
     // F01: Hand off partial writes on every new session, including same-model account recovery at attempt 0.
     await injectAttemptInstructions(ctx, sessionId, buildPartialHandoffInstructions(ctx, ctx.roleInstructions));
-    const params = buildTurnParams(
+    const baseParams = buildTurnParams(
       ctx, sessionId, modelStr, attempt, queueMs, execStartMs,
       (snap) => { attemptPreDirty = snap; }, (ev) => { ssePartial = ev; },
     );
+    const params = {
+      ...baseParams,
+      ...(ctx.input.outputContract ? { outputContract: ctx.input.outputContract } : {}),
+    };
     const runOutcome = await runSessionTurn(ctx.state, params);
     if (shouldRetryAttemptSuccess(ctx, runOutcome)) {
       // runOutcome.tokens/costUsd already include priorTokens/priorCostUsd; adopt them so retryable failures never lose accounting.
@@ -297,7 +303,7 @@ async function runTurnForAttempt(
     }
     const outcomeExt = runOutcome as TaskResult & { tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence; attempts?: import("../run-log-lock.js").PersistedAttemptRecord[] };
     if (outcomeExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, outcomeExt.tokenPresence);
-    if (ctx.managed.attempts) outcomeExt.attempts = [...ctx.managed.attempts];
+    if (ctx.managed.attempts) outcomeExt.attempts = cloneAttempts(ctx.managed.attempts);
     return runOutcome;
   } catch (attemptErr) {
     await handleAttemptFailure(ctx, sessionId, attemptErr, attemptPreDirty, ssePartial);
@@ -320,6 +326,8 @@ async function runTurnForAttempt(
 
 async function runAttempts(ctx: ExecCtx): Promise<TaskResult> {
   for (let attempt = 0; attempt < ctx.attemptCandidates.length; attempt++) {
+    // Waiting for slots/cooldown/Go-rotation between attempts must not trip the active stall watchdog.
+    ctx.deadline.pauseStall();
     const chosenModel = ctx.attemptCandidates[attempt];
     const modelStr = formatModelRef(chosenModel);
     const modelBaseKey = `${chosenModel.providerID}/${chosenModel.modelID}`;
@@ -432,10 +440,19 @@ export async function executeManaged(
   if (dependency.failure) return finalizeDependencyFailure(state, managed, dependency.failure);
   const ctx = createExecContext(state, managed, dependency.input, batchLimiter);
   try {
+    if (dependency.input.outputContract !== undefined) {
+      const contractCheck = validateOutputContractSchema(dependency.input.outputContract);
+      if (!contractCheck.ok) {
+        throw new Error(`Invalid outputContract: ${contractCheck.errors.join("; ")}`);
+      }
+    }
     await prepareRouting(ctx);
     prepareInputContexts(ctx);
     await prepareModelsAndSkills(ctx);
     await preparePermissionsAndInstructions(ctx);
+    if (ctx.input.outputContract) {
+      ctx.roleInstructions = `${ctx.roleInstructions}\n\n${buildOutputContractPromptGuidance(ctx.input.outputContract)}`;
+    }
     return await runAttempts(ctx);
   } catch (err) {
     return await finalizeTaskError(ctx, err);

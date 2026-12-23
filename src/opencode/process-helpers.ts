@@ -248,7 +248,7 @@ function supportsModelTools(raw: Record<string, unknown>): boolean {
   const modelType = typeof raw.type === "string" ? raw.type.toLowerCase() : "chat";
   const isChat = modelType === "chat" || modelType === "";
   const cap = raw.capabilities as Record<string, unknown> | undefined;
-  return isChat && (cap ? cap.tools === true : raw.tool_call === true);
+  return isChat && (typeof cap?.tools === "boolean" ? cap.tools : raw.tool_call === true);
 }
 
 function variantId(entry: unknown): string | null {

@@ -90,6 +90,7 @@ export class OpenCodeDaemonManager {
   private shutdownPromise: Promise<void> | null = null;
   private shuttingDown = false;
   private managedChild: ChildProcess | null = null;
+  private managedChildStartId: string | undefined;
   readonly orphanWarnings: string[] = [];
   readonly orphanReapPromise: Promise<void>;
   constructor(opts: { dataDir: string; env?: NodeJS.ProcessEnv }) {
@@ -126,7 +127,14 @@ export class OpenCodeDaemonManager {
     }
     return true;
   }
-  private removeDaemonStateFile(): void { try { fs.unlinkSync(this.daemonStatePath); } catch { /* ignore */ } }
+  private removeOwnedDaemonState(childPid: number | undefined, expectedStartId?: string): void {
+    // N48 + E2-05: Only unlink daemon.json if it still records this exact owned PID and start identity.
+    if (!childPid || !fs.existsSync(this.daemonStatePath)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.daemonStatePath, "utf8")) as { pid?: unknown; startId?: unknown };
+      if (parsed.pid === childPid && parsed.startId === expectedStartId) fs.unlinkSync(this.daemonStatePath);
+    } catch { /* preserve unreadable or foreign owner state */ }
+  }
   /**
    * F12 + F71: Only signal an orphan PID when the recorded start identity AND the exact
    * `opencode serve` command line both match. Legacy records without a start identity are
@@ -138,7 +146,7 @@ export class OpenCodeDaemonManager {
     if (!state) return;
     if (this.isOwnerProcessAlive(state)) return;
     if (!isPidRunning(state.pid)) {
-      this.removeDaemonStateFile();
+      this.removeOwnedDaemonState(state.pid, state.startId);
       return;
     }
     if (!state.startId) {
@@ -151,7 +159,7 @@ export class OpenCodeDaemonManager {
     }
     const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1000 });
     if (exited) {
-      this.removeDaemonStateFile();
+      this.removeOwnedDaemonState(state.pid, state.startId);
       return;
     }
     this.orphanWarnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
@@ -206,14 +214,17 @@ export class OpenCodeDaemonManager {
     if (!active) return null;
     const isManaged = active.source === "managed";
     const evaluation = await this.evaluateEndpointHealth(active, isManaged);
+    this.assertNotShuttingDown();
     if (evaluation.endpoint) return evaluation.endpoint;
     if (evaluation.failure === "version") {
       this.activeEndpoint = null;
       if (isManaged && this.managedChild) await this.terminateManagedChild(this.managedChild);
+      this.assertNotShuttingDown();
       throw new Error(`OpenCode endpoint ${active.url} is no longer a supported OpenCode v2.x server; refusing cached endpoint.`);
     }
     if (evaluation.failure === "timeout" && isManaged && this.isManagedChildAlive()) {
       const recovered = await this.graceRecoverManagedEndpoint(active);
+      this.assertNotShuttingDown();
       if (recovered) return recovered;
     }
     // F33: never return a cached endpoint after a failed health recheck.
@@ -221,12 +232,14 @@ export class OpenCodeDaemonManager {
     if (isManaged && this.managedChild && evaluation.failure !== "timeout") {
       await this.terminateManagedChild(this.managedChild);
     }
+    this.assertNotShuttingDown();
     return null;
   }
   async ensureEndpoint(): Promise<DaemonEndpoint> {
     this.assertNotShuttingDown();
     // Let orphan recovery finish before any new state is written, avoiding stale-state races.
     await this.orphanReapPromise;
+    this.assertNotShuttingDown();
     if (this.inflightEnsure) {
       return this.inflightEnsure;
     }
@@ -249,11 +262,14 @@ export class OpenCodeDaemonManager {
     }
   }
   private async resolveOrStartEndpoint(): Promise<DaemonEndpoint> {
+    this.assertNotShuttingDown();
     // 1. Explicit env override
     const envEndpoint = await this.resolveEnvEndpoint();
+    this.assertNotShuttingDown();
     if (envEndpoint) return envEndpoint;
     // 2. Discover running local OpenCode v2 background service
     const serviceEndpoint = await this.resolveServiceEndpoint();
+    this.assertNotShuttingDown();
     if (serviceEndpoint) return serviceEndpoint;
     // 3. Spawn a private authenticated loopback OpenCode v2 server
     return this.startManagedEndpoint();
@@ -268,6 +284,7 @@ export class OpenCodeDaemonManager {
       this.env.OPENCODE_SERVER_USERNAME || "opencode",
     );
     const check = await isEndpointHealthy(url, headers);
+    this.assertNotShuttingDown();
     if (!check.ok) {
       throw new Error(`OPENCODE_SERVER_URL (${url}) is unreachable or failed /api/info health check.`);
     }
@@ -280,12 +297,14 @@ export class OpenCodeDaemonManager {
     if (!reg) return null;
     const headers = buildAuthHeaders(reg.password, undefined, reg.username);
     const check = await isEndpointHealthy(reg.url, headers);
+    this.assertNotShuttingDown();
     if (!check.ok) return null;
     this.assertV2Version(check.version, `OpenCode service (${reg.url})`);
     this.activeEndpoint = { url: reg.url, headers, source: "service", pid: reg.pid };
     return this.activeEndpoint;
   }
   private async startManagedEndpoint(): Promise<DaemonEndpoint> {
+    this.assertNotShuttingDown();
     const binary = resolveOpencodeBinary(this.env);
     if (!binary) {
       throw new Error("OpenCode v2 binary not found in PATH or standard locations. Install OpenCode v2 (https://opencode.ai) or set OPENCODE_SERVER_URL.");
@@ -296,11 +315,13 @@ export class OpenCodeDaemonManager {
     }
     if (this.managedChild) {
       const { exited } = await this.terminateManagedChild(this.managedChild);
+      this.assertNotShuttingDown();
       if (!exited) {
         throw new Error("Previous managed OpenCode daemon could not be confirmed terminated before restart.");
       }
     }
     const port = await findFreeNonReservedPort();
+    this.assertNotShuttingDown();
     const password = crypto.randomBytes(24).toString("hex");
     const url = `http://127.0.0.1:${port}`;
     const headers = buildAuthHeaders(password, undefined, "opencode");
@@ -308,6 +329,7 @@ export class OpenCodeDaemonManager {
     return this.waitForManagedEndpoint(spawned, binary, url, headers);
   }
   private spawnManagedServer(binary: string, port: number, password: string): ManagedSpawn {
+    this.assertNotShuttingDown();
     const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
       stdio: ["ignore", "pipe", "pipe"], shell: false, detached: process.platform !== "win32",
       env: { ...this.env, OPENCODE_PASSWORD: password },
@@ -359,26 +381,42 @@ export class OpenCodeDaemonManager {
       throw new Error(`OpenCode live server version "${liveVer.version ?? "unknown"}" at ${url} is not compatible; requires v2.x.`);
     }
     await this.hydrateModelCatalog(url, headers);
+    if (this.shuttingDown) {
+      await this.terminateManagedChild(child);
+      throw new Error("OpenCode daemon startup aborted due to shutdown.");
+    }
     this.writeManagedDaemonState(child, url);
     this.activeEndpoint = { url, headers, source: "managed", pid: child.pid };
     return true;
   }
   private async hydrateModelCatalog(url: string, headers: Record<string, string>): Promise<void> {
     const hydrateUntil = Date.now() + 3500;
+    let providerProbed = false;
     while (Date.now() < hydrateUntil && !this.shuttingDown) {
+      let emptyModels = false;
       try {
         const mRes = await fetch(`${url}/api/model`, { headers, signal: AbortSignal.timeout(1000) });
         if (mRes.ok) {
           const payload = (await mRes.json()) as { data?: unknown } | unknown[];
           const arr = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
           if (arr.length > 0) break;
+          emptyModels = true;
         }
       } catch { /* retry until hydrated */ }
+      if (emptyModels && !providerProbed) {
+        providerProbed = true;
+        try {
+          const pRes = await fetch(`${url}/api/provider`, { headers, signal: AbortSignal.timeout(1000) });
+          await pRes.body?.cancel().catch(() => undefined);
+        } catch { /* best-effort provider hydration; re-check model next */ }
+        continue;
+      }
       await sleep(250);
     }
   }
   private writeManagedDaemonState(child: ChildProcess, url?: string): void {
     const startId = child.pid ? getProcessStartIdentity(child.pid) : null;
+    if (startId) this.managedChildStartId = startId;
     const ownerStartId = getProcessStartIdentity(process.pid);
     const state: Record<string, unknown> = {
       pid: child.pid,
@@ -404,6 +442,7 @@ export class OpenCodeDaemonManager {
     try {
       const endpoint = await this.ensureEndpoint();
       const infoCheck = await isEndpointHealthy(endpoint.url, endpoint.headers, 2500);
+      this.assertNotShuttingDown();
       if (!infoCheck.ok) {
         // F33: a failed live recheck must not be reported as a healthy cached endpoint.
         return {
@@ -427,20 +466,16 @@ export class OpenCodeDaemonManager {
       return { binary, version: ver.version, v2Compatible: isSupportedV2Major(ver.major), endpoint: null, error: redactText((err as Error).message) };
     }
   }
-  private removeOwnedDaemonState(childPid: number | undefined): void {
-    // N48: Only unlink daemon.json if it still records this exact managed child PID.
-    if (!childPid || !fs.existsSync(this.daemonStatePath)) return;
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.daemonStatePath, "utf8")) as { pid?: unknown };
-      if (parsed.pid === childPid) fs.unlinkSync(this.daemonStatePath);
-    } catch { /* preserve unreadable or foreign owner state */ }
-  }
   private async terminateManagedChild(child: ChildProcess): Promise<{ exited: boolean }> {
     // D038: Confirm exit BEFORE clearing managedChild ownership or removing daemonStatePath.
+    const expectedStartId = this.managedChild === child ? this.managedChildStartId : undefined;
     const { exited } = await terminateOwnedProcess(child);
     if (exited) {
-      if (this.managedChild === child) this.managedChild = null;
-      this.removeOwnedDaemonState(child.pid);
+      if (this.managedChild === child) {
+        this.managedChild = null;
+        this.managedChildStartId = undefined;
+      }
+      this.removeOwnedDaemonState(child.pid, expectedStartId);
     } else {
       this.orphanWarnings.push(`Managed OpenCode daemon PID ${child.pid ?? "unknown"} could not be confirmed terminated after SIGKILL.`);
     }

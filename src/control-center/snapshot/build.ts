@@ -3,11 +3,12 @@ import path from "node:path";
 import { redactText, resolveCanonicalPath } from "../../security.js";
 import { buildWorkspaceId } from "../security/project.js";
 import { createIndexReader, type IndexedRecord } from "../readers/index-file.js";
+import { readBatchManifests } from "../readers/batches.js";
 import { readLiveSnapshots, type LiveInstanceSnapshot } from "../readers/live-files.js";
 import type { LeaseSummary } from "../readers/locks.js";
 import { formatCostDisplay } from "../metrics/stats.js";
 import type {
-  AttentionItem, AttentionKind, ControlCenterSnapshot, SnapshotInstance, SnapshotLease,
+  AttentionItem, AttentionKind, ControlCenterSnapshot, SnapshotBatchManifest, SnapshotInstance, SnapshotLease,
   SnapshotLiveTask, SnapshotTaskSummary, SnapshotWorkspace, TokenField, TokenUsageSnapshot,
 } from "./types.js";
 
@@ -60,21 +61,51 @@ function strArray(v: unknown, maxItems: number, maxChars: number): string[] | un
   if (!Array.isArray(v)) return undefined;
   return v.filter((x): x is string => typeof x === "string").slice(0, maxItems).map((x) => redactText(x).slice(0, maxChars));
 }
-function workspaceIdFor(auth: SnapshotAuthorizer | null | undefined, ...candidates: unknown[]): string | null {
-  if (!auth) {
-    // No authorizer supplied: still emit opaque ids for the candidate roots.
-    for (const c of candidates) {
-      if (typeof c !== "string" || !c.trim()) continue;
-      try { return buildWorkspaceId(resolveCanonicalPath(c)); } catch { continue; }
-    }
-    return null;
+function safeTouchedPath(raw: string): boolean {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+function cleanLiveToolCounts(v: unknown): SnapshotLiveTask["toolCounts"] | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const rec = v as AnyRecord;
+  const n = (x: unknown): number => {
+    const value = finiteNum(x);
+    return value === null ? 0 : Math.max(0, Math.trunc(value));
+  };
+  const counts = { read: n(rec.read), write: n(rec.write), shell: n(rec.shell), other: n(rec.other) };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : undefined;
+}
+function cleanTouchedPaths(v: unknown): { touchedFiles?: string[]; safeCount: number } {
+  if (!Array.isArray(v)) return { safeCount: 0 };
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || !safeTouchedPath(trimmed)) continue;
+    const cleaned = redactText(trimmed).slice(0, 120);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
   }
+  return {
+    ...(out.length > 0 ? { touchedFiles: out.slice(0, 8) } : {}),
+    safeCount: out.length,
+  };
+}
+function workspaceIdFor(auth: SnapshotAuthorizer | null | undefined, ...candidates: unknown[]): string | null {
   for (const c of candidates) {
     if (typeof c !== "string" || !c.trim()) continue;
+    const candidate = c.trim();
+    if (/^ws_[0-9a-f]{24}$/.test(candidate)) return candidate;
+    if (!auth) {
+      // No authorizer supplied: still emit opaque ids for the candidate roots.
+      try { return buildWorkspaceId(resolveCanonicalPath(candidate)); } catch { continue; }
+    }
     for (const name of ["workspaceIdForPath", "workspaceIdForCwd"] as const) {
       const fn: ((candidate: string) => string | null) | undefined = auth[name];
       if (typeof fn !== "function") continue;
-      try { const id = fn.call(auth, c); if (id) return id; } catch { /* next candidate */ }
+      try { const id = fn.call(auth, candidate); if (id) return id; } catch { /* next candidate */ }
     }
   }
   return null;
@@ -85,8 +116,12 @@ function tokensSnapshot(rec: AnyRecord): TokenUsageSnapshot {
   const field = (n: string): number | null => (omitted.has(n) ? null : finiteNum(tokens[n]));
   const [input, output, reasoning, cacheRead, cacheWrite] =
     [field("input"), field("output"), field("reasoning"), field("cacheRead"), field("cacheWrite")];
-  const total = finiteNum(tokens.total) ?? (input !== null && output !== null && reasoning !== null && cacheRead !== null && cacheWrite !== null
-    ? input + output + reasoning + cacheRead + cacheWrite : null);
+  const hasPresence = Boolean(rec.tokenPresence && typeof rec.tokenPresence === "object");
+  const allOmitted = input === null && output === null && reasoning === null && cacheRead === null && cacheWrite === null;
+  const total = hasPresence && allOmitted
+    ? null
+    : finiteNum(tokens.total) ?? (input !== null && output !== null && reasoning !== null && cacheRead !== null && cacheWrite !== null
+      ? input + output + reasoning + cacheRead + cacheWrite : null);
   return { input, output, reasoning, cacheRead, cacheWrite, total };
 }
 function tokenPresence(rec: AnyRecord) {
@@ -159,6 +194,7 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
   const provenance = rec.costProvenance === "measured" ? "measured" : "unknown" as const;
   const costUsd = finiteNum(rec.costUsd);
   const turnGeneration = finiteNum(rec.turnGeneration);
+  const filesChangedAll = Array.isArray(rec.filesChanged) ? rec.filesChanged.filter((x: unknown): x is string => typeof x === "string") : [];
   const filesChanged = strArray(rec.filesChanged, 100, 500) ?? [];
   const verification = rec.verification && typeof rec.verification === "object" ? {
     ok: typeof rec.verification.ok === "boolean" ? rec.verification.ok : null,
@@ -192,7 +228,7 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200), skillsUsed: strArray(rec.skillsUsed, 50, 200),
     verification, worktreeStatus: { integrationState }, integrationState, acceptance: "unobservable",
     fallbackUsed: typeof rec.fallbackUsed === "boolean" ? rec.fallbackUsed : undefined,
-    fallbackReason: cleanStr(rec.fallbackReason, 500), filesChanged, filesChangedCount: filesChanged.length,
+    fallbackReason: cleanStr(rec.fallbackReason, 500), filesChanged, filesChangedCount: filesChangedAll.length,
     summaryExcerpt: cleanStr(rec.summaryExcerpt, 1000) ?? undefined,
     collaborationGroupId: typeof rec.collaborationGroupId === "string" ? rec.collaborationGroupId : null,
     batchId: typeof rec.batchId === "string" ? rec.batchId : null,
@@ -212,6 +248,14 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
 }
 function liveToSnapshotTask(inst: LiveInstanceSnapshot, task: AnyRecord, auth: SnapshotAuthorizer | null | undefined): SnapshotLiveTask {
   const stale = task.stale === true || inst.stale === true;
+  const toolCounts = cleanLiveToolCounts(task.toolCounts);
+  const touched = cleanTouchedPaths(task.touchedFiles);
+  const rawTouchedCount = finiteNum(task.touchedCount);
+  const touchedCount = Math.max(
+    rawTouchedCount === null ? 0 : Math.max(0, Math.trunc(rawTouchedCount)),
+    touched.safeCount,
+  );
+  const lastBreadcrumb = cleanStr(task.lastBreadcrumb, 120);
   return {
     taskId: String(task.taskId ?? ""), instanceId: inst.instanceId, workspaceId: workspaceIdFor(auth, task.cwd),
     role: String(task.role ?? ""), baseRole: String(task.baseRole ?? task.role ?? ""), modelUsed: String(task.modelUsed ?? ""),
@@ -220,6 +264,10 @@ function liveToSnapshotTask(inst: LiveInstanceSnapshot, task: AnyRecord, auth: S
     lastEventAt: finiteNum(task.lastEventAt) ?? finiteNum(task.startedAt) ?? 0, toolCount: finiteNum(task.toolCount),
     reasoningChars: finiteNum(task.reasoningChars), outputChars: finiteNum(task.outputChars),
     ...(task.activeBackgroundJobs !== undefined ? { activeBackgroundJobs: finiteNum(task.activeBackgroundJobs) } : {}),
+    ...(toolCounts ? { toolCounts } : {}),
+    ...(touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {}),
+    ...(touchedCount > 0 ? { touchedCount } : {}),
+    ...(lastBreadcrumb ? { lastBreadcrumb } : {}),
     lastTool: cleanStr(task.lastTool, 48), pendingQuestion: cleanStr(task.pendingQuestion, 80),
     stale, liveness: stale ? (inst.liveness ?? "stale") : (inst.liveness ?? "unknown"),
   };
@@ -233,7 +281,7 @@ function synthesizeFromLive(lt: SnapshotLiveTask): SnapshotTaskSummary {
     tokens: { input: null, output: null, reasoning: null, cacheRead: null, cacheWrite: null, total: null }, tokenPresence: null,
     costUsd: null, costProvenance: "unknown", costDisplay: formatCostDisplay(null, "unknown"), error: null, errorCategory: null,
     boundaryViolation: false, needsReconciliation: false, pendingQuestion: lt.pendingQuestion, turnGeneration: null,
-    turnGenerationLegacy: false, sessionId: null, sessionReused: false, storageTier: "hot", verification: null,
+    turnGenerationLegacy: false, sessionId: null, sessionReused: null, storageTier: "hot", verification: null,
     worktreeStatus: { integrationState: null }, integrationState: null, acceptance: "unobservable",
     filesChanged: [], filesChangedCount: 0, collaborationGroupId: null, batchId: null, batchItemId: null, batchWave: null,
     rotationReason: null, liveStatus: lt.status, livePhase: lt.phase, lastEventAt: lt.lastEventAt, source: "live",
@@ -340,6 +388,33 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
     } else tasksById.set(lt.taskId, synthesizeFromLive(lt));
   }
   const tasks = [...tasksById.values()].sort((a, b) => (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0) || a.taskId.localeCompare(b.taskId));
+  const retainedTaskIds = new Set(tasks.map((task) => task.taskId));
+  const batchFilter = restrictToAuthorizer && allowedWorkspaceIds !== null
+    ? { allowedWorkspaces: [...allowedWorkspaceIds] }
+    : undefined;
+  const batches: SnapshotBatchManifest[] = readBatchManifests(dataDir, batchFilter).flatMap((manifest) => {
+    const manifestWsId = workspaceIdFor(auth, manifest.workspaceId);
+    const mappedItems = manifest.items.flatMap((item) => {
+      const itemWsId = workspaceIdFor(auth, item.workspaceId, manifest.workspaceId);
+      if (restrictToAuthorizer && !isAllowedWorkspace(itemWsId)) return [];
+      return [{
+        ...item,
+        workspaceId: itemWsId,
+        taskAvailable: Boolean(item.taskId && retainedTaskIds.has(item.taskId)),
+      }];
+    });
+    if (restrictToAuthorizer && mappedItems.length === 0) return [];
+    const retainedIds = new Set(mappedItems.map((item) => item.itemId));
+    const items = restrictToAuthorizer
+      ? mappedItems.map((item) => ({ ...item, dependsOn: item.dependsOn.filter((dep) => retainedIds.has(dep)) }))
+      : mappedItems;
+    const plannedWaves = restrictToAuthorizer
+      ? manifest.plannedWaves.map((wave) => wave.filter((id) => retainedIds.has(id))).filter((wave) => wave.length > 0)
+      : manifest.plannedWaves;
+    const workspaceId = !restrictToAuthorizer || isAllowedWorkspace(manifestWsId)
+      ? manifestWsId : (items[0]?.workspaceId ?? null);
+    return [{ ...manifest, workspaceId, plannedWaves, items }];
+  });
   const liveTasks = [...liveByTask.values()].sort((a, b) => b.lastEventAt - a.lastEventAt || a.taskId.localeCompare(b.taskId));
   const leases: SnapshotLease[] = (opts.leases ?? []).map((raw) => {
     const rec = raw as AnyRecord;
@@ -386,7 +461,7 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
   const hotCount = tasks.filter((t) => t.storageTier === "hot").length;
   return {
     seq: opts.seq ?? 0, asOf: nowMs, degraded: index.degraded, workspaces, instances, tasks, taskSummaries: tasks,
-    liveTasks, leases, attention, attentionItems: attention,
+    batches, liveTasks, leases, attention, attentionItems: attention,
     retentionStats: { hotCount, coldCount: tasks.length - hotCount, totalRetained: tasks.length, indexBytes: index.indexBytes },
     counts: { totalTasks: tasks.length, liveTasks: liveTasks.length, instances: instances.length, leases: leases.length, workspaces: workspaces.length, attention: attention.length, hotCount, coldCount: tasks.length - hotCount },
     sources: { indexAsOf: nowMs, liveAsOf: instances.reduce((m, i) => Math.max(m, i.updatedAt), 0) || null, leasesAsOf: nowMs },

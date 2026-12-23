@@ -38,13 +38,14 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
 };
 
 const POSIX_ABS_PATH_RE =
-  /(?:^|(?<=[\s"'`(\[=:]))\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]*/g;
+  /(?<![A-Za-z0-9_./:~-])\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]*/g;
 const WIN_ABS_PATH_RE = /\b[A-Za-z]:\\[^\s"'`)\],;]*/g;
+const WIN_UNC_PATH_RE = /\\\\[^\s"'`)\],;]+/g;
 
 export function sanitizeApiMessage(message: string): string {
   let out = redactText(String(message ?? "Internal error"));
   out = out.replace(/\b(password|passwd|secret|token|api[_-]?key|private[_-]?key)\s*[:=]\s*\S+/gi, "$1=[REDACTED]");
-  out = out.replace(POSIX_ABS_PATH_RE, "<path>").replace(WIN_ABS_PATH_RE, "<path>");
+  out = out.replace(POSIX_ABS_PATH_RE, "<path>").replace(WIN_ABS_PATH_RE, "<path>").replace(WIN_UNC_PATH_RE, "<path>");
   out = out.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   return out.slice(0, 500) || "Internal error";
 }

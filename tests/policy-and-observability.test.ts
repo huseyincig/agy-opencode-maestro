@@ -51,7 +51,7 @@ describe("policy boundaries, worktree config & runtime observability", () => {
 
     fs.writeFileSync(
       path.join(workDir, ".agy-opencode.json"),
-      JSON.stringify({ roles: { coder: { instructions: "UNCOMMITTED-WORKSPACE-MARKER" } } }),
+      JSON.stringify({ roles: { coder: { outputFormat: "bullets" } } }),
       "utf8",
     );
 
@@ -101,7 +101,7 @@ describe("policy boundaries, worktree config & runtime observability", () => {
     expect(res.status).toBe("completed");
     expect(res.worktreePath).toBeTruthy();
     expect(createdInDir).toBe(res.worktreePath);
-    expect(capturedInstruction).toContain("UNCOMMITTED-WORKSPACE-MARKER");
+    expect(capturedInstruction).toContain("Respond with concise, high-signal bullet points.");
 
     const wts = runner.listWorktrees();
     expect(wts.some((w) => w.taskId === res.taskId && w.dirty)).toBe(true);

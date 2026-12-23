@@ -45,6 +45,7 @@ export function DagView({
           viewBox={`0 0 ${totalWidth} ${totalHeight}`}
           width={totalWidth}
           height={Math.max(totalHeight, 80)}
+          style={{ width: `${totalWidth}px`, maxWidth: "none" }}
           role="group"
           aria-label={`Dependency graph, ${layout.nodes.length} nodes, ${layout.edgeCount} edges`}
         >
@@ -59,17 +60,18 @@ export function DagView({
           ))}
           {layout.nodes.map((node) => {
             const isActive = node.taskId === activeTaskId;
+            const clickable = onSelect !== undefined && node.selectable !== false;
             return (
               <g
                 key={node.taskId}
-                role={onSelect ? "button" : undefined}
-                tabIndex={onSelect ? 0 : undefined}
+                role={clickable ? "button" : undefined}
+                tabIndex={clickable ? 0 : undefined}
                 aria-label={`${node.label}, ${node.status}`}
                 aria-current={isActive ? "true" : undefined}
-                style={{ cursor: onSelect ? "pointer" : "default" }}
-                onClick={onSelect ? () => onSelect(node.taskId) : undefined}
+                style={{ cursor: clickable ? "pointer" : "default" }}
+                onClick={clickable && onSelect ? () => onSelect(node.taskId) : undefined}
                 onKeyDown={
-                  onSelect
+                  clickable && onSelect
                     ? (e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();

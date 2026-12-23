@@ -158,6 +158,7 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
         sendError(res, new ApiError("unauthorized", "Unauthorized"));
         return;
       }
+      auth.clearLockout();
       sendJson(res, 200, { ok: true, bootstrapCode: auth.issueBootstrapCode(), ttlSec: Math.ceil(auth.getBootstrapTtlMs() / 1000) });
       return;
     }

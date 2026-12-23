@@ -115,6 +115,7 @@ export interface StreamHandlers {
   onDelta: (data: unknown, seq: number | null) => void;
   onResync: () => void;
   onStateChange: (state: ConnectionState) => void;
+  onAuthExpired?: () => void;
 }
 
 export interface StreamHandle {
@@ -195,11 +196,27 @@ export function connectEventStream(url: string, handlers: StreamHandlers): Strea
     source.onerror = () => {
       source?.close();
       source = null;
-      if (!closed) {
-        handlers.onStateChange("reconnecting");
-        schedule();
-      }
+      if (closed) return;
+      handlers.onStateChange("reconnecting");
+      void probeSessionAfterError();
     };
+  };
+
+  const probeSessionAfterError = async (): Promise<void> => {
+    if (closed) return;
+    try {
+      await apiFetch<unknown>("/api/capabilities");
+    } catch (err) {
+      if (closed) return;
+      if (err instanceof ApiError && err.status === 401) {
+        closed = true;
+        clearTimer();
+        handlers.onStateChange("offline");
+        handlers.onAuthExpired?.();
+        return;
+      }
+    }
+    if (!closed) schedule();
   };
 
   const schedule = (): void => {

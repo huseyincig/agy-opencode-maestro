@@ -210,10 +210,19 @@ function resolveMcpAllows(options: CompileRolePermissionsOptions, def: RoleDefin
   );
 }
 
+function isReservedNonMcpAction(rawAction: string): boolean {
+  const normalized = rawAction.trim().toLowerCase();
+  if (!normalized || normalized === "*" || normalized === "**") return true;
+  for (const reserved of RESERVED_NON_MCP_ACTIONS) {
+    if (matchesGlobPattern(reserved, normalized)) return true;
+  }
+  return false;
+}
+
 function pushMcpAllowRules(rules: PermissionRule[], mcpAllows: string[]): void {
   for (const rawAction of mcpAllows) {
     const mcpAction = rawAction.trim();
-    if (!mcpAction || RESERVED_NON_MCP_ACTIONS.has(mcpAction.toLowerCase())) continue;
+    if (!mcpAction || isReservedNonMcpAction(mcpAction)) continue;
     rules.push({ action: mcpAction, resource: "*", effect: "allow" });
   }
 }

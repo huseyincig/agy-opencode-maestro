@@ -154,7 +154,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
       "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/hy4-flash#high",
     ],
     defaultSkills: ["codebase-investigation"],
     defaultWriteGlobs: [],
@@ -165,11 +164,10 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     name: "architect",
     description:
       "Read-only systems architect for technical solution design, component boundaries, algorithms, performance, scalability, trade-offs, and blind diff reviews.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
+    defaultModel: "opencode-go/muse-ember-1.1#max",
+    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash",
+      "opencode-go/deepseek-v4.1-flash#max",
     ],
     defaultSkills: ["architecture-review"],
     defaultWriteGlobs: [],
@@ -184,7 +182,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
       "opencode-go/deepseek-v4.1-flash#max",
-      "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["security-assessment"],
     defaultWriteGlobs: [],
@@ -199,7 +196,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
       "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["implementation-verification"],
     defaultWriteGlobs: ["**/*"],
@@ -214,7 +210,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
       "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash",
     ],
     defaultSkills: ["interface-design"],
     defaultWriteGlobs: ["**/*"],
@@ -229,7 +224,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: "none", balanced: "high", deep: "high" },
     defaultFallbacks: [
       "opencode-go/muse-ember-1.1#high",
-      "opencode-go/deepseek-v4.1-flash#low",
     ],
     defaultSkills: ["technical-writing"],
     defaultWriteGlobs: [...DEFAULT_WRITER_GLOBS],
@@ -244,7 +238,6 @@ export const ROLE_DEFINITIONS: Record<RoleName, RoleDefinition> = {
     defaultVariantsByEffort: { fast: null, balanced: null, deep: null },
     defaultFallbacks: [
       "opencode-go/muse-ember-1.1#high",
-      "opencode-go/hy4-flash#high",
     ],
     defaultSkills: ["interface-inspection"],
     defaultWriteGlobs: [],

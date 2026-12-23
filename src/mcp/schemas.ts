@@ -24,7 +24,7 @@ export const GitDiffScopeSchema = z.object({
     .min(4_000)
     .max(200_000)
     .optional()
-    .describe("Max characters for the captured diff body (default 64000)."),
+    .describe("Max characters for the captured diff body (default from global.diffMaxChars, 128000)."),
 });
 
 export const TaskPayloadFields = {
@@ -89,6 +89,10 @@ export const TaskPayloadFields = {
       "Optional hard execution timeout in ms (1000–1800000). Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap.",
     ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
+  outputContract: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight."),
 };
 
 export const BatchItemSchema = z.object({

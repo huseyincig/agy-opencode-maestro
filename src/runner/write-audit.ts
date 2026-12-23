@@ -121,7 +121,12 @@ function resolveGitTopLevel(execDir: string): string | null {
   }
 }
 
-function normalizeGitRootPath(execDir: string, gitRoot: string | null, rawPath: string): { norm: string; full: string } {
+function normalizeGitRootPath(
+  execDir: string,
+  gitRoot: string | null,
+  rawPath: string,
+  rootRelative = false,
+): { norm: string; full: string } {
   // F40 + N30: Preserve leading/trailing spaces, POSIX backslashes, and lexical symlink names.
   const candidate = toPlatformSlashes(rawPath).replace(/^\.\//, "");
   const realExecDir = resolveCanonicalPath(execDir);
@@ -131,26 +136,25 @@ function normalizeGitRootPath(execDir: string, gitRoot: string | null, rawPath: 
     const rel = toPlatformSlashes(path.relative(realExecDir, abs)).replace(/^\.\//, "");
     return { norm: rel, full: abs };
   }
-  let base = realExecDir;
-  if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
-    const relSub = toPlatformSlashes(path.relative(gitRoot, realExecDir)).replace(/^\.\//, "");
-    const gitCandidate = path.resolve(gitRoot, candidate);
-    const execCandidate = path.resolve(realExecDir, candidate);
-    if (
-      (relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`))) ||
-      (fs.existsSync(gitCandidate) && !fs.existsSync(execCandidate))
-    ) {
-      base = gitRoot;
-    }
+  const repoRoot = gitRoot ?? realExecDir;
+  let full: string;
+  if (rootRelative) {
+    full = path.resolve(repoRoot, candidate);
+  } else {
+    const relSub = gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)
+      ? toPlatformSlashes(path.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "")
+      : "";
+    const repoPrefixed = Boolean(relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)));
+    full = path.resolve(repoPrefixed ? repoRoot : realExecDir, candidate);
   }
-  const full = path.resolve(base, candidate);
   const rel = toPlatformSlashes(path.relative(realExecDir, full)).replace(/^\.\//, "");
   return { norm: rel, full };
 }
 
 function readPorcelainTokens(execDir: string): string[] {
   // D012: Use NUL-delimited `-z` output so filenames with quotes, spaces, Unicode, or newlines parse losslessly.
-  const out = execFileSync("git", ["status", "--porcelain", "-uall", "-z"], {
+  // Force repo-root-relative paths so normalizeGitRootPath attribution is deterministic from subdirectories.
+  const out = execFileSync("git", ["-c", "status.relativePaths=false", "status", "--porcelain", "-uall", "-z"], {
     cwd: execDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -181,7 +185,7 @@ export function capturePreDirtySnapshot(execDir: string): Map<string, string> {
   try {
     const gitRoot = resolveGitTopLevel(execDir);
     for (const rel of extractDirtyEntries(readPorcelainTokens(execDir))) {
-      const { norm, full } = normalizeGitRootPath(execDir, gitRoot, rel);
+      const { norm, full } = normalizeGitRootPath(execDir, gitRoot, rel, true);
       if (norm) snap.set(norm, fingerprintFile(full));
     }
   } catch {
@@ -395,11 +399,17 @@ function normalizeDiffPaths(
   execDir: string,
   gitRoot: string | null,
 ): string[] {
-  return diffEntries
-    .map(pickDiffEntryPath)
-    .filter((p) => p.length > 0)
-    .map((p) => normalizeGitRootPath(execDir, gitRoot, p).norm)
-    .filter(Boolean);
+  const rawPaths = diffEntries.map(pickDiffEntryPath).filter((p) => p.length > 0);
+  const realExecDir = resolveCanonicalPath(execDir);
+  let repoMode = false;
+  if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
+    const relSub = toPlatformSlashes(path.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "");
+    repoMode = Boolean(relSub && rawPaths.some((p) => {
+      const c = toPlatformSlashes(p).replace(/^\.\//, "");
+      return c === relSub || c.startsWith(`${relSub}/`);
+    }));
+  }
+  return rawPaths.map((p) => normalizeGitRootPath(execDir, gitRoot, p, repoMode).norm).filter(Boolean);
 }
 
 function collectOwnTouchedNorm(opts: AuditSessionOptions, execDir: string): Set<string> {

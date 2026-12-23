@@ -6,6 +6,7 @@ import type { JSX } from "preact";
 import { ApiError, apiFetch } from "../api.js";
 import type { ScopeParams } from "../router.js";
 import { buildSystemViewModel } from "../viewmodel/system.js";
+import type { SystemViewModel } from "../viewmodel/system.js";
 import type { ControlCenterSnapshot } from "../../snapshot/types.js";
 import type { ControlCenterCapabilities } from "../store.js";
 import { Banner, EmptyState, ErrorBox, SkeletonRows } from "../components/States.js";
@@ -20,6 +21,56 @@ interface SystemScreenProps {
 }
 
 const DOCTOR_REFRESH_COOLDOWN_MS = 2000;
+
+export function SystemSummaryGrid(props: { vm: SystemViewModel }): JSX.Element {
+  const { vm } = props;
+  const policy = vm.runtimePolicy;
+  const rawMs = (value: number | null): string | undefined => (value === null ? undefined : `${value} ms`);
+  const rawChars = (value: number | null): string | undefined => (value === null ? undefined : `${value} chars`);
+  return (
+    <div class="cc-grid">
+      <div class="cc-card">
+        <h2 class="cc-card-title">Doctor health</h2>
+        {!vm.doctor.available ? <EmptyState title="Doctor unavailable" body="Health probe returned nothing on this host." /> : (
+          <ul style={{ margin: 0, paddingLeft: "18px" }}>
+            <li>{`Service: ${vm.doctor.serviceHealthyLabel}`}</li>
+            <li>{`Roles: ${vm.doctor.rolesReadyLabel}`}</li>
+            <li>{`OpenCode: ${vm.doctor.opencodeVersionLabel}`}</li>
+            <li>{`Models: ${vm.doctor.modelCountLabel}`}</li>
+            <li>{`OpenCode v2: ${vm.doctor.v2CompatibleLabel}`}</li>
+          </ul>
+        )}
+      </div>
+      <div class="cc-card">
+        <h2 class="cc-card-title">Native tier</h2>
+        <p style={{ margin: "0 0 8px" }}><span class="cc-badge cc-badge-info">{vm.nativeTierLabel}</span></p>
+        <p class="cc-muted" style={{ margin: 0 }}>
+          {vm.nativeTier === 1 ? "Tier 1 — managed service session authority." : vm.nativeTier === 2 ? "Tier 2 — standalone durable sessions." : vm.nativeTier === 3 ? "Tier 3 — disk-only, no live session authority." : "Tier not reported by this host."}
+        </p>
+        <p style={{ margin: "8px 0 0" }}>{`Model catalog: ${vm.modelCatalog.readiness}`}</p>
+      </div>
+      <div class="cc-card">
+        <h2 class="cc-card-title">Retention</h2>
+        <p style={{ margin: "0 0 4px" }}>
+          <span class="cc-badge cc-badge-hot">{`Hot ${vm.retention.hotLabel}`}</span>{` `}
+          <span class="cc-badge cc-badge-cold">{`Cold ${vm.retention.coldLabel}`}</span>
+        </p>
+        <p style={{ margin: 0 }}>{`Index: ${vm.retention.indexSizeLabel} · retained ${vm.retention.totalRetainedLabel} tasks`}</p>
+      </div>
+      <div class="cc-card" aria-label="Runtime policy">
+        <h2 class="cc-card-title">Runtime Policy</h2>
+        <ul style={{ margin: 0, paddingLeft: "18px" }}>
+          <li>{`Max concurrency: ${policy.maxConcurrencyLabel}`}</li>
+          <li title={rawMs(policy.stallThresholdMs)}>{`Stall threshold: ${policy.stallThresholdLabel}`}</li>
+          <li title={rawMs(policy.batchDefaultTimeoutMs)}>{`Batch default timeout: ${policy.batchDefaultTimeoutLabel}`}</li>
+          <li title={rawChars(policy.diffMaxChars)}>{`Diff max chars: ${policy.diffMaxCharsLabel}`}</li>
+          <li>{`Max retained runs: ${policy.maxRetainedRunsLabel}`}</li>
+        </ul>
+        {!policy.available ? <p class="cc-muted" style={{ margin: "6px 0 0" }}>Effective limits not reported by /api/config.</p> : null}
+      </div>
+    </div>
+  );
+}
 
 export function SystemScreen(props: SystemScreenProps): JSX.Element {
   const [doctor, setDoctor] = useState<unknown>(null);
@@ -114,36 +165,7 @@ export function SystemScreen(props: SystemScreenProps): JSX.Element {
         </div>
       ) : null}
 
-      <div class="cc-grid">
-        <div class="cc-card">
-          <h2 class="cc-card-title">Doctor health</h2>
-          {!vm.doctor.available ? <EmptyState title="Doctor unavailable" body="Health probe returned nothing on this host." /> : (
-            <ul style={{ margin: 0, paddingLeft: "18px" }}>
-              <li>{`Service: ${vm.doctor.serviceHealthyLabel}`}</li>
-              <li>{`Roles: ${vm.doctor.rolesReadyLabel}`}</li>
-              <li>{`OpenCode: ${vm.doctor.opencodeVersionLabel}`}</li>
-              <li>{`Models: ${vm.doctor.modelCountLabel}`}</li>
-              <li>{`OpenCode v2: ${vm.doctor.v2CompatibleLabel}`}</li>
-            </ul>
-          )}
-        </div>
-        <div class="cc-card">
-          <h2 class="cc-card-title">Native tier</h2>
-          <p style={{ margin: "0 0 8px" }}><span class="cc-badge cc-badge-info">{vm.nativeTierLabel}</span></p>
-          <p class="cc-muted" style={{ margin: 0 }}>
-            {vm.nativeTier === 1 ? "Tier 1 — managed service session authority." : vm.nativeTier === 2 ? "Tier 2 — standalone durable sessions." : vm.nativeTier === 3 ? "Tier 3 — disk-only, no live session authority." : "Tier not reported by this host."}
-          </p>
-          <p style={{ margin: "8px 0 0" }}>{`Model catalog: ${vm.modelCatalog.readiness}`}</p>
-        </div>
-        <div class="cc-card">
-          <h2 class="cc-card-title">Retention</h2>
-          <p style={{ margin: "0 0 4px" }}>
-            <span class="cc-badge cc-badge-hot">{`Hot ${vm.retention.hotLabel}`}</span>{` `}
-            <span class="cc-badge cc-badge-cold">{`Cold ${vm.retention.coldLabel}`}</span>
-          </p>
-          <p style={{ margin: 0 }}>{`Index: ${vm.retention.indexBytesLabel} bytes · retained ${vm.retention.totalRetained} tasks`}</p>
-        </div>
-      </div>
+      <SystemSummaryGrid vm={vm} />
 
       <div class="cc-card">
         <h2 class="cc-card-title">Effective roles (safe summary)</h2>

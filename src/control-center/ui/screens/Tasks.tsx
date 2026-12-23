@@ -10,6 +10,12 @@ import {
   groupTaskRows,
 } from "../viewmodel/tasks.js";
 import type { GanttWindowKey, TaskGroupMode, TaskRow } from "../viewmodel/tasks.js";
+import {
+  filterBatchManifests,
+  mergeManifestDagNodes,
+  resolveManifestDagSelection,
+} from "../viewmodel/batches.js";
+import type { BatchHistoryCardView, BatchManifestItemView } from "../viewmodel/batches.js";
 import { DagView } from "../components/DagView.js";
 import { GanttView } from "../components/GanttView.js";
 import { scopeHref, TasksLink } from "../components/Links.js";
@@ -21,7 +27,7 @@ import {
   SkeletonRows,
   ValueMissing,
 } from "../components/States.js";
-import { dayKey, formatAgo, formatClock, formatDateTime, formatDuration, shortId } from "../format.js";
+import { dayKey, formatAgo, formatClock, formatDateTime, formatDuration, formatTokens, shortId } from "../format.js";
 
 interface TasksScreenProps {
   snapshot: ControlCenterSnapshot | null;
@@ -54,6 +60,124 @@ function statusTone(status: string): string {
   return "cc-badge cc-badge-neutral";
 }
 
+function manifestStatusTone(status: string): string {
+  if (status === "completed" || status === "running") return "cc-badge cc-badge-ok";
+  if (status === "failed") return "cc-badge cc-badge-error";
+  if (status === "partial_failure") return "cc-badge cc-badge-warn";
+  return "cc-badge cc-badge-neutral";
+}
+
+function manifestCountsLine(card: BatchHistoryCardView): string {
+  const parts: string[] = [];
+  const { completed, failed, skipped, running, planned, cancelled = 0, needs_input = 0 } = card.counts;
+  if (completed > 0) parts.push(`${completed} completed`);
+  if (failed > 0) parts.push(`${failed} failed`);
+  if (skipped > 0) parts.push(`${skipped} skipped`);
+  if (running > 0) parts.push(`${running} running`);
+  if (planned > 0) parts.push(`${planned} planned`);
+  if (cancelled > 0) parts.push(`${cancelled} cancelled`);
+  if (needs_input > 0) parts.push(`${needs_input} needs input`);
+  return parts.length > 0 ? parts.join(" · ") : "No recorded items";
+}
+
+function BatchManifestItemRow(props: {
+  item: BatchManifestItemView;
+  onSelectTask: (taskId: string) => void;
+}): JSX.Element {
+  const item = props.item;
+  return (
+    <tr>
+      <td data-label="Wave"><span class="cc-mono">{String(item.wave)}</span></td>
+      <td data-label="Item"><span class="cc-mono">{item.itemId}</span></td>
+      <td data-label="Role">{item.role}</td>
+      <td data-label="Depends on">
+        {item.dependsOn.length > 0
+          ? <span class="cc-mono">{item.dependsOn.join(", ")}</span>
+          : <span class="cc-muted">—</span>}
+      </td>
+      <td data-label="Status"><span class={statusTone(item.status)}>{item.status}</span></td>
+      <td data-label="Task">
+        {item.taskAvailable && item.taskId ? (
+          <button
+            type="button"
+            class="cc-btn cc-btn-ghost cc-btn-small cc-mono"
+            onClick={() => props.onSelectTask(item.taskId as string)}
+          >
+            {item.taskId}
+          </button>
+        ) : item.taskId ? (
+          <>
+            <span class="cc-badge cc-badge-neutral">Pruned</span>
+            {" "}
+            <span class="cc-muted cc-mono">{item.taskId}</span>
+          </>
+        ) : (
+          <span class="cc-badge cc-badge-neutral">Not launched</span>
+        )}
+      </td>
+      <td data-label="Model" class="cc-mono cc-truncate">
+        {item.modelUsed ?? <span class="cc-muted">—</span>}
+      </td>
+      <td data-label="Duration">
+        {item.durationMs === null ? <span class="cc-muted">—</span> : formatDuration(item.durationMs)}
+      </td>
+      <td data-label="Error">
+        {item.errorCategory ? <span class="cc-badge cc-badge-error">{item.errorCategory}</span> : null}
+        {item.errorExcerpt ? <span class="cc-cell-sub">{item.errorExcerpt}</span> : null}
+        {!item.errorCategory && !item.errorExcerpt ? <span class="cc-muted">—</span> : null}
+      </td>
+    </tr>
+  );
+}
+
+function BatchManifestCard(props: {
+  card: BatchHistoryCardView;
+  onSelectTask: (taskId: string) => void;
+}): JSX.Element {
+  const card = props.card;
+  const waves = card.plannedWaves.length;
+  const items = card.items.length;
+  return (
+    <div class="cc-card">
+      <h2 class="cc-card-title cc-group-head">
+        <span>{"Batch Manifest "}<span class="cc-mono">{card.batchId}</span></span>
+        <span class={manifestStatusTone(card.status)}>{card.status}</span>
+        <span class="cc-group-span">
+          {`${waves} wave${waves === 1 ? "" : "s"} · ${items} item${items === 1 ? "" : "s"} · ${manifestCountsLine(card)}`}
+        </span>
+      </h2>
+      <p class="cc-muted" style={{ margin: "0 0 8px" }}>
+        {`Created ${formatDateTime(card.createdAt)}${card.finishedAt !== null ? ` · finished ${formatDateTime(card.finishedAt)}` : ""} · persisted batch history (read-only)`}
+      </p>
+      {card.items.length === 0 ? (
+        <p class="cc-muted" style={{ margin: 0 }}>No planned items recorded in this manifest.</p>
+      ) : (
+        <div class="cc-scroll-x">
+          <div class="cc-table-wrap cc-table-responsive">
+            <table class="cc-table cc-table-responsive">
+              <thead>
+                <tr>
+                  <th>Wave</th><th>Item</th><th>Role</th><th>Depends on</th><th>Status</th>
+                  <th>Task</th><th>Model</th><th>Duration</th><th>Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {card.items.map((item) => (
+                  <BatchManifestItemRow
+                    key={`${card.batchId}:${item.itemId}`}
+                    item={item}
+                    onSelectTask={props.onSelectTask}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function localTick(ms: number, durationMs: number): string {
   return durationMs >= 86_400_000 ? dayKey(ms) : formatClock(ms);
 }
@@ -62,9 +186,12 @@ function TaskRowView(props: {
   row: TaskRow;
   scope: ScopeParams;
   nowMs: number;
+  showCost: boolean;
   onSelectTask: (taskId: string) => void;
 }): JSX.Element {
   const r = props.row;
+  const cacheLabel = r.cacheHitPct === null ? "cache —" : `${r.cacheHitPct}% cache`;
+  const filesLabel = r.filesChangedCount > 0 ? ` · ${r.filesChangedCount} ${r.filesChangedCount === 1 ? "file" : "files"}` : "";
   return (
     <tr>
       <td class="cc-time" data-label="Started" title={`${formatDateTime(r.startedAt)} (${r.startedAt})`}>
@@ -72,11 +199,15 @@ function TaskRowView(props: {
         <span class="cc-cell-sub">{formatAgo(r.startedAt, props.nowMs)}</span>
       </td>
       <td data-label="Task">
-        <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(r.taskId)}>
-          {r.taskId}
+        <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => props.onSelectTask(r.taskId)}>
+          {r.summary ?? r.taskId}
         </button>
-        {r.storageTier === "cold" ? <span class="cc-badge cc-badge-cold">Cold — ledger only</span> : null}
-        {r.summary !== null ? <span class="cc-cell-sub" title={r.summary}>{r.summary}</span> : null}
+        <div class="cc-cell-sub">
+          <button type="button" class="cc-btn cc-btn-ghost cc-btn-small cc-mono" onClick={() => props.onSelectTask(r.taskId)}>
+            {r.taskId}
+          </button>
+          {r.storageTier === "cold" ? <span class="cc-badge cc-badge-cold">Cold — ledger only</span> : null}
+        </div>
       </td>
       <td data-label="Role"><TasksLink scope={props.scope} patch={{ role: r.baseRole }} title={`Show all ${r.baseRole} tasks`}>{r.role}</TasksLink></td>
       <td data-label="Status"><span class={statusTone(r.status)}>{r.status}</span></td>
@@ -93,7 +224,14 @@ function TaskRowView(props: {
           </TasksLink>
         ) : <ValueMissing label="Unknown" />}
       </td>
-      <td data-label="Cost"><CostBadge costUsd={r.costUsd} provenance={r.costProvenance} /></td>
+      {props.showCost ? (
+        <td data-label="Cost"><CostBadge costUsd={r.costUsd} provenance={r.costProvenance} /></td>
+      ) : (
+        <td data-label="Tokens / Cache">
+          <span class="cc-mono">{formatTokens(r.tokensTotal)}</span>
+          <span class="cc-cell-sub">{`${cacheLabel}${filesLabel}`}</span>
+        </td>
+      )}
     </tr>
   );
 }
@@ -117,6 +255,18 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
   const focused = useMemo(() => focusGanttItems(vm.ganttItems, windowKey, nowMs), [vm, windowKey, nowMs]);
   const focusedIds = useMemo(() => new Set(focused.map((g) => g.taskId)), [focused]);
   const focusedDag = useMemo(() => vm.dagNodes.filter((n) => focusedIds.has(n.taskId)), [vm, focusedIds]);
+  const scopedManifests = useMemo(
+    () => filterBatchManifests(props.snapshot?.batches, props.snapshot, scope),
+    [props.snapshot, scope],
+  );
+  const mergedDag = useMemo(
+    () => mergeManifestDagNodes(focusedDag, scopedManifests, scope),
+    [focusedDag, scopedManifests, scope],
+  );
+  const onSelectDagNode = (nodeTaskId: string): void => {
+    const resolved = resolveManifestDagSelection(nodeTaskId, scopedManifests);
+    if (resolved !== null) props.onSelectTask(resolved);
+  };
 
   const setFilter = (patch: Partial<ScopeParams>): void =>
     navigate({ section: "tasks", scope: withScope(scope, patch) });
@@ -132,6 +282,9 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
 
   const activeFilters = FILTER_KEYS.filter((k) => scope[k] !== undefined);
   const hasFilters = activeFilters.length > 0;
+  const hasManifestHistory = vm.batchManifests.length > 0;
+  const showBatchManifests =
+    hasManifestHistory && (groupMode === "batch" || Boolean(scope.batch) || vm.rows.length === 0);
 
   if (vm.isEmpty && !hasFilters) {
     return (
@@ -151,6 +304,7 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
     <div>
       <div class="cc-section-head">
         <h1 class="cc-page-title">Tasks</h1>
+        {!vm.hasMeasuredCost ? <span class="cc-muted">Subscription / unbilled usage</span> : null}
         <span class="cc-muted">{vm.hasAttemptFilter ? `${vm.distinctTaskCount} distinct tasks shown` : `${vm.total} shown`}</span>
       </div>
 
@@ -222,27 +376,46 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
         <Banner tone="info">Legacy rows present: queue/exec split not recorded. Observed wall-clock overlap only — not causal dependency.</Banner>
       ) : null}
 
-      {vm.rows.length === 0 ? (
-        <div class="cc-notice">
-          <p style={{ margin: "0 0 8px" }}>No tasks match this filter combination.</p>
-          <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, CLEARED)}>Clear all filters</a>
+      {showBatchManifests && mode !== "dag" ? (
+        <div class="cc-tab-panel">
+          {vm.batchManifests.map((card) => (
+            <BatchManifestCard key={card.batchId} card={card} onSelectTask={props.onSelectTask} />
+          ))}
         </div>
-      ) : mode === "gantt" ? (
+      ) : null}
+
+      {mode === "dag" ? (
         <div class="cc-tab-panel">
           <p class="cc-muted" style={{ margin: "0 0 8px" }}>
-            {`Showing ${focused.length} of ${vm.ganttItems.length} tasks · times in your local time zone`}
+            {`Showing ${mergedDag.length} DAG node${mergedDag.length === 1 ? "" : "s"}${scopedManifests.length > 0 ? ` · ${scopedManifests.length} batch manifest${scopedManifests.length === 1 ? "" : "s"}` : ""}`}
           </p>
-          {focused.length === 0
+          {mergedDag.length === 0
             ? <Notice>No tasks in this window — widen the time window above.</Notice>
-            : <GanttView items={focused} onSelect={props.onSelectTask} formatTick={localTick} />}
+            : <DagView nodes={mergedDag} onSelect={onSelectDagNode} />}
         </div>
-      ) : mode === "dag" ? (
-        <div class="cc-tab-panel">
-          <p class="cc-muted" style={{ margin: "0 0 8px" }}>{`Showing ${focusedDag.length} of ${vm.dagNodes.length} tasks`}</p>
-          {focusedDag.length === 0
-            ? <Notice>No tasks in this window — widen the time window above.</Notice>
-            : <DagView nodes={focusedDag} onSelect={props.onSelectTask} />}
-        </div>
+      ) : mode === "gantt" ? (
+        vm.rows.length === 0 ? (
+          <div class="cc-notice">
+            <p style={{ margin: "0 0 8px" }}>No tasks match this filter combination.</p>
+            <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, CLEARED)}>Clear all filters</a>
+          </div>
+        ) : (
+          <div class="cc-tab-panel">
+            <p class="cc-muted" style={{ margin: "0 0 8px" }}>
+              {`Showing ${focused.length} of ${vm.ganttItems.length} tasks · times in your local time zone`}
+            </p>
+            {focused.length === 0
+              ? <Notice>No tasks in this window — widen the time window above.</Notice>
+              : <GanttView items={focused} onSelect={props.onSelectTask} formatTick={localTick} />}
+          </div>
+        )
+      ) : vm.rows.length === 0 ? (
+        hasManifestHistory ? null : (
+          <div class="cc-notice">
+            <p style={{ margin: "0 0 8px" }}>No tasks match this filter combination.</p>
+            <a class="cc-btn cc-btn-small" href={scopeHref("tasks", scope, CLEARED)}>Clear all filters</a>
+          </div>
+        )
       ) : (
         <div class="cc-tab-panel">
           {groups.map((g) => (
@@ -258,11 +431,11 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
                 <div class="cc-table-wrap cc-table-responsive">
                   <table class="cc-table cc-table-responsive">
                     <thead>
-                      <tr><th>Started</th><th>Task</th><th>Role</th><th>Status</th><th>Model</th><th>Duration</th><th>Session</th><th>Cost</th></tr>
+                      <tr><th>Started</th><th>Task</th><th>Role</th><th>Status</th><th>Model</th><th>Duration</th><th>Session</th><th>{vm.hasMeasuredCost ? "Cost" : "Tokens / Cache"}</th></tr>
                     </thead>
                     <tbody>
                       {g.rows.map((row) => (
-                        <TaskRowView key={row.taskId} row={row} scope={scope} nowMs={nowMs} onSelectTask={props.onSelectTask} />
+                        <TaskRowView key={row.taskId} row={row} scope={scope} nowMs={nowMs} showCost={vm.hasMeasuredCost} onSelectTask={props.onSelectTask} />
                       ))}
                     </tbody>
                   </table>
@@ -272,9 +445,6 @@ export function TasksScreen(props: TasksScreenProps): JSX.Element {
           ))}
         </div>
       )}
-      {vm.rows.length > 0 && !vm.rows.some((r) => r.status === "running" || r.status === "queued") ? (
-        <Notice>Idle — no active workers</Notice>
-      ) : null}
     </div>
   );
 }

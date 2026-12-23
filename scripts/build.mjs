@@ -59,6 +59,15 @@ if (fs.existsSync(uiEntry)) {
   fs.writeFileSync(uiCssOut, css);
   const cssHash = crypto.createHash("sha256").update(css).digest("hex").slice(0, 12);
   process.stdout.write(`Built ${path.relative(root, uiCssOut)} (sha256:${cssHash})\n`);
+} else {
+  // E1-10: Remove stale UI bundle outputs when the optional UI entry is absent.
+  for (const stale of [uiJsOut, uiCssOut]) {
+    try {
+      fs.rmSync(stale, { force: true });
+    } catch {
+      // Best-effort cleanup; the bundle build below still validates the core dist outputs.
+    }
+  }
 }
 
 // 2. Standalone Control Center CLI bundle.

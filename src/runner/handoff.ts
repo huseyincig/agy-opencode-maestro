@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { boundContractResult } from "../output-contract.js";
 import type { PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, redactText, resolveCanonicalPath } from "../security.js";
 import type {
-  RoleId, StructuredFinding, StructuredTaskOutput, StructuredVerification, TaskResult, TaskStatus,
+  RoleId, StructuredFinding, StructuredContractResult, StructuredTaskOutput, StructuredVerification, TaskResult, TaskStatus,
 } from "../types.js";
 import {
   classifyEvidenceFreshness, formatFreshnessTag, normalizeEvidencePath, readShortGitHeadSync,
@@ -28,7 +29,7 @@ export interface HandoffSource {
   freshnessByFile?: Record<string, EvidenceFreshness>;
   artifactScope?: "shared-workspace" | "isolated-worktree" | "unknown";
   summary: string; truncated: boolean; findings: StructuredFinding[];
-  verification?: StructuredVerification; filesChanged: string[]; warnings: string[];
+  verification?: StructuredVerification; contract?: StructuredContractResult; filesChanged: string[]; warnings: string[];
   error?: string; boundaryViolation?: boolean; pendingQuestion?: string; references: EvidenceReference[];
 }
 export interface HandoffRenderResult {
@@ -69,6 +70,7 @@ export function projectTaskResultToHandoffSource(res: TaskResult, opts: ProjectT
     artifactScope: scope, summary: res.summary ?? "",
     truncated: res.truncated === true, findings,
     ...(res.structured?.verification ? { verification: { ...res.structured.verification } } : {}),
+    ...(res.structured?.contract ? { contract: boundContractResult(res.structured.contract) } : {}),
     filesChanged, warnings: [...(res.warnings ?? [])],
     ...(res.error ? { error: res.error } : {}), ...(res.boundaryViolation ? { boundaryViolation: true } : {}),
     ...(res.pendingQuestion ? { pendingQuestion: res.pendingQuestion } : {}),
@@ -89,7 +91,7 @@ function structuredFromRecord(rec: PersistedTaskRecord): StructuredTaskOutput | 
       ...(!hasRichCommands && v.commands ? { verifiedCommands: v.commands.map((command) => ({ command })) } : {}),
     };
   }
-  return merged.findings || merged.verification ? merged : undefined;
+  return merged.findings || merged.verification || merged.contract ? merged : undefined;
 }
 function projectPersistedRecord(rec: PersistedTaskRecord): HandoffSource {
   const structured = structuredFromRecord(rec);
@@ -102,6 +104,7 @@ function projectPersistedRecord(rec: PersistedTaskRecord): HandoffSource {
     ...(rec.fileFingerprints ? { fileFingerprints: rec.fileFingerprints } : {}),
     artifactScope: scope, summary: rec.summaryExcerpt ?? "", truncated: rec.truncated === true, findings,
     ...(structured?.verification ? { verification: { ...structured.verification } } : {}),
+    ...(structured?.contract ? { contract: boundContractResult(structured.contract) } : {}),
     filesChanged, warnings: [...(rec.warnings ?? [])],
     ...(rec.error ? { error: rec.error } : {}),
     ...(rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {}),
@@ -220,21 +223,25 @@ function dedupeFindings(findings: StructuredFinding[]): StructuredFinding[] {
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
 }
 function headerLines(src: HandoffSource): Line[] {
-  const bits = [`Source task: ${src.taskId}`, `role: ${src.role}`, `status: ${src.status}`];
-  if (src.batchItemId) bits.push(`batchItem: ${src.batchItemId}`);
+  const taskId = cap(src.taskId, 200);
+  const role = cap(src.role, 64);
+  const status = cap(src.status, 32);
+  const bits = [`Source task: ${taskId}`, `role: ${role}`, `status: ${status}`];
+  if (src.batchItemId) bits.push(`batchItem: ${cap(src.batchItemId, 200)}`);
   if (src.sourceTurn !== undefined) bits.push(`turn: ${src.sourceTurn}`);
   if (src.sourceRevision) {
-    const revNote = src.currentRevision && src.currentRevision !== src.sourceRevision
-      ? `revision: ${src.sourceRevision} (HEAD moved to ${src.currentRevision})`
-      : `revision: ${src.sourceRevision}`;
-    bits.push(revNote);
+    const sourceRevision = cap(src.sourceRevision, 128);
+    const currentRevision = src.currentRevision ? cap(src.currentRevision, 128) : undefined;
+    bits.push(currentRevision && currentRevision !== sourceRevision
+      ? `revision: ${sourceRevision} (HEAD moved to ${currentRevision})`
+      : `revision: ${sourceRevision}`);
   }
   if (src.artifactScope === "isolated-worktree") {
     bits.push("artifactScope: isolated-worktree (files live in an isolated worktree and are NOT automatically merged into the consumer workspace)");
-  } else if (src.artifactScope) bits.push(`artifactScope: ${src.artifactScope}`);
+  } else if (src.artifactScope) bits.push(`artifactScope: ${cap(src.artifactScope, 64)}`);
   return [
     { text: bits.join(" | "), priority: 0 },
-    { text: `### Handoff from prior task "${src.taskId}" (role: ${src.role}, status: ${src.status})`, priority: 0 },
+    { text: `### Handoff from prior task "${taskId}" (role: ${role}, status: ${status})`, priority: 0 },
   ];
 }
 function safetyLines(src: HandoffSource): Line[] {
@@ -242,6 +249,10 @@ function safetyLines(src: HandoffSource): Line[] {
   if (src.boundaryViolation) lines.push({ text: "Safety: boundaryViolation=true", priority: 1 });
   if (src.error) lines.push({ text: `Error: ${cap(src.error, 600)}`, priority: 1 });
   if (src.pendingQuestion) lines.push({ text: `Pending question (untrusted worker claim): ${cap(src.pendingQuestion, 400)}`, priority: 1 });
+  if (src.contract) {
+    const n = src.contract.errors?.length ?? 0;
+    lines.push({ text: src.contract.ok ? "Contract: ok" : `Contract: failed (${n} error${n === 1 ? "" : "s"})`, priority: 1 });
+  }
   const warnings = uniqueStrings(src.warnings ?? []);
   if (warnings.length > 0) {
     lines.push({ text: "Warnings:", priority: 2 });
@@ -366,6 +377,7 @@ function dedupeSources(sources: HandoffSource[]): HandoffSource[] {
       ...(existing.error || !source.error ? {} : { error: source.error }),
       ...(existing.pendingQuestion || !source.pendingQuestion ? {} : { pendingQuestion: source.pendingQuestion }),
       ...(existing.verification || !source.verification ? {} : { verification: source.verification }),
+      ...(existing.contract || !source.contract ? {} : { contract: source.contract }),
       ...(existing.boundaryViolation || !source.boundaryViolation ? {} : { boundaryViolation: true }),
     });
   }

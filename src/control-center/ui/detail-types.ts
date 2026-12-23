@@ -10,6 +10,40 @@ export interface DetailAttempt {
   retryOfSeq?: number;
 }
 
+export interface DetailToolCounts {
+  read: number;
+  write: number;
+  shell: number;
+  other: number;
+}
+
+export interface DetailTokenUsage {
+  input?: number | null;
+  output?: number | null;
+  reasoning?: number | null;
+  cacheRead?: number | null;
+  cacheWrite?: number | null;
+  total?: number | null;
+}
+
+export interface DetailVerification {
+  ok: boolean | null;
+  commands?: string[];
+  failedTests?: string[];
+  verifiedByToolEvents?: boolean;
+}
+
+export interface DetailContractError {
+  path: string;
+  message: string;
+}
+
+export interface DetailContract {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  errors?: DetailContractError[];
+}
+
 export interface DetailTask {
   taskId: string;
   role: string;
@@ -28,7 +62,7 @@ export interface DetailTask {
   executionMs?: number | null;
   dependencyWaitMs?: number | null;
   toolCount?: number | null;
-  tokens?: { input?: number | null; output?: number | null; reasoning?: number | null; cacheRead?: number | null; cacheWrite?: number | null } | null;
+  tokens?: DetailTokenUsage | null;
   tokenPresence?: { reported: string[]; omitted: string[] } | null;
   costUsd?: number | null;
   costProvenance?: string;
@@ -49,7 +83,10 @@ export interface DetailTask {
   previousSessionIds?: string[];
   rotationReason?: string | null;
   attempts?: DetailAttempt[];
-  verification?: { ok: boolean | null; commands?: string[] } | null;
+  verification?: DetailVerification | null;
+  contract?: DetailContract | null;
+  filesChanged?: string[];
+  filesChangedCount?: number;
   integrationState?: string | null;
   warnings?: string[];
   summaryExcerpt?: string | null;
@@ -60,4 +97,18 @@ export interface DetailTask {
   skillsInjected?: string[];
   skillsRecommended?: string[];
   skillsUsed?: string[];
+  // Live activity projection (from snapshot liveTask/live or flat payloads).
+  lastTool?: string | null;
+  toolCounts?: DetailToolCounts | null;
+  touchedFiles?: string[];
+  touchedCount?: number | null;
+  lastBreadcrumb?: string | null;
+  reasoningChars?: number | null;
+  outputChars?: number | null;
+  activeBackgroundJobs?: number | null;
+  liveStatus?: string | null;
+  livePhase?: string | null;
+  lastEventAt?: number | null;
+  stale?: boolean;
+  liveness?: string | null;
 }

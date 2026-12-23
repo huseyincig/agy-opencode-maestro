@@ -336,6 +336,10 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
     try { writePrivateReissueKey(reissueKeyPath, reissueSecretText); } catch { serverReissueSecret = null; }
   }
 
+  let watcher!: SnapshotWatcher;
+  let router!: ReturnType<typeof createControlCenterRouter>;
+  let serverHandle!: ControlCenterServerHandle;
+  try {
   const indexReader = opts.indexReader ?? createIndexReader(dataDir);
   const getRecords = (): any[] => {
     try {
@@ -353,7 +357,7 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
   const buildFn = typeof opts.buildSnapshot === "function" ? opts.buildSnapshot
     : typeof opts.getSnapshot === "function" ? opts.getSnapshot
     : () => buildSnapshot({ dataDir, authorizer: snapshotAuthorizer, leases: safeLeases(), explicitWorkspace: explicitRoots.length > 0 || providedAuthorizer != null });
-  const watcher: SnapshotWatcher = opts.watcher ?? createSnapshotWatcher({ dataDir, buildFn, ...(opts.maxSseClients ? { maxClients: opts.maxSseClients } : {}) });
+  watcher = opts.watcher ?? createSnapshotWatcher({ dataDir, buildFn, ...(opts.maxSseClients ? { maxClients: opts.maxSseClients } : {}) });
   const nativeResolver = opts.nativeResolver ?? opts.nativeSessionResolver ?? new NativeSessionResolver({ dataDir, env });
   const configReader = opts.configReader ?? opts.doctorReader ?? opts.configDoctorReader
     ?? createConfigAndDoctorReader({ dataDir, resolver: opts.doctorResolver ?? nativeResolver });
@@ -363,8 +367,8 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
     indexReader, buildSnapshot: buildFn, version, protocolVersion,
   };
   if (explicitRoots.length > 0) routerDeps.workspaceRoots = explicitRoots;
-  const router = createControlCenterRouter(routerDeps);
-  const serverHandle = createControlCenterServer({
+  router = createControlCenterRouter(routerDeps);
+  serverHandle = createControlCenterServer({
     ...(opts.auth ? { auth: opts.auth } : {}), ...(opts.authOptions ? { authOptions: opts.authOptions } : {}),
     issueBootstrapOnCreate: opts.issueBootstrapOnCreate ?? true, handleApi: router,
     assets: opts.assets ?? loadControlCenterAssets({ dir: path.dirname(fileURLToPath(import.meta.url)) }),
@@ -375,6 +379,12 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
     ...(opts.instanceId ? { instanceId: opts.instanceId } : {}), ...(opts.now ? { now: opts.now } : {}),
     reissueSecret: serverReissueSecret,
   });
+  } catch (err) {
+    if (watcher) { try { await watcher.close(); } catch { /* best effort */ } }
+    try { if (reissueSecretText && fs.readFileSync(reissueKeyPath, "utf8").trim() === reissueSecretText) fs.unlinkSync(reissueKeyPath); } catch { /* none */ }
+    try { releaseIndexLock(lock); } catch { /* best effort */ }
+    throw err;
+  }
 
   let idleTimer: ReturnType<typeof setInterval> | null = null;
   let closePromise: Promise<void> | null = null;

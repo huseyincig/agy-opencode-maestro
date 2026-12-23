@@ -143,14 +143,14 @@ describe("strict main+fallback policy, first-class config & deterministic task r
     });
     expect(deepRes.selected).toEqual({
       providerID: "opencode-go",
-      modelID: "deepseek-v4.1-flash",
+      modelID: "muse-ember-1.1",
       variant: "max",
     });
-    // Fallback candidate (muse-ember#max) preserves its own configured "max"
-    const fallbackCandidate = deepRes.candidates.find((c) => c.modelID === "muse-ember-1.1");
+    // Fallback candidate (deepseek#max) preserves its own configured "max"
+    const fallbackCandidate = deepRes.candidates.find((c) => c.modelID === "deepseek-v4.1-flash");
     expect(fallbackCandidate).toEqual({
       providerID: "opencode-go",
-      modelID: "muse-ember-1.1",
+      modelID: "deepseek-v4.1-flash",
       variant: "max",
     });
 

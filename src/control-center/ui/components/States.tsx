@@ -60,11 +60,16 @@ export function Banner({
   );
 }
 
-export function ErrorBox({ title, detail }: { title: string; detail?: string }): JSX.Element {
+export function ErrorBox({ title, detail, onRetry }: { title: string; detail?: string; onRetry?: () => void }): JSX.Element {
   return (
     <div class="cc-error-box" role="alert">
       <p style={{ margin: "0 0 4px", fontWeight: 700 }}>{title}</p>
       {detail ? <p style={{ margin: 0 }}>{detail}</p> : null}
+      {onRetry !== undefined ? (
+        <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" style={{ marginTop: "8px" }} onClick={onRetry}>
+          Retry
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -176,12 +181,12 @@ export function NoResults({
   );
 }
 
-export function UnavailablePanel({ title, detail }: { title: string; detail: string }): JSX.Element {
+export function UnavailablePanel({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }): JSX.Element {
   return (
     <div class="cc-banner cc-banner-info">
       <p style={{ margin: "0 0 4px", fontWeight: 700 }}>{title}</p>
       <p style={{ margin: "0 0 8px" }}>{detail}</p>
-      <button type="button" class="cc-btn cc-btn-ghost cc-btn-small">
+      <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={onRetry} disabled={onRetry === undefined}>
         Retry
       </button>
     </div>

@@ -7,12 +7,17 @@ export type BatchResultStatus = "completed" | "partial" | "failed";
 
 /**
  * Single consistent success predicate used across dependency unlocking, failFast, and final batch status (F06 / D043).
- * Silent no-op (`empty`), `needs_input`, `failed`, `timed_out`, `cancelled`, and completed coder/designer tasks
- * whose structured verification explicitly failed (`structured.verification.ok === false`) are all non-success.
+ * Silent no-op (`empty`), `needs_input`, `failed`, `timed_out`, `cancelled`, completed coder/designer tasks
+ * whose structured verification explicitly failed (`structured.verification.ok === false`), and tasks whose
+ * requested outputContract failed (`structured.contract.ok === false`) are all non-success.
  */
 export function isBatchTaskSuccess(input: TaskStatus | Pick<TaskResult, "status" | "structured">): boolean {
   if (typeof input === "string") return input === "completed";
-  return input.status === "completed" && input.structured?.verification?.ok !== false;
+  return (
+    input.status === "completed" &&
+    input.structured?.verification?.ok !== false &&
+    input.structured?.contract?.ok !== false
+  );
 }
 
 export function resolveBatchFallbackRole(item: BatchTaskInput): RoleId {

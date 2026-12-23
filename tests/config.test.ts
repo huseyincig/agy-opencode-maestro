@@ -114,7 +114,7 @@ describe("two-tier config & security boundary", () => {
     expect(fresh.stallThresholdMs).toBe(120_000);
     expect(fresh.allowAgentPolicyEscalation).toBe(false);
     expect(fresh.allowExternalCwd).toBe(false);
-    expect(fresh.roles.architect.variantsByEffort).toEqual({ fast: "low", balanced: "high", deep: "max" });
+    expect(fresh.roles.architect.variantsByEffort).toEqual({ fast: "medium", balanced: "high", deep: "max" });
 
     const examplePath = path.join(repoRoot, "examples", "config.example.json");
     fs.copyFileSync(examplePath, path.join(dataDir, "config.json"));

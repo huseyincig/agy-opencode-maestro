@@ -38,7 +38,7 @@ function walkFiles(dir, out = []) {
         continue;
       }
       const rel = path.relative(root, target);
-      if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
         fail(`Symlink escapes plugin root: ${path.relative(root, full)}`);
       }
       continue;

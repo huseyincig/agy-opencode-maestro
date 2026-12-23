@@ -58,6 +58,25 @@ export function isToolEventFailed(
   return false;
 }
 
+const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "completed", "failed", "cancelled", "canceled", "ended", "stopped", "error",
+  "success", "succeeded", "done", "timed_out",
+]);
+
+/** Applies a background job status frame; ignores empty/missing job identity or status. */
+export function applyJobStatusUpdate(
+  managed: ManagedTask, activeJobIds: Set<string>, payload: Record<string, unknown>,
+): boolean {
+  const jobObj = payload.info && typeof payload.info === "object" ? (payload.info as Record<string, unknown>) : payload;
+  const jobId = String(jobObj.id ?? jobObj.jobID ?? "").trim();
+  const jobStatus = String(jobObj.status ?? jobObj.state ?? "").trim().toLowerCase();
+  if (!jobId || !jobStatus) return false;
+  if (TERMINAL_JOB_STATUSES.has(jobStatus)) activeJobIds.delete(jobId);
+  else activeJobIds.add(jobId);
+  managed.activeBackgroundJobs = activeJobIds.size;
+  return true;
+}
+
 const MAX_SHELL_OUTPUT_CHARS = 65_536;
 
 export function extractShellOutput(payload: Record<string, unknown>): string | undefined {

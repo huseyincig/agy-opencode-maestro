@@ -122,15 +122,52 @@ export function getCurrentRoute(): Route {
   return parseHash(window.location.hash);
 }
 
-export function navigate(route: Route): void {
+export interface NavigateOptions {
+  replace?: boolean;
+}
+
+const routeListeners = new Set<(route: Route) => void>();
+let inAppNavigationCount = 0;
+
+function notifyRouteChange(route: Route): void {
+  for (const listener of routeListeners) listener(route);
+}
+
+/** True once this app session has pushed at least one in-app history entry. */
+export function hasInAppHistory(): boolean {
+  return inAppNavigationCount > 0;
+}
+
+export function navigate(route: Route, options?: NavigateOptions): void {
   if (typeof window === "undefined") return;
-  window.location.hash = buildHash(route);
+  const hash = buildHash(route);
+  if (options?.replace === true && typeof window.history?.replaceState === "function") {
+    const pathname = window.location.pathname ?? "/";
+    const search = window.location.search ?? "";
+    try {
+      window.history.replaceState(window.history.state ?? null, "", `${pathname}${search}${hash}`);
+    } catch {
+      window.location.hash = hash;
+      return;
+    }
+    notifyRouteChange(route);
+    return;
+  }
+  inAppNavigationCount++;
+  window.location.hash = hash;
 }
 
 /** Subscribe to hash changes. Returns an unsubscribe function. */
 export function subscribeToRoute(listener: (route: Route) => void): () => void {
   if (typeof window === "undefined") return () => undefined;
-  const onChange = (): void => listener(getCurrentRoute());
+  routeListeners.add(listener);
+  const onChange = (): void => {
+    inAppNavigationCount++;
+    listener(getCurrentRoute());
+  };
   window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
+  return () => {
+    routeListeners.delete(listener);
+    window.removeEventListener("hashchange", onChange);
+  };
 }

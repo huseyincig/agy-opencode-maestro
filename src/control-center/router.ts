@@ -62,7 +62,9 @@ export function createControlCenterRouter(deps: ControlCenterRouterDeps = {}): C
     const countFn = watcher ? findMethod(watcher, ["clientCount", "getClientCount"]) : null;
     let count = 0;
     try { count = countFn ? Number(countFn()) || 0 : 0; } catch { count = 0; }
-    if (count >= 8) throw new ApiError("rate_limited", "Too many SSE clients", true);
+    const configured = Number(deps.maxSseClients ?? deps.maxClients ?? 8);
+    const maxClients = Number.isFinite(configured) && configured > 0 ? Math.trunc(configured) : 8;
+    if (count >= maxClients) throw new ApiError("rate_limited", "Too many SSE clients", true);
     // Direct handler overrides first, then the watcher shapes:
     // handleSseRequest/connect/handleConnection(req,res), or subscribe(req,res).
     const direct = await callFirstDefinedFn([deps.handleEvents, deps.handleSse, deps.subscribeEvents], ["handleSseRequest", "handleRequest", "connect", "handleConnection", "addClient"], [req, res]);

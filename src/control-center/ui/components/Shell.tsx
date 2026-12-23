@@ -1,6 +1,6 @@
 // Application shell: sticky scope/health top bar, 5-section left rail,
 // content main, sticky status bar. Consumes only P04 .cc-* classes.
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, JSX } from "preact";
 import type { ConnectionState } from "../api";
 import type { Route, Section } from "../router";
@@ -55,6 +55,21 @@ function badgeText(connection: ConnectionState): string {
 
 export function Shell(props: ShellProps): JSX.Element {
   const searchRef = useRef<HTMLInputElement>(null);
+  const [searchDraft, setSearchDraft] = useState(props.search);
+  const searchDraftRef = useRef(searchDraft);
+  searchDraftRef.current = searchDraft;
+  const searchFocusedRef = useRef(false);
+  const onSearchRef = useRef(props.onSearch);
+  onSearchRef.current = props.onSearch;
+  const latestSearchRef = useRef(props.search);
+  latestSearchRef.current = props.search;
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!searchFocusedRef.current || searchDraftRef.current.trim() !== props.search) {
+      setSearchDraft(props.search);
+    }
+  }, [props.search]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -64,19 +79,50 @@ export function Shell(props: ShellProps): JSX.Element {
         e.preventDefault();
         searchRef.current?.focus();
       } else if (e.key === "Escape" && document.activeElement === searchRef.current) {
-        props.onSearch("");
+        if (debounceRef.current !== null) {
+          clearTimeout(debounceRef.current);
+          debounceRef.current = null;
+        }
+        setSearchDraft("");
+        onSearchRef.current("");
         searchRef.current?.blur();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (debounceRef.current !== null) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleSearchInput = (e: Event): void => {
+    const value = (e.target as HTMLInputElement).value;
+    setSearchDraft(value);
+    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      if (value !== latestSearchRef.current) onSearchRef.current(value);
+    }, 250);
+  };
 
   const { route } = props;
 
   return (
     <div class="cc-root">
-      <a class="cc-skip-link" href="#main">Skip to content</a>
+      <a
+        class="cc-skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          const main = typeof document !== "undefined" ? document.getElementById("main") : null;
+          main?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <header class="cc-topbar">
         <div class="cc-topbar-group">
           <span class="cc-brand">Maestro Control Center</span>
@@ -110,7 +156,7 @@ export function Shell(props: ShellProps): JSX.Element {
           <select
             id="cc-range"
             class="cc-scope-select"
-            value={route.scope.range ?? ""}
+            value={route.scope.range ?? "all"}
             onChange={(e) => props.onScopeChange({ range: (e.target as HTMLSelectElement).value || undefined })}
           >
             {props.ranges.map((r) => (
@@ -126,8 +172,10 @@ export function Shell(props: ShellProps): JSX.Element {
             class="cc-search"
             type="search"
             placeholder="Search (/ to focus)"
-            value={props.search}
-            onInput={(e) => props.onSearch((e.target as HTMLInputElement).value)}
+            value={searchDraft}
+            onFocus={() => { searchFocusedRef.current = true; }}
+            onBlur={() => { searchFocusedRef.current = false; }}
+            onInput={handleSearchInput}
           />
           <span class={badgeClass(props.connection)} role="status">{badgeText(props.connection)}</span>
           <span class="cc-readonly-badge">Read-Only</span>

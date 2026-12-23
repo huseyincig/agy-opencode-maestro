@@ -38,10 +38,25 @@ interface TaskDetailScreenProps {
 }
 
 const TABS = ["summary", "timeline", "logs", "native", "worktree", "collab"] as const;
-type TabId = (typeof TABS)[number];
+export type TabId = (typeof TABS)[number];
 
 function normalizeTab(tab: string | undefined): TabId {
   return (TABS as readonly string[]).includes(tab ?? "") ? (tab as TabId) : "summary";
+}
+
+export function tabLabel(tab: TabId, detail: DetailTask | null): string {
+  if (tab === "timeline" && detail) {
+    const count = (detail.attempts ?? []).length;
+    if (count > 0) return `timeline (${count})`;
+  }
+  return tab;
+}
+
+export function tabIsEmpty(tab: TabId, detail: DetailTask | null): boolean {
+  if (!detail) return false;
+  if (tab === "worktree") return !detail.integrationState;
+  if (tab === "collab") return !detail.collaborationGroupId;
+  return false;
 }
 
 function StatusBadge(props: { status: string }): JSX.Element {
@@ -89,7 +104,18 @@ export function selectedTaskSignature(
     live?.status ?? null, live?.phase ?? null, live?.lastEventAt ?? null,
     live?.toolCount ?? null, live?.pendingQuestion ?? null,
     summary?.toolCount ?? null, summary?.pendingQuestion ?? null,
+    live?.lastTool ?? null, live?.touchedCount ?? null, live?.lastBreadcrumb ?? null,
   ]);
+}
+
+export function verificationMilestoneLabel(verification: DetailTask["verification"]): string {
+  const ok = verification?.ok ?? null;
+  if (ok === true) {
+    const count = (verification?.commands ?? []).length;
+    return `Verification: Verified${count > 0 ? `: ${count} cmds exit 0` : ""}`;
+  }
+  if (ok === false) return "Verification: failed";
+  return "Verification: Not recorded";
 }
 
 export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
@@ -98,6 +124,8 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<{ status: number; message: string; code?: string } | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [refreshWarning, setRefreshWarning] = useState<string | null>(null);
 
   const signature = useMemo(
     () => selectedTaskSignature(props.snapshot, props.taskId),
@@ -121,9 +149,12 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
     abortRef.current = controller;
     if (isTaskChange) {
       detailRef.current = null;
+      setDetail(null);
+      setRefreshWarning(null);
+    }
+    if (isTaskChange || detailRef.current === null) {
       setLoading(true);
       setFailure(null);
-      setDetail(null);
     }
     // Same task + signature changed: coalesced background refresh.
     // Detail stays visible (no skeleton, no clearing); abort+sequence guard drops stale replies.
@@ -135,15 +166,21 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
         detailRef.current = next;
         setDetail(next);
         setFailure(null);
+        setRefreshWarning(null);
         setLoading(false);
       } catch (e) {
         if (requestSeqRef.current !== requestSeq || activeTaskIdRef.current !== taskId || controller.signal.aborted) return;
+        // A transient fetch failure must not latch the signature forever: allow
+        // the next snapshot/reload to retry this task.
+        handledSignatureRef.current = undefined;
         if (detailRef.current === null) {
           if (e instanceof ApiError) {
             setFailure({ status: e.status, message: e.message, code: e.code });
           } else {
             setFailure({ status: 0, message: e instanceof Error ? e.message : "Unknown error" });
           }
+        } else {
+          setRefreshWarning(e instanceof Error ? e.message : "Failed to refresh task detail");
         }
         setLoading(false);
       }
@@ -154,7 +191,7 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
       if (requestSeqRef.current === requestSeq) requestSeqRef.current++;
       handledSignatureRef.current = undefined;
     };
-  }, [props.taskId, signature]);
+  }, [props.taskId, signature, reloadNonce, props.snapshot?.seq]);
 
   const copyHint = useCallback(async (command: string, index: number) => {
     try {
@@ -174,11 +211,9 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
 
   const milestones = useMemo(() => {
     if (!detail) return null;
-    const v = detail.verification;
-    const verifyLabel = v == null ? "Verification: No tool verification evidence" : v.ok === true ? `Verification: Verified${(v.commands ?? []).length > 0 ? `: ${(v.commands ?? []).length} cmds exit 0` : ""}` : "Verification: failed";
     return {
       execLabel: `Execution: ${detail.status}`,
-      verifyLabel,
+      verifyLabel: verificationMilestoneLabel(detail.verification),
       integrateLabel: `Integration: ${detail.integrationState ?? "unknown"}`,
     };
   }, [detail]);
@@ -219,10 +254,10 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
             type="button"
             role="tab"
             aria-selected={activeTab === t}
-            class={activeTab === t ? "cc-tab cc-is-active" : "cc-tab"}
+            class={["cc-tab", activeTab === t ? "cc-is-active" : "", tabIsEmpty(t, detail) ? "cc-tab-empty" : ""].filter(Boolean).join(" ")}
             onClick={() => props.onChangeTab(t)}
           >
-            {t}
+            {tabLabel(t, detail)}
           </button>
         ))}
       </div>
@@ -240,11 +275,21 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
               <button type="button" class="cc-btn cc-btn-small" onClick={props.onBack}>Back to tasks</button>
             </div>
           ) : (
-            <ErrorBox title="Task detail unavailable" detail={failure?.message ?? "Unknown error"} />
+            <ErrorBox
+              title="Task detail unavailable"
+              detail={failure?.message ?? "Unknown error"}
+              onRetry={() => setReloadNonce((n) => n + 1)}
+            />
           )}
         </div>
       ) : (
         <div class="cc-tab-panel">
+          {refreshWarning ? (
+            <Banner tone="warn">
+              {`Background refresh failed: ${refreshWarning} `}
+              <button type="button" class="cc-btn cc-btn-ghost cc-btn-small" onClick={() => setReloadNonce((n) => n + 1)}>Retry</button>
+            </Banner>
+          ) : null}
           {detail.storageTier === "cold" ? <Banner tone="info">Cold — ledger only. Full log pruned.</Banner> : null}
           {detail.needsReconciliation ? <Banner tone="warn">Restart recovery: this run needs reconciliation — interrupted state is never labeled clean.</Banner> : null}
           {detail.pendingQuestion ? <Banner tone="info">{`Needs input: ${detail.pendingQuestion}`}</Banner> : null}

@@ -146,10 +146,25 @@ export interface StructuredVerification {
   verifiedCommands?: VerifiedCommandRecord[];
 }
 
+export interface StructuredContractError {
+  path: string;
+  message: string;
+}
+
+export interface StructuredContractResult {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  errors?: StructuredContractError[];
+}
+
 export interface StructuredTaskOutput {
   findings?: StructuredFinding[];
   verification?: StructuredVerification;
+  contract?: StructuredContractResult;
 }
+
+export type StructuredOutput = StructuredTaskOutput;
+export type { TaskInput } from "./runner/types.js";
 
 export type WorktreeIntegrationState =
   | "active"
@@ -203,4 +218,11 @@ export interface TaskResult {
   progress?: TaskProgressInfo;
   routing?: RoutingDecision;
   collaborationGroupId?: string;
+}
+
+// TaskInput is defined in ./runner/types.ts; augment it here so owned contract types expose outputContract.
+declare module "./runner/types.js" {
+  interface TaskInput {
+    outputContract?: Record<string, unknown>;
+  }
 }

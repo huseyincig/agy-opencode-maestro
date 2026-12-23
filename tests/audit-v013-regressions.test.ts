@@ -170,7 +170,7 @@ describe("v0.1.3 operational regressions", () => {
       listActiveSessions: async () => [],
       listModels: async (): Promise<ModelInfo[]> => [
         { id: "opencode-go/hy4-flash", providerID: "opencode-go", modelID: "hy4-flash", name: "HY4", isFree: false, supportsTools: true, variants: ["high"] },
-        { id: "opencode-go/beam-contributor", providerID: "opencode-go", modelID: "beam-contributor", name: "Beam", isFree: false, supportsTools: true, variants: ["xhigh"] },
+        { id: "opencode-go/muse-ember-1.1", providerID: "opencode-go", modelID: "muse-ember-1.1", name: "Muse Ember", isFree: false, supportsTools: true, variants: ["medium", "high", "max"] },
       ],
       getDefaultModel: async () => null,
       createSession: async (opts: { agent?: string; metadata?: { role?: string } }) => {

@@ -405,6 +405,8 @@ export class TaskRunner {
       })
       .finally(() => {
         opts.externalSignal?.removeEventListener("abort", onExternalAbort);
+        // Terminal finalization: clear finished tasks out of live Active Workers immediately.
+        this.state.liveStatus.sync(this.state.tasks.values(), { immediate: true });
       });
 
     return managed;
@@ -449,7 +451,9 @@ export class TaskRunner {
   async cancelTask(
     taskId: string, opts?: { cleanupWorktree?: boolean; forceCleanupWorktree?: boolean },
   ): Promise<{ taskId: string; cancelled: boolean; status: TaskStatus; worktreeRemoved?: boolean }> {
-    return cancelTask(this.state, taskId, opts);
+    const result = await cancelTask(this.state, taskId, opts);
+    this.state.liveStatus.sync(this.state.tasks.values(), { immediate: true });
+    return result;
   }
 
   async cancelAll(): Promise<void> {

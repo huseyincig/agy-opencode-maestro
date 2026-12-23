@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { redactText } from "../../security.js";
 import { ApiError } from "../security/project.js";
+import { openRegularFile } from "./safe-read.js";
 
 // Bounded, lock-free collaboration reader (P03 §3.1). Mirrors the on-disk
 // convention in src/runner/collaboration.ts: `collab-<groupId>.jsonl` inside
@@ -161,29 +162,24 @@ export function createCollabReader(runsDir: string): CollabReader {
   function readGroup(groupId: string): CollabGroupResult {
     assertValidGroupId(groupId);
     const filePath = path.join(runsDir, `collab-${groupId}.jsonl`);
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(filePath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return emptyResult(groupId, 0, false);
+    const opened = openRegularFile(filePath, { maxBytes: COLLAB_MAX_BYTES, allowOversize: true });
+    if (!opened.ok) {
+      if (opened.reason === "not_found") return emptyResult(groupId, 0, false);
+      if (opened.reason === "symlink" || opened.reason === "not_regular") return emptyResult(groupId, 0, false);
       throw new ApiError("source_unavailable", "Collaboration log is unavailable");
     }
-    if (!stat.isFile()) return emptyResult(groupId, 0, false);
-
-    const cacheKey = `${groupId}:${stat.mtimeMs}:${stat.size}`;
-    const hit = cacheGet(cacheKey);
-    if (hit) return hit;
-
-    const totalSizeBytes = stat.size;
-    const truncated = totalSizeBytes > COLLAB_MAX_BYTES;
-    const readLength = Math.min(COLLAB_MAX_BYTES, totalSizeBytes);
-    let fd: number | null = null;
     try {
-      fd = fs.openSync(filePath, "r");
+      const stat = opened.stat;
+      const cacheKey = `${groupId}:${stat.mtimeMs}:${stat.size}`;
+      const hit = cacheGet(cacheKey);
+      if (hit) return hit;
+      const totalSizeBytes = stat.size;
+      const truncated = totalSizeBytes > COLLAB_MAX_BYTES;
+      const readLength = Math.min(COLLAB_MAX_BYTES, totalSizeBytes);
       const buf = Buffer.allocUnsafe(readLength);
       let read = 0;
       while (read < readLength) {
-        const n = fs.readSync(fd, buf, read, readLength - read, read);
+        const n = fs.readSync(opened.fd, buf, read, readLength - read, read);
         if (n <= 0) break;
         read += n;
       }
@@ -244,9 +240,7 @@ export function createCollabReader(runsDir: string): CollabReader {
       if (err instanceof ApiError) throw err;
       throw new ApiError("source_unavailable", "Collaboration log is unavailable");
     } finally {
-      if (fd !== null) {
-        try { fs.closeSync(fd); } catch { /* ignore */ }
-      }
+      try { fs.closeSync(opened.fd); } catch { /* ignore */ }
     }
   }
 

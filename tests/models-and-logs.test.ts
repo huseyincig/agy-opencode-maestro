@@ -38,6 +38,15 @@ describe("model resolver, cooldowns & run log store", () => {
   it("caches catalog, falls back strictly within configured main+fallbacks, and skips cooling-down providers", async () => {
     const models: ModelInfo[] = [
       {
+        id: "opencode-go/muse-ember-1.1",
+        providerID: "opencode-go",
+        modelID: "muse-ember-1.1",
+        name: "Muse Ember 1.1",
+        isFree: false,
+        supportsTools: true,
+        variants: ["medium", "high", "max"],
+      },
+      {
         id: "opencode-go/deepseek-v4.1-flash",
         providerID: "opencode-go",
         modelID: "deepseek-v4.1-flash",
@@ -45,15 +54,6 @@ describe("model resolver, cooldowns & run log store", () => {
         isFree: false,
         supportsTools: true,
         variants: ["low", "high", "max"],
-      },
-      {
-        id: "opencode-go/hy4-flash",
-        providerID: "opencode-go",
-        modelID: "hy4-flash",
-        name: "HY4 Flash",
-        isFree: false,
-        supportsTools: true,
-        variants: ["none", "high"],
       },
       {
         id: "anthropic/claude-haiku-5-5",
@@ -71,18 +71,18 @@ describe("model resolver, cooldowns & run log store", () => {
     const cfg = loadEffectiveConfig({ dataDir: tmpDir });
 
     const r1 = await svc.resolveModelChain({ directory: tmpDir, role: "explorer", config: cfg });
-    expect(r1.selected).toEqual({ providerID: "opencode-go", modelID: "deepseek-v4.1-flash", variant: "high" });
-    expect(r1.fallbackUsed).toBe(true);
+    expect(r1.selected).toEqual({ providerID: "opencode-go", modelID: "muse-ember-1.1", variant: "high" });
+    expect(r1.fallbackUsed).toBe(false);
     expect(fake.modelFetches).toBe(1);
 
     // Cached second call
     await svc.listModels(tmpDir, { freeOnly: true });
     expect(fake.modelFetches).toBe(1);
 
-    // Put primary fallback model in cooldown -> shifts to next CONFIGURED fallback (opencode-go/hy4-flash#high), NEVER to unconfigured anthropic default
-    cooldowns.markModelCooldown("opencode-go", "deepseek-v4.1-flash", 30_000);
+    // Put primary model in cooldown -> shifts to configured fallback (opencode-go/deepseek-v4.1-flash#high), NEVER to unconfigured anthropic default
+    cooldowns.markModelCooldown("opencode-go", "muse-ember-1.1", 30_000);
     const r2 = await svc.resolveModelChain({ directory: tmpDir, role: "explorer", config: cfg });
-    expect(r2.selected).toEqual({ providerID: "opencode-go", modelID: "hy4-flash", variant: "high" });
+    expect(r2.selected).toEqual({ providerID: "opencode-go", modelID: "deepseek-v4.1-flash", variant: "high" });
     expect(r2.fallbackUsed).toBe(true);
     expect(r2.candidates.some((c) => c.providerID === "anthropic")).toBe(false);
 

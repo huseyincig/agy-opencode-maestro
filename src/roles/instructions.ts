@@ -1,4 +1,5 @@
 import type { OutputFormat, RoleName } from "../types.js";
+import { buildOutputContractPromptGuidance } from "../output-contract.js";
 import { isCodeWriteRole, isWriteRole, WORKSPACE_SAFE_SHELL_TOKEN } from "./definitions.js";
 
 const ROLE_PROMPTS: Record<RoleName, string> = {
@@ -72,6 +73,7 @@ export function buildRoleInstructions(
     upstreamContext?: string;
     fencedDiff?: string;
     gitHead?: string;
+    outputContract?: Record<string, unknown>;
   },
 ): string {
   const reviewRole = role === "architect" || role === "sentinel" || role === "vision";
@@ -100,6 +102,10 @@ export function buildRoleInstructions(
     `Output format: ${formatGuide[options.outputFormat]}`,
     `Follow applicable project instructions and authorized task scope. You may load relevant native OpenCode skills via the \`skill\` tool if needed. ${inputGuidance} Keep the final response concise relative to the task, retaining decisive evidence, changed paths, verification outcomes and material limitations as applicable.`,
   ];
+
+  if (options.outputContract) {
+    parts.push(buildOutputContractPromptGuidance(options.outputContract));
+  }
 
   if (reviewRole) {
     parts.push(

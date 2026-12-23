@@ -1,4 +1,5 @@
 import { dispatchPromptWithNativeAttachments } from "../attachments.js";
+import { evaluateOutputContract } from "../output-contract.js";
 import { truncateSummary } from "../run-log.js";
 import { redactText } from "../security.js";
 import { extractNeedsInputQuestion, extractStructuredOutput } from "../structured.js";
@@ -11,6 +12,12 @@ import { subscribeTurnEvents } from "./session-events.js";
 import { createTurnContext, markSessionConfirmed, type TurnCtx, type TurnParams } from "./session-turn-context.js";
 
 export type { TurnParams } from "./session-turn-context.js";
+
+declare module "./session-turn-context.js" {
+  interface TurnParams {
+    outputContract?: Record<string, unknown>;
+  }
+}
 import {
   appendTurnTelemetryWarnings, AUTO_CONTINUE_PROMPT, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
   hasStreamTruncationError, isSilentTurn, mergeTokenPresence, resolveTurnEvidence, shouldAutoContinueIncompleteTurn, turnSummaryText,
@@ -101,6 +108,27 @@ async function dispatchPromptIfNeeded(ctx: TurnCtx): Promise<void> {
   ctx.tracker.markPromptAccepted();
 }
 
+const SSE_SETTLE_GRACE_MS = 25;
+
+function awaitSseSettle(sseDone: Promise<void>, signal: AbortSignal, waitSignal: AbortSignal): Promise<void> {
+  if (signal.aborted || waitSignal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      waitSignal.removeEventListener("abort", done);
+      resolve();
+    };
+    timer = setTimeout(done, SSE_SETTLE_GRACE_MS);
+    signal.addEventListener("abort", done, { once: true });
+    waitSignal.addEventListener("abort", done, { once: true });
+    void sseDone.then(done, done);
+  });
+}
 async function waitForTurnCompletion(ctx: TurnCtx): Promise<void> {
   const { client, sessionId, signal, waitAbort, tracker } = ctx;
   await Promise.race([
@@ -108,16 +136,17 @@ async function waitForTurnCompletion(ctx: TurnCtx): Promise<void> {
     client
       .waitSession(sessionId, { signal: waitAbort.signal })
       .then(async () => {
-        // Yield one microtask so any simultaneously-delivered SSE failure/interrupt latches first.
-        await Promise.resolve();
-        if (!signal.aborted && !waitAbort.signal.aborted && !tracker.getOutcome()) tracker.setOutcome("succeeded");
+        // Bounded macrotask grace so an in-flight terminal SSE frame lands before latching success.
+        await awaitSseSettle(tracker.sseDonePromise, signal, waitAbort.signal);
+        if (!signal.aborted && !waitAbort.signal.aborted && !tracker.getOutcome() && !tracker.getDeferredTerminal()) {
+          tracker.setOutcome("succeeded");
+        }
       })
       .catch((err) => {
         if (!signal.aborted && !waitAbort.signal.aborted && !tracker.getOutcome()) throw err;
       }),
   ]);
 }
-
 async function collectPartial(ctx: TurnCtx): Promise<{
   partialExt: Extracted | null; filesChanged: string[]; boundaryViolation: boolean;
   combinedTokens: TokenUsage; combinedCostUsd: number;
@@ -309,12 +338,29 @@ function completedTurnResult(ctx: TurnCtx, data: CompletedTurnData): TaskResult 
   } as TaskResult;
 }
 
+function collectAvailableTurnFiles(ctx: TurnCtx, extractedTouched: string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of [...extractedTouched, ...ctx.tracker.sseTouchedPaths, ...ctx.managed.confirmedTouchedPaths]) {
+    const norm = normalizeRelRepoPath(ctx.execDir, raw);
+    if (norm) out.add(norm);
+  }
+  return Array.from(out);
+}
 async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   const { params, client, managed, sessionId, tracker } = ctx;
   markSessionConfirmed(ctx);
   // Use a detached bounded signal for post-completion reads/audits so a late deadline tick cannot fail a completed turn.
   const postSignal = AbortSignal.timeout(10_000);
-  const messages = await client.getSessionContext(sessionId, postSignal);
+  let messages: unknown[] = [];
+  let contextFailed = false;
+  try {
+    messages = await client.getSessionContext(sessionId, postSignal);
+  } catch (err) {
+    contextFailed = true;
+    params.warnings.push(
+      `Post-completion session context read failed (${redactText((err as Error)?.message ?? String(err))}); using available SSE/partial evidence.`,
+    );
+  }
   const extracted = extractAssistantOutput(messages, {
     baselineMessageCount: ctx.baselineMessageCount, baselineMessageIds: ctx.baselineMessageIds,
   });
@@ -322,7 +368,32 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   const turnToolCalls = Math.max(tracker.getTurnToolCount(), extracted.toolCallsFromMessages);
   managed.toolCount = Math.max(managed.toolCount, turnToolCalls);
   const executedToolCalls = Math.max(tracker.getSuccessfulToolCount(), extracted.successfulToolCalls);
-  const { filesChanged, currentTurnFiles, boundaryViolation } = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
+  let filesChanged: string[] = Array.from(params.priorModifiedFiles ?? []);
+  let currentTurnFiles: string[] = [];
+  let boundaryViolation = params.priorBoundaryViolation === true;
+  const warningsBeforeAudit = params.warnings.length;
+  try {
+    const audit = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
+    const auditWarning = params.warnings.slice(warningsBeforeAudit).find((w) => /BOUNDARY AUDIT ERROR/i.test(w));
+    const timedOutAudit = audit.boundaryViolation && (postSignal.aborted || /timeout|timed out|abort/i.test(auditWarning ?? ""));
+    if (timedOutAudit) {
+      params.warnings.push("Post-completion file audit timed out; preserving available SSE/partial file evidence without failing the succeeded turn.");
+      currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
+      filesChanged = Array.from(new Set([...(params.priorModifiedFiles ?? []), ...currentTurnFiles]));
+      boundaryViolation = params.priorBoundaryViolation === true;
+    } else {
+      filesChanged = audit.filesChanged;
+      currentTurnFiles = audit.currentTurnFiles;
+      boundaryViolation = audit.boundaryViolation;
+    }
+  } catch (err) {
+    params.warnings.push(
+      `Post-completion file audit failed (${redactText((err as Error)?.message ?? String(err))}); preserving available SSE/partial file evidence.`,
+    );
+    currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
+    filesChanged = Array.from(new Set([...(params.priorModifiedFiles ?? []), ...currentTurnFiles]));
+    boundaryViolation = params.priorBoundaryViolation === true;
+  }
   const pendingQuestion = extractNeedsInputQuestion(extracted.text);
   const redactedQuestion = redactOptional(pendingQuestion);
   if (redactedQuestion) managed.pendingQuestion = redactedQuestion;
@@ -333,7 +404,8 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
     warnings: params.warnings,
   });
   // F67-turn: cumulative filesChanged (prior attempts) must not mask an empty current turn.
-  const isSilentNoop = isSilentTurn({
+  const degradedProgress = contextFailed && ((managed.outputChars ?? 0) > 0 || tracker.getTurnToolCount() > 0);
+  const isSilentNoop = !degradedProgress && isSilentTurn({
     text: extracted.text,
     executedToolCalls,
     currentTurnFileCount: currentTurnFiles.length,
@@ -355,7 +427,22 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
     return baseTurnResult(ctx, finalStatus);
   }
   appendTurnTelemetryWarnings(params.warnings, { recoveredErrors: extracted.recoveredErrors, reasoningChars: managed.reasoningChars, reasoningTokens: extracted.tokens.reasoning, finalStatus, text: extracted.text, toolCalls: turnToolCalls, currentTurnFileCount: currentTurnFiles.length, finishReason: extracted.lastFinishReason });
-  const structured = extractStructuredOutput(ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })));
+  let structured = extractStructuredOutput(ctx.baseRole, redactText(extracted.text), verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) })));
+  const outputContract = ctx.params.outputContract;
+  if (outputContract) {
+    const contract = extracted.text.trim()
+      ? evaluateOutputContract(extracted.text, outputContract)
+      : { ok: false, errors: [{ path: "$", message: "No JSON output produced for requested outputContract." }] };
+    structured = { ...(structured ?? {}), contract };
+    if (!contract.ok) {
+      const count = contract.errors?.length ?? 0;
+      const first = contract.errors?.[0];
+      const detail = first ? `; first: ${first.path}: ${first.message}` : "";
+      ctx.params.warnings.push(
+        `Output failed requested outputContract validation (${count} error${count === 1 ? "" : "s"}${detail}).`,
+      );
+    }
+  }
   logTurnResult(ctx, { status: finalStatus, tokens: combinedTokens, costUsd: combinedCostUsd, filesChanged, boundaryViolation, skillsUsed, actualModelUsed: extracted.actualModelUsed, pendingQuestion, errorCategory, summary: turnSummaryText(extracted, pendingQuestion, isSilentNoop) });
   const { summary, truncated } = truncateSummary(redactText(extracted.text), params.maxOutputChars, params.logPath);
   managed.activeToolCalls = 0; managed.activeBackgroundJobs = 0;

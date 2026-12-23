@@ -3,7 +3,7 @@ import { redactExcerpt, redactText } from "../security.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
 import { extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload, isShellToolName, isWriteToolName, notifyTaskProgress } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
-import { extractEventMessageId, extractShellOutput, isToolEventFailed, normalizeToolErrorDetail, recordToolCount, shellExitCode } from "./turn-helpers.js";
+import { applyJobStatusUpdate, extractEventMessageId, extractShellOutput, isToolEventFailed, normalizeToolErrorDetail, recordToolCount, shellExitCode } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { normalizeRelRepoPath } from "./write-audit.js";
 
@@ -35,7 +35,7 @@ interface EventCtx {
   resolveDone: () => void; sseDonePromise: Promise<void>;
   toolNameByCallId: Map<string, string>; shellCmdByCallId: Map<string, string>;
   skillNameByCallId: Map<string, string>; writePathByCallId: Map<string, string>;
-  activeToolIds: Set<string>; seenToolCallIds: Set<string>;
+  activeToolIds: Set<string>; seenToolCallIds: Set<string>; idlessActiveTools: number;
   /** F47: callIDs that already reached a terminal status; late starts must be ignored. */
   terminalToolIds: Set<string>;
   activeJobIds: Set<string>;
@@ -44,7 +44,6 @@ interface EventCtx {
 }
 
 const NON_TERMINAL_TOOL_STATUSES = new Set(["pending", "running"]);
-const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled", "canceled", "ended", "stopped", "error"]);
 
 function latchOutcome(ctx: EventCtx, next: TurnOutcome, errText?: string): boolean {
   if (ctx.outcome !== null) return false;
@@ -149,14 +148,7 @@ function handleCompactionEnded(ctx: EventCtx, now: number): void {
 }
 
 function handleJobUpdated(ctx: EventCtx, payload: Record<string, unknown>, now: number): void {
-  const jobObj = payload.info && typeof payload.info === "object" ? (payload.info as Record<string, unknown>) : payload;
-  const jobId = String(jobObj.id ?? jobObj.jobID ?? "").trim();
-  const jobStatus = String(jobObj.status ?? jobObj.state ?? "").toLowerCase();
-  if (jobId) {
-    if (TERMINAL_JOB_STATUSES.has(jobStatus)) ctx.activeJobIds.delete(jobId);
-    else ctx.activeJobIds.add(jobId);
-    ctx.managed.activeBackgroundJobs = ctx.activeJobIds.size;
-  }
+  if (!applyJobStatusUpdate(ctx.managed, ctx.activeJobIds, payload)) return;
   ctx.managed.lastProgressAt = now;
   ctx.state.liveStatus.sync(ctx.state.tasks.values());
 }
@@ -182,6 +174,10 @@ function handleToolInputStarted(ctx: EventCtx, payload: Record<string, unknown>)
   if (callId && toolName) ctx.toolNameByCallId.set(callId, toolName);
 }
 
+function syncActiveToolCount(ctx: EventCtx): void {
+  ctx.managed.activeToolCalls = ctx.activeToolIds.size + ctx.idlessActiveTools;
+}
+
 function registerToolStart(ctx: EventCtx, callId: string, isDuplicate: boolean): void {
   const { managed } = ctx;
   if (!isDuplicate) {
@@ -189,12 +185,9 @@ function registerToolStart(ctx: EventCtx, callId: string, isDuplicate: boolean):
     managed.toolCount++;
     ctx.turnToolCount++;
   }
-  if (callId) {
-    ctx.activeToolIds.add(callId);
-    managed.activeToolCalls = ctx.activeToolIds.size;
-  } else if (!isDuplicate) {
-    managed.activeToolCalls = (managed.activeToolCalls ?? 0) + 1;
-  }
+  if (callId) ctx.activeToolIds.add(callId);
+  else if (!isDuplicate) ctx.idlessActiveTools++;
+  syncActiveToolCount(ctx);
 }
 function recordSkillInput(ctx: EventCtx, toolName: string, callId: string, input: Record<string, unknown>): void {
   if (toolName.toLowerCase() !== "skill") return;
@@ -247,9 +240,10 @@ function handleToolStarted(ctx: EventCtx, event: OpenCodeEvent, payload: Record<
 
 function decrementActiveTool(ctx: EventCtx, callId: string): void {
   if (callId) {
-    if (ctx.activeToolIds.delete(callId)) ctx.managed.activeToolCalls = ctx.activeToolIds.size;
-  } else if (ctx.activeToolIds.size === 0) {
-    ctx.managed.activeToolCalls = Math.max(0, (ctx.managed.activeToolCalls ?? 0) - 1);
+    if (ctx.activeToolIds.delete(callId)) syncActiveToolCount(ctx);
+  } else if (ctx.idlessActiveTools > 0) {
+    ctx.idlessActiveTools--;
+    syncActiveToolCount(ctx);
   }
 }
 
@@ -266,14 +260,14 @@ function recordSkillCompletion(
 
 function recordWriteCompletion(
   ctx: EventCtx, toolName: string, callId: string, payload: Record<string, unknown>, toolFailed: boolean,
-): void {
-  if (!isWriteToolName(toolName) && !(callId && ctx.writePathByCallId.has(callId))) return;
+): boolean {
+  if (!isWriteToolName(toolName) && !(callId && ctx.writePathByCallId.has(callId))) return false;
   const input = payload.input as Record<string, unknown> | undefined;
   const fp = ctx.writePathByCallId.get(callId) ?? String(input?.filePath ?? input?.path ?? input?.file ?? "").trim();
-  if (!fp) return;
+  if (!fp) return false;
   if (toolFailed) {
     ctx.sseTouchedPaths.delete(fp);
-    return;
+    return false;
   }
   ctx.sseTouchedPaths.add(fp);
   const norm = normalizeRelRepoPath(ctx.execDir, fp);
@@ -283,7 +277,9 @@ function recordWriteCompletion(
     // F49: record when the confirmation happened for turn-window peer filtering.
     if (ctx.managed.confirmedTouchedPathsAt) ctx.managed.confirmedTouchedPathsAt.set(norm, Date.now());
     else ctx.managed.confirmedTouchedPathsAt = new Map([[norm, Date.now()]]);
+    return true;
   }
+  return false;
 }
 
 function shellCommandForCall(ctx: EventCtx, callId: string, payload: Record<string, unknown>): string {
@@ -338,7 +334,7 @@ function handleToolCompleted(ctx: EventCtx, event: OpenCodeEvent, payload: Recor
     });
   }
   recordSkillCompletion(ctx, toolName, callId, payload, toolFailed);
-  recordWriteCompletion(ctx, toolName, callId, payload, toolFailed);
+  if (recordWriteCompletion(ctx, toolName, callId, payload, toolFailed)) ctx.state.liveStatus.sync(ctx.state.tasks.values());
   recordShellCompletion(ctx, toolName, callId, payload);
 }
 
@@ -440,7 +436,7 @@ function createEventContext(
     promptDispatched: initial, promptAccepted: initial, turnToolCount: 0, successfulToolCalls: 0, outcome: null,
     resolveDone, sseDonePromise,
     toolNameByCallId: new Map(), shellCmdByCallId: new Map(), skillNameByCallId: new Map(),
-    writePathByCallId: new Map(), activeToolIds: new Set(), seenToolCallIds: new Set(),
+    writePathByCallId: new Map(), activeToolIds: new Set(), seenToolCallIds: new Set(), idlessActiveTools: 0,
     terminalToolIds: new Set(), activeJobIds: new Set(),
     sseSkillsUsed: new Set(), sseTouchedPaths: new Set(), sseVerifiedCommands: [],
     lastProgressLogAt: Date.now(), loggedOutputStart: false,

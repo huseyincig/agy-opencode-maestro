@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { redactText } from "../../security.js";
 import { ApiError } from "../security/project.js";
+import { readRegularFileText, statRegularFile } from "./safe-read.js";
 
 // Lock-free lease reader (P03 §3.1): enumerates `<dataDir>/locks/*.json`
 // read-only. It never creates the locks directory, never writes, and never
@@ -129,16 +130,13 @@ function toSummary(raw: unknown): LeaseSummary | null {
 }
 
 function cloneSummaries(summaries: LeaseSummary[]): LeaseSummary[] {
-  return summaries.map((s) => ({ ...s, writeScope: [...s.writeScope] }));
+  return summaries.map((s) => {
+    const stale = !isPidAlive(s.ownerPid);
+    return { ...s, writeScope: [...s.writeScope], stale, reconciling: s.reconciling || stale };
+  });
 }
 
-function parseLeaseFile(filePath: string): LeaseSummary[] | null {
-  let rawText: string;
-  try {
-    rawText = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return null; // ENOENT mid-rename or transient read failure
-  }
+function parseLeaseText(rawText: string): LeaseSummary[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -155,34 +153,15 @@ function parseLeaseFile(filePath: string): LeaseSummary[] | null {
 }
 
 function readLeaseFileWithStamp(filePath: string): { summaries: LeaseSummary[] | null; stamp: CacheSlot | null } {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let before: fs.Stats;
-    try {
-      before = fs.statSync(filePath);
-    } catch {
-      return { summaries: null, stamp: null };
-    }
-    if (!before.isFile() || before.size > LEASE_MAX_BYTES_PER_FILE) {
-      return { summaries: null, stamp: null };
-    }
-    const summaries = parseLeaseFile(filePath);
-    let after: fs.Stats | null = null;
-    try {
-      after = fs.statSync(filePath);
-    } catch {
-      after = null;
-    }
-    const unchanged =
-      after !== null && after.mtimeMs === before.mtimeMs && after.size === before.size && after.ino === before.ino;
-    if (unchanged || attempt === 1) {
-      return {
-        summaries,
-        stamp: summaries ? { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino, summaries } : null,
-      };
-    }
-    // File changed mid-read (atomic rename in progress): retry once.
-  }
-  return { summaries: null, stamp: null };
+  const read = readRegularFileText(filePath, { maxBytes: LEASE_MAX_BYTES_PER_FILE });
+  if (!read.ok) return { summaries: null, stamp: null };
+  const summaries = parseLeaseText(read.text);
+  return {
+    summaries,
+    stamp: summaries
+      ? { mtimeMs: read.stat.mtimeMs, size: read.stat.size, ino: read.stat.ino, summaries }
+      : null,
+  };
 }
 
 /**
@@ -211,14 +190,12 @@ export function readActiveLeases(dataDir: string): LeaseSummary[] {
   for (const name of files) {
     const filePath = path.join(locksDir, name);
     seenPaths.add(filePath);
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(filePath);
-    } catch {
-      cache.delete(filePath); // vanished (e.g. released lease): prune cache
+    const checked = statRegularFile(filePath, { maxBytes: LEASE_MAX_BYTES_PER_FILE });
+    if (!checked.ok) {
+      if (checked.reason === "not_found") cache.delete(filePath); // vanished (e.g. released lease)
       continue;
     }
-    if (!stat.isFile() || stat.size > LEASE_MAX_BYTES_PER_FILE) continue;
+    const stat = checked.stat;
     const cached = cache.get(filePath);
     if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.ino === stat.ino) {
       out.push(...cloneSummaries(cached.summaries));

@@ -461,7 +461,7 @@ describe("batch DAG scheduling, coder scoping, logs & doctor checks", () => {
       // F10: Change config (policy drift) then answer via aom_steer_task -> rotates to a fresh session!
       await mcpClient.callTool({
         name: "aom_configure_role",
-        arguments: { scope: "user", role: "explorer", fallbacks: ["opencode-go/deepseek-v4.1-flash#high"] },
+        arguments: { scope: "user", role: "explorer", fallbacks: ["opencode-go/hy4-flash#high"] },
       });
       const steerRes = await mcpClient.callTool({
         name: "aom_steer_task",

@@ -14,6 +14,7 @@ export interface DagInputNode {
   batchWave?: number;
   dependsOnTaskIds?: string[];
   handoffFromTaskIds?: string[];
+  selectable?: boolean;
 }
 
 export type DagEdgeKind = "dependency" | "handoff";
@@ -25,6 +26,7 @@ export interface DagLayoutNode {
   status: string;
   batchId?: string;
   batchWave?: number;
+  selectable?: boolean;
   x: number;
   y: number;
   width: number;
@@ -276,6 +278,7 @@ export function computeDagLayout(
       status: entry.input.status,
       ...(typeof entry.input.batchId === "string" ? { batchId: entry.input.batchId } : {}),
       ...(typeof entry.input.batchWave === "number" ? { batchWave: entry.input.batchWave } : {}),
+      ...(entry.input.selectable !== undefined ? { selectable: entry.input.selectable } : {}),
       x: round2(layer * (nodeWidth + colGap)),
       y: round2(row * (nodeHeight + rowGap)),
       width: nodeWidth,

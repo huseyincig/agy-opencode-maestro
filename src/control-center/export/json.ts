@@ -2,6 +2,7 @@ import { sanitizeFeedbackText } from "../../feedback.js";
 import { redactText } from "../../security.js";
 import { assertNoForbiddenSecrets } from "../security/project.js";
 import { parseRangeMs } from "../router-helpers.js";
+import { filterBatchManifests } from "../snapshot/diff.js";
 
 // Static redacted JSON export (P03 §3.4 / §5.1): T3 and T4 fields are stripped
 // unconditionally, T2 workspace paths are excluded by default and only kept
@@ -20,7 +21,8 @@ export interface JsonExportResult {
 }
 
 const WIN_ABS_PATH_RE = /\b[A-Za-z]:\\[^\s"'`)\],;]*/g;
-const POSIX_ABS_PATH_RE = /(?:^|(?<=[\s"'`(\[=:]))\/[^\s"'`)\],;]+/g;
+const WIN_UNC_PATH_RE = /\\\\[^\s"'`)\],;]+/g;
+const POSIX_ABS_PATH_RE = /(?<![A-Za-z0-9_./:~-])\/[^\s"'`)\],;]+/g;
 
 // T4 secret-bearing key names (normalized: lowercase, separators removed).
 const FORBIDDEN_T4_KEYS = new Set([
@@ -183,6 +185,7 @@ function scrubString(text: string, includeT2: boolean): string {
   if (includeT2) return sanitizeFeedbackText(text);
   let out = redactText(text);
   out = out.replace(WIN_ABS_PATH_RE, "<path>");
+  out = out.replace(WIN_UNC_PATH_RE, "<path>");
   out = out.replace(POSIX_ABS_PATH_RE, "<path>");
   return out;
 }
@@ -356,6 +359,26 @@ export function applyExportScopeFilter(snapshot: unknown, scope: ExportScopePara
     (!batch && !skill && !attemptModel && !attemptStatus) || !originalTaskIds.has(String(taskId)) || keptTaskIds.has(String(taskId));
   const liveTasks = filterList(source.liveTasks, (t) => liveMatches(t) && joinFiltered(t.taskId));
   const keptLiveIds = new Set(liveTasks.map((t) => String(t.taskId)));
+  const batches = Array.isArray(source.batches) ? filterBatchManifests(source.batches,
+    (m) => {
+      if (ws && m.workspaceId !== ws) return false;
+      if (instance && m.instanceId !== instance) return false;
+      if (batch && m.batchId !== batch) return false;
+      if (cutoff !== null) { const at = recordTime(m, ["finishedAt", "updatedAt", "createdAt"]); if (at === null || at < cutoff) return false; }
+      return true;
+    },
+    (item, m) => {
+      if (ws && (item.workspaceId ?? m.workspaceId) !== ws) return false;
+      if (instance && m.instanceId !== instance) return false;
+      if (role && item.role !== role) return false;
+      if (model && !exportModelMatches(item.modelUsed ?? null, null, model)) return false;
+      if (status && !exportStatusMatches(item.status, status)) return false;
+      if (cutoff !== null) { const at = recordTime(item, ["finishedAt", "startedAt"]) ?? recordTime(m, ["createdAt"]); if (at !== null && at < cutoff) return false; }
+      if (needle && !haystackMatches([item.itemId, item.taskId, item.role, item.modelUsed, item.status, item.errorCategory, item.errorExcerpt])) return false;
+      if ((skill || attemptModel || attemptStatus) && typeof item.taskId !== "string") return false;
+      if ((batch || skill || attemptModel || attemptStatus) && typeof item.taskId === "string" && originalTaskIds.has(item.taskId) && !keptTaskIds.has(item.taskId)) return false;
+      return true;
+    }) : undefined;
   const leases = filterList(source.leases, (l) => {
     if (ws && l.workspaceId !== ws) return false;
     if (instance && l.ownerInstanceId !== instance && l.instanceId !== instance) return false;
@@ -393,6 +416,7 @@ export function applyExportScopeFilter(snapshot: unknown, scope: ExportScopePara
     isExportRecord(x) && (keptTaskIds.has(String(x.taskId)) || keptLiveIds.has(String(x.taskId))));
   const hotCount = tasks.filter((t) => t.storageTier === "hot").length;
   const next: ExportRecord = { ...source, tasks, liveTasks, leases, instances, workspaces };
+  if (batches !== undefined) next.batches = batches;
   if (Array.isArray(source.taskSummaries)) next.taskSummaries = taskSummaries;
   if (attention !== undefined) { next.attention = attention; next.attentionItems = attention; }
   if (isExportRecord(source.counts)) {

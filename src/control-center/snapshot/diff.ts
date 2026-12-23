@@ -1,5 +1,5 @@
 import type {
-  ControlCenterSnapshot, SnapshotDelta, SnapshotInstance, SnapshotLease,
+  ControlCenterSnapshot, SnapshotBatchManifest, SnapshotDelta, SnapshotInstance, SnapshotLease,
   SnapshotLiveTask, SnapshotTaskSummary, SnapshotWorkspace,
 } from "./types.js";
 
@@ -54,7 +54,8 @@ function emptyDeltaLike(next: ControlCenterSnapshot): Omit<SnapshotDelta, "seq" 
   const instDelta = diffById([], next.instances, (i) => i.instanceId);
   const leaseDelta = diffById([], next.leases, leaseKey);
   const wsDelta = diffById([], next.workspaces, (w) => w.workspaceId);
-  return assemble(next, null, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta);
+  const batchDelta = diffById([], next.batches ?? [], (b) => b.batchId);
+  return assemble(next, null, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta, batchDelta);
 }
 
 function assemble(
@@ -65,6 +66,7 @@ function assemble(
   instDelta: { upserts: SnapshotInstance[]; removals: string[] },
   leaseDelta: { upserts: SnapshotLease[]; removals: string[] },
   wsDelta: { upserts: SnapshotWorkspace[]; removals: string[] },
+  batchDelta: { upserts: SnapshotBatchManifest[]; removals: string[] } = { upserts: [], removals: [] },
 ): Omit<SnapshotDelta, "seq" | "prevSeq" | "asOf"> {
   const changedTaskIds = [...new Set([...taskDelta.upserts.map((t) => t.taskId), ...taskDelta.removals])].sort();
   const changedInstanceIds = [...new Set([...instDelta.upserts.map((i) => i.instanceId), ...instDelta.removals])].sort();
@@ -92,6 +94,10 @@ function assemble(
     workspaceUpserts: wsDelta.upserts,
     workspacesUpserted: wsDelta.upserts,
     workspaceRemovals: wsDelta.removals,
+    upsertedBatches: batchDelta.upserts,
+    removedBatchIds: batchDelta.removals,
+    degraded: next.degraded === true,
+    sources: next.sources,
     attention: next.attention,
     retentionStats: next.retentionStats,
     counts: next.counts,
@@ -118,11 +124,12 @@ export function computeSnapshotDelta(
   const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i) => i.instanceId);
   const leaseDelta = diffById(prev.leases ?? [], next.leases ?? [], leaseKey);
   const wsDelta = diffById(prev.workspaces ?? [], next.workspaces ?? [], (w) => w.workspaceId);
+  const batchDelta = diffById(prev.batches ?? [], next.batches ?? [], (b) => b.batchId);
   return {
     seq: next.seq,
     prevSeq: prev.seq,
     asOf: next.asOf,
-    ...assemble(next, prev.seq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta),
+    ...assemble(next, prev.seq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta, batchDelta),
   };
 }
 
@@ -213,6 +220,35 @@ export class DeltaRingBuffer {
     this.clear();
     this.#latestSeq = Math.max(0, Math.trunc(latestSeq));
   }
+}
+
+// Generic batch-manifest scope filter shared by snapshot authorization and export.
+export function filterBatchManifests<T extends Record<string, any>>(
+  manifests: readonly T[],
+  isManifestAllowed: (m: T) => boolean,
+  isItemAllowed: (item: Record<string, any>, m: T) => boolean,
+): T[] {
+  const out: T[] = [];
+  for (const m of manifests) {
+    if (!m || typeof m !== "object" || Array.isArray(m) || !Array.isArray(m.items)) continue;
+    const items: Record<string, any>[] = m.items
+      .filter((it: unknown) => it && typeof it === "object" && !Array.isArray(it) && isItemAllowed(it as Record<string, any>, m))
+      .map((it: Record<string, any>) => ({ ...it }));
+    if (items.length === 0) continue;
+    const ids = new Set(items.map((it) => it.itemId));
+    const cleanItems: Record<string, any>[] = items.map((it) => ({
+      ...it,
+      dependsOn: Array.isArray(it.dependsOn) ? it.dependsOn.filter((d: unknown) => ids.has(d)) : [],
+    }));
+    const plannedWaves = Array.isArray(m.plannedWaves)
+      ? m.plannedWaves
+          .map((w: unknown) => (Array.isArray(w) ? w.filter((id: unknown) => ids.has(id)) : []))
+          .filter((w: unknown[]) => w.length > 0)
+      : m.plannedWaves;
+    const workspaceId = isManifestAllowed(m) ? m.workspaceId : (cleanItems[0]?.workspaceId ?? m.workspaceId ?? null);
+    out.push({ ...m, workspaceId, items: cleanItems, plannedWaves } as T);
+  }
+  return out;
 }
 
 export function createDeltaRingBuffer(

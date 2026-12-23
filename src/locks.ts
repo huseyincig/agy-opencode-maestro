@@ -68,6 +68,9 @@ function resolveScopePattern(clean: string, realCwd: string, raw: string): strin
   }
   // A03: Canonicalize literal file paths (resolving symlinks, ./, //) to one physical workspace-relative path
   const canonicalAbs = resolveCanonicalPath(abs);
+  if (!isPathInsideDir(canonicalAbs, realCwd)) {
+    throw new Error(`writeScope path "${raw}" resolves outside workspace cwd (symlink escape).`);
+  }
   const rel = path.relative(realCwd, canonicalAbs).split(path.sep).join("/");
   return rel || ".";
 }
@@ -351,6 +354,16 @@ export class FileOwnershipLockManager {
     return false;
   }
 
+  private hasQueuedWaiterConflict(canonicalScopes: string[]): boolean {
+    // E2-08: Never let a disjoint newcomer jump ahead of an earlier queued waiter it conflicts with.
+    for (const waiters of this.waitersByRoot.values()) {
+      for (const waiter of waiters) {
+        if (scopesConflict(waiter.canonicalScopes, canonicalScopes)) return true;
+      }
+    }
+    return false;
+  }
+
   private drainAll(): void {
     let progressed = true;
     while (progressed) {
@@ -461,7 +474,7 @@ export class FileOwnershipLockManager {
     this.assertAcquirable(canonicalDir, lockRoot, signal);
 
     const canonicalScopes = toAbsoluteScopes(canonicalDir, scopes);
-    if (!this.hasConflict(canonicalScopes)) {
+    if (!this.hasConflict(canonicalScopes) && !this.hasQueuedWaiterConflict(canonicalScopes)) {
       return this.registerActive(lockRoot, canonicalScopes);
     }
     return this.waitForLock(canonicalDir, lockRoot, canonicalScopes, signal);

@@ -10,7 +10,7 @@ import {
   hashCredentialKey,
   isAccountHealthy,
   isExplicitGoQuotaError,
-  selectBestHealthyAccount,
+  sortHealthyAccounts,
   verifyAndActivateGoCredential,
 } from "./go-quota-helpers.js";
 
@@ -91,6 +91,8 @@ export class OpenCodeGoQuotaRotator {
   private readonly probeCooldownMs: number;
   private readonly rotationTimeoutMs: number;
   private readonly usageCache = new Map<string, UsageCacheEntry>();
+  private readonly usageInFlight = new Map<string, { promise: Promise<GoAccountUsage>; generation: number }>();
+  private readonly fetchSeq = new Map<string, number>();
   private readonly lastProbeAt = new Map<string, number>();
   private readonly cacheGeneration = new Map<string, number>();
   private inFlightRotation: { promise: Promise<GoRotationDecision>; explicit: boolean } | null = null;
@@ -162,19 +164,41 @@ export class OpenCodeGoQuotaRotator {
       if (nowMs - lastProbe < this.probeCooldownMs) return cached.usage;
     }
     const startGen = this.cacheGeneration.get(cred.id) ?? 0;
-    this.lastProbeAt.set(cred.id, nowMs);
-    const usage = await this.fetchUsage(apiKey, opts.signal);
-    const resetTs = getDepletedResetTimestamp(usage, nowMs);
-    // N45: Never let an older in-flight usage probe overwrite a newer explicit quota lock.
-    if ((this.cacheGeneration.get(cred.id) ?? 0) === startGen) {
-      this.usageCache.set(cred.id, {
-        usage,
-        fetchedAt: nowMs,
-        keyHash,
-        ...(resetTs ? { lockedUntilMs: resetTs } : {}),
-      });
+    const flightKey = `${cred.id}:${keyHash}`;
+    const existingFlight = this.usageInFlight.get(flightKey);
+    if (!opts.forceRefresh && existingFlight && existingFlight.generation === startGen) {
+      return awaitWithCallerSignal(existingFlight.promise, opts.signal);
     }
-    return usage;
+    const seq = (this.fetchSeq.get(cred.id) ?? 0) + 1;
+    this.fetchSeq.set(cred.id, seq);
+    this.lastProbeAt.set(cred.id, nowMs);
+    const promise = (async (): Promise<GoAccountUsage> => {
+      const internalAbort = new AbortController();
+      const timeout = setTimeout(() => internalAbort.abort(new Error("OpenCode Go usage probe timed out")), this.rotationTimeoutMs);
+      if (typeof timeout.unref === "function") timeout.unref();
+      try {
+        const usage = await this.fetchUsage(apiKey, internalAbort.signal);
+        const postFetchNow = this.now();
+        const resetTs = getDepletedResetTimestamp(usage, postFetchNow);
+        // N45 + E2-03: Never let an older in-flight probe overwrite newer state or timestamps.
+        if ((this.cacheGeneration.get(cred.id) ?? 0) === startGen && (this.fetchSeq.get(cred.id) ?? 0) === seq) {
+          this.usageCache.set(cred.id, {
+            usage,
+            fetchedAt: postFetchNow,
+            keyHash,
+            ...(resetTs ? { lockedUntilMs: resetTs } : {}),
+          });
+        }
+        return usage;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+    const flight = { promise, generation: startGen };
+    this.usageInFlight.set(flightKey, flight);
+    const cleanup = (): void => { if (this.usageInFlight.get(flightKey) === flight) this.usageInFlight.delete(flightKey); };
+    void promise.then(cleanup, cleanup);
+    return awaitWithCallerSignal(promise, opts.signal);
   }
 
   private async listGoCredentials(
@@ -374,7 +398,8 @@ export class OpenCodeGoQuotaRotator {
     active: OpenCodeCredentialEntry, candidates: RotationCandidate[], resetTimestamps: number[],
     credentialCount: number, unverifiedCount: number, signal?: AbortSignal,
   ): Promise<GoRotationDecision> {
-    const best = selectBestHealthyAccount(candidates);
+    const sorted = sortHealthyAccounts(candidates);
+    const best = sorted[0] ?? null;
     if (!best) {
       if (unverifiedCount > 0) {
         return {
@@ -396,6 +421,13 @@ export class OpenCodeGoQuotaRotator {
         listGoCredentials: () => this.listGoCredentials(client, signal),
         activateCredential: (id) => client.activateCredential(id, signal),
         expectedActiveId: active.id, bestId: best.id,
+        candidateIds: sorted.map((candidate) => candidate.id),
+        verifyCandidateHealthy: async (credential) => {
+          const usage = await this.getUsageForCredential(credential, { forceRefresh: true, signal });
+          return Boolean(usage && isAccountHealthy(usage));
+        },
+        signal,
+        timeoutMs: this.rotationTimeoutMs,
       });
       if (outcome.status === "already_changed") {
         this.activeLabel = outcome.current.label;
@@ -407,17 +439,18 @@ export class OpenCodeGoQuotaRotator {
       if (outcome.status === "deferred") {
         return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: outcome.reason };
       }
+      const chosen = sorted.find((candidate) => candidate.id === outcome.activatedId) ?? best;
+      const bottleneck = computeBottleneckPercent(chosen.usage);
+      const resetNote = chosen.usage.monthly.resetsAt ? `, monthly resets ${chosen.usage.monthly.resetsAt}` : "";
+      this.lastRotation = { at: this.now(), toId: chosen.id, toLabel: chosen.label, bottleneckPercent: bottleneck };
+      this.activeLabel = chosen.label;
+      return {
+        action: "retry_same_model", rotated: true, fromLabel: active.label, toLabel: chosen.label, bottleneckPercent: bottleneck,
+        reason: `Rotated OpenCode Go account "${active.label}" -> "${chosen.label}" (bottleneck ${bottleneck}%${resetNote}).`,
+      };
     } catch (actErr) {
       return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText((actErr as Error).message)}); falling back to next model.` };
     }
-    const bottleneck = computeBottleneckPercent(best.usage);
-    const resetNote = best.usage.monthly.resetsAt ? `, monthly resets ${best.usage.monthly.resetsAt}` : "";
-    this.lastRotation = { at: this.now(), toId: best.id, toLabel: best.label, bottleneckPercent: bottleneck };
-    this.activeLabel = best.label;
-    return {
-      action: "retry_same_model", rotated: true, fromLabel: active.label, toLabel: best.label, bottleneckPercent: bottleneck,
-      reason: `Rotated OpenCode Go account "${active.label}" -> "${best.label}" (bottleneck ${bottleneck}%${resetNote}).`,
-    };
   }
 
   async getAccountsSummary(client: Pick<OpenCodeClient, "listCredentials">, signal?: AbortSignal): Promise<GoAccountStatusSummary[]> {

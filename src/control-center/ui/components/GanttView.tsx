@@ -54,7 +54,9 @@ export function GanttView({
   }
 
   const totalWidth = LABEL_WIDTH + layout.width;
-  const totalHeight = layout.height + 22;
+  const overlapPad = layout.hasLegacyOverlapOnly ? 18 : 0;
+  const totalHeight = layout.height + 22 + overlapPad;
+  const tickY = layout.height + 16;
   const zoomOut = (): void => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100));
   const zoomIn = (): void => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100));
 
@@ -75,11 +77,12 @@ export function GanttView({
           viewBox={`0 0 ${totalWidth} ${totalHeight}`}
           width={totalWidth}
           height={totalHeight}
+          style={{ width: `${totalWidth}px`, maxWidth: "none" }}
           role="group"
           aria-label={`Gantt chart, ${layout.rows.length} tasks`}
         >
           {layout.ticks.map((tick) => (
-            <text key={tick.ms} x={LABEL_WIDTH + tick.x} y={totalHeight - 6} fontSize={10} textAnchor="middle" fill="currentColor" opacity={0.7}>
+            <text key={tick.ms} x={LABEL_WIDTH + tick.x} y={tickY} fontSize={10} textAnchor="middle" fill="currentColor" opacity={0.7}>
               {tick.label}
             </text>
           ))}
@@ -134,7 +137,7 @@ export function GanttView({
             );
           })}
           {layout.hasLegacyOverlapOnly ? (
-            <text class="cc-gantt-overlap-note" x={LABEL_WIDTH} y={totalHeight - 8} textAnchor="start">
+            <text class="cc-gantt-overlap-note" x={LABEL_WIDTH} y={totalHeight - 4} textAnchor="start">
               Observed wall-clock overlap only — not causal dependency
             </text>
           ) : null}

@@ -2,27 +2,26 @@ import path from "node:path";
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
 import { PLUGIN_VERSION } from "../version.js";
-import { resolveCanonicalPath } from "../security.js";
+import { redactText, resolveCanonicalPath } from "../security.js";
+import { boundContractResult } from "../output-contract.js";
 import {
   ApiError, WorkspaceAuthorizer, assertNoForbiddenSecrets, buildApiErrorEnvelope,
-  buildWorkspaceId, projectResponse,
+  buildWorkspaceId, findForbiddenSecrets, projectResponse,
 } from "./security/project.js";
 import { LogTooLargeError } from "./readers/logs.js";
 import { createIndexReader } from "./readers/index-file.js";
 import { createConfigAndDoctorReader } from "./readers/config.js";
 import { buildSnapshot } from "./snapshot/build.js";
+import { filterBatchManifests } from "./snapshot/diff.js";
 import { readActiveLeases } from "./readers/locks.js";
 import { NativeSessionResolver } from "./native/resolve.js";
-
 // Shared helpers: HTTP projection, query parsing, duck-typed collaborators,
 // and the router context (snapshot/authorizer/native/capabilities resolution).
-
 export type AnyRecord = Record<string, any>;
 export function isRecord(v: unknown): v is AnyRecord { return Boolean(v) && typeof v === "object" && !Array.isArray(v); }
 export function firstDefined<T>(...vs: T[]): T | undefined { return vs.find((v) => v !== undefined && v !== null); }
 export function normalizeKey(k: string): string { return k.toLowerCase().replace(/[-_.\s]/g, ""); }
 export function finiteOrNull(v: unknown): number | null { return typeof v === "number" && Number.isFinite(v) ? v : null; }
-
 function sendBody(res: ServerResponse, status: number, ct: string, body: string | Buffer): void {
   if (res.writableEnded) return;
   res.statusCode = status;
@@ -61,13 +60,11 @@ export function queryValue(url: URL, name: string): string | undefined { const v
 export function isOptIn(v: string | undefined): boolean { return v === "1" || v === "true"; }
 export function parseIntQuery(url: URL, name: string): number | undefined {
   const raw = queryValue(url, name); if (raw === undefined || raw.trim() === "") return undefined;
-  const p = Number.parseInt(raw.trim(), 10);
-  if (!Number.isFinite(p)) throw new ApiError("validation", `Invalid ${name} parameter`);
+  const p = Number.parseInt(raw.trim(), 10); if (!Number.isFinite(p)) throw new ApiError("validation", `Invalid ${name} parameter`);
   return p;
 }
 export function parseRangeMs(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const v = raw.trim().toLowerCase();
+  if (raw === undefined) return undefined; const v = raw.trim().toLowerCase();
   if (!v || v === "all" || v === "full") return undefined;
   if (/^\d+$/.test(v)) return Number.parseInt(v, 10);
   const m = /^(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|m|min|mins|h|hr|hrs|d|w)$/.exec(v);
@@ -77,8 +74,7 @@ export function parseRangeMs(raw: string | undefined): number | undefined {
 }
 export function parseTypes(raw: string | undefined): string[] | undefined {
   if (!raw) return undefined;
-  const t = raw.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 50);
-  return t.length > 0 ? t : undefined;
+  const t = raw.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 50); return t.length > 0 ? t : undefined;
 }
 export function findMethod(obj: unknown, names: readonly string[]): ((...a: any[]) => any) | null {
   if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return null;
@@ -110,9 +106,7 @@ export function buildTaskHints(taskId: string) {
   };
 }
 export function normalizeNativeResult(raw: unknown, sessionId: string): AnyRecord {
-  if (isRecord(raw) && ("data" in raw || "source" in raw || "tier" in raw)) {
-    return { ...raw, sessionId: typeof raw.sessionId === "string" ? raw.sessionId : sessionId };
-  }
+  if (isRecord(raw) && ("data" in raw || "source" in raw || "tier" in raw)) return { ...raw, sessionId: typeof raw.sessionId === "string" ? raw.sessionId : sessionId };
   return { source: "disk", tier: 3, sessionId, data: raw ?? null, degraded: true };
 }
 /** G08: window.limit <= 0 (or a non-finite ratio) yields usageRatio null, never Infinity/NaN. */
@@ -129,7 +123,6 @@ export function pickObject(deps: AnyRecord, names: string[]): unknown {
 export function errorAsApi(err: unknown): ApiError {
   return err instanceof LogTooLargeError || err instanceof ApiError ? err : new ApiError("internal", "Internal error");
 }
-
 // ---------------------------------------------------------------------------
 // Router context: collaborator resolution + workspace authorization
 // ---------------------------------------------------------------------------
@@ -150,7 +143,6 @@ export interface RouterContext {
   getNativeResolver: () => AnyRecord | null; getConfigReader: () => AnyRecord | null;
   getWatcher: () => any; getCapabilitiesPayload: () => Promise<AnyRecord>;
 }
-
 export function createRouterContext(deps: AnyRecord): RouterContext {
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
   const dataDir: string | undefined = typeof deps.dataDir === "string" ? deps.dataDir : undefined;
@@ -251,7 +243,9 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
       return { ...inst, tasks: instTasks, taskCount: Array.isArray(instTasks) ? instTasks.length : inst.taskCount };
     }) : snapshot.instances;
     const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces.filter((w: AnyRecord) => isRecord(w) && keep(w.workspaceId)) : snapshot.workspaces;
+    const batches = Array.isArray(snapshot.batches) ? filterBatchManifests(snapshot.batches, (m: AnyRecord) => keep(m.workspaceId), (it: AnyRecord, m: AnyRecord) => keep(it.workspaceId ?? m.workspaceId)) : snapshot.batches;
     const next: AnyRecord = { ...snapshot, tasks, taskSummaries, liveTasks, leases, instances, workspaces };
+    if (batches !== undefined) next.batches = batches;
     if (attention !== undefined) { next.attention = attention; next.attentionItems = attention; }
     if (isRecord(snapshot.counts)) {
       const hotCount = Array.isArray(tasks) ? tasks.filter((t: AnyRecord) => t.storageTier === "hot").length : snapshot.counts.hotCount;
@@ -265,7 +259,6 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     }
     return next;
   };
-
   let nativeLazy: AnyRecord | null = null;
   const getNativeResolver = (): AnyRecord | null => {
     const provided = pickObject(deps, ["nativeResolver", "nativeSessionResolver", "resolver", "native", "serviceResolver"]);
@@ -332,7 +325,6 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     if (record || summary) { assertWorkspaceAllowed(record, summary); return; }
     throw new ApiError("forbidden_workspace", "Session workspace is not authorized");
   };
-
   let capCache: { at: number; value: AnyRecord } | null = null;
   const getCapabilitiesPayload = async (): Promise<AnyRecord> => {
     const t = now();
@@ -357,19 +349,16 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     capCache = { at: t, value: payload };
     return structuredClone(payload);
   };
-
   return { deps, now, dataDir, runsDir, effectiveAuthorizer, isExplicitAuth, authorizerFn,
     workspaceIdForRecord, assertWorkspaceAllowed, derivedWorkspaceId, getSnapshot, getSnapshotSafe,
     getPersistedRecord, readIndexRecords, resolveTaskContext, assertSessionAuthorized,
     filterSnapshot, allowedWorkspaceIds, isAllowedWorkspaceId, getNativeResolver, getConfigReader, getWatcher, getCapabilitiesPayload };
 }
-
 /** F06/R03: reject an explicit ?ws= without positive authorization (never snapshot presence). */
 export function assertExportWorkspaceAuthorized(ctx: RouterContext, snapshot: AnyRecord, ws: string | undefined): void {
   void snapshot;
   if (ws && ctx.isExplicitAuth && !ctx.isAllowedWorkspaceId(ws)) throw new ApiError("forbidden_workspace", "Workspace is not authorized");
 }
-
 /** F07 (feedback): record gate verifying cwd/lockRoot against the authorizer, fail-closed. */
 export function makeFeedbackRecordFilter(ctx: RouterContext, wsQuery?: string): ((record: AnyRecord) => boolean) | undefined {
   if (!ctx.isExplicitAuth && !wsQuery) return undefined;
@@ -385,7 +374,6 @@ export function makeFeedbackRecordFilter(ctx: RouterContext, wsQuery?: string): 
     } catch { return false; }
   };
 }
-
 /**
  * F07 (collaboration): under explicit workspace restrictions, prove the group
  * belongs to authorized workspace(s) from index records (collaborationGroupId),
@@ -440,14 +428,39 @@ export async function assertCollabGroupAuthorized(ctx: RouterContext, groupId: s
     throw new ApiError("forbidden_workspace", "Collaboration group workspace is not authorized");
   }
 }
-
+function sanitizeProjected(value: unknown, parent: string | null = null, seen = new Set<object>()): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return "[Circular]"; seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((i) => sanitizeProjected(i, parent, seen));
+    const out: AnyRecord = {};
+    for (const [k, c] of Object.entries(value as AnyRecord)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const probe = parent === null ? { [k]: true } : { [parent]: { [k]: true } };
+      const key = findForbiddenSecrets(probe).length === 0 ? k : `redacted_${k}`; out[key] = sanitizeProjected(c, key, seen);
+    }
+    return out;
+  } finally { seen.delete(value); }
+}
+function detailContract(record: AnyRecord | null, summary: AnyRecord | null): AnyRecord | undefined {
+  const rec = record ?? {}, sum = summary ?? {};
+  const raw = rec.structured?.contract ?? sum.structured?.contract ?? rec.contract ?? sum.contract;
+  if (!isRecord(raw)) return undefined;
+  const bounded = boundContractResult(raw as never);
+  return bounded ? sanitizeProjected(bounded) as AnyRecord : undefined;
+}
 /** Safe persisted projection (no cwd/logPath/structured secrets) for task detail. */
 export function persistedSafeFields(record: AnyRecord | null, summary: AnyRecord | null, wsId: (r: AnyRecord | null) => string | null): AnyRecord {
-  if (summary) return summary;
   const rec = record ?? {};
+  const contract = detailContract(record, summary);
+  const rawWarnings = Array.isArray(rec.warnings) ? rec.warnings : Array.isArray(summary?.warnings) ? summary.warnings : [];
+  const warnings = rawWarnings.filter((w: unknown): w is string => typeof w === "string").map((w) => redactText(w));
+  const extras = { ...(contract ? { contract, structured: { contract } } : {}), warnings };
+  if (summary) return { ...summary, ...extras };
   const omitted = new Set<string>(Array.isArray(rec.tokenPresence?.omitted) ? rec.tokenPresence.omitted : []);
   const f = (n: string) => (omitted.has(n) ? null : finiteOrNull(rec.tokens?.[n]));
   return {
+    ...extras,
     taskId: rec.taskId ?? null, workspaceId: wsId(rec), role: rec.role ?? null, baseRole: rec.baseRole ?? rec.role ?? null,
     status: rec.status ?? null, modelUsed: rec.actualModelUsed ?? rec.modelUsed ?? null, actualModelUsed: rec.actualModelUsed ?? null,
     startedAt: finiteOrNull(rec.startedAt), executionStartedAt: finiteOrNull(rec.executionStartedAt),
@@ -471,8 +484,11 @@ export function persistedSafeFields(record: AnyRecord | null, summary: AnyRecord
 export function buildTaskDetailPayload(ctx: RouterContext, taskId: string, t: TaskContext): AnyRecord {
   const persisted = persistedSafeFields(t.record, t.summary, ctx.workspaceIdForRecord);
   const src: AnyRecord = t.summary ?? t.record ?? {}; const hints = buildTaskHints(taskId);
+  const contract = isRecord(persisted.contract) ? persisted.contract : undefined;
+  const warnings = Array.isArray(persisted.warnings) ? persisted.warnings : [];
   return { taskId, workspaceId: t.workspaceId ?? persisted.workspaceId ?? null,
     task: persisted, summary: persisted, persisted, liveTask: t.live, live: t.live,
+    ...(contract ? { contract, structured: { contract } } : {}), warnings,
     lineage: { batchId: src.batchId ?? null, batchItemId: src.batchItemId ?? null, batchWave: src.batchWave ?? null,
       dependsOnTaskIds: src.dependsOnTaskIds ?? [], handoffFromTaskIds: src.handoffFromTaskIds ?? [],
       dependencyWaitMs: src.dependencyWaitMs ?? null, previousSessionIds: src.previousSessionIds ?? [],

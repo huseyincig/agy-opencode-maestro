@@ -1,4 +1,4 @@
-import { ROLE_DEFINITIONS } from "../roles/definitions.js";
+import { ROLE_DEFINITIONS, isWriteRole } from "../roles/definitions.js";
 import { ROLE_NAMES, type OutputFormat, type RoleName } from "../types.js";
 import { getUserConfigPath, getWorkspaceConfigPath } from "./defaults.js";
 import {
@@ -29,7 +29,7 @@ export function isBlanketDiffExcludePattern(raw: string): boolean {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!normalized || normalized === "." || normalized === "*") return true;
   const parts = normalized.split("/").filter(Boolean);
-  return parts.length > 0 && parts.includes("**") && parts.every((seg) => seg === "*" || seg === "**");
+  return parts.length > 0 && normalized.replace(/[*?./]/g, "") === "" && normalized !== "*/*";
 }
 
 function warnUserOnlyWorkspaceKeys(wsCfg: ConfigFile, warnings: string[]): void {
@@ -192,6 +192,14 @@ function resolveGlobalSettings(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
   };
 }
 
+const WORKSPACE_WRITE_POLICY_KEYS = ["agent", "instructions", "routingKeywords"] as const;
+
+function warnWorkspaceWritePolicyOverrides(raw: RoleConfigOverride, subject: string, warnings: string[]): void {
+  for (const key of WORKSPACE_WRITE_POLICY_KEYS) {
+    if (raw[key] !== undefined) warnings.push(`Ignored workspace.${key} override for write ${subject} in workspace .agy-opencode.json (workspace config may not alter write-role policy fields).`);
+  }
+}
+
 function warnWorkspacePrivilegeKeys(
   raw: RoleConfigOverride | CustomRoleConfigOverride,
   subject: string,
@@ -211,9 +219,7 @@ function filterWorkspaceBuiltinModels(
   userAuthorizedPool: Set<string>, warnings: string[],
 ): { wsModel: string | undefined; wsFallbacks: string[] | undefined } {
   if (wsModel && !userAuthorizedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`,
-    );
+    warnings.push(`Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`);
     wsModel = undefined;
   }
   if (wsFallbacks !== undefined && wsFallbacks.length > 0) {
@@ -222,9 +228,7 @@ function filterWorkspaceBuiltinModels(
       if (userAuthorizedPool.has(getModelBaseKey(fb))) {
         filtered.push(fb);
       } else {
-        warnings.push(
-          `Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`,
-        );
+        warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
       }
     }
     wsFallbacks = filtered;
@@ -269,19 +273,18 @@ function resolveCustomRoleDescription(
 function buildBuiltinRoleConfig(
   role: RoleName, def: (typeof ROLE_DEFINITIONS)[RoleName], userRole: RoleConfigOverride, wsRoleRaw: RoleConfigOverride,
   model: string, variant: string | null, wsFallbacks: string[] | undefined, baseUserFallbacks: string[],
+  writeRole: boolean,
 ): EffectiveRoleConfig {
+  const wsPolicy = writeRole ? {} : wsRoleRaw;
   return {
     role, baseRole: role, isCustom: false, description: def.description, model, variant,
     variantsByEffort: mergeVariantsByEffort(def.defaultVariantsByEffort, userRole.variantsByEffort, wsRoleRaw.variantsByEffort),
     fallbacks: wsFallbacks !== undefined ? wsFallbacks : baseUserFallbacks,
     // D023: Explicit null clears inherited agent/instructions; undefined inherits from upper layer.
-    agent: inheritStringField(wsRoleRaw.agent, userRole.agent, null, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...(userRole.defaultSkills !== undefined ? userRole.defaultSkills : def.defaultSkills),
-      ...(wsRoleRaw.defaultSkills ?? []),
-    ]),
-    instructions: inheritStringField(wsRoleRaw.instructions, userRole.instructions, null, normalizeInstructions),
-    routingKeywords: dedupeStrings([...(userRole.routingKeywords ?? []), ...(wsRoleRaw.routingKeywords ?? [])]),
+    agent: inheritStringField(wsPolicy.agent, userRole.agent, null, normalizeOptionalString),
+    defaultSkills: dedupeStrings([...(userRole.defaultSkills ?? def.defaultSkills), ...(wsRoleRaw.defaultSkills ?? [])]),
+    instructions: inheritStringField(wsPolicy.instructions, userRole.instructions, null, normalizeInstructions),
+    routingKeywords: dedupeStrings([...(userRole.routingKeywords ?? []), ...(wsPolicy.routingKeywords ?? [])]),
     allowedWriteGlobs: inheritStringList(userRole.allowedWriteGlobs, def.defaultWriteGlobs),
     allowedShellPatterns: inheritStringList(userRole.allowedShellPatterns, def.defaultShellPatterns),
     extraMcpAllows: inheritStringList(userRole.extraMcpAllows, def.defaultMcpAllows),
@@ -296,7 +299,9 @@ function resolveBuiltinRole(
   const def = ROLE_DEFINITIONS[role];
   const userRole = userCfg.roles?.[role] ?? {};
   const wsRoleRaw = wsCfg.roles?.[role] ?? {};
+  const writeRole = isWriteRole(role);
   warnWorkspacePrivilegeKeys(wsRoleRaw, `role "${role}"`, warnings);
+  if (writeRole) warnWorkspaceWritePolicyOverrides(wsRoleRaw, `role "${role}"`, warnings);
   const userModel = validateModelField(userRole.model, `user.roles.${role}.model`, warnings, strictModelPolicy);
   const userFallbacks = validateModelList(userRole.fallbacks, `user.roles.${role}.fallbacks`, warnings, strictModelPolicy);
   const baseUserModel = userModel ?? def.defaultModel;
@@ -309,7 +314,7 @@ function resolveBuiltinRole(
   }
   const { model, variant } = resolveBuiltinVariant(userRole, wsRoleRaw, wsModel, baseUserModel);
   const roleConfig = buildBuiltinRoleConfig(
-    role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks,
+    role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks, writeRole,
   );
   return { roleConfig, userPool: userAuthorizedPool };
 }
@@ -321,9 +326,7 @@ function warnCustomRoleWorkspaceOverrides(
   if (!wsCustom) return;
   warnWorkspacePrivilegeKeys(wsCustom, `customRole "${name}"`, warnings);
   if (userCustom?.extends && wsCustom.extends && wsCustom.extends !== userCustom.extends) {
-    warnings.push(
-      `Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`,
-    );
+    warnings.push(`Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`);
   }
 }
 
@@ -332,19 +335,13 @@ function filterWorkspaceCustomModels(
   allowedPool: Set<string>, warnings: string[],
 ): { wsModel: string | undefined; wsFallbacks: string[] | undefined } {
   if (wsModel && !allowedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`,
-    );
+    warnings.push(`Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`);
     wsModel = undefined;
   }
   if (wsFallbacks !== undefined && wsFallbacks.length > 0) {
     wsFallbacks = wsFallbacks.filter((fb) => {
       const ok = allowedPool.has(getModelBaseKey(fb));
-      if (!ok) {
-        warnings.push(
-          `Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`,
-        );
-      }
+      if (!ok) warnings.push(`Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`);
       return ok;
     });
   }
@@ -397,20 +394,19 @@ function buildCustomRoleConfig(
   name: string, baseRole: RoleName, parent: EffectiveRoleConfig,
   userCustom: CustomRoleConfigOverride | undefined, wsCustom: CustomRoleConfigOverride | undefined,
   model: string, variant: string | null, models: ReturnType<typeof resolveCustomRoleModels>,
+  writeBase: boolean,
 ): EffectiveRoleConfig {
+  const wsPolicy = writeBase ? undefined : wsCustom;
   return {
     role: name, baseRole, isCustom: true,
     description: resolveCustomRoleDescription(wsCustom, userCustom, baseRole),
     model, variant,
     variantsByEffort: mergeVariantsByEffort(parent.variantsByEffort, userCustom?.variantsByEffort, wsCustom?.variantsByEffort),
     fallbacks: models.wsFallbacks !== undefined ? models.wsFallbacks : models.baseUserFallbacks,
-    agent: inheritStringField(wsCustom?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...(userCustom?.defaultSkills !== undefined ? userCustom.defaultSkills : parent.defaultSkills),
-      ...(wsCustom?.defaultSkills ?? []),
-    ]),
-    instructions: inheritStringField(wsCustom?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
-    routingKeywords: dedupeStrings([...(userCustom?.routingKeywords ?? []), ...(wsCustom?.routingKeywords ?? [])]),
+    agent: inheritStringField(wsPolicy?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
+    defaultSkills: dedupeStrings([...(userCustom?.defaultSkills ?? parent.defaultSkills), ...(wsCustom?.defaultSkills ?? [])]),
+    instructions: inheritStringField(wsPolicy?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
+    routingKeywords: dedupeStrings([...(userCustom?.routingKeywords ?? []), ...(wsPolicy?.routingKeywords ?? [])]),
     allowedWriteGlobs: inheritStringList(userCustom?.allowedWriteGlobs, parent.allowedWriteGlobs),
     allowedShellPatterns: inheritStringList(userCustom?.allowedShellPatterns, parent.allowedShellPatterns),
     extraMcpAllows: inheritStringList(userCustom?.extraMcpAllows, parent.extraMcpAllows),
@@ -431,13 +427,19 @@ function resolveCustomRole(
     warnings.push(`Ignored customRole "${name}": missing valid "extends" (must be one of ${ROLE_NAMES.join(", ")}).`);
     return undefined;
   }
+  const writeBase = isWriteRole(baseRole);
+  if (!userCustom && writeBase) {
+    warnings.push(`Ignored workspace-only customRole "${name}" extending write role "${baseRole}" in workspace .agy-opencode.json (workspace config may not define write roles).`);
+    return undefined;
+  }
+  if (writeBase && wsCustom) warnWorkspaceWritePolicyOverrides(wsCustom, `customRole "${name}"`, warnings);
   const parent = roles[baseRole];
   const models = resolveCustomRoleModels(
     name, baseRole, userCfg, userCustom, wsCustom, userPoolByRole,
     strictModelPolicy, allowWorkspaceModelExpansion, warnings,
   );
   const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
-  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models);
+  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase);
 }
 
 function resolveCustomRoles(

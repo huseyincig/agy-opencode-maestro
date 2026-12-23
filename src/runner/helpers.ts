@@ -276,25 +276,17 @@ export function snapshotTaskProgress(managed: ManagedTask, now = Date.now()): Ta
 }
 
 export interface ExecutionDeadlineController {
-  startExecution(execStartMs: number): void;
-  clear(): void;
-  getEffectiveBudgetMs(): number;
+  startExecution(execStartMs: number): void; pauseStall(): void; resumeStall(): void;
+  clear(): void; getEffectiveBudgetMs(): number;
 }
 
-/**
- * Separates queue waiting from actual execution time:
- * - Default mode (explicitTimeout=false): pure liveness/stall watchdog up to hardCapMs
- *   (aborts promptly if stalled beyond stallThresholdMs, with zero extension churn while actively progressing).
- * - Explicit mode (explicitTimeout=true): strictly enforces baseTimeoutMs from execution start.
- * Both modes support a single pre-cap wrap-up cue and bounded streaming finish grace while outputChars grows.
- */
+/** Queue wait is separate from execution; stall watchdog and streaming grace stay bounded by hard cap. */
 interface ExecutionDeadlineOptions {
   managed: ManagedTask; baseTimeoutMs: number; explicitTimeout: boolean; hardCapMs?: number;
   streamingGraceMs?: number; streamingGraceMaxMs?: number; wrapUpLeadMs?: number;
   onExtend?: (info: { extendedByMs: number; totalExtendedMs: number; totalBudgetMs: number; count: number; phase: TaskPhase }) => void;
   onWrapUp?: (info: { remainingMs: number; phase: TaskPhase }) => void;
 }
-
 export function effectiveStallWindowMs(
   baseStallMs: number, phase: string, activeTools: number, activeBackgroundJobs: number,
 ): number {
@@ -329,6 +321,7 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
   let wrapUpSent = false;
   let streamingGraceTotalMs = 0;
   let lastGraceOutputChars = -1;
+  let stallPaused = false;
 
   const arm = (delayMs: number, cb: () => void) => {
     if (timer) clearTimeout(timer);
@@ -370,10 +363,8 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
   const onWatchdogTick = () => {
     if (cleared || execStartedAt === null) return;
     const now = Date.now();
-    if (now >= hardCapAt) {
-      handleBudgetExhausted(now);
-      return;
-    }
+    if (now >= hardCapAt) { handleBudgetExhausted(now); return; }
+    if (stallPaused) { arm(Math.max(1, hardCapAt - now), onWatchdogTick); return; }
     const activeWindow = computeActiveWindowMs(managed);
     const lastProg = managed.lastProgressAt ?? execStartedAt;
     const idleMs = Math.max(0, now - lastProg);
@@ -387,28 +378,51 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
     arm(Math.min(untilStall, remainingToCap), onWatchdogTick);
   };
 
+  const scheduleWatchdog = (retry: boolean) => {
+    const remainingToCap = retry ? Math.max(1, hardCapAt - Date.now()) : hardCapMs;
+    if (explicitTimeout) { arm(remainingToCap, () => handleBudgetExhausted(Date.now())); return; }
+    arm(Math.min(Math.max(10, computeActiveWindowMs(managed)), remainingToCap), onWatchdogTick);
+  };
+
   return {
     startExecution(startMs: number) {
-      if (cleared || execStartedAt !== null) return;
-      execStartedAt = startMs;
-      hardCapAt = startMs + hardCapMs;
-      managed.execStartedAt = startMs;
+      if (cleared) return;
+      const retry = execStartedAt !== null;
+      if (!retry) {
+        execStartedAt = startMs;
+        hardCapAt = startMs + hardCapMs;
+        managed.execStartedAt = startMs;
+        managed.timeoutExtendedMs = 0;
+        managed.budgetExtensions = 0;
+        if (wrapUpLeadMs > 0 && hardCapMs > wrapUpLeadMs) {
+          wrapUpTimer = setTimeout(() => {
+            if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
+              wrapUpSent = true;
+              opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
+            }
+          }, hardCapMs - wrapUpLeadMs);
+        }
+      }
+      // Each attempt gets a fresh progress/grace baseline, while hardCapAt stays anchored to the first attempt.
       managed.lastProgressAt = startMs;
-      managed.timeoutExtendedMs = 0;
-      managed.budgetExtensions = 0;
-      if (wrapUpLeadMs > 0 && hardCapMs > wrapUpLeadMs) {
-        wrapUpTimer = setTimeout(() => {
-          if (!cleared && !wrapUpSent && managed.phase !== "streaming_output") {
-            wrapUpSent = true;
-            opts.onWrapUp?.({ remainingMs: wrapUpLeadMs, phase: managed.phase });
-          }
-        }, hardCapMs - wrapUpLeadMs);
-      }
-      if (explicitTimeout) {
-        arm(hardCapMs, () => handleBudgetExhausted(Date.now()));
-      } else {
-        arm(Math.min(computeActiveWindowMs(managed), hardCapMs), onWatchdogTick);
-      }
+      lastGraceOutputChars = 0;
+      stallPaused = false;
+      if (timer) { clearTimeout(timer); timer = null; }
+      scheduleWatchdog(retry);
+    },
+    pauseStall() {
+      stallPaused = true;
+      if (cleared || execStartedAt === null) return;
+      // Keep only the overall hard-cap timer armed while a task waits between attempts/slots.
+      arm(Math.max(1, hardCapAt - Date.now()), onWatchdogTick);
+    },
+    resumeStall() {
+      stallPaused = false;
+      if (cleared || execStartedAt === null) return;
+      const now = Date.now();
+      if (now >= hardCapAt) { handleBudgetExhausted(now); return; }
+      if (timer) { clearTimeout(timer); timer = null; }
+      scheduleWatchdog(true);
     },
     clear() {
       cleared = true;
@@ -418,25 +432,21 @@ export function createExecutionDeadline(opts: ExecutionDeadlineOptions): Executi
     getEffectiveBudgetMs() { return effectiveBudgetMs; },
   };
 }
-
 function sanitizeIdempotencyToken(raw: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
   return cleaned || "task";
 }
-
 /** Deterministic OpenCode Session.ID (^ses) scoped per task and attempt. */
 export function buildSessionIdempotencyId(taskId: string, attempt: number, suffix?: string): string {
   const base = sanitizeIdempotencyToken(taskId).slice(0, 42);
   const tag = suffix ? `_${sanitizeIdempotencyToken(suffix).slice(0, 8)}` : "";
   return `ses_${base}_a${Math.max(0, Math.trunc(attempt))}${tag}`;
 }
-
 /** Unique OpenCode Session.Message.ID (^msg_) scoped per task, attempt, and turn generation. */
 export function buildPromptMessageId(taskId: string, turnGen: number, attempt = 0): string {
   const base = sanitizeIdempotencyToken(taskId).slice(0, 38);
   return `msg_${base}_a${Math.max(0, Math.trunc(attempt))}_t${Math.max(0, Math.trunc(turnGen))}`;
 }
-
 export function notifyTaskProgress(state: RunnerState, taskId: string): void {
   const listeners = state.progressListeners;
   if (!listeners || listeners.size === 0) return;
@@ -444,13 +454,11 @@ export function notifyTaskProgress(state: RunnerState, taskId: string): void {
     try { fn(taskId); } catch { /* listener errors must not affect task execution */ }
   }
 }
-
 export function subscribeTaskProgress(state: RunnerState, listener: (taskId: string) => void): () => void {
   if (!state.progressListeners) state.progressListeners = new Set();
   state.progressListeners.add(listener);
   return () => { state.progressListeners?.delete(listener); };
 }
-
 export function signalResumeChange(state: RunnerState, taskId: string): void {
   const waiters = state.resumeSignals?.get(taskId);
   if (!waiters || waiters.size === 0) return;
@@ -459,7 +467,6 @@ export function signalResumeChange(state: RunnerState, taskId: string): void {
     try { wake(); } catch { /* ignore */ }
   }
 }
-
 export function awaitResumeChange(state: RunnerState, taskId: string, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {

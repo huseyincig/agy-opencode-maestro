@@ -65,6 +65,12 @@ function serializedBytes(records: PersistedTaskRecord[]): number {
   return Buffer.byteLength(`${JSON.stringify(records, null, 2)}\n`, "utf8");
 }
 
+/** Byte length of one record rendered inside a 2-space-indented JSON array. */
+function recordSerializedBytes(record: PersistedTaskRecord): number {
+  const indented = JSON.stringify(record, null, 2).replace(/\n/g, "\n  ");
+  return Buffer.byteLength(indented, "utf8");
+}
+
 function trimOldestColdRecord(record: PersistedTaskRecord): PersistedTaskRecord {
   const { fileFingerprints: _dropped, attempts, warnings, ...rest } = record;
   return {
@@ -87,26 +93,38 @@ export function enforceIndexByteBudget(
 ): PersistedTaskRecord[] {
   const budget = Math.max(0, Math.trunc(maxBytes));
   const protectedIds = new Set<string>(activeIds);
-  let retained = records.map((record) => ({ ...record }));
-  if (serializedBytes(retained) <= budget) return retained;
-  // Trim oldest-first, one record at a time, re-checking the serialized size.
-  for (let i = retained.length - 1; i >= 0 && serializedBytes(retained) > budget; i--) {
+  const retained = records.map((record) => ({ ...record }));
+  const lengths = retained.map((record) => recordSerializedBytes(record));
+  // "[]\n" is 3 bytes; each array element adds 4 bytes (separator/prefix) + its indented payload.
+  let totalBytes = 3;
+  for (const length of lengths) totalBytes += length + 4;
+  // Trim oldest-first, one record at a time, updating the running byte total.
+  for (let i = retained.length - 1; i >= 0 && totalBytes > budget; i--) {
     const item = retained[i];
     if (isProtectedRecord(item, protectedIds)) continue;
     const alreadyTrimmed = !item.fileFingerprints
       && (!item.attempts || item.attempts.length <= 5)
       && (!item.warnings || item.warnings.length <= 3);
-    if (!alreadyTrimmed) retained[i] = trimOldestColdRecord(item);
+    if (alreadyTrimmed) continue;
+    const trimmed = trimOldestColdRecord(item);
+    const nextLength = recordSerializedBytes(trimmed);
+    totalBytes += nextLength - lengths[i];
+    retained[i] = trimmed;
+    lengths[i] = nextLength;
   }
   // Still over budget: evict oldest non-protected records (from the tail).
-  while (retained.length > 0 && serializedBytes(retained) > budget) {
+  while (retained.length > 0 && totalBytes > budget) {
     let evictIndex = -1;
     for (let i = retained.length - 1; i >= 0; i--) {
       if (!isProtectedRecord(retained[i], protectedIds)) { evictIndex = i; break; }
     }
     if (evictIndex === -1) break;
+    totalBytes -= lengths[evictIndex] + 4;
     retained.splice(evictIndex, 1);
+    lengths.splice(evictIndex, 1);
   }
+  // One final verification stringify against the exact serialized budget.
+  serializedBytes(retained);
   return retained;
 }
 

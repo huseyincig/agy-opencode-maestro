@@ -5,6 +5,7 @@ import { useEffect, useState } from "preact/hooks";
 import type {
   AttentionItem,
   ControlCenterSnapshot,
+  SnapshotBatchManifest,
   SnapshotDelta,
   SnapshotInstance,
   SnapshotLease,
@@ -41,10 +42,15 @@ export interface ControlCenterStoreState {
 export type ControlCenterState = ControlCenterStoreState;
 export type StoreListener = (state: ControlCenterStoreState) => void;
 
+export interface SetSnapshotOptions {
+  /** Authoritative server snapshot (e.g. full SSE snapshot event): accepts seq reset. */
+  authoritative?: boolean;
+}
+
 export interface ControlCenterStore {
   getState: () => ControlCenterStoreState;
   subscribe: (listener: StoreListener) => () => void;
-  setSnapshot: (snapshot: ControlCenterSnapshot | null) => void;
+  setSnapshot: (snapshot: ControlCenterSnapshot | null, options?: SetSnapshotOptions) => void;
   applyDelta: (delta: SnapshotDelta) => void;
   setConnectionState: (state: ConnectionState) => void;
   setAuthState: (state: AuthState) => void;
@@ -136,6 +142,12 @@ export function applySnapshotDelta(
     unionStrings(delta.workspaceRemovals),
     (w) => w.workspaceId,
   );
+  const batches = mergeByKey(
+    snapshot.batches ?? [],
+    delta.upsertedBatches ?? [],
+    new Set(delta.removedBatchIds ?? []),
+    (b) => b.batchId,
+  );
   const tasks = mergeByKey(
     snapshot.tasks ?? snapshot.taskSummaries ?? [],
     taskUpserts,
@@ -164,6 +176,11 @@ export function applySnapshotDelta(
     workspaces,
     attention,
     attentionItems: attention,
+    ...(snapshot.batches !== undefined || delta.upsertedBatches !== undefined || delta.removedBatchIds !== undefined
+      ? { batches: batches as SnapshotBatchManifest[] }
+      : {}),
+    ...(delta.degraded !== undefined ? { degraded: delta.degraded } : {}),
+    ...(delta.sources !== undefined ? { sources: delta.sources } : {}),
     ...(delta.retentionStats ? { retentionStats: delta.retentionStats } : {}),
     ...(delta.counts ? { counts: delta.counts } : {}),
   };
@@ -191,7 +208,17 @@ export function createControlCenterStore(
         listeners.delete(listener);
       };
     },
-    setSnapshot: (snapshot) => setState({ snapshot, error: null }),
+    setSnapshot: (snapshot, options) => {
+      if (snapshot === null) {
+        setState({ snapshot: null, error: null });
+        return;
+      }
+      const current = state.snapshot;
+      const explicitReset =
+        options?.authoritative === true || snapshot.resync === true || snapshot.seq === 0;
+      if (current !== null && snapshot.seq < current.seq && !explicitReset) return;
+      setState({ snapshot, error: null });
+    },
     applyDelta: (delta) => {
       const current = state.snapshot;
       if (current === null) {

@@ -229,7 +229,7 @@ describe("MCP server (all 16 aom_* tools)", () => {
       expect(Object.keys(roles.roles).sort()).toEqual(["architect", "coder", "designer", "explorer", "sentinel", "vision", "writer"]);
       expect(roles.roles.explorer.variant).toBe("high");
       expect(roles.roles.explorer.availableVariants).toEqual(["low", "medium", "high", "max"]);
-      expect(roles.roles.architect.variant).toBe("high");
+      expect(roles.roles.architect.variant).toBe("max");
       expect(roles.roles.designer.variant).toBe("high");
 
       const models = await callJson("aom_list_models", { cwd: workDir, query: "hy4" });

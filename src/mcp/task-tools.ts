@@ -216,14 +216,30 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
         }
       }
     }
-    const groupId = creatingNewGroup
-      ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd! }).groupId
-      : existingDefaultGroup;
-    const tasks = groupId
-      ? args.tasks.map((t) => (t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId }))
-      : args.tasks;
-    const started = await Promise.all(tasks.map((t) => ctx.runner.startAsync(t, { mcpRoots, allowCwdFallback })));
-    // N01: Preserve each item's actual enrolled collaborationGroupId rather than overwriting explicit overrides with the default.
+    const groupId = creatingNewGroup ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd! }).groupId : existingDefaultGroup;
+    const tasks = groupId ? args.tasks.map((t) => (t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId })) : args.tasks;
+    const started: Array<Awaited<ReturnType<TaskRunner["startAsync"]>>> = [];
+    try {
+      for (const t of tasks) started.push(await ctx.runner.startAsync(t, { mcpRoots, allowCwdFallback }));
+    } catch (launchErr) {
+      const cancelled: string[] = [], cancelErrors: string[] = [];
+      for (const s of started) {
+        try { await ctx.runner.cancelTask(s.taskId); cancelled.push(s.taskId); }
+        catch (err) { cancelErrors.push(`${s.taskId}: ${err instanceof Error ? err.message : String(err)}`); }
+      }
+      let groupClosed = false;
+      if (creatingNewGroup && groupId) {
+        try {
+          const closeGroup = ctx.runner.closeTeamGroup;
+          if (typeof closeGroup === "function") { closeGroup.call(ctx.runner, groupId, { workspaceRoots: [plannedGroupCwd!] }); groupClosed = true; }
+        } catch { groupClosed = false; }
+      }
+      const failure = launchErr instanceof Error ? launchErr.message : String(launchErr);
+      const cancelledNote = cancelled.length > 0 ? `cancelled started task(s) [${cancelled.join(", ")}]` : "no earlier tasks had started";
+      const cancelErrorNote = cancelErrors.length > 0 ? `; cancel failures: ${cancelErrors.join("; ")}` : "";
+      const groupNote = creatingNewGroup ? `; collaboration group ${groupId} ${groupClosed ? "closed" : "could not be closed"}` : "";
+      throw new Error(`Batch task launch failed: ${failure}; ${cancelledNote}${cancelErrorNote}${groupNote}.`);
+    }
     return jsonResult({
       tasks: started.map((s, idx) => {
         const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;

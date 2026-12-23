@@ -9,14 +9,14 @@ var __export = (target, all) => {
 
 // src/control-center/main.ts
 import { spawnSync } from "node:child_process";
-import crypto9 from "node:crypto";
-import fs19 from "node:fs";
+import crypto10 from "node:crypto";
+import fs22 from "node:fs";
 import os3 from "node:os";
-import path19 from "node:path";
+import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.4.6";
+var PLUGIN_VERSION = "0.5.0";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -1554,10 +1554,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path20) {
-  if (!path20)
+function getElementAtPath(obj, path22) {
+  if (!path22)
     return obj;
-  return path20.reduce((acc, key) => acc?.[key], obj);
+  return path22.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1897,11 +1897,11 @@ function explicitlyAborted(x3, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path20, issues) {
+function prefixIssues(path22, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path20);
+    iss.path.unshift(path22);
     return iss;
   });
 }
@@ -2363,16 +2363,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path20 = []) => {
+  const processError = (error63, path22 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path20, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path20, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -2411,17 +2411,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path20 = []) => {
+  const processError = (error63, path22 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path20, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path20, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
       } else {
-        const fullpath = [...path20, ...issue2.path];
+        const fullpath = [...path22, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -2460,8 +2460,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path20 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path20) {
+  const path22 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path22) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -19599,13 +19599,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path20 = ref.slice(1).split("/").filter(Boolean);
-  if (path20.length === 0) {
+  const path22 = ref.slice(1).split("/").filter(Boolean);
+  if (path22.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path20[0] === defsKey) {
-    const key = path20[1] === void 0 ? void 0 : decodeJSONPointerSegment(path20[1]);
+  if (path22[0] === defsKey) {
+    const key = path22[1] === void 0 ? void 0 : decodeJSONPointerSegment(path22[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -20468,12 +20468,13 @@ var STATUS_BY_CODE = {
   rate_limited: 429,
   internal: 500
 };
-var POSIX_ABS_PATH_RE = /(?:^|(?<=[\s"'`(\[=:]))\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]*/g;
+var POSIX_ABS_PATH_RE = /(?<![A-Za-z0-9_./:~-])\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]*/g;
 var WIN_ABS_PATH_RE = /\b[A-Za-z]:\\[^\s"'`)\],;]*/g;
+var WIN_UNC_PATH_RE = /\\\\[^\s"'`)\],;]+/g;
 function sanitizeApiMessage(message) {
   let out = redactText(String(message ?? "Internal error"));
   out = out.replace(/\b(password|passwd|secret|token|api[_-]?key|private[_-]?key)\s*[:=]\s*\S+/gi, "$1=[REDACTED]");
-  out = out.replace(POSIX_ABS_PATH_RE, "<path>").replace(WIN_ABS_PATH_RE, "<path>");
+  out = out.replace(POSIX_ABS_PATH_RE, "<path>").replace(WIN_ABS_PATH_RE, "<path>").replace(WIN_UNC_PATH_RE, "<path>");
   out = out.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   return out.slice(0, 500) || "Internal error";
 }
@@ -20526,7 +20527,7 @@ function isForbiddenKey(key, parentKey) {
   if (parentKey !== null && normalizeKeySegment(parentKey) === "value" && stripped === "key") return true;
   return FORBIDDEN_STRIPPED_KEYS.has(stripped);
 }
-function findForbiddenSecrets(value, path20 = "$", seen = /* @__PURE__ */ new Set()) {
+function findForbiddenSecrets(value, path22 = "$", seen = /* @__PURE__ */ new Set()) {
   const walk = (current, currentPath, parentKey) => {
     if (current === null || typeof current !== "object") return [];
     if (seen.has(current)) return [];
@@ -20547,7 +20548,7 @@ function findForbiddenSecrets(value, path20 = "$", seen = /* @__PURE__ */ new Se
       seen.delete(current);
     }
   };
-  return walk(value, path20, null);
+  return walk(value, path22, null);
 }
 function assertNoForbiddenSecrets(value) {
   const found = findForbiddenSecrets(value);
@@ -20748,6 +20749,8 @@ var MAX_BOOTSTRAP_POOL = 8;
 var REISSUE_WINDOW_MS = 3e4;
 var NONCE_TTL_MS = 6e4;
 var MAX_NONCES = 1024;
+var BASE_LOCKOUT_MS = 3e4;
+var MAX_LOCKOUT_MS = 15 * 60 * 1e3;
 var BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function encodeBase32(bytes) {
   let bits = 0;
@@ -20807,7 +20810,8 @@ var ControlCenterAuth = class {
   #maxFailedAttempts;
   #bootstrapPool = [];
   #failedAttempts = 0;
-  #lockedOut = false;
+  #lockoutCount = 0;
+  #lockedUntil = null;
   #reissueSecret = null;
   #nonces = /* @__PURE__ */ new Map();
   #sessionListeners = /* @__PURE__ */ new Map();
@@ -20872,21 +20876,37 @@ var ControlCenterAuth = class {
     this.#nonces.set(nonceKey, now + NONCE_TTL_MS);
     return true;
   }
+  #lockoutActive() {
+    if (this.#lockedUntil === null) return false;
+    if (this.#now() < this.#lockedUntil) return true;
+    this.#lockedUntil = null;
+    this.#failedAttempts = 0;
+    return false;
+  }
   isLockedOut() {
-    return this.#lockedOut;
+    return this.#lockoutActive();
   }
   failedAttemptCount() {
-    return this.#failedAttempts;
+    return this.#lockoutActive() ? this.#failedAttempts : 0;
+  }
+  clearLockout() {
+    this.#failedAttempts = 0;
+    this.#lockoutCount = 0;
+    this.#lockedUntil = null;
+  }
+  clearBootstrapLockout() {
+    this.clearLockout();
   }
   #recordFailure() {
     this.#failedAttempts += 1;
-    if (this.#failedAttempts >= this.#maxFailedAttempts) {
-      this.#lockedOut = true;
-      this.#bootstrapPool = [];
-    }
+    if (this.#failedAttempts < this.#maxFailedAttempts) return;
+    this.#lockoutCount += 1;
+    const cooldownMs = Math.min(MAX_LOCKOUT_MS, BASE_LOCKOUT_MS * 2 ** (this.#lockoutCount - 1));
+    this.#lockedUntil = this.#now() + cooldownMs;
+    this.#bootstrapPool = [];
   }
   exchangeBootstrapCode(code) {
-    if (this.#lockedOut) throw new ApiError("unauthorized", "Bootstrap exchange locked out");
+    if (this.#lockoutActive()) throw new ApiError("unauthorized", "Bootstrap exchange locked out");
     const fail = (message) => {
       this.#recordFailure();
       throw new ApiError("unauthorized", message);
@@ -20903,6 +20923,7 @@ var ControlCenterAuth = class {
     });
     if (index === -1) return fail("Invalid bootstrap code");
     this.#bootstrapPool.splice(index, 1);
+    this.clearLockout();
     return this.#createSession();
   }
   #createSession() {
@@ -21223,6 +21244,7 @@ function createControlCenterServer(opts = {}) {
         sendError(res, new ApiError("unauthorized", "Unauthorized"));
         return;
       }
+      auth.clearLockout();
       sendJson2(res, 200, { ok: true, bootstrapCode: auth.issueBootstrapCode(), ttlSec: Math.ceil(auth.getBootstrapTtlMs() / 1e3) });
       return;
     }
@@ -21476,6 +21498,10 @@ function serializedBytes(records) {
   return Buffer.byteLength(`${JSON.stringify(records, null, 2)}
 `, "utf8");
 }
+function recordSerializedBytes(record2) {
+  const indented = JSON.stringify(record2, null, 2).replace(/\n/g, "\n  ");
+  return Buffer.byteLength(indented, "utf8");
+}
 function trimOldestColdRecord(record2) {
   const { fileFingerprints: _dropped, attempts, warnings, ...rest } = record2;
   return {
@@ -21487,15 +21513,22 @@ function trimOldestColdRecord(record2) {
 function enforceIndexByteBudget(records, maxBytes = MAX_INDEX_BYTES, activeIds = /* @__PURE__ */ new Set()) {
   const budget = Math.max(0, Math.trunc(maxBytes));
   const protectedIds = new Set(activeIds);
-  let retained = records.map((record2) => ({ ...record2 }));
-  if (serializedBytes(retained) <= budget) return retained;
-  for (let i3 = retained.length - 1; i3 >= 0 && serializedBytes(retained) > budget; i3--) {
+  const retained = records.map((record2) => ({ ...record2 }));
+  const lengths = retained.map((record2) => recordSerializedBytes(record2));
+  let totalBytes = 3;
+  for (const length of lengths) totalBytes += length + 4;
+  for (let i3 = retained.length - 1; i3 >= 0 && totalBytes > budget; i3--) {
     const item = retained[i3];
     if (isProtectedRecord(item, protectedIds)) continue;
     const alreadyTrimmed = !item.fileFingerprints && (!item.attempts || item.attempts.length <= 5) && (!item.warnings || item.warnings.length <= 3);
-    if (!alreadyTrimmed) retained[i3] = trimOldestColdRecord(item);
+    if (alreadyTrimmed) continue;
+    const trimmed = trimOldestColdRecord(item);
+    const nextLength = recordSerializedBytes(trimmed);
+    totalBytes += nextLength - lengths[i3];
+    retained[i3] = trimmed;
+    lengths[i3] = nextLength;
   }
-  while (retained.length > 0 && serializedBytes(retained) > budget) {
+  while (retained.length > 0 && totalBytes > budget) {
     let evictIndex = -1;
     for (let i3 = retained.length - 1; i3 >= 0; i3--) {
       if (!isProtectedRecord(retained[i3], protectedIds)) {
@@ -21504,8 +21537,11 @@ function enforceIndexByteBudget(records, maxBytes = MAX_INDEX_BYTES, activeIds =
       }
     }
     if (evictIndex === -1) break;
+    totalBytes -= lengths[evictIndex] + 4;
     retained.splice(evictIndex, 1);
+    lengths.splice(evictIndex, 1);
   }
+  serializedBytes(retained);
   return retained;
 }
 
@@ -21836,9 +21872,10 @@ var ALLOWED_FEEDBACK_LABELS = [
   "skills"
 ];
 var ALLOWED_LABEL_SET = new Set(ALLOWED_FEEDBACK_LABELS);
-var POSIX_ABS_PATH_RE2 = /(?:^|(?<=[\s"'`(\[=:]))\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]+/g;
+var POSIX_ABS_PATH_RE2 = /(?<![A-Za-z0-9_./:~-])(?:\/(?:[^/\s"'`()\[\],;]+\/)+[^/\s"'`()\[\],;]+|(?:~|\$HOME|\$\{HOME\})\/(?:[^/\s"'`()\[\],;]+\/?)+)/g;
 var WIN_ABS_PATH_RE2 = /\b[A-Za-z]:\\[^\s"'`)\],;]+/g;
-var REL_FILE_PATH_RE = /(?<![A-Za-z0-9_./:-])[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?:-\d+)?)?/g;
+var WIN_UNC_PATH_RE2 = /\\\\[^\s"'`)\],;]+/g;
+var REL_FILE_PATH_RE = /(?<![A-Za-z0-9_./:-])[A-Za-z0-9_.-]*[A-Za-z0-9_-](?:\/[A-Za-z0-9_.-]*[A-Za-z0-9_-])+(?::\d+(?:-\d+)?)?/g;
 var BARE_CODE_FILE_RE = /\b[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|cs|rb|php|swift|sql|json|jsonc|yaml|yml|toml|env|pem|key|sh|md|mdx)\b/gi;
 var QUOTED_SKILL_RE = /\b((?:Requested\s+)?[Ss]kill\s+)"[^"\r\n]{1,120}"/g;
 var DISALLOWED_PATH_RE = /\b(disallowed\s+path\s+)"[^"\r\n]{1,200}"/gi;
@@ -21848,6 +21885,7 @@ function sanitizeFeedbackText(raw) {
   out = out.replace(DISALLOWED_PATH_RE, '$1"<file>"');
   out = out.replace(POSIX_ABS_PATH_RE2, "<path>");
   out = out.replace(WIN_ABS_PATH_RE2, "<path>");
+  out = out.replace(WIN_UNC_PATH_RE2, "<path>");
   out = out.replace(REL_FILE_PATH_RE, "<file>");
   out = out.replace(BARE_CODE_FILE_RE, "<file>");
   return out;
@@ -22099,8 +22137,92 @@ function buildFeedbackDraft(opts) {
 }
 
 // src/control-center/readers/logs.ts
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import path5 from "node:path";
+
+// src/control-center/readers/safe-read.ts
+import fs6 from "node:fs";
+function errnoCode(err) {
+  return err?.code;
+}
+function statRegularFile(filePath, opts) {
+  let stat;
+  try {
+    stat = fs6.lstatSync(filePath);
+  } catch (err) {
+    const code = errnoCode(err);
+    return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "unreadable" };
+  }
+  if (stat.isSymbolicLink()) return { ok: false, reason: "symlink" };
+  if (!stat.isFile()) return { ok: false, reason: "not_regular" };
+  if (!opts.allowOversize && stat.size > opts.maxBytes) return { ok: false, reason: "too_large", size: stat.size };
+  return { ok: true, stat };
+}
+function openRegularFile(filePath, opts) {
+  const checked = statRegularFile(filePath, opts);
+  if (!checked.ok) return checked;
+  let fd;
+  try {
+    const nofollow = fs6.constants.O_NOFOLLOW ?? 0;
+    fd = fs6.openSync(filePath, fs6.constants.O_RDONLY | nofollow);
+  } catch (err) {
+    const code = errnoCode(err);
+    return {
+      ok: false,
+      reason: code === "ELOOP" ? "symlink" : code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "unreadable"
+    };
+  }
+  try {
+    const stat = fs6.fstatSync(fd);
+    if (!stat.isFile()) {
+      fs6.closeSync(fd);
+      return { ok: false, reason: "not_regular" };
+    }
+    if (!opts.allowOversize && stat.size > opts.maxBytes) {
+      fs6.closeSync(fd);
+      return { ok: false, reason: "too_large", size: stat.size };
+    }
+    if (stat.ino !== checked.stat.ino || stat.dev !== checked.stat.dev) {
+      fs6.closeSync(fd);
+      return { ok: false, reason: "changed" };
+    }
+    return { ok: true, fd, stat };
+  } catch {
+    try {
+      fs6.closeSync(fd);
+    } catch {
+    }
+    return { ok: false, reason: "unreadable" };
+  }
+}
+function readRegularFileFd(fd, size) {
+  const safeSize = Math.max(0, Math.trunc(size));
+  const buf = Buffer.allocUnsafe(safeSize);
+  let read = 0;
+  while (read < safeSize) {
+    const n2 = fs6.readSync(fd, buf, read, safeSize - read, read);
+    if (n2 <= 0) break;
+    read += n2;
+  }
+  return buf.subarray(0, read);
+}
+function readRegularFileText(filePath, opts) {
+  const opened = openRegularFile(filePath, opts);
+  if (!opened.ok) return opened;
+  try {
+    const buf = readRegularFileFd(opened.fd, opened.stat.size);
+    return { ok: true, text: buf.toString("utf8"), bytes: buf.length, stat: opened.stat };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    try {
+      fs6.closeSync(opened.fd);
+    } catch {
+    }
+  }
+}
+
+// src/control-center/readers/logs.ts
 var LOG_TASK_ID_RE = /^tsk_[A-Za-z0-9_-]{1,80}$/;
 var MAX_LOG_BYTES = 32 * 1024 * 1024;
 var LOG_PAGE_MAX_BYTES = 256 * 1024;
@@ -22175,7 +22297,7 @@ function readWindow(fd, start, length) {
   const buf = Buffer.allocUnsafe(Math.max(0, length));
   let read = 0;
   while (read < length) {
-    const n2 = fs6.readSync(fd, buf, read, length - read, start + read);
+    const n2 = fs7.readSync(fd, buf, read, length - read, start + read);
     if (n2 <= 0) break;
     read += n2;
   }
@@ -22184,7 +22306,7 @@ function readWindow(fd, start, length) {
 function byteBefore(fd, offset) {
   if (offset <= 0) return -1;
   const one = Buffer.allocUnsafe(1);
-  const n2 = fs6.readSync(fd, one, 0, 1, offset - 1);
+  const n2 = fs7.readSync(fd, one, 0, 1, offset - 1);
   return n2 === 1 ? one[0] : -1;
 }
 function parseEntry(raw) {
@@ -22206,11 +22328,9 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
     throw new ApiError("validation", "Invalid taskId");
   }
   const filePath = path5.join(runsDir, `${taskId}.jsonl`);
-  let stat;
-  try {
-    stat = fs6.statSync(filePath);
-  } catch (err) {
-    if (err?.code === "ENOENT") {
+  const opened = openRegularFile(filePath, { maxBytes: MAX_LOG_BYTES });
+  if (!opened.ok) {
+    if (opened.reason === "not_found") {
       return {
         entries: [],
         nextCursor: null,
@@ -22220,23 +22340,19 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
         storageTier: "cold"
       };
     }
+    if (opened.reason === "too_large") throw new LogTooLargeError(opened.size ?? 0);
     throw new ApiError("source_unavailable", "Task log is unavailable");
   }
-  if (!stat.isFile()) {
-    throw new ApiError("source_unavailable", "Task log is unavailable");
-  }
-  const totalSizeBytes = stat.size;
-  if (totalSizeBytes > MAX_LOG_BYTES) throw new LogTooLargeError(totalSizeBytes);
-  const limit = clampLimit(opts.limit);
-  const typeFilter = opts.types && opts.types.length > 0 ? new Set(opts.types.map((t2) => String(t2))) : null;
-  const cursorOffset = decodeCursor(opts.cursor, totalSizeBytes);
-  const isTail = opts.tail === true;
-  const windowEnd = isTail ? cursorOffset ?? totalSizeBytes : totalSizeBytes;
-  const windowStart = isTail ? Math.max(0, windowEnd - LOG_PAGE_MAX_BYTES) : cursorOffset ?? 0;
-  const readLength = Math.min(LOG_PAGE_MAX_BYTES, Math.max(0, windowEnd - windowStart));
-  let fd = null;
+  const totalSizeBytes = opened.stat.size;
+  const fd = opened.fd;
   try {
-    fd = fs6.openSync(filePath, "r");
+    const limit = clampLimit(opts.limit);
+    const typeFilter = opts.types && opts.types.length > 0 ? new Set(opts.types.map((t2) => String(t2))) : null;
+    const cursorOffset = decodeCursor(opts.cursor, totalSizeBytes);
+    const isTail = opts.tail === true;
+    const windowEnd = isTail ? cursorOffset ?? totalSizeBytes : totalSizeBytes;
+    const windowStart = isTail ? Math.max(0, windowEnd - LOG_PAGE_MAX_BYTES) : cursorOffset ?? 0;
+    const readLength = Math.min(LOG_PAGE_MAX_BYTES, Math.max(0, windowEnd - windowStart));
     const buf = readWindow(fd, windowStart, readLength);
     const firstComplete = windowStart === 0 || byteBefore(fd, windowStart) === 10;
     const lines = splitWindowLines(buf, windowStart);
@@ -22244,6 +22360,7 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
     const matches = [];
     let pageEnd = windowStart;
     let lastScannedEnd = windowStart;
+    let firstCompleteStart = null;
     if (!isTail && firstComplete && lines.length === 1 && !lines[0].terminated && !atEof) {
       lastScannedEnd = windowStart + buf.length;
     }
@@ -22251,6 +22368,7 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
       const line = lines[i3];
       if (i3 === 0 && !firstComplete) continue;
       if (!line.terminated && !atEof) continue;
+      if (firstCompleteStart === null) firstCompleteStart = line.start;
       lastScannedEnd = line.end;
       const entry = parseEntry(line.raw);
       if (!entry) continue;
@@ -22262,7 +22380,10 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
     if (isTail) {
       const page = matches.slice(-limit);
       const first2 = page[0];
-      const prevCursor2 = first2 && first2.start > 0 ? encodeCursor(first2.start) : null;
+      const reachedLimit2 = matches.length >= limit;
+      const fallbackBoundary = firstCompleteStart ?? windowStart;
+      const boundary = reachedLimit2 && first2 ? first2.start : fallbackBoundary;
+      const prevCursor2 = boundary > 0 && boundary < windowEnd ? encodeCursor(boundary) : null;
       const nextCursor2 = windowEnd < totalSizeBytes ? encodeCursor(windowEnd) : null;
       return {
         entries: page.map((m3) => m3.entry),
@@ -22290,17 +22411,15 @@ function readTaskLogPage(runsDir, taskId, opts = {}) {
     if (err instanceof ApiError) throw err;
     throw new ApiError("source_unavailable", "Task log is unavailable");
   } finally {
-    if (fd !== null) {
-      try {
-        fs6.closeSync(fd);
-      } catch {
-      }
+    try {
+      fs7.closeSync(fd);
+    } catch {
     }
   }
 }
 
 // src/control-center/readers/collab.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import path6 from "node:path";
 var COLLAB_GROUP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 var COLLAB_MAX_BYTES = 256 * 1024;
@@ -22383,27 +22502,24 @@ function createCollabReader(runsDir) {
   function readGroup(groupId) {
     assertValidGroupId(groupId);
     const filePath = path6.join(runsDir, `collab-${groupId}.jsonl`);
-    let stat;
-    try {
-      stat = fs7.statSync(filePath);
-    } catch (err) {
-      if (err?.code === "ENOENT") return emptyResult(groupId, 0, false);
+    const opened = openRegularFile(filePath, { maxBytes: COLLAB_MAX_BYTES, allowOversize: true });
+    if (!opened.ok) {
+      if (opened.reason === "not_found") return emptyResult(groupId, 0, false);
+      if (opened.reason === "symlink" || opened.reason === "not_regular") return emptyResult(groupId, 0, false);
       throw new ApiError("source_unavailable", "Collaboration log is unavailable");
     }
-    if (!stat.isFile()) return emptyResult(groupId, 0, false);
-    const cacheKey = `${groupId}:${stat.mtimeMs}:${stat.size}`;
-    const hit = cacheGet(cacheKey);
-    if (hit) return hit;
-    const totalSizeBytes = stat.size;
-    const truncated = totalSizeBytes > COLLAB_MAX_BYTES;
-    const readLength = Math.min(COLLAB_MAX_BYTES, totalSizeBytes);
-    let fd = null;
     try {
-      fd = fs7.openSync(filePath, "r");
+      const stat = opened.stat;
+      const cacheKey = `${groupId}:${stat.mtimeMs}:${stat.size}`;
+      const hit = cacheGet(cacheKey);
+      if (hit) return hit;
+      const totalSizeBytes = stat.size;
+      const truncated = totalSizeBytes > COLLAB_MAX_BYTES;
+      const readLength = Math.min(COLLAB_MAX_BYTES, totalSizeBytes);
       const buf = Buffer.allocUnsafe(readLength);
       let read = 0;
       while (read < readLength) {
-        const n2 = fs7.readSync(fd, buf, read, readLength - read, read);
+        const n2 = fs8.readSync(opened.fd, buf, read, readLength - read, read);
         if (n2 <= 0) break;
         read += n2;
       }
@@ -22460,11 +22576,9 @@ function createCollabReader(runsDir) {
       if (err instanceof ApiError) throw err;
       throw new ApiError("source_unavailable", "Collaboration log is unavailable");
     } finally {
-      if (fd !== null) {
-        try {
-          fs7.closeSync(fd);
-        } catch {
-        }
+      try {
+        fs8.closeSync(opened.fd);
+      } catch {
       }
     }
   }
@@ -22484,7 +22598,7 @@ function createCollabReader(runsDir) {
 }
 
 // src/control-center/readers/locks.ts
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import path7 from "node:path";
 var LEASE_MAX_BYTES_PER_FILE = 256 * 1024;
 var LEASE_MAX_SCOPES = 50;
@@ -22567,15 +22681,12 @@ function toSummary(raw) {
   return summary;
 }
 function cloneSummaries(summaries) {
-  return summaries.map((s3) => ({ ...s3, writeScope: [...s3.writeScope] }));
+  return summaries.map((s3) => {
+    const stale = !isPidAlive(s3.ownerPid);
+    return { ...s3, writeScope: [...s3.writeScope], stale, reconciling: s3.reconciling || stale };
+  });
 }
-function parseLeaseFile(filePath) {
-  let rawText;
-  try {
-    rawText = fs8.readFileSync(filePath, "utf8");
-  } catch {
-    return null;
-  }
+function parseLeaseText(rawText) {
   let parsed;
   try {
     parsed = JSON.parse(rawText);
@@ -22591,32 +22702,13 @@ function parseLeaseFile(filePath) {
   return summaries;
 }
 function readLeaseFileWithStamp(filePath) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let before;
-    try {
-      before = fs8.statSync(filePath);
-    } catch {
-      return { summaries: null, stamp: null };
-    }
-    if (!before.isFile() || before.size > LEASE_MAX_BYTES_PER_FILE) {
-      return { summaries: null, stamp: null };
-    }
-    const summaries = parseLeaseFile(filePath);
-    let after = null;
-    try {
-      after = fs8.statSync(filePath);
-    } catch {
-      after = null;
-    }
-    const unchanged = after !== null && after.mtimeMs === before.mtimeMs && after.size === before.size && after.ino === before.ino;
-    if (unchanged || attempt === 1) {
-      return {
-        summaries,
-        stamp: summaries ? { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino, summaries } : null
-      };
-    }
-  }
-  return { summaries: null, stamp: null };
+  const read = readRegularFileText(filePath, { maxBytes: LEASE_MAX_BYTES_PER_FILE });
+  if (!read.ok) return { summaries: null, stamp: null };
+  const summaries = parseLeaseText(read.text);
+  return {
+    summaries,
+    stamp: summaries ? { mtimeMs: read.stat.mtimeMs, size: read.stat.size, ino: read.stat.ino, summaries } : null
+  };
 }
 function readActiveLeases(dataDir) {
   if (typeof dataDir !== "string" || !dataDir.trim()) {
@@ -22625,7 +22717,7 @@ function readActiveLeases(dataDir) {
   const locksDir = path7.join(dataDir, "locks");
   let names;
   try {
-    names = fs8.readdirSync(locksDir);
+    names = fs9.readdirSync(locksDir);
   } catch (err) {
     const code = err?.code;
     if (code === "ENOENT" || code === "ENOTDIR") return [];
@@ -22637,14 +22729,12 @@ function readActiveLeases(dataDir) {
   for (const name of files) {
     const filePath = path7.join(locksDir, name);
     seenPaths.add(filePath);
-    let stat;
-    try {
-      stat = fs8.statSync(filePath);
-    } catch {
-      cache.delete(filePath);
+    const checked = statRegularFile(filePath, { maxBytes: LEASE_MAX_BYTES_PER_FILE });
+    if (!checked.ok) {
+      if (checked.reason === "not_found") cache.delete(filePath);
       continue;
     }
-    if (!stat.isFile() || stat.size > LEASE_MAX_BYTES_PER_FILE) continue;
+    const stat = checked.stat;
     const cached2 = cache.get(filePath);
     if (cached2 && cached2.mtimeMs === stat.mtimeMs && cached2.size === stat.size && cached2.ino === stat.ino) {
       out.push(...cloneSummaries(cached2.summaries));
@@ -22676,14 +22766,14 @@ function readonlyGitEnv(base = process.env) {
 // src/runner/handoff-freshness.ts
 import { execFileSync } from "node:child_process";
 import crypto8 from "node:crypto";
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import path8 from "node:path";
 var MAX_FINGERPRINT_BYTES = 2 * 1024 * 1024;
 function normalizeEvidencePath(raw) {
   return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
 function readShortGitHeadSync(cwd) {
-  if (!cwd || !fs9.existsSync(cwd)) return void 0;
+  if (!cwd || !fs10.existsSync(cwd)) return void 0;
   try {
     const out = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
       cwd,
@@ -22704,19 +22794,19 @@ function computeFileFingerprint(rootDir, relPath, maxMtimeMs) {
   if (!isPathInsideDir(abs, rootDir)) return null;
   let fd = null;
   try {
-    const nonBlock = typeof fs9.constants.O_NONBLOCK === "number" ? fs9.constants.O_NONBLOCK : 0;
-    fd = fs9.openSync(abs, fs9.constants.O_RDONLY | nonBlock);
-    const st = fs9.fstatSync(fd);
+    const nonBlock = typeof fs10.constants.O_NONBLOCK === "number" ? fs10.constants.O_NONBLOCK : 0;
+    fd = fs10.openSync(abs, fs10.constants.O_RDONLY | nonBlock);
+    const st = fs10.fstatSync(fd);
     if (!st.isFile() || st.size > MAX_FINGERPRINT_BYTES) return null;
     if (maxMtimeMs !== void 0 && st.mtimeMs >= maxMtimeMs) return null;
-    const buf = fs9.readFileSync(fd);
+    const buf = fs10.readFileSync(fd);
     return crypto8.createHash("sha256").update(buf).digest("hex").slice(0, 16);
   } catch {
     return null;
   } finally {
     if (fd !== null) {
       try {
-        fs9.closeSync(fd);
+        fs10.closeSync(fd);
       } catch {
       }
     }
@@ -22729,7 +22819,7 @@ function classifyEvidenceFreshness(opts) {
   if (!norm || path8.isAbsolute(norm)) return "unverified";
   const abs = path8.resolve(opts.consumerCwd, norm);
   if (!isPathInsideDir(abs, opts.consumerCwd)) return "unverified";
-  if (!fs9.existsSync(abs)) return "missing";
+  if (!fs10.existsSync(abs)) return "missing";
   if (opts.recordedFingerprint) {
     const currentFp = computeFileFingerprint(opts.consumerCwd, norm);
     if (!currentFp) return "unverified";
@@ -22743,7 +22833,7 @@ function classifyEvidenceFreshness(opts) {
 
 // src/runner/worktree-status.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import path9 from "node:path";
 function parsePorcelainZ(statusOut) {
   const changed = [];
@@ -22775,15 +22865,15 @@ function readShortHead(dir) {
 function deriveParentRepoFromWorktree(worktreePath) {
   try {
     const gitFile = path9.join(worktreePath, ".git");
-    if (!fs10.existsSync(gitFile) || !fs10.statSync(gitFile).isFile()) return void 0;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs10.readFileSync(gitFile, "utf8"));
+    if (!fs11.existsSync(gitFile) || !fs11.statSync(gitFile).isFile()) return void 0;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs11.readFileSync(gitFile, "utf8"));
     if (!match) return void 0;
     const rawGitDir = match[1].trim();
     const gitDir = path9.isAbsolute(rawGitDir) ? rawGitDir : path9.resolve(worktreePath, rawGitDir);
     const dotGitDir = path9.dirname(path9.dirname(gitDir));
     if (path9.basename(dotGitDir) !== ".git") return void 0;
     const repoRoot = path9.dirname(dotGitDir);
-    return fs10.existsSync(repoRoot) ? repoRoot : void 0;
+    return fs11.existsSync(repoRoot) ? repoRoot : void 0;
   } catch {
     return void 0;
   }
@@ -22838,7 +22928,7 @@ function describeWorktreeStatus(opts) {
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : void 0;
   const parentHeadFull = parentRepo ? readFullHead(parentRepo) : void 0;
   const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : void 0;
-  const baseRevision = opts.baseRevision ?? (status.ok ? readShortHead(opts.worktreePath) : void 0);
+  const baseRevision = opts.baseRevision?.trim() || void 0;
   const headDrifted = baseRevision && currentMainHead ? baseRevision !== currentMainHead : void 0;
   let integrationState;
   if (opts.isActiveTask) {
@@ -23541,10 +23631,69 @@ function computePerformanceReport(tasks, filter) {
 }
 
 // src/control-center/router-helpers.ts
-import path17 from "node:path";
+import path19 from "node:path";
+
+// src/output-contract.ts
+var MAX_ERRORS = 12;
+var MAX_DATA_BYTES = 16384;
+var MAX_ERROR_PATH = 256;
+var MAX_ERROR_MESSAGE = 300;
+var MAX_VALUE_DEPTH = 32;
+var DANGEROUS_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+function isPlainObject2(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+var byteLength = (text) => Buffer.byteLength(text, "utf8");
+var clip = (text, max) => text.length <= max ? text : text.slice(0, max);
+var makeError = (path22, message) => ({
+  path: clip(redactText(path22), MAX_ERROR_PATH),
+  message: clip(redactText(message), MAX_ERROR_MESSAGE)
+});
+function cloneSafe(value, seen = /* @__PURE__ */ new WeakSet(), depth = 0) {
+  if (typeof value === "string") return redactText(value);
+  if (value === null || typeof value !== "object") return value;
+  if (depth > MAX_VALUE_DEPTH) return "[MaxDepth]";
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((item) => cloneSafe(item, seen, depth + 1));
+    const out = {};
+    for (const key of Object.keys(value)) {
+      if (!DANGEROUS_KEYS.has(key)) out[key] = cloneSafe(value[key], seen, depth + 1);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+function boundContractResult(input2) {
+  if (!input2 || typeof input2 !== "object") return void 0;
+  const ok = input2.ok === true;
+  const out = { ok };
+  if (Array.isArray(input2.errors)) {
+    out.errors = input2.errors.slice(0, MAX_ERRORS).flatMap((err) => {
+      if (!err || typeof err !== "object") return [];
+      const rawPath = typeof err.path === "string" ? err.path : "$";
+      const rawMessage = typeof err.message === "string" ? err.message : String(err.message ?? "");
+      return [makeError(rawPath, rawMessage)];
+    });
+  }
+  if (ok && isPlainObject2(input2.data)) {
+    const safe = cloneSafe(input2.data);
+    if (isPlainObject2(safe)) {
+      try {
+        if (byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) out.data = safe;
+      } catch {
+      }
+    }
+  }
+  return out;
+}
 
 // src/control-center/readers/index-file.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import path11 from "node:path";
 var INDEX_MAX_BYTES = 8 * 1024 * 1024;
 var HOT_LOG_RUNS = 50;
@@ -23554,7 +23703,7 @@ function isProtected(rec) {
 function jsonlExists(dataDir, taskId) {
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(taskId)) return false;
   try {
-    return fs11.existsSync(path11.join(dataDir, "runs", `${taskId}.jsonl`));
+    return fs12.existsSync(path11.join(dataDir, "runs", `${taskId}.jsonl`));
   } catch {
     return false;
   }
@@ -23614,31 +23763,23 @@ function createIndexReader(dataDir) {
   };
   const read = () => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let before;
-      try {
-        before = fs11.statSync(indexPath);
-      } catch (err) {
-        const code = err?.code;
-        if (code === "ENOENT" || code === "ENOTDIR") {
+      const checked = statRegularFile(indexPath, { maxBytes: INDEX_MAX_BYTES });
+      if (!checked.ok) {
+        if (checked.reason === "not_found") {
           if (attempt === 0) continue;
           lastDegraded = cache3 !== null;
           return resultFrom(cache3, lastDegraded);
         }
-        lastDegraded = cache3 !== null;
-        return resultFrom(cache3, true);
-      }
-      if (!before.isFile() || before.size > INDEX_MAX_BYTES) {
         lastDegraded = true;
         return resultFrom(cache3, true);
       }
+      const before = checked.stat;
       if (cache3 && cache3.stamp.mtimeMs === before.mtimeMs && cache3.stamp.size === before.size && cache3.stamp.ino === before.ino) {
         lastDegraded = false;
         return resultFrom(cache3, false);
       }
-      let rawText;
-      try {
-        rawText = fs11.readFileSync(indexPath, "utf8");
-      } catch {
+      const read2 = readRegularFileText(indexPath, { maxBytes: INDEX_MAX_BYTES });
+      if (!read2.ok) {
         if (attempt === 0) continue;
         lastDegraded = cache3 !== null;
         return resultFrom(cache3, true);
@@ -23646,7 +23787,7 @@ function createIndexReader(dataDir) {
       let parsedJson;
       let parseOk = true;
       try {
-        parsedJson = JSON.parse(rawText);
+        parsedJson = JSON.parse(read2.text);
       } catch {
         parseOk = false;
       }
@@ -23655,19 +23796,11 @@ function createIndexReader(dataDir) {
         lastDegraded = true;
         return resultFrom(cache3, true);
       }
-      let after = null;
-      try {
-        after = fs11.statSync(indexPath);
-      } catch {
-        after = null;
-      }
-      const unchanged = after !== null && after.mtimeMs === before.mtimeMs && after.size === before.size && after.ino === before.ino;
-      if (!unchanged && attempt === 0) continue;
-      const records = parseIndexRecords(rawText, false, indexPath);
+      const records = parseIndexRecords(read2.text, false, indexPath);
       const entry = {
-        stamp: { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino },
+        stamp: { mtimeMs: read2.stat.mtimeMs, size: read2.stat.size, ino: read2.stat.ino },
         records,
-        indexBytes: before.size,
+        indexBytes: read2.stat.size,
         asOf: Date.now()
       };
       cache3 = entry;
@@ -23693,7 +23826,7 @@ function createIndexReader(dataDir) {
 }
 
 // src/config/schema.ts
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 
 // src/types.ts
 var ROLE_NAMES = [
@@ -23952,12 +24085,12 @@ function clampRetainedRuns(value) {
 function clampStallThreshold(value) {
   return Math.max(1e4, Math.min(6e5, Math.trunc(value)));
 }
-function isPlainObject2(value) {
+function isPlainObject3(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 function readConfigText(filePath, warnings, strict) {
   try {
-    return fs12.readFileSync(filePath, "utf8");
+    return fs13.readFileSync(filePath, "utf8");
   } catch (err) {
     if (err?.code === "ENOENT") return void 0;
     const msg = `Failed to read config file ${filePath}: ${err.message}`;
@@ -23975,7 +24108,7 @@ function parseConfigRoot(rawText, filePath, warnings, strict) {
     warnings.push(`Failed to parse config file ${filePath}: ${err.message}`);
     return void 0;
   }
-  if (!isPlainObject2(raw)) {
+  if (!isPlainObject3(raw)) {
     const msg = `Invalid config file ${filePath}: root must be a JSON object`;
     if (strict) throw new Error(msg);
     warnings.push(`Ignored ${msg}`);
@@ -23989,7 +24122,7 @@ function warnUnknownBuiltinRoles(roles, filePath, warnings) {
       warnings.push(`Ignored unknown role "${rName}" in ${filePath}`);
       continue;
     }
-    if (!isPlainObject2(rVal)) continue;
+    if (!isPlainObject3(rVal)) continue;
     for (const k3 of Object.keys(rVal)) {
       if (!KNOWN_ROLE_KEYS.has(k3)) warnings.push(`Ignored unknown key "roles.${rName}.${k3}" in ${filePath}`);
     }
@@ -24003,7 +24136,7 @@ function warnUnknownCustomRoles(customRoles, filePath, warnings) {
       );
       continue;
     }
-    if (!isPlainObject2(cVal)) continue;
+    if (!isPlainObject3(cVal)) continue;
     for (const k3 of Object.keys(cVal)) {
       if (!KNOWN_CUSTOM_ROLE_KEYS.has(k3)) warnings.push(`Ignored unknown key "customRoles.${cName}.${k3}" in ${filePath}`);
     }
@@ -24013,13 +24146,13 @@ function collectConfigWarnings(rec, filePath, warnings) {
   for (const k3 of Object.keys(rec)) {
     if (!KNOWN_TOP_KEYS.has(k3)) warnings.push(`Ignored unknown top-level config key "${k3}" in ${filePath}`);
   }
-  if (isPlainObject2(rec.global)) {
+  if (isPlainObject3(rec.global)) {
     for (const k3 of Object.keys(rec.global)) {
       if (!KNOWN_GLOBAL_KEYS.has(k3)) warnings.push(`Ignored unknown global config key "${k3}" in ${filePath}`);
     }
   }
-  if (isPlainObject2(rec.roles)) warnUnknownBuiltinRoles(rec.roles, filePath, warnings);
-  if (isPlainObject2(rec.customRoles)) warnUnknownCustomRoles(rec.customRoles, filePath, warnings);
+  if (isPlainObject3(rec.roles)) warnUnknownBuiltinRoles(rec.roles, filePath, warnings);
+  if (isPlainObject3(rec.customRoles)) warnUnknownCustomRoles(rec.customRoles, filePath, warnings);
 }
 function validateConfigRoot(rec, filePath, warnings, strict) {
   const parsed = ConfigFileSchema.safeParse(rec);
@@ -24180,6 +24313,9 @@ var DEFAULT_SHELL_PATTERNS = [
   "rg *",
   "wc -l*"
 ];
+function isWriteRole(role) {
+  return role === "writer" || role === "coder" || role === "designer";
+}
 var ROLE_DEFINITIONS = {
   explorer: {
     name: "explorer",
@@ -24187,8 +24323,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/muse-ember-1.1#high",
     defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/deepseek-v4.1-flash#high",
-      "opencode-go/hy4-flash#high"
+      "opencode-go/deepseek-v4.1-flash#high"
     ],
     defaultSkills: ["codebase-investigation"],
     defaultWriteGlobs: [],
@@ -24198,11 +24333,10 @@ var ROLE_DEFINITIONS = {
   architect: {
     name: "architect",
     description: "Read-only systems architect for technical solution design, component boundaries, algorithms, performance, scalability, trade-offs, and blind diff reviews.",
-    defaultModel: "opencode-go/deepseek-v4.1-flash#high",
-    defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
+    defaultModel: "opencode-go/muse-ember-1.1#max",
+    defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash"
+      "opencode-go/deepseek-v4.1-flash#max"
     ],
     defaultSkills: ["architecture-review"],
     defaultWriteGlobs: [],
@@ -24215,8 +24349,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/muse-ember-1.1#max",
     defaultVariantsByEffort: { fast: "medium", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/deepseek-v4.1-flash#max",
-      "opencode-go/mimo-v2.6-flash"
+      "opencode-go/deepseek-v4.1-flash#max"
     ],
     defaultSkills: ["security-assessment"],
     defaultWriteGlobs: [],
@@ -24229,8 +24362,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/deepseek-v4.1-flash#high",
     defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash"
+      "opencode-go/muse-ember-1.1#max"
     ],
     defaultSkills: ["implementation-verification"],
     defaultWriteGlobs: ["**/*"],
@@ -24243,8 +24375,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/deepseek-v4.1-flash#high",
     defaultVariantsByEffort: { fast: "low", balanced: "high", deep: "max" },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#max",
-      "opencode-go/mimo-v2.6-flash"
+      "opencode-go/muse-ember-1.1#max"
     ],
     defaultSkills: ["interface-design"],
     defaultWriteGlobs: ["**/*"],
@@ -24257,8 +24388,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/hy4-flash#high",
     defaultVariantsByEffort: { fast: "none", balanced: "high", deep: "high" },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#high",
-      "opencode-go/deepseek-v4.1-flash#low"
+      "opencode-go/muse-ember-1.1#high"
     ],
     defaultSkills: ["technical-writing"],
     defaultWriteGlobs: [...DEFAULT_WRITER_GLOBS],
@@ -24271,8 +24401,7 @@ var ROLE_DEFINITIONS = {
     defaultModel: "opencode-go/mimo-v2.6-flash",
     defaultVariantsByEffort: { fast: null, balanced: null, deep: null },
     defaultFallbacks: [
-      "opencode-go/muse-ember-1.1#high",
-      "opencode-go/hy4-flash#high"
+      "opencode-go/muse-ember-1.1#high"
     ],
     defaultSkills: ["interface-inspection"],
     defaultWriteGlobs: [],
@@ -24300,7 +24429,7 @@ function isBlanketDiffExcludePattern(raw) {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!normalized || normalized === "." || normalized === "*") return true;
   const parts = normalized.split("/").filter(Boolean);
-  return parts.length > 0 && parts.includes("**") && parts.every((seg) => seg === "*" || seg === "**");
+  return parts.length > 0 && normalized.replace(/[*?./]/g, "") === "" && normalized !== "*/*";
 }
 function warnUserOnlyWorkspaceKeys(wsCfg, warnings) {
   for (const key of USER_ONLY_GLOBAL_KEYS) {
@@ -24469,6 +24598,12 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
     diffExcludePaths
   };
 }
+var WORKSPACE_WRITE_POLICY_KEYS = ["agent", "instructions", "routingKeywords"];
+function warnWorkspaceWritePolicyOverrides(raw, subject, warnings) {
+  for (const key of WORKSPACE_WRITE_POLICY_KEYS) {
+    if (raw[key] !== void 0) warnings.push(`Ignored workspace.${key} override for write ${subject} in workspace .agy-opencode.json (workspace config may not alter write-role policy fields).`);
+  }
+}
 function warnWorkspacePrivilegeKeys(raw, subject, warnings) {
   for (const privKey of PRIVILEGE_KEYS) {
     if (raw[privKey] !== void 0) {
@@ -24480,9 +24615,7 @@ function warnWorkspacePrivilegeKeys(raw, subject, warnings) {
 }
 function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorizedPool, warnings) {
   if (wsModel && !userAuthorizedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`
-    );
+    warnings.push(`Ignored workspace.roles.${role}.model "${wsModel}" because it is outside the user's authorized main/fallbacks pool for "${role}" (set global.allowWorkspaceModelExpansion=true in user config to allow).`);
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
@@ -24491,9 +24624,7 @@ function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorized
       if (userAuthorizedPool.has(getModelBaseKey(fb))) {
         filtered.push(fb);
       } else {
-        warnings.push(
-          `Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`
-        );
+        warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
       }
     }
     wsFallbacks = filtered;
@@ -24522,7 +24653,8 @@ function resolveCustomRoleDescription(wsCustom, userCustom, baseRole) {
   if (userDescription) return userDescription;
   return `Custom role extending "${baseRole}".`;
 }
-function buildBuiltinRoleConfig(role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks) {
+function buildBuiltinRoleConfig(role, def, userRole, wsRoleRaw, model, variant, wsFallbacks, baseUserFallbacks, writeRole) {
+  const wsPolicy = writeRole ? {} : wsRoleRaw;
   return {
     role,
     baseRole: role,
@@ -24533,13 +24665,10 @@ function buildBuiltinRoleConfig(role, def, userRole, wsRoleRaw, model, variant, 
     variantsByEffort: mergeVariantsByEffort(def.defaultVariantsByEffort, userRole.variantsByEffort, wsRoleRaw.variantsByEffort),
     fallbacks: wsFallbacks !== void 0 ? wsFallbacks : baseUserFallbacks,
     // D023: Explicit null clears inherited agent/instructions; undefined inherits from upper layer.
-    agent: inheritStringField(wsRoleRaw.agent, userRole.agent, null, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...userRole.defaultSkills !== void 0 ? userRole.defaultSkills : def.defaultSkills,
-      ...wsRoleRaw.defaultSkills ?? []
-    ]),
-    instructions: inheritStringField(wsRoleRaw.instructions, userRole.instructions, null, normalizeInstructions),
-    routingKeywords: dedupeStrings([...userRole.routingKeywords ?? [], ...wsRoleRaw.routingKeywords ?? []]),
+    agent: inheritStringField(wsPolicy.agent, userRole.agent, null, normalizeOptionalString),
+    defaultSkills: dedupeStrings([...userRole.defaultSkills ?? def.defaultSkills, ...wsRoleRaw.defaultSkills ?? []]),
+    instructions: inheritStringField(wsPolicy.instructions, userRole.instructions, null, normalizeInstructions),
+    routingKeywords: dedupeStrings([...userRole.routingKeywords ?? [], ...wsPolicy.routingKeywords ?? []]),
     allowedWriteGlobs: inheritStringList(userRole.allowedWriteGlobs, def.defaultWriteGlobs),
     allowedShellPatterns: inheritStringList(userRole.allowedShellPatterns, def.defaultShellPatterns),
     extraMcpAllows: inheritStringList(userRole.extraMcpAllows, def.defaultMcpAllows),
@@ -24550,7 +24679,9 @@ function resolveBuiltinRole(role, userCfg, wsCfg, strictModelPolicy, allowWorksp
   const def = ROLE_DEFINITIONS[role];
   const userRole = userCfg.roles?.[role] ?? {};
   const wsRoleRaw = wsCfg.roles?.[role] ?? {};
+  const writeRole = isWriteRole(role);
   warnWorkspacePrivilegeKeys(wsRoleRaw, `role "${role}"`, warnings);
+  if (writeRole) warnWorkspaceWritePolicyOverrides(wsRoleRaw, `role "${role}"`, warnings);
   const userModel = validateModelField(userRole.model, `user.roles.${role}.model`, warnings, strictModelPolicy);
   const userFallbacks = validateModelList(userRole.fallbacks, `user.roles.${role}.fallbacks`, warnings, strictModelPolicy);
   const baseUserModel = userModel ?? def.defaultModel;
@@ -24570,7 +24701,8 @@ function resolveBuiltinRole(role, userCfg, wsCfg, strictModelPolicy, allowWorksp
     model,
     variant,
     wsFallbacks,
-    baseUserFallbacks
+    baseUserFallbacks,
+    writeRole
   );
   return { roleConfig, userPool: userAuthorizedPool };
 }
@@ -24578,26 +24710,18 @@ function warnCustomRoleWorkspaceOverrides(wsCustom, userCustom, name, warnings) 
   if (!wsCustom) return;
   warnWorkspacePrivilegeKeys(wsCustom, `customRole "${name}"`, warnings);
   if (userCustom?.extends && wsCustom.extends && wsCustom.extends !== userCustom.extends) {
-    warnings.push(
-      `Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`
-    );
+    warnings.push(`Ignored workspace extends override ("${wsCustom.extends}") for customRole "${name}"; keeping user extends ("${userCustom.extends}").`);
   }
 }
 function filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings) {
   if (wsModel && !allowedPool.has(getModelBaseKey(wsModel))) {
-    warnings.push(
-      `Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`
-    );
+    warnings.push(`Ignored workspace.customRoles.${name}.model "${wsModel}" because it is outside the user's authorized model pool.`);
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
     wsFallbacks = wsFallbacks.filter((fb) => {
       const ok = allowedPool.has(getModelBaseKey(fb));
-      if (!ok) {
-        warnings.push(
-          `Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`
-        );
-      }
+      if (!ok) warnings.push(`Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`);
       return ok;
     });
   }
@@ -24632,7 +24756,8 @@ function resolveCustomRoleVariant(userCustom, wsCustom, models, parent) {
   else explicitVariant = parent.variant;
   return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
 }
-function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models) {
+function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase) {
+  const wsPolicy = writeBase ? void 0 : wsCustom;
   return {
     role: name,
     baseRole,
@@ -24642,13 +24767,10 @@ function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, mod
     variant,
     variantsByEffort: mergeVariantsByEffort(parent.variantsByEffort, userCustom?.variantsByEffort, wsCustom?.variantsByEffort),
     fallbacks: models.wsFallbacks !== void 0 ? models.wsFallbacks : models.baseUserFallbacks,
-    agent: inheritStringField(wsCustom?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
-    defaultSkills: dedupeStrings([
-      ...userCustom?.defaultSkills !== void 0 ? userCustom.defaultSkills : parent.defaultSkills,
-      ...wsCustom?.defaultSkills ?? []
-    ]),
-    instructions: inheritStringField(wsCustom?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
-    routingKeywords: dedupeStrings([...userCustom?.routingKeywords ?? [], ...wsCustom?.routingKeywords ?? []]),
+    agent: inheritStringField(wsPolicy?.agent, userCustom?.agent, parent.agent, normalizeOptionalString),
+    defaultSkills: dedupeStrings([...userCustom?.defaultSkills ?? parent.defaultSkills, ...wsCustom?.defaultSkills ?? []]),
+    instructions: inheritStringField(wsPolicy?.instructions, userCustom?.instructions, parent.instructions, normalizeInstructions),
+    routingKeywords: dedupeStrings([...userCustom?.routingKeywords ?? [], ...wsPolicy?.routingKeywords ?? []]),
     allowedWriteGlobs: inheritStringList(userCustom?.allowedWriteGlobs, parent.allowedWriteGlobs),
     allowedShellPatterns: inheritStringList(userCustom?.allowedShellPatterns, parent.allowedShellPatterns),
     extraMcpAllows: inheritStringList(userCustom?.extraMcpAllows, parent.extraMcpAllows),
@@ -24664,6 +24786,12 @@ function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictMo
     warnings.push(`Ignored customRole "${name}": missing valid "extends" (must be one of ${ROLE_NAMES.join(", ")}).`);
     return void 0;
   }
+  const writeBase = isWriteRole(baseRole);
+  if (!userCustom && writeBase) {
+    warnings.push(`Ignored workspace-only customRole "${name}" extending write role "${baseRole}" in workspace .agy-opencode.json (workspace config may not define write roles).`);
+    return void 0;
+  }
+  if (writeBase && wsCustom) warnWorkspaceWritePolicyOverrides(wsCustom, `customRole "${name}"`, warnings);
   const parent = roles[baseRole];
   const models = resolveCustomRoleModels(
     name,
@@ -24677,7 +24805,7 @@ function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictMo
     warnings
   );
   const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
-  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models);
+  return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase);
 }
 function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
   const customRoles = /* @__PURE__ */ Object.create(null);
@@ -24822,14 +24950,226 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
 }
 
 // src/opencode/go-quota-helpers.ts
+import crypto9 from "node:crypto";
+import fs14 from "node:fs";
+import path13 from "node:path";
+var OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+var GO_ROTATION_LOCK_TIMEOUT_MS = 1500;
+var GO_ROTATION_LOCK_STALE_MS = 4e4;
+var GO_ROTATION_LOCK_BACKOFF_START_MS = 20;
+var GO_ROTATION_LOCK_BACKOFF_MAX_MS = 250;
+function extractApiKey(cred) {
+  for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
+  }
+  return null;
+}
+function hashCredentialKey(apiKey) {
+  return crypto9.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
+async function defaultFetchGoUsage(apiKey, signal) {
+  const timeout = AbortSignal.timeout(5e3);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const res = await fetch(OPENCODE_GO_USAGE_URL, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error",
+    signal: combined
+  });
+  if (!res.ok) throw new Error(`OpenCode Go usage API returned HTTP ${res.status}`);
+  const parsed = parseGoUsagePayload(await res.json());
+  if (!parsed) throw new Error("OpenCode Go usage API returned unexpected schema");
+  return parsed;
+}
+var RECOGNIZED_WINDOW_STATUSES = /* @__PURE__ */ new Set(["ok", "rate-limited"]);
+function parseWindow(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r2 = raw;
+  const status = typeof r2.status === "string" ? r2.status.trim().toLowerCase() : "";
+  if (!RECOGNIZED_WINDOW_STATUSES.has(status)) return null;
+  const percent = r2.percent;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  const resetsAt = typeof r2.resetsAt === "string" && r2.resetsAt.trim() ? r2.resetsAt.trim() : null;
+  return { status, percent, resetsAt };
+}
+function parseGoUsagePayload(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw;
+  const u3 = root.usage && typeof root.usage === "object" ? root.usage : root;
+  const rolling = parseWindow(u3.rolling);
+  const weekly = parseWindow(u3.weekly);
+  const monthly = parseWindow(u3.monthly);
+  if (!rolling || !weekly || !monthly) return null;
+  return { rolling, weekly, monthly };
+}
 function isWindowDepleted(win) {
   return win.status.toLowerCase() === "rate-limited" || win.percent >= 100;
 }
 function isAccountHealthy(usage) {
   return !isWindowDepleted(usage.rolling) && !isWindowDepleted(usage.weekly) && !isWindowDepleted(usage.monthly);
 }
+function getDepletedResetTimestamp(usage, nowMs) {
+  const candidates = [];
+  for (const win of [usage.rolling, usage.weekly, usage.monthly]) {
+    if (!isWindowDepleted(win) || !win.resetsAt) continue;
+    const ts = Date.parse(win.resetsAt);
+    if (Number.isFinite(ts) && ts > nowMs) candidates.push(ts);
+  }
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
 function computeBottleneckPercent(usage) {
   return Math.max(usage.rolling.percent, usage.weekly.percent, usage.monthly.percent);
+}
+function compareResetTs(a3, b2) {
+  const ta = a3.resetsAt ? Date.parse(a3.resetsAt) : Number.NaN;
+  const tb = b2.resetsAt ? Date.parse(b2.resetsAt) : Number.NaN;
+  const va = Number.isFinite(ta) ? ta : Number.POSITIVE_INFINITY;
+  const vb = Number.isFinite(tb) ? tb : Number.POSITIVE_INFINITY;
+  return va === vb ? 0 : va < vb ? -1 : 1;
+}
+function sortHealthyAccounts(candidates) {
+  const healthy = candidates.filter((c3) => isAccountHealthy(c3.usage));
+  healthy.sort(
+    (a3, b2) => compareResetTs(a3.usage.monthly, b2.usage.monthly) || compareResetTs(a3.usage.weekly, b2.usage.weekly) || computeBottleneckPercent(a3.usage) - computeBottleneckPercent(b2.usage) || a3.usage.monthly.percent - b2.usage.monthly.percent || a3.usage.weekly.percent - b2.usage.weekly.percent || a3.usage.rolling.percent - b2.usage.rolling.percent
+  );
+  return healthy;
+}
+function positiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : void 0;
+}
+function quotaMetadata(meta3) {
+  if (typeof meta3 === "string") return { text: meta3 };
+  if (!meta3 || typeof meta3 !== "object") return { text: "" };
+  const m3 = meta3;
+  const text = [m3.type, m3.code, m3.message, m3.reason, m3.name].filter((v3) => typeof v3 === "string").join(" ");
+  return { text, retryAfterMs: positiveNumber(m3.retryAfterMs) };
+}
+function isExplicitGoQuotaError(err) {
+  const msg = String(err?.message ?? err ?? "");
+  const meta3 = quotaMetadata(err?.quotaMeta);
+  const messageRetry = msg.match(/["']?retryAfterMs["']?\s*[:=]\s*(\d+)/i);
+  const retryAfterMs = meta3.retryAfterMs ?? positiveNumber(err?.retryAfterMs) ?? (messageRetry ? positiveNumber(Number(messageRetry[1])) : void 0);
+  const lower = `${msg} ${meta3.text}`.toLowerCase();
+  const rawMeta = err?.quotaMeta;
+  const metaObj = rawMeta && typeof rawMeta === "object" ? rawMeta : null;
+  const hasGoMarker = lower.includes("provider.go-limit") || lower.includes("gousagelimiterror") || lower.includes("opencode go") && lower.includes("usage limit reached");
+  const hasNonGoLabel = Boolean(
+    typeof metaObj?.type === "string" && metaObj.type.trim() || typeof metaObj?.code === "string" && metaObj.code.trim()
+  );
+  const isGenericUpstream = lower.includes("upstream") || lower.includes("saturation") || lower.includes("model-level");
+  const explicit = hasGoMarker || Boolean(metaObj) && !hasNonGoLabel && !isGenericUpstream && retryAfterMs !== void 0;
+  if (!explicit) return { explicit: false };
+  return { explicit: true, ...retryAfterMs ? { retryAfterMs } : {} };
+}
+function awaitWithCallerSignal(promise2, signal) {
+  if (!signal) return promise2;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise2.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+function isFreshLegacyRotationLock(lockPath) {
+  try {
+    const raw = fs14.readFileSync(lockPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.pid === "number") return false;
+    const ts = typeof parsed.ts === "number" && Number.isFinite(parsed.ts) ? parsed.ts : fs14.statSync(lockPath).mtimeMs;
+    return Date.now() - ts < GO_ROTATION_LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+function isRotationLockStale(info) {
+  if (typeof info.pid === "number") {
+    return !isOwnerProcessAlive(info.pid, { expectedStartTime: info.pidStartTime });
+  }
+  try {
+    const parsed = JSON.parse(info.raw);
+    if (typeof parsed.ts === "number" && Number.isFinite(parsed.ts)) {
+      return Date.now() - parsed.ts >= GO_ROTATION_LOCK_STALE_MS;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+function sleepAbortable(ms, signal) {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Aborted while waiting for Go rotation lock"));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted while waiting for Go rotation lock"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+async function withGoRotationLock(dataDir, fn, opts = {}) {
+  if (!dataDir) return { locked: true, value: await fn() };
+  const dir = path13.join(dataDir, "locks");
+  fs14.mkdirSync(dir, { recursive: true, mode: 448 });
+  const lockPath = path13.join(dir, "go-rotation.lock");
+  const timeoutMs = Math.max(0, opts.timeoutMs ?? GO_ROTATION_LOCK_TIMEOUT_MS);
+  const deadline = Date.now() + timeoutMs;
+  const lockOptions = { timeoutMs: 0, isStaleLock: isRotationLockStale };
+  let handle = null;
+  let lastError = null;
+  let delayMs = GO_ROTATION_LOCK_BACKOFF_START_MS;
+  while (!handle) {
+    if (opts.signal?.aborted) {
+      return {
+        locked: false,
+        reason: `Aborted while waiting for cross-process OpenCode Go rotation lock (${String(opts.signal.reason ?? "aborted")}); deferring credential activation.`
+      };
+    }
+    if (isFreshLegacyRotationLock(lockPath)) {
+      lastError = new Error(`lock "${lockPath}" is still fresh (stale threshold ${GO_ROTATION_LOCK_STALE_MS}ms)`);
+    } else {
+      try {
+        handle = acquireIndexLock(lockPath, lockOptions);
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return {
+        locked: false,
+        reason: `Could not acquire cross-process OpenCode Go rotation lock (${lastError?.message ?? "timed out"}); deferring credential activation.`
+      };
+    }
+    try {
+      await sleepAbortable(Math.min(delayMs, remaining), opts.signal);
+    } catch (err) {
+      return {
+        locked: false,
+        reason: `Could not acquire cross-process OpenCode Go rotation lock (${err.message}); deferring credential activation.`
+      };
+    }
+    delayMs = Math.min(GO_ROTATION_LOCK_BACKOFF_MAX_MS, delayMs * 2);
+  }
+  try {
+    return { locked: true, value: await fn() };
+  } finally {
+    releaseIndexLock(handle);
+  }
 }
 function toSafeCredentialSummary(cred, extras) {
   const usage = extras && "rolling" in extras && extras.rolling && extras.weekly && extras.monthly ? extras : void 0;
@@ -24847,11 +25187,96 @@ function toSafeCredentialSummary(cred, extras) {
     ...extras?.rateLimitedUntil ?? cred.rateLimitedUntil ? { rateLimitedUntil: extras?.rateLimitedUntil ?? cred.rateLimitedUntil } : {}
   };
 }
+async function collectCandidateAccounts(opts) {
+  const candidates = [];
+  let unverifiedCount = 0;
+  for (const cred of opts.creds) {
+    if (cred.id === opts.activeId) continue;
+    const lockedTs = opts.lockedUntil(cred.id, opts.nowMs);
+    if (lockedTs) {
+      opts.resetTimestamps.push(lockedTs);
+      continue;
+    }
+    try {
+      const usage = await opts.getUsage(cred, false, opts.signal);
+      if (!usage) {
+        unverifiedCount++;
+        continue;
+      }
+      if (isAccountHealthy(usage)) candidates.push({ id: cred.id, label: cred.label, usage });
+      else {
+        const resetTs = getDepletedResetTimestamp(usage, opts.nowMs);
+        if (resetTs) opts.resetTimestamps.push(resetTs);
+      }
+    } catch {
+      unverifiedCount++;
+    }
+  }
+  return { candidates, unverifiedCount };
+}
+async function verifyAndActivateGoCredential(opts) {
+  const locked = await withGoRotationLock(opts.dataDir, async () => {
+    let liveCreds;
+    try {
+      liveCreds = await opts.listGoCredentials();
+    } catch (err) {
+      return {
+        status: "deferred",
+        reason: `Failed to re-verify OpenCode Go credentials under rotation lock (${err.message}); preserving active credential.`
+      };
+    }
+    const liveActive = liveCreds.filter((c3) => c3.active);
+    if (liveActive.length !== 1) {
+      return {
+        status: "deferred",
+        reason: `Ambiguous OpenCode Go active credential state during rotation re-check (${liveActive.length} active); preserving credentials.`
+      };
+    }
+    if (liveActive[0].id !== opts.expectedActiveId) {
+      return { status: "already_changed", current: liveActive[0] };
+    }
+    const orderedIds = opts.candidateIds && opts.candidateIds.length > 0 ? opts.candidateIds : [opts.bestId];
+    const liveById = new Map(liveCreds.map((cred) => [cred.id, cred]));
+    let activatedId = null;
+    for (const id of orderedIds) {
+      const liveCred = liveById.get(id);
+      if (!liveCred || liveCred.id === opts.expectedActiveId) continue;
+      if (opts.verifyCandidateHealthy) {
+        let healthy = false;
+        try {
+          healthy = await opts.verifyCandidateHealthy(liveCred);
+        } catch {
+          healthy = false;
+        }
+        if (!healthy) continue;
+      }
+      activatedId = liveCred.id;
+      break;
+    }
+    if (!activatedId) {
+      return {
+        status: "deferred",
+        reason: "No verified healthy OpenCode Go candidate remained under the rotation lock; preserving active credential."
+      };
+    }
+    await opts.activateCredential(activatedId);
+    return { status: "activated", activatedId };
+  }, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+  if (!locked.locked) return { status: "deferred", reason: locked.reason };
+  return locked.value;
+}
 
 // src/control-center/readers/config.ts
 var DOCTOR_TTL_MS = 3e4;
 var DOCTOR_REFRESH_MIN_MS = 2e3;
 var CONFIG_TTL_MS = 5e3;
+function buildSafeGlobalSettings(cfg, includeMaxOutputChars) {
+  return {
+    ...buildGlobalSettings(cfg, includeMaxOutputChars),
+    batchDefaultTimeoutMs: cfg.batchDefaultTimeoutMs,
+    diffMaxChars: cfg.diffMaxChars
+  };
+}
 function asRecord(v3) {
   return v3 && typeof v3 === "object" && !Array.isArray(v3) ? v3 : null;
 }
@@ -24886,20 +25311,45 @@ function toSafeModel(raw) {
     ...typeof rec.supportsTools === "boolean" ? { supportsTools: rec.supportsTools } : {}
   };
 }
+function toSafeUsageWindow(raw) {
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.status !== "string") return void 0;
+  if (typeof rec.percent !== "number" || !Number.isFinite(rec.percent)) return void 0;
+  return {
+    status: rec.status.slice(0, 32),
+    percent: rec.percent,
+    resetsAt: typeof rec.resetsAt === "string" && rec.resetsAt ? rec.resetsAt.slice(0, 64) : null
+  };
+}
 function toSafeAccount(raw) {
   const rec = asRecord(raw);
   if (!rec || typeof rec.id !== "string" || !rec.id) return null;
+  const rolling = toSafeUsageWindow(rec.rolling);
+  const weekly = toSafeUsageWindow(rec.weekly);
+  const monthly = toSafeUsageWindow(rec.monthly);
+  const rateLimitedUntil = typeof rec.rateLimitedUntil === "string" && rec.rateLimitedUntil.trim() ? rec.rateLimitedUntil.trim().slice(0, 64) : void 0;
+  let base;
   try {
-    return toSafeCredentialSummary(rec, rec);
+    const projected = toSafeCredentialSummary(rec, rec);
+    const { rolling: _r, weekly: _w, monthly: _m, rateLimitedUntil: _rl, ...rest } = projected;
+    base = rest;
   } catch {
-    return {
+    base = {
       id: String(rec.id),
       label: typeof rec.label === "string" ? rec.label.slice(0, 64) : "",
       active: rec.active === true,
       healthy: rec.healthy === true,
-      bottleneckPercent: typeof rec.bottleneckPercent === "number" ? rec.bottleneckPercent : null
+      bottleneckPercent: typeof rec.bottleneckPercent === "number" && Number.isFinite(rec.bottleneckPercent) ? rec.bottleneckPercent : null,
+      ...typeof rec.integrationID === "string" && rec.integrationID ? { integrationID: rec.integrationID.slice(0, 64) } : {}
     };
   }
+  return {
+    ...base,
+    ...rolling ? { rolling } : {},
+    ...weekly ? { weekly } : {},
+    ...monthly ? { monthly } : {},
+    ...rateLimitedUntil ? { rateLimitedUntil } : {}
+  };
 }
 function modelBaseKey(model) {
   const hash2 = model.indexOf("#");
@@ -24960,7 +25410,13 @@ function createConfigAndDoctorReader(opts) {
     }
     return health;
   };
-  const fetchDoctor = async (cwd) => {
+  const fetchDoctor = async (cwd, opts2 = {}) => {
+    if (opts2.refresh && typeof resolver?.clearCache === "function") {
+      try {
+        resolver.clearCache();
+      } catch {
+      }
+    }
     const fetchedAt = now();
     const doctorRaw = asRecord(await callResolver(["getDoctorSnapshot", "getDoctor", "fetchDoctor", "doctor"], { cwd, refresh: true }));
     const { cfg, configError } = loadConfig(cwd);
@@ -25040,7 +25496,7 @@ function createConfigAndDoctorReader(opts) {
       goAccounts: accounts,
       accounts,
       capabilities,
-      globalSettings: buildGlobalSettings(cfg, false),
+      globalSettings: buildSafeGlobalSettings(cfg, false),
       warnings: clean,
       configWarnings: clean,
       ...configError ? { configError } : {},
@@ -25058,7 +25514,7 @@ function createConfigAndDoctorReader(opts) {
       return structuredCloneSafe(doctorCache.snapshot);
     }
     lastRefreshAttemptAt = t2;
-    const snapshot = await fetchDoctor(o3.cwd);
+    const snapshot = await fetchDoctor(o3.cwd, { refresh: o3.refresh === true });
     doctorCache = { snapshot, fetchedAt: snapshot.fetchedAt };
     return structuredCloneSafe(snapshot);
   };
@@ -25072,7 +25528,7 @@ function createConfigAndDoctorReader(opts) {
       ...configError ? [`User config error: ${configError}`] : [],
       ...cfg.warnings
     ]);
-    const globalSettings = buildGlobalSettings(cfg, true);
+    const globalSettings = buildSafeGlobalSettings(cfg, true);
     const roles = Object.values(cfg.roles).map(toSafeRoleSummary);
     const customRoles = Object.values(cfg.customRoles).map(toSafeRoleSummary);
     const snapshot = {
@@ -25110,12 +25566,260 @@ function structuredCloneSafe(value) {
 }
 
 // src/control-center/snapshot/build.ts
-import fs14 from "node:fs";
+import fs17 from "node:fs";
+import path16 from "node:path";
+
+// src/control-center/readers/batches.ts
+import fs15 from "node:fs";
 import path14 from "node:path";
+var BATCH_ID_RE = /^bat_[a-zA-Z0-9_-]{4,80}$/;
+var MAX_FILE_BYTES = 64 * 1024;
+var MAX_MANIFESTS = 200;
+var MAX_SCAN_ENTRIES = 2e3;
+var MAX_PLANNED_WAVES = 50;
+var MAX_WAVE_ITEMS = 50;
+var MAX_WORKSPACE_ID_CHARS = 4096;
+var MAX_ERROR_EXCERPT = 240;
+var MANIFEST_STATUSES = /* @__PURE__ */ new Set(["running", "completed", "partial_failure", "failed", "cancelled"]);
+var ITEM_STATUSES = /* @__PURE__ */ new Set([
+  "planned",
+  "running",
+  "completed",
+  "failed",
+  "timed_out",
+  "cancelled",
+  "skipped",
+  "needs_input"
+]);
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function finiteNum2(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function cleanStr(value, max) {
+  const cleaned = redactText(value).slice(0, max);
+  return cleaned.length > 0 ? cleaned : null;
+}
+function optionalString(value, max) {
+  if (value === void 0) return { ok: true };
+  if (value === null) return { ok: true, value: null };
+  if (typeof value !== "string") return { ok: false };
+  return { ok: true, value: cleanStr(value, max) };
+}
+function optionalNumber(value) {
+  if (value === void 0) return { ok: true };
+  if (value === null) return { ok: true, value: null };
+  const n2 = finiteNum2(value);
+  return n2 === null ? { ok: false } : { ok: true, value: n2 };
+}
+function parseItem(raw) {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.itemId !== "string" || !raw.itemId.trim()) return null;
+  if (typeof raw.role !== "string") return null;
+  if (!Array.isArray(raw.dependsOn) || !raw.dependsOn.every((d3) => typeof d3 === "string")) return null;
+  const wave = finiteNum2(raw.wave);
+  if (wave === null) return null;
+  if (raw.taskId !== null && typeof raw.taskId !== "string") return null;
+  if (typeof raw.status !== "string" || !ITEM_STATUSES.has(raw.status)) return null;
+  const modelUsed = optionalString(raw.modelUsed, 200);
+  const startedAt = optionalNumber(raw.startedAt);
+  const finishedAt = optionalNumber(raw.finishedAt);
+  const durationMs = optionalNumber(raw.durationMs);
+  const errorCategory = optionalString(raw.errorCategory, 64);
+  const errorExcerpt = optionalString(raw.errorExcerpt, MAX_ERROR_EXCERPT);
+  if (!modelUsed.ok || !startedAt.ok || !finishedAt.ok || !durationMs.ok || !errorCategory.ok || !errorExcerpt.ok) {
+    return null;
+  }
+  const taskId = raw.taskId === null ? null : cleanStr(raw.taskId, 200);
+  if (raw.taskId !== null && taskId === null) return null;
+  let workspaceId;
+  if (raw.workspaceId !== void 0) {
+    if (raw.workspaceId !== null) {
+      if (typeof raw.workspaceId !== "string" || !raw.workspaceId.trim()) return null;
+      if (raw.workspaceId.length > MAX_WORKSPACE_ID_CHARS) return null;
+      workspaceId = raw.workspaceId;
+    } else {
+      workspaceId = null;
+    }
+  }
+  return {
+    itemId: cleanStr(raw.itemId.trim(), 200) ?? "task",
+    role: cleanStr(raw.role, 100) ?? "auto",
+    dependsOn: raw.dependsOn.slice(0, 50).map((d3) => redactText(d3).slice(0, 200)),
+    wave: Math.max(1, Math.trunc(wave)),
+    taskId,
+    status: raw.status,
+    ...workspaceId !== void 0 ? { workspaceId } : {},
+    ...modelUsed.value !== void 0 ? { modelUsed: modelUsed.value } : {},
+    ...startedAt.value !== void 0 ? { startedAt: startedAt.value } : {},
+    ...finishedAt.value !== void 0 ? { finishedAt: finishedAt.value } : {},
+    ...durationMs.value !== void 0 ? { durationMs: durationMs.value } : {},
+    ...errorCategory.value !== void 0 ? { errorCategory: errorCategory.value } : {},
+    ...errorExcerpt.value !== void 0 ? { errorExcerpt: errorExcerpt.value } : {}
+  };
+}
+function parseManifest(rawText, fileBatchId) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || parsed.version !== 1) return null;
+  if (parsed.batchId !== fileBatchId) return null;
+  if (parsed.workspaceId !== null && (typeof parsed.workspaceId !== "string" || !parsed.workspaceId.trim())) return null;
+  if (parsed.workspaceId !== null && parsed.workspaceId.length > MAX_WORKSPACE_ID_CHARS) return null;
+  if (typeof parsed.instanceId !== "string" || !parsed.instanceId) return null;
+  if (parsed.collaborationGroupId !== void 0 && typeof parsed.collaborationGroupId !== "string") return null;
+  const createdAt = finiteNum2(parsed.createdAt);
+  const updatedAt = finiteNum2(parsed.updatedAt);
+  if (createdAt === null || updatedAt === null) return null;
+  if (parsed.finishedAt !== null && finiteNum2(parsed.finishedAt) === null) return null;
+  if (typeof parsed.status !== "string" || !MANIFEST_STATUSES.has(parsed.status)) return null;
+  if (!Array.isArray(parsed.plannedWaves)) return null;
+  const plannedWaves = [];
+  for (const wave of parsed.plannedWaves.slice(0, MAX_PLANNED_WAVES)) {
+    if (!Array.isArray(wave) || !wave.every((id) => typeof id === "string")) return null;
+    plannedWaves.push(wave.slice(0, MAX_WAVE_ITEMS).map((id) => redactText(id).slice(0, 200)));
+  }
+  if (!Array.isArray(parsed.items) || parsed.items.length > 200) return null;
+  const items = [];
+  for (const rawItem of parsed.items) {
+    const item = parseItem(rawItem);
+    if (!item) return null;
+    items.push(item);
+  }
+  const groupId = parsed.collaborationGroupId !== void 0 ? cleanStr(parsed.collaborationGroupId, 200) : void 0;
+  return {
+    version: 1,
+    batchId: fileBatchId,
+    workspaceId: parsed.workspaceId === null ? null : parsed.workspaceId,
+    instanceId: redactText(parsed.instanceId).slice(0, 200),
+    ...groupId ? { collaborationGroupId: groupId } : {},
+    createdAt,
+    updatedAt,
+    finishedAt: parsed.finishedAt === null ? null : finiteNum2(parsed.finishedAt),
+    status: parsed.status,
+    plannedWaves,
+    items
+  };
+}
+function buildAllowedSet(input2) {
+  if (input2 === void 0 || input2 === null) return null;
+  let raw;
+  if (input2 instanceof Set) raw = [...input2];
+  else if (Array.isArray(input2)) raw = input2;
+  else return /* @__PURE__ */ new Set();
+  const allowed = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (typeof entry !== "string" || !entry.trim()) continue;
+    const trimmed = entry.trim();
+    allowed.add(trimmed);
+    if (/^ws_[0-9a-f]{24}$/.test(trimmed)) continue;
+    try {
+      const canonical = resolveCanonicalPath(trimmed);
+      allowed.add(canonical);
+      allowed.add(buildWorkspaceId(canonical));
+    } catch {
+    }
+  }
+  return allowed;
+}
+function workspaceAllowed(workspaceId, allowed) {
+  if (allowed === null) return true;
+  if (!workspaceId) return false;
+  if (allowed.has(workspaceId)) return true;
+  try {
+    const canonical = resolveCanonicalPath(workspaceId);
+    return allowed.has(canonical) || allowed.has(buildWorkspaceId(canonical));
+  } catch {
+    return false;
+  }
+}
+function authorizeManifestItems(manifest, allowed) {
+  if (allowed === null) return manifest;
+  const items = manifest.items.filter((item) => workspaceAllowed(item.workspaceId ?? manifest.workspaceId, allowed));
+  if (items.length === 0) return null;
+  const allowedIds = new Set(items.map((item) => item.itemId));
+  const filteredItems = items.map((item) => ({
+    ...item,
+    dependsOn: item.dependsOn.filter((dep) => allowedIds.has(dep))
+  }));
+  const plannedWaves = manifest.plannedWaves.map((wave) => wave.filter((id) => allowedIds.has(id))).filter((wave) => wave.length > 0);
+  const manifestWorkspaceAllowed = workspaceAllowed(manifest.workspaceId, allowed);
+  const workspaceId = manifestWorkspaceAllowed ? manifest.workspaceId : filteredItems[0]?.workspaceId ?? manifest.workspaceId;
+  return { ...manifest, workspaceId, plannedWaves, items: filteredItems };
+}
+function readBoundedFile(filePath) {
+  let fd = null;
+  try {
+    const nofollow = fs15.constants.O_NOFOLLOW ?? 0;
+    fd = fs15.openSync(filePath, fs15.constants.O_RDONLY | nofollow);
+    const st = fs15.fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    const buf = Buffer.allocUnsafe(st.size);
+    let read = 0;
+    while (read < st.size) {
+      const n2 = fs15.readSync(fd, buf, read, st.size - read, read);
+      if (n2 <= 0) break;
+      read += n2;
+    }
+    if (read === 0) return null;
+    return buf.subarray(0, read).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs15.closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function readBatchManifests(dataDir, opts = {}) {
+  if (typeof dataDir !== "string" || !dataDir.trim()) return [];
+  const batchesDir = path14.join(dataDir, "runs", "batches");
+  let names;
+  try {
+    names = fs15.readdirSync(batchesDir).slice(0, MAX_SCAN_ENTRIES);
+  } catch {
+    return [];
+  }
+  const allowed = buildAllowedSet(opts?.allowedWorkspaces);
+  const limit = Math.max(1, Math.min(MAX_MANIFESTS, Math.trunc(opts?.maxManifests ?? MAX_MANIFESTS) || MAX_MANIFESTS));
+  const candidates = [];
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const batchId = name.slice(0, -".json".length);
+    if (!BATCH_ID_RE.test(batchId)) continue;
+    const filePath = path14.join(batchesDir, name);
+    try {
+      const st = fs15.lstatSync(filePath);
+      if (!st.isFile() || st.isSymbolicLink()) continue;
+      candidates.push({ name, batchId, mtimeMs: st.mtimeMs });
+    } catch {
+    }
+  }
+  candidates.sort((a3, b2) => b2.mtimeMs - a3.mtimeMs || a3.name.localeCompare(b2.name));
+  const manifests = [];
+  for (const candidate of candidates) {
+    const rawText = readBoundedFile(path14.join(batchesDir, candidate.name));
+    if (rawText === null) continue;
+    const manifest = parseManifest(rawText, candidate.batchId);
+    if (!manifest) continue;
+    const authorized = authorizeManifestItems(manifest, allowed);
+    if (!authorized) continue;
+    manifests.push(authorized);
+    if (manifests.length >= limit) break;
+  }
+  return manifests.sort((a3, b2) => b2.updatedAt - a3.updatedAt || b2.createdAt - a3.createdAt || a3.batchId.localeCompare(b2.batchId));
+}
 
 // src/control-center/readers/live-files.ts
-import fs13 from "node:fs";
-import path13 from "node:path";
+import fs16 from "node:fs";
+import path15 from "node:path";
 
 // src/live-status.ts
 function sanitizeLiveRuntimeSnapshot(raw) {
@@ -25206,19 +25910,59 @@ function classifyLiveness(input2) {
     ageMs
   };
 }
+function cleanLiveToolCounts(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const rec = raw;
+  const n2 = (v3) => {
+    const value = num(v3);
+    return value === null ? 0 : Math.max(0, Math.trunc(value));
+  };
+  const counts = { read: n2(rec.read), write: n2(rec.write), shell: n2(rec.shell), other: n2(rec.other) };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : void 0;
+}
+function isSafeTouchedPath(raw) {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+function cleanTouched(rawFiles, rawCount) {
+  const safe = [];
+  if (Array.isArray(rawFiles)) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const value of rawFiles) {
+      if (typeof value !== "string") continue;
+      const trimmed = value.trim();
+      if (!trimmed || !isSafeTouchedPath(trimmed)) continue;
+      const cleaned = cleanText(trimmed, 120);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      safe.push(cleaned);
+    }
+  }
+  const parsed = num(rawCount);
+  const explicit = parsed !== null ? Math.max(0, Math.trunc(parsed)) : 0;
+  const touchedCount = Math.max(explicit, safe.length);
+  if (safe.length === 0 && touchedCount === 0) return {};
+  return {
+    ...safe.length > 0 ? { touchedFiles: safe.slice(0, 8) } : {},
+    touchedCount
+  };
+}
 function toLiveTask(rawTask, instanceStale) {
   if (!rawTask || typeof rawTask !== "object") return null;
   const t2 = rawTask;
   const taskId = str(t2.taskId);
   if (!taskId) return null;
-  const startedAt = num(t2.startedAt) ?? 0;
-  const lastEventAt = num(t2.lastEventAt) ?? startedAt;
+  const startedAt = num(t2.startedAt);
+  const lastEventAt = num(t2.lastEventAt) ?? startedAt ?? 0;
   const reasoningChars = num(t2.reasoningChars);
   const outputChars = num(t2.outputChars);
   const execStartedAt = num(t2.execStartedAt);
   const activeBackgroundJobs = num(t2.activeBackgroundJobs);
   const lastTool = cleanText(t2.lastTool, 48);
   const pendingQuestion = cleanText(t2.pendingQuestion, 80);
+  const toolCounts = cleanLiveToolCounts(t2.toolCounts);
+  const touched = cleanTouched(t2.touchedFiles, t2.touchedCount);
+  const lastBreadcrumb = cleanText(t2.lastBreadcrumb, 120);
   return {
     taskId: redactText(taskId).slice(0, 200),
     role: str(t2.role),
@@ -25229,11 +25973,15 @@ function toLiveTask(rawTask, instanceStale) {
     startedAt,
     ...execStartedAt !== null ? { execStartedAt } : {},
     lastEventAt,
-    toolCount: num(t2.toolCount) ?? 0,
+    toolCount: num(t2.toolCount),
     ...reasoningChars !== null ? { reasoningChars } : {},
     ...outputChars !== null ? { outputChars } : {},
     ...activeBackgroundJobs !== null ? { activeBackgroundJobs } : {},
     ...lastTool ? { lastTool } : {},
+    ...toolCounts ? { toolCounts } : {},
+    ...touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {},
+    ...touched.touchedCount !== void 0 ? { touchedCount: touched.touchedCount } : {},
+    ...lastBreadcrumb ? { lastBreadcrumb } : {},
     ...pendingQuestion ? { pendingQuestion } : {},
     cwd: str(t2.cwd),
     stale: instanceStale
@@ -25271,30 +26019,24 @@ function toInstance(raw, instanceId, nowMs, staleMs) {
   };
 }
 function readRawInstance(filePath) {
-  let before;
-  try {
-    before = fs13.statSync(filePath);
-  } catch {
-    cache2.delete(filePath);
+  const cached2 = cache2.get(filePath);
+  const checked = statRegularFile(filePath, { maxBytes: LIVE_MAX_BYTES_PER_FILE });
+  if (!checked.ok) {
+    if (checked.reason === "not_found") cache2.delete(filePath);
     return null;
   }
-  if (!before.isFile() || before.size > LIVE_MAX_BYTES_PER_FILE) return null;
-  const cached2 = cache2.get(filePath);
+  const before = checked.stat;
   if (cached2 && cached2.mtimeMs === before.mtimeMs && cached2.size === before.size && cached2.ino === before.ino) {
     cache2.delete(filePath);
     cache2.set(filePath, cached2);
     return cached2.raw;
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    let rawText;
-    try {
-      rawText = fs13.readFileSync(filePath, "utf8");
-    } catch {
-      return cached2?.raw ?? null;
-    }
+    const read = readRegularFileText(filePath, { maxBytes: LIVE_MAX_BYTES_PER_FILE });
+    if (!read.ok) return cached2?.raw ?? null;
     let parsed;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(read.text);
     } catch {
       if (attempt === 0) continue;
       return cached2?.raw ?? null;
@@ -25302,16 +26044,8 @@ function readRawInstance(filePath) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return cached2?.raw ?? null;
     }
-    let after = null;
-    try {
-      after = fs13.statSync(filePath);
-    } catch {
-      after = null;
-    }
-    const unchanged = after !== null && after.mtimeMs === before.mtimeMs && after.size === before.size && after.ino === before.ino;
-    if (!unchanged && attempt === 0) continue;
     const raw = parsed;
-    cache2.set(filePath, { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino, raw });
+    cache2.set(filePath, { mtimeMs: read.stat.mtimeMs, size: read.stat.size, ino: read.stat.ino, raw });
     while (cache2.size > LIVE_CACHE_MAX) {
       const oldest = cache2.keys().next().value;
       if (oldest === void 0) break;
@@ -25332,10 +26066,10 @@ function readLiveSnapshots(dataDir, opts = {}) {
   }
   const nowMs = opts.nowMs ?? Date.now();
   const staleMs = opts.staleMs ?? LIVE_STALE_MS;
-  const runsDir = path13.join(dataDir, "runs");
+  const runsDir = path15.join(dataDir, "runs");
   let names;
   try {
-    names = fs13.readdirSync(runsDir);
+    names = fs16.readdirSync(runsDir);
   } catch {
     return [];
   }
@@ -25343,13 +26077,13 @@ function readLiveSnapshots(dataDir, opts = {}) {
   const out = [];
   if (perInstance.length > 0) {
     for (const name of perInstance) {
-      const raw = readRawInstance(path13.join(runsDir, name));
+      const raw = readRawInstance(path15.join(runsDir, name));
       if (!raw) continue;
       const inst = toInstance(raw, instanceIdFromFile(name, raw), nowMs, staleMs);
       if (inst) out.push(inst);
     }
   } else if (names.includes(LEGACY_FILE_NAME)) {
-    const raw = readRawInstance(path13.join(runsDir, LEGACY_FILE_NAME));
+    const raw = readRawInstance(path15.join(runsDir, LEGACY_FILE_NAME));
     const instances = raw?.instances;
     if (instances && typeof instances === "object") {
       for (const [instanceId, rec] of Object.entries(instances).sort(([a3], [b2]) => a3.localeCompare(b2))) {
@@ -25381,10 +26115,10 @@ var ATTENTION_LABELS = {
 };
 var TOKEN_NAMES = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
 var SAFE_TASK_ID = /^[A-Za-z0-9._-]{1,100}$/;
-function finiteNum2(v3) {
+function finiteNum3(v3) {
   return typeof v3 === "number" && Number.isFinite(v3) ? v3 : null;
 }
-function cleanStr(v3, max) {
+function cleanStr2(v3, max) {
   if (typeof v3 !== "string" || !v3) return null;
   return redactText(v3).slice(0, max) || null;
 }
@@ -25392,25 +26126,55 @@ function strArray(v3, maxItems, maxChars) {
   if (!Array.isArray(v3)) return void 0;
   return v3.filter((x3) => typeof x3 === "string").slice(0, maxItems).map((x3) => redactText(x3).slice(0, maxChars));
 }
+function safeTouchedPath(raw) {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+function cleanLiveToolCounts2(v3) {
+  if (!v3 || typeof v3 !== "object" || Array.isArray(v3)) return void 0;
+  const rec = v3;
+  const n2 = (x3) => {
+    const value = finiteNum3(x3);
+    return value === null ? 0 : Math.max(0, Math.trunc(value));
+  };
+  const counts = { read: n2(rec.read), write: n2(rec.write), shell: n2(rec.shell), other: n2(rec.other) };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : void 0;
+}
+function cleanTouchedPaths(v3) {
+  if (!Array.isArray(v3)) return { safeCount: 0 };
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of v3) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || !safeTouchedPath(trimmed)) continue;
+    const cleaned = redactText(trimmed).slice(0, 120);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return {
+    ...out.length > 0 ? { touchedFiles: out.slice(0, 8) } : {},
+    safeCount: out.length
+  };
+}
 function workspaceIdFor(auth, ...candidates) {
-  if (!auth) {
-    for (const c3 of candidates) {
-      if (typeof c3 !== "string" || !c3.trim()) continue;
+  for (const c3 of candidates) {
+    if (typeof c3 !== "string" || !c3.trim()) continue;
+    const candidate = c3.trim();
+    if (/^ws_[0-9a-f]{24}$/.test(candidate)) return candidate;
+    if (!auth) {
       try {
-        return buildWorkspaceId(resolveCanonicalPath(c3));
+        return buildWorkspaceId(resolveCanonicalPath(candidate));
       } catch {
         continue;
       }
     }
-    return null;
-  }
-  for (const c3 of candidates) {
-    if (typeof c3 !== "string" || !c3.trim()) continue;
     for (const name of ["workspaceIdForPath", "workspaceIdForCwd"]) {
       const fn = auth[name];
       if (typeof fn !== "function") continue;
       try {
-        const id = fn.call(auth, c3);
+        const id = fn.call(auth, candidate);
         if (id) return id;
       } catch {
       }
@@ -25421,9 +26185,11 @@ function workspaceIdFor(auth, ...candidates) {
 function tokensSnapshot(rec) {
   const tokens = rec.tokens && typeof rec.tokens === "object" ? rec.tokens : {};
   const omitted = new Set(Array.isArray(rec.tokenPresence?.omitted) ? rec.tokenPresence.omitted : []);
-  const field = (n2) => omitted.has(n2) ? null : finiteNum2(tokens[n2]);
+  const field = (n2) => omitted.has(n2) ? null : finiteNum3(tokens[n2]);
   const [input2, output2, reasoning, cacheRead, cacheWrite] = [field("input"), field("output"), field("reasoning"), field("cacheRead"), field("cacheWrite")];
-  const total = finiteNum2(tokens.total) ?? (input2 !== null && output2 !== null && reasoning !== null && cacheRead !== null && cacheWrite !== null ? input2 + output2 + reasoning + cacheRead + cacheWrite : null);
+  const hasPresence = Boolean(rec.tokenPresence && typeof rec.tokenPresence === "object");
+  const allOmitted = input2 === null && output2 === null && reasoning === null && cacheRead === null && cacheWrite === null;
+  const total = hasPresence && allOmitted ? null : finiteNum3(tokens.total) ?? (input2 !== null && output2 !== null && reasoning !== null && cacheRead !== null && cacheWrite !== null ? input2 + output2 + reasoning + cacheRead + cacheWrite : null);
   return { input: input2, output: output2, reasoning, cacheRead, cacheWrite, total };
 }
 function tokenPresence(rec) {
@@ -25442,7 +26208,7 @@ function resolveIndex(opts) {
       return {
         records: rec.records,
         degraded: rec.degraded === true,
-        indexBytes: finiteNum2(rec.indexBytes) ?? Buffer.byteLength(`${JSON.stringify(rec.records)}
+        indexBytes: finiteNum3(rec.indexBytes) ?? Buffer.byteLength(`${JSON.stringify(rec.records)}
 `, "utf8")
       };
     }
@@ -25459,7 +26225,7 @@ function resolveIndex(opts) {
       if (typeof obj.read === "function") {
         const r2 = fromValue(obj.read());
         if (r2) {
-          const b2 = typeof obj.getIndexBytes === "function" ? finiteNum2(obj.getIndexBytes()) : null;
+          const b2 = typeof obj.getIndexBytes === "function" ? finiteNum3(obj.getIndexBytes()) : null;
           if (b2 !== null) r2.indexBytes = b2;
           return r2;
         }
@@ -25508,7 +26274,7 @@ function resolveLive(opts, nowMs) {
 function hotIdsFor(records) {
   const hot = /* @__PURE__ */ new Set();
   let terminal = 0;
-  const sorted = [...records].sort((a3, b2) => (finiteNum2(b2.updatedAt) ?? finiteNum2(b2.startedAt) ?? 0) - (finiteNum2(a3.updatedAt) ?? finiteNum2(a3.startedAt) ?? 0));
+  const sorted = [...records].sort((a3, b2) => (finiteNum3(b2.updatedAt) ?? finiteNum3(b2.startedAt) ?? 0) - (finiteNum3(a3.updatedAt) ?? finiteNum3(a3.startedAt) ?? 0));
   for (const rec of sorted) {
     if (rec.needsReconciliation === true || rec.status === "needs_input" || rec.status === "queued" || rec.status === "running") {
       hot.add(String(rec.taskId));
@@ -25522,15 +26288,16 @@ function hotIdsFor(records) {
   return hot;
 }
 function storageTierFor(rec, hotIds, dataDir) {
-  const jsonl = SAFE_TASK_ID.test(String(rec.taskId)) && dataDir && fs14.existsSync(path14.join(dataDir, "runs", `${rec.taskId}.jsonl`));
+  const jsonl = SAFE_TASK_ID.test(String(rec.taskId)) && dataDir && fs17.existsSync(path16.join(dataDir, "runs", `${rec.taskId}.jsonl`));
   if (rec.storageTier === "hot" || jsonl) return "hot";
   if (rec.storageTier === "cold") return "cold";
   return hotIds.has(String(rec.taskId)) ? "hot" : "cold";
 }
 function toTaskSummary(rec, auth, hotIds, dataDir) {
   const provenance = rec.costProvenance === "measured" ? "measured" : "unknown";
-  const costUsd = finiteNum2(rec.costUsd);
-  const turnGeneration = finiteNum2(rec.turnGeneration);
+  const costUsd = finiteNum3(rec.costUsd);
+  const turnGeneration = finiteNum3(rec.turnGeneration);
+  const filesChangedAll = Array.isArray(rec.filesChanged) ? rec.filesChanged.filter((x3) => typeof x3 === "string") : [];
   const filesChanged = strArray(rec.filesChanged, 100, 500) ?? [];
   const verification = rec.verification && typeof rec.verification === "object" ? {
     ok: typeof rec.verification.ok === "boolean" ? rec.verification.ok : null,
@@ -25544,31 +26311,31 @@ function toTaskSummary(rec, auth, hotIds, dataDir) {
     workspaceId: workspaceIdFor(auth, rec.cwd, rec.lockRoot),
     instanceId: typeof rec.ownerInstanceId === "string" ? rec.ownerInstanceId : typeof rec.instanceId === "string" ? rec.instanceId : null,
     ownerInstanceId: typeof rec.ownerInstanceId === "string" ? rec.ownerInstanceId : null,
-    ownerPid: finiteNum2(rec.ownerPid),
+    ownerPid: finiteNum3(rec.ownerPid),
     role: String(rec.role ?? ""),
     baseRole: String(rec.baseRole ?? rec.role ?? ""),
     status: String(rec.status ?? "unknown"),
     modelUsed: String(rec.actualModelUsed ?? rec.modelUsed ?? ""),
     actualModelUsed: typeof rec.actualModelUsed === "string" ? rec.actualModelUsed : null,
-    startedAt: finiteNum2(rec.startedAt) ?? 0,
-    executionStartedAt: finiteNum2(rec.executionStartedAt),
-    updatedAt: finiteNum2(rec.updatedAt),
-    finishedAt: finiteNum2(rec.finishedAt),
-    durationMs: finiteNum2(rec.durationMs),
-    queueMs: finiteNum2(rec.queueMs),
-    executionMs: finiteNum2(rec.executionMs),
-    dependencyWaitMs: finiteNum2(rec.dependencyWaitMs),
-    toolCount: finiteNum2(rec.toolCount),
+    startedAt: finiteNum3(rec.startedAt) ?? 0,
+    executionStartedAt: finiteNum3(rec.executionStartedAt),
+    updatedAt: finiteNum3(rec.updatedAt),
+    finishedAt: finiteNum3(rec.finishedAt),
+    durationMs: finiteNum3(rec.durationMs),
+    queueMs: finiteNum3(rec.queueMs),
+    executionMs: finiteNum3(rec.executionMs),
+    dependencyWaitMs: finiteNum3(rec.dependencyWaitMs),
+    toolCount: finiteNum3(rec.toolCount),
     tokens: tokensSnapshot(rec),
     tokenPresence: tokenPresence(rec),
     costUsd,
     costProvenance: provenance,
     costDisplay: formatCostDisplay(costUsd, provenance),
-    error: cleanStr(rec.error, 1e3),
+    error: cleanStr2(rec.error, 1e3),
     errorCategory: typeof rec.errorCategory === "string" ? rec.errorCategory : null,
     boundaryViolation: rec.boundaryViolation === true,
     needsReconciliation: rec.needsReconciliation === true,
-    pendingQuestion: cleanStr(rec.pendingQuestion, 1e3),
+    pendingQuestion: cleanStr2(rec.pendingQuestion, 1e3),
     turnGeneration,
     turnGenerationLegacy: rec.turnGenerationLegacy === true || turnGeneration !== null && turnGeneration >= 1e3,
     sessionId: typeof rec.sessionId === "string" ? rec.sessionId : null,
@@ -25584,33 +26351,41 @@ function toTaskSummary(rec, auth, hotIds, dataDir) {
     integrationState,
     acceptance: "unobservable",
     fallbackUsed: typeof rec.fallbackUsed === "boolean" ? rec.fallbackUsed : void 0,
-    fallbackReason: cleanStr(rec.fallbackReason, 500),
+    fallbackReason: cleanStr2(rec.fallbackReason, 500),
     filesChanged,
-    filesChangedCount: filesChanged.length,
-    summaryExcerpt: cleanStr(rec.summaryExcerpt, 1e3) ?? void 0,
+    filesChangedCount: filesChangedAll.length,
+    summaryExcerpt: cleanStr2(rec.summaryExcerpt, 1e3) ?? void 0,
     collaborationGroupId: typeof rec.collaborationGroupId === "string" ? rec.collaborationGroupId : null,
     batchId: typeof rec.batchId === "string" ? rec.batchId : null,
     batchItemId: typeof rec.batchItemId === "string" ? rec.batchItemId : null,
-    batchWave: finiteNum2(rec.batchWave),
+    batchWave: finiteNum3(rec.batchWave),
     dependsOnTaskIds: strArray(rec.dependsOnTaskIds, 20, 200),
     handoffFromTaskIds: strArray(rec.handoffFromTaskIds, 20, 200),
     previousSessionIds: strArray(rec.previousSessionIds, 10, 200),
     rotationReason: typeof rec.rotationReason === "string" ? rec.rotationReason : null,
     attempts: Array.isArray(rec.attempts) ? rec.attempts.slice(0, 10).map((a3) => ({
-      seq: finiteNum2(a3.seq) ?? 0,
+      seq: finiteNum3(a3.seq) ?? 0,
       model: String(a3.model ?? ""),
       ...typeof a3.credentialLabel === "string" ? { credentialLabel: a3.credentialLabel.slice(0, 64) } : {},
       status: String(a3.status ?? ""),
       ...typeof a3.errorCategory === "string" ? { errorCategory: a3.errorCategory } : {},
-      durationMs: finiteNum2(a3.durationMs),
-      ...a3.queueMs !== void 0 ? { queueMs: finiteNum2(a3.queueMs) } : {},
-      ...a3.retryOfSeq !== void 0 ? { retryOfSeq: finiteNum2(a3.retryOfSeq) ?? void 0 } : {}
+      durationMs: finiteNum3(a3.durationMs),
+      ...a3.queueMs !== void 0 ? { queueMs: finiteNum3(a3.queueMs) } : {},
+      ...a3.retryOfSeq !== void 0 ? { retryOfSeq: finiteNum3(a3.retryOfSeq) ?? void 0 } : {}
     })) : void 0,
     source: "persisted"
   };
 }
 function liveToSnapshotTask(inst, task, auth) {
   const stale = task.stale === true || inst.stale === true;
+  const toolCounts = cleanLiveToolCounts2(task.toolCounts);
+  const touched = cleanTouchedPaths(task.touchedFiles);
+  const rawTouchedCount = finiteNum3(task.touchedCount);
+  const touchedCount = Math.max(
+    rawTouchedCount === null ? 0 : Math.max(0, Math.trunc(rawTouchedCount)),
+    touched.safeCount
+  );
+  const lastBreadcrumb = cleanStr2(task.lastBreadcrumb, 120);
   return {
     taskId: String(task.taskId ?? ""),
     instanceId: inst.instanceId,
@@ -25620,15 +26395,19 @@ function liveToSnapshotTask(inst, task, auth) {
     modelUsed: String(task.modelUsed ?? ""),
     status: String(task.status ?? "running"),
     phase: String(task.phase ?? task.status ?? "running"),
-    startedAt: finiteNum2(task.startedAt) ?? 0,
-    execStartedAt: finiteNum2(task.execStartedAt),
-    lastEventAt: finiteNum2(task.lastEventAt) ?? finiteNum2(task.startedAt) ?? 0,
-    toolCount: finiteNum2(task.toolCount),
-    reasoningChars: finiteNum2(task.reasoningChars),
-    outputChars: finiteNum2(task.outputChars),
-    ...task.activeBackgroundJobs !== void 0 ? { activeBackgroundJobs: finiteNum2(task.activeBackgroundJobs) } : {},
-    lastTool: cleanStr(task.lastTool, 48),
-    pendingQuestion: cleanStr(task.pendingQuestion, 80),
+    startedAt: finiteNum3(task.startedAt) ?? 0,
+    execStartedAt: finiteNum3(task.execStartedAt),
+    lastEventAt: finiteNum3(task.lastEventAt) ?? finiteNum3(task.startedAt) ?? 0,
+    toolCount: finiteNum3(task.toolCount),
+    reasoningChars: finiteNum3(task.reasoningChars),
+    outputChars: finiteNum3(task.outputChars),
+    ...task.activeBackgroundJobs !== void 0 ? { activeBackgroundJobs: finiteNum3(task.activeBackgroundJobs) } : {},
+    ...toolCounts ? { toolCounts } : {},
+    ...touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {},
+    ...touchedCount > 0 ? { touchedCount } : {},
+    ...lastBreadcrumb ? { lastBreadcrumb } : {},
+    lastTool: cleanStr2(task.lastTool, 48),
+    pendingQuestion: cleanStr2(task.pendingQuestion, 80),
     stale,
     liveness: stale ? inst.liveness ?? "stale" : inst.liveness ?? "unknown"
   };
@@ -25667,7 +26446,7 @@ function synthesizeFromLive(lt) {
     turnGeneration: null,
     turnGenerationLegacy: false,
     sessionId: null,
-    sessionReused: false,
+    sessionReused: null,
     storageTier: "hot",
     verification: null,
     worktreeStatus: { integrationState: null },
@@ -25771,14 +26550,14 @@ function buildSnapshot(opts) {
     }
     instances.push({
       instanceId: inst.instanceId,
-      pid: finiteNum2(inst.pid),
+      pid: finiteNum3(inst.pid),
       pidStartTime: typeof inst.pidStartTime === "string" ? inst.pidStartTime : null,
       pidReuse: inst.pidReuse ?? "unknown",
       alive: typeof inst.alive === "boolean" ? inst.alive : null,
       liveness: inst.liveness ?? "unknown",
       stale: inst.stale === true,
-      updatedAt: finiteNum2(inst.updatedAt) ?? 0,
-      ageMs: finiteNum2(inst.ageMs),
+      updatedAt: finiteNum3(inst.updatedAt) ?? 0,
+      ageMs: finiteNum3(inst.ageMs),
       tasks: snapTasks,
       taskCount: snapTasks.length,
       runtime: inst.runtime ?? null
@@ -25796,6 +26575,26 @@ function buildSnapshot(opts) {
     } else tasksById.set(lt.taskId, synthesizeFromLive(lt));
   }
   const tasks = [...tasksById.values()].sort((a3, b2) => (b2.updatedAt ?? b2.startedAt ?? 0) - (a3.updatedAt ?? a3.startedAt ?? 0) || a3.taskId.localeCompare(b2.taskId));
+  const retainedTaskIds = new Set(tasks.map((task) => task.taskId));
+  const batchFilter = restrictToAuthorizer && allowedWorkspaceIds !== null ? { allowedWorkspaces: [...allowedWorkspaceIds] } : void 0;
+  const batches = readBatchManifests(dataDir, batchFilter).flatMap((manifest) => {
+    const manifestWsId = workspaceIdFor(auth, manifest.workspaceId);
+    const mappedItems = manifest.items.flatMap((item) => {
+      const itemWsId = workspaceIdFor(auth, item.workspaceId, manifest.workspaceId);
+      if (restrictToAuthorizer && !isAllowedWorkspace(itemWsId)) return [];
+      return [{
+        ...item,
+        workspaceId: itemWsId,
+        taskAvailable: Boolean(item.taskId && retainedTaskIds.has(item.taskId))
+      }];
+    });
+    if (restrictToAuthorizer && mappedItems.length === 0) return [];
+    const retainedIds = new Set(mappedItems.map((item) => item.itemId));
+    const items = restrictToAuthorizer ? mappedItems.map((item) => ({ ...item, dependsOn: item.dependsOn.filter((dep) => retainedIds.has(dep)) })) : mappedItems;
+    const plannedWaves = restrictToAuthorizer ? manifest.plannedWaves.map((wave) => wave.filter((id) => retainedIds.has(id))).filter((wave) => wave.length > 0) : manifest.plannedWaves;
+    const workspaceId = !restrictToAuthorizer || isAllowedWorkspace(manifestWsId) ? manifestWsId : items[0]?.workspaceId ?? null;
+    return [{ ...manifest, workspaceId, plannedWaves, items }];
+  });
   const liveTasks = [...liveByTask.values()].sort((a3, b2) => b2.lastEventAt - a3.lastEventAt || a3.taskId.localeCompare(b2.taskId));
   const leases = (opts.leases ?? []).map((raw) => {
     const rec = raw;
@@ -25805,9 +26604,9 @@ function buildSnapshot(opts) {
       taskId: String(rec.taskId ?? ""),
       workspaceId: workspaceIdFor(auth, rec.lockRoot, rec.cwd),
       workspaceName: typeof rec.workspaceName === "string" ? rec.workspaceName : void 0,
-      ownerPid: finiteNum2(rec.ownerPid ?? rec.pid),
+      ownerPid: finiteNum3(rec.ownerPid ?? rec.pid),
       ownerInstanceId: String(rec.ownerInstanceId ?? rec.instanceId ?? ""),
-      acquiredAt: finiteNum2(rec.acquiredAt ?? rec.startedAt) ?? 0,
+      acquiredAt: finiteNum3(rec.acquiredAt ?? rec.startedAt) ?? 0,
       reconciling: rec.reconciling === true || rec.needsReconciliation === true,
       stale: rec.stale === true,
       writeScope: scopes.filter((s3) => typeof s3 === "string").slice(0, 50)
@@ -25829,7 +26628,7 @@ function buildSnapshot(opts) {
       if (!isAllowedWorkspace(entry.workspaceId)) continue;
       const ws = ensureWorkspace(entry.workspaceId);
       const root = ws && typeof auth?.rootForWorkspaceId === "function" ? auth.rootForWorkspaceId(entry.workspaceId) : null;
-      if (ws && root) ws.label = redactText(path14.basename(root.replace(/\\/g, "/"))).slice(0, 200) || "workspace";
+      if (ws && root) ws.label = redactText(path16.basename(root.replace(/\\/g, "/"))).slice(0, 200) || "workspace";
     }
   } catch {
   }
@@ -25859,6 +26658,7 @@ function buildSnapshot(opts) {
     instances,
     tasks,
     taskSummaries: tasks,
+    batches,
     liveTasks,
     leases,
     attention,
@@ -25869,26 +26669,564 @@ function buildSnapshot(opts) {
   };
 }
 
+// src/control-center/snapshot/diff.ts
+var DELTA_RING_MAX_DELTAS = 256;
+var DELTA_RING_MAX_BYTES = 512 * 1024;
+function leaseKey(lease) {
+  return lease.leaseId ?? `${lease.taskId}:${lease.ownerInstanceId}:${lease.acquiredAt}:${lease.ownerPid ?? ""}`;
+}
+function stableStringify(value) {
+  try {
+    return JSON.stringify(value) ?? "null";
+  } catch {
+    return String(value);
+  }
+}
+function diffById(prev, next, keyOf) {
+  const prevMap = /* @__PURE__ */ new Map();
+  for (const item of prev) prevMap.set(keyOf(item), item);
+  const nextKeys = /* @__PURE__ */ new Set();
+  const upserts = [];
+  for (const item of next) {
+    const key = keyOf(item);
+    nextKeys.add(key);
+    const before = prevMap.get(key);
+    if (before === void 0 || stableStringify(before) !== stableStringify(item)) {
+      upserts.push(item);
+    }
+  }
+  const removals = [...prevMap.keys()].filter((k3) => !nextKeys.has(k3)).sort();
+  return { upserts, removals };
+}
+function emptyDeltaLike(next) {
+  const taskDelta = diffById([], next.tasks, (t2) => t2.taskId);
+  const liveDelta = diffById([], next.liveTasks, (t2) => t2.taskId);
+  const instDelta = diffById([], next.instances, (i3) => i3.instanceId);
+  const leaseDelta = diffById([], next.leases, leaseKey);
+  const wsDelta = diffById([], next.workspaces, (w3) => w3.workspaceId);
+  const batchDelta = diffById([], next.batches ?? [], (b2) => b2.batchId);
+  return assemble(next, null, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta, batchDelta);
+}
+function assemble(next, prevSeq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta, batchDelta = { upserts: [], removals: [] }) {
+  const changedTaskIds = [.../* @__PURE__ */ new Set([...taskDelta.upserts.map((t2) => t2.taskId), ...taskDelta.removals])].sort();
+  const changedInstanceIds = [.../* @__PURE__ */ new Set([...instDelta.upserts.map((i3) => i3.instanceId), ...instDelta.removals])].sort();
+  void prevSeq;
+  return {
+    resyncRequired: false,
+    taskUpserts: taskDelta.upserts,
+    tasksUpserted: taskDelta.upserts,
+    upsertedTasks: taskDelta.upserts,
+    taskRemovals: taskDelta.removals,
+    tasksRemoved: taskDelta.removals,
+    removedTaskIds: taskDelta.removals,
+    liveTaskUpserts: liveDelta.upserts,
+    liveTasksUpserted: liveDelta.upserts,
+    liveTaskRemovals: liveDelta.removals,
+    liveTasksRemoved: liveDelta.removals,
+    instanceUpserts: instDelta.upserts,
+    instancesUpserted: instDelta.upserts,
+    instanceRemovals: instDelta.removals,
+    instancesRemoved: instDelta.removals,
+    leaseUpserts: leaseDelta.upserts,
+    leasesUpserted: leaseDelta.upserts,
+    leaseRemovals: leaseDelta.removals,
+    leasesRemoved: leaseDelta.removals,
+    workspaceUpserts: wsDelta.upserts,
+    workspacesUpserted: wsDelta.upserts,
+    workspaceRemovals: wsDelta.removals,
+    upsertedBatches: batchDelta.upserts,
+    removedBatchIds: batchDelta.removals,
+    degraded: next.degraded === true,
+    sources: next.sources,
+    attention: next.attention,
+    retentionStats: next.retentionStats,
+    counts: next.counts,
+    changedTaskIds,
+    changedInstanceIds,
+    meta: {
+      changedTasks: taskDelta.upserts.length + taskDelta.removals.length,
+      changedLiveTasks: liveDelta.upserts.length + liveDelta.removals.length,
+      changedInstances: instDelta.upserts.length + instDelta.removals.length,
+      changedLeases: leaseDelta.upserts.length + leaseDelta.removals.length
+    }
+  };
+}
+function computeSnapshotDelta(prev, next) {
+  if (!prev) {
+    return { seq: next.seq, prevSeq: null, asOf: next.asOf, ...emptyDeltaLike(next) };
+  }
+  const taskDelta = diffById(prev.tasks ?? [], next.tasks ?? [], (t2) => t2.taskId);
+  const liveDelta = diffById(prev.liveTasks ?? [], next.liveTasks ?? [], (t2) => t2.taskId);
+  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i3) => i3.instanceId);
+  const leaseDelta = diffById(prev.leases ?? [], next.leases ?? [], leaseKey);
+  const wsDelta = diffById(prev.workspaces ?? [], next.workspaces ?? [], (w3) => w3.workspaceId);
+  const batchDelta = diffById(prev.batches ?? [], next.batches ?? [], (b2) => b2.batchId);
+  return {
+    seq: next.seq,
+    prevSeq: prev.seq,
+    asOf: next.asOf,
+    ...assemble(next, prev.seq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta, batchDelta)
+  };
+}
+var DeltaRingBuffer = class {
+  #maxDeltas;
+  #maxBytes;
+  #deltas = [];
+  #bytes = 0;
+  #latestSeq = 0;
+  constructor(maxDeltas = DELTA_RING_MAX_DELTAS, maxBytes = DELTA_RING_MAX_BYTES) {
+    this.#maxDeltas = Math.max(1, Math.trunc(maxDeltas));
+    this.#maxBytes = Math.max(1, Math.trunc(maxBytes));
+  }
+  get size() {
+    return this.#deltas.length;
+  }
+  get bytes() {
+    return this.#bytes;
+  }
+  get latestSeq() {
+    return this.#latestSeq;
+  }
+  get floorSeq() {
+    return this.#deltas[0]?.seq ?? this.#latestSeq + 1;
+  }
+  get oldestSeq() {
+    return this.floorSeq;
+  }
+  push(delta) {
+    const bytes = Buffer.byteLength(JSON.stringify(delta), "utf8");
+    this.#latestSeq = Math.max(this.#latestSeq, delta.seq);
+    if (bytes > this.#maxBytes) return;
+    this.#deltas.push(delta);
+    this.#bytes += bytes;
+    while (this.#deltas.length > this.#maxDeltas || this.#bytes > this.#maxBytes) {
+      const evicted = this.#deltas.shift();
+      if (!evicted) break;
+      this.#bytes -= Buffer.byteLength(JSON.stringify(evicted), "utf8");
+    }
+    if (this.#bytes < 0) this.#bytes = 0;
+  }
+  append(delta) {
+    this.push(delta);
+  }
+  replay(lastEventId) {
+    if (!Number.isFinite(lastEventId) || lastEventId < 0) return { resyncRequired: true, deltas: [] };
+    if (lastEventId > this.#latestSeq) return { resyncRequired: true, deltas: [] };
+    if (lastEventId === this.#latestSeq) return { resyncRequired: false, deltas: [] };
+    const needed = lastEventId + 1;
+    if (this.#deltas.length === 0) return { resyncRequired: true, deltas: [] };
+    if ((this.#deltas[0]?.seq ?? Number.POSITIVE_INFINITY) > needed) {
+      return { resyncRequired: true, deltas: [] };
+    }
+    const missed = this.#deltas.filter((d3) => d3.seq > lastEventId);
+    for (let i3 = 0; i3 < missed.length; i3++) {
+      if (missed[i3]?.seq !== needed + i3) return { resyncRequired: true, deltas: [] };
+    }
+    if (missed.length === 0 || missed[missed.length - 1]?.seq !== this.#latestSeq) {
+      return { resyncRequired: true, deltas: [] };
+    }
+    return { resyncRequired: false, deltas: missed };
+  }
+  since(lastEventId) {
+    return this.replay(lastEventId);
+  }
+  getSince(lastEventId) {
+    return this.replay(lastEventId);
+  }
+  clear() {
+    this.#deltas = [];
+    this.#bytes = 0;
+  }
+  reset(latestSeq = 0) {
+    this.clear();
+    this.#latestSeq = Math.max(0, Math.trunc(latestSeq));
+  }
+};
+function filterBatchManifests(manifests, isManifestAllowed, isItemAllowed) {
+  const out = [];
+  for (const m3 of manifests) {
+    if (!m3 || typeof m3 !== "object" || Array.isArray(m3) || !Array.isArray(m3.items)) continue;
+    const items = m3.items.filter((it) => it && typeof it === "object" && !Array.isArray(it) && isItemAllowed(it, m3)).map((it) => ({ ...it }));
+    if (items.length === 0) continue;
+    const ids = new Set(items.map((it) => it.itemId));
+    const cleanItems = items.map((it) => ({
+      ...it,
+      dependsOn: Array.isArray(it.dependsOn) ? it.dependsOn.filter((d3) => ids.has(d3)) : []
+    }));
+    const plannedWaves = Array.isArray(m3.plannedWaves) ? m3.plannedWaves.map((w3) => Array.isArray(w3) ? w3.filter((id) => ids.has(id)) : []).filter((w3) => w3.length > 0) : m3.plannedWaves;
+    const workspaceId = isManifestAllowed(m3) ? m3.workspaceId : cleanItems[0]?.workspaceId ?? m3.workspaceId ?? null;
+    out.push({ ...m3, workspaceId, items: cleanItems, plannedWaves });
+  }
+  return out;
+}
+
+// src/opencode/go-quota.ts
+var OpenCodeGoQuotaRotator = class {
+  dataDir;
+  fetchUsage;
+  now;
+  healthyTtlMs;
+  probeCooldownMs;
+  rotationTimeoutMs;
+  usageCache = /* @__PURE__ */ new Map();
+  usageInFlight = /* @__PURE__ */ new Map();
+  fetchSeq = /* @__PURE__ */ new Map();
+  lastProbeAt = /* @__PURE__ */ new Map();
+  cacheGeneration = /* @__PURE__ */ new Map();
+  inFlightRotation = null;
+  lastRotation = null;
+  activeLabel;
+  /** Synchronous, zero-network active Go credential LABEL (never key/id); undefined until accounts are read. */
+  getActiveCredentialLabel() {
+    return this.activeLabel ? this.activeLabel.slice(0, 64) : void 0;
+  }
+  cacheActiveLabel(creds) {
+    const active = creds.filter((c3) => c3.active);
+    this.activeLabel = active.length === 1 ? active[0].label : void 0;
+  }
+  bumpGeneration(credId) {
+    const next = (this.cacheGeneration.get(credId) ?? 0) + 1;
+    this.cacheGeneration.set(credId, next);
+    return next;
+  }
+  constructor(opts = {}) {
+    this.dataDir = opts.dataDir;
+    this.fetchUsage = opts.fetchUsage ?? defaultFetchGoUsage;
+    this.now = opts.now ?? (() => Date.now());
+    this.healthyTtlMs = opts.healthyTtlMs ?? 5 * 6e4;
+    this.probeCooldownMs = opts.probeCooldownMs ?? 3e4;
+    this.rotationTimeoutMs = opts.rotationTimeoutMs ?? 3e4;
+  }
+  isLocked(credId, nowMs) {
+    const entry = this.usageCache.get(credId);
+    if (!entry?.lockedUntilMs) return null;
+    if (nowMs >= entry.lockedUntilMs) {
+      entry.lockedUntilMs = void 0;
+      return null;
+    }
+    return entry.lockedUntilMs;
+  }
+  async getUsageForCredential(cred, opts = {}) {
+    const apiKey = extractApiKey(cred);
+    if (!apiKey) return null;
+    const keyHash = hashCredentialKey(apiKey);
+    const nowMs = this.now();
+    let cached2 = this.usageCache.get(cred.id);
+    if (cached2 && cached2.keyHash && cached2.keyHash !== keyHash) {
+      this.usageCache.delete(cred.id);
+      this.lastProbeAt.delete(cred.id);
+      this.bumpGeneration(cred.id);
+      cached2 = void 0;
+    }
+    const lockExpired = Boolean(cached2?.lockedUntilMs && nowMs >= cached2.lockedUntilMs);
+    if (!opts.forceRefresh && cached2?.lockedUntilMs && nowMs < cached2.lockedUntilMs) {
+      return cached2.usage;
+    }
+    if (!opts.forceRefresh && cached2 && !cached2.synthetic && !lockExpired) {
+      if (nowMs - cached2.fetchedAt < this.healthyTtlMs) return cached2.usage;
+      const lastProbe = this.lastProbeAt.get(cred.id) ?? 0;
+      if (nowMs - lastProbe < this.probeCooldownMs) return cached2.usage;
+    }
+    const startGen = this.cacheGeneration.get(cred.id) ?? 0;
+    const flightKey = `${cred.id}:${keyHash}`;
+    const existingFlight = this.usageInFlight.get(flightKey);
+    if (!opts.forceRefresh && existingFlight && existingFlight.generation === startGen) {
+      return awaitWithCallerSignal(existingFlight.promise, opts.signal);
+    }
+    const seq = (this.fetchSeq.get(cred.id) ?? 0) + 1;
+    this.fetchSeq.set(cred.id, seq);
+    this.lastProbeAt.set(cred.id, nowMs);
+    const promise2 = (async () => {
+      const internalAbort = new AbortController();
+      const timeout = setTimeout(() => internalAbort.abort(new Error("OpenCode Go usage probe timed out")), this.rotationTimeoutMs);
+      if (typeof timeout.unref === "function") timeout.unref();
+      try {
+        const usage = await this.fetchUsage(apiKey, internalAbort.signal);
+        const postFetchNow = this.now();
+        const resetTs = getDepletedResetTimestamp(usage, postFetchNow);
+        if ((this.cacheGeneration.get(cred.id) ?? 0) === startGen && (this.fetchSeq.get(cred.id) ?? 0) === seq) {
+          this.usageCache.set(cred.id, {
+            usage,
+            fetchedAt: postFetchNow,
+            keyHash,
+            ...resetTs ? { lockedUntilMs: resetTs } : {}
+          });
+        }
+        return usage;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+    const flight = { promise: promise2, generation: startGen };
+    this.usageInFlight.set(flightKey, flight);
+    const cleanup = () => {
+      if (this.usageInFlight.get(flightKey) === flight) this.usageInFlight.delete(flightKey);
+    };
+    void promise2.then(cleanup, cleanup);
+    return awaitWithCallerSignal(promise2, opts.signal);
+  }
+  async listGoCredentials(client, signal) {
+    if (typeof client.listCredentials !== "function") return [];
+    const all = await client.listCredentials(signal);
+    const goCreds = all.filter((c3) => c3.integrationID === "opencode" && Boolean(extractApiKey(c3)));
+    this.cacheActiveLabel(goCreds);
+    return goCreds;
+  }
+  async handleRateLimitError(client, err, signal) {
+    if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
+    const explicitInfo = isExplicitGoQuotaError(err);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let inflight = this.inFlightRotation;
+      if (!inflight) {
+        const sharedSignal = AbortSignal.timeout(this.rotationTimeoutMs);
+        const run = this.performRateLimitCheckAndRotate(client, err, sharedSignal).finally(() => {
+          if (this.inFlightRotation?.promise === run) this.inFlightRotation = null;
+        });
+        inflight = { promise: run, explicit: explicitInfo.explicit };
+        this.inFlightRotation = inflight;
+      }
+      const joinedGenericProbe = !inflight.explicit;
+      const decision = await awaitWithCallerSignal(inflight.promise, signal);
+      if (explicitInfo.explicit && joinedGenericProbe && decision.action === "model_fallback" && attempt < 3) {
+        continue;
+      }
+      return decision;
+    }
+    return { action: "model_fallback", rotated: false, reason: "Go quota recheck exhausted." };
+  }
+  async performRateLimitCheckAndRotate(client, err, signal) {
+    if (typeof client.listCredentials !== "function" || typeof client.activateCredential !== "function") {
+      return { action: "model_fallback", rotated: false, reason: "OpenCode client does not expose credential API." };
+    }
+    const nowMs = this.now();
+    let creds;
+    try {
+      creds = await this.listGoCredentials(client, signal);
+    } catch {
+      return { action: "model_fallback", rotated: false, reason: "Failed to read OpenCode credentials." };
+    }
+    if (creds.length < 2) {
+      return { action: "model_fallback", rotated: false, reason: "Fewer than 2 OpenCode Go accounts configured." };
+    }
+    const activeCreds = creds.filter((c3) => c3.active);
+    if (activeCreds.length !== 1) {
+      return {
+        action: "model_fallback",
+        rotated: false,
+        reason: `Ambiguous OpenCode Go active credential inventory (${activeCreds.length} active out of ${creds.length}); preserving credentials.`
+      };
+    }
+    const active = activeCreds[0];
+    const explicitInfo = isExplicitGoQuotaError(err);
+    const recent = await this.recentRotationDecision(active, nowMs, explicitInfo, signal);
+    if (recent) return recent;
+    const usageResult = await this.fetchActiveUsage(active, explicitInfo, signal);
+    if (usageResult.decision) return usageResult.decision;
+    const healthyDecision = this.healthyQuotaDecision(active, usageResult.usage, explicitInfo);
+    if (healthyDecision) return healthyDecision;
+    const lockUntil = this.lockDepletedAccount(active, usageResult.usage, explicitInfo, nowMs);
+    const resetTimestamps = [lockUntil];
+    const { candidates, unverifiedCount } = await this.collectCandidateAccounts(creds, active, nowMs, signal, resetTimestamps);
+    return this.activateBestCandidate(client, active, candidates, resetTimestamps, creds.length, unverifiedCount, signal);
+  }
+  async recentRotationDecision(active, nowMs, explicitInfo, signal) {
+    if (!this.lastRotation || this.lastRotation.toId !== active.id || nowMs - this.lastRotation.at >= 5e3) {
+      return null;
+    }
+    if (explicitInfo.explicit) {
+      try {
+        const live = await this.getUsageForCredential(active, { forceRefresh: true, signal });
+        if (live && !isAccountHealthy(live)) return null;
+      } catch {
+      }
+    }
+    return {
+      action: "retry_same_model",
+      rotated: false,
+      alreadyRotated: true,
+      toLabel: active.label,
+      bottleneckPercent: this.lastRotation.bottleneckPercent,
+      reason: `Another worker already rotated to "${active.label}".`
+    };
+  }
+  async fetchActiveUsage(active, explicitInfo, signal) {
+    try {
+      return { usage: await this.getUsageForCredential(active, { forceRefresh: true, signal }) };
+    } catch {
+      if (explicitInfo.explicit) return { usage: null };
+      return {
+        usage: null,
+        decision: { action: "model_fallback", rotated: false, reason: "OpenCode Go usage API unreachable during generic 429 verification; preserving active account." }
+      };
+    }
+  }
+  healthyQuotaDecision(active, activeUsage, explicitInfo) {
+    if (explicitInfo.explicit || !activeUsage || !isAccountHealthy(activeUsage)) return null;
+    return {
+      action: "model_fallback",
+      rotated: false,
+      reason: `Active account "${active.label}" quota is healthy (bottleneck ${computeBottleneckPercent(activeUsage)}%); treating 429 as model-level saturation.`
+    };
+  }
+  lockDepletedAccount(active, activeUsage, explicitInfo, nowMs) {
+    const lockUntil = (activeUsage ? getDepletedResetTimestamp(activeUsage, nowMs) : null) ?? (explicitInfo.retryAfterMs ? nowMs + explicitInfo.retryAfterMs : nowMs + 15 * 6e4);
+    const apiKey = extractApiKey(active);
+    const keyHash = apiKey ? hashCredentialKey(apiKey) : void 0;
+    this.bumpGeneration(active.id);
+    const existingEntry = this.usageCache.get(active.id);
+    if (existingEntry && (!keyHash || !existingEntry.keyHash || existingEntry.keyHash === keyHash)) {
+      existingEntry.lockedUntilMs = lockUntil;
+      if (keyHash) existingEntry.keyHash = keyHash;
+    } else if (activeUsage) {
+      this.usageCache.set(active.id, { usage: activeUsage, fetchedAt: nowMs, keyHash, lockedUntilMs: lockUntil });
+    } else {
+      const resetIso = new Date(lockUntil).toISOString();
+      this.usageCache.set(active.id, {
+        usage: {
+          rolling: { status: "rate-limited", percent: 100, resetsAt: resetIso },
+          weekly: { status: "ok", percent: 0, resetsAt: null },
+          monthly: { status: "ok", percent: 0, resetsAt: null }
+        },
+        fetchedAt: nowMs,
+        keyHash,
+        lockedUntilMs: lockUntil,
+        synthetic: true
+      });
+    }
+    return lockUntil;
+  }
+  async collectCandidateAccounts(creds, active, nowMs, signal, resetTimestamps) {
+    return collectCandidateAccounts({
+      creds,
+      activeId: active.id,
+      nowMs,
+      signal,
+      resetTimestamps,
+      lockedUntil: (id, at) => this.isLocked(id, at),
+      getUsage: (cred, forceRefresh, sig) => this.getUsageForCredential(cred, { forceRefresh, signal: sig })
+    });
+  }
+  async activateBestCandidate(client, active, candidates, resetTimestamps, credentialCount, unverifiedCount, signal) {
+    const sorted = sortHealthyAccounts(candidates);
+    const best = sorted[0] ?? null;
+    if (!best) {
+      if (unverifiedCount > 0) {
+        return {
+          action: "model_fallback",
+          rotated: false,
+          unverifiedCandidates: true,
+          fromLabel: active.label,
+          reason: `Active OpenCode Go account "${active.label}" is quota-depleted, but usage for ${unverifiedCount} other account(s) could not be verified; not claiming all accounts are exhausted.`
+        };
+      }
+      const earliest = resetTimestamps.length > 0 ? new Date(Math.min(...resetTimestamps)).toISOString() : void 0;
+      return {
+        action: "all_exhausted",
+        rotated: false,
+        fromLabel: active.label,
+        earliestResetAt: earliest,
+        reason: earliest ? `All ${credentialCount} OpenCode Go accounts are quota-exhausted (earliest reset: ${earliest}).` : `All ${credentialCount} OpenCode Go accounts are quota-exhausted.`
+      };
+    }
+    try {
+      const outcome = await verifyAndActivateGoCredential({
+        dataDir: this.dataDir,
+        listGoCredentials: () => this.listGoCredentials(client, signal),
+        activateCredential: (id) => client.activateCredential(id, signal),
+        expectedActiveId: active.id,
+        bestId: best.id,
+        candidateIds: sorted.map((candidate) => candidate.id),
+        verifyCandidateHealthy: async (credential) => {
+          const usage = await this.getUsageForCredential(credential, { forceRefresh: true, signal });
+          return Boolean(usage && isAccountHealthy(usage));
+        },
+        signal,
+        timeoutMs: this.rotationTimeoutMs
+      });
+      if (outcome.status === "already_changed") {
+        this.activeLabel = outcome.current.label;
+        return {
+          action: "retry_same_model",
+          rotated: false,
+          alreadyRotated: true,
+          toLabel: outcome.current.label,
+          reason: `Active OpenCode Go account already changed to "${outcome.current.label}" during rotation check.`
+        };
+      }
+      if (outcome.status === "deferred") {
+        return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: outcome.reason };
+      }
+      const chosen = sorted.find((candidate) => candidate.id === outcome.activatedId) ?? best;
+      const bottleneck = computeBottleneckPercent(chosen.usage);
+      const resetNote = chosen.usage.monthly.resetsAt ? `, monthly resets ${chosen.usage.monthly.resetsAt}` : "";
+      this.lastRotation = { at: this.now(), toId: chosen.id, toLabel: chosen.label, bottleneckPercent: bottleneck };
+      this.activeLabel = chosen.label;
+      return {
+        action: "retry_same_model",
+        rotated: true,
+        fromLabel: active.label,
+        toLabel: chosen.label,
+        bottleneckPercent: bottleneck,
+        reason: `Rotated OpenCode Go account "${active.label}" -> "${chosen.label}" (bottleneck ${bottleneck}%${resetNote}).`
+      };
+    } catch (actErr) {
+      return { action: "model_fallback", rotated: false, fromLabel: active.label, reason: `Failed to activate OpenCode Go account "${best.label}" (${redactText(actErr.message)}); falling back to next model.` };
+    }
+  }
+  async getAccountsSummary(client, signal) {
+    const creds = await this.listGoCredentials(client, signal).catch(() => []);
+    if (creds.length === 0) return [];
+    const nowMs = this.now();
+    const out = [];
+    for (const cred of creds) {
+      out.push(await this.summarizeAccount(cred, nowMs, signal));
+    }
+    return out;
+  }
+  async summarizeAccount(cred, nowMs, signal) {
+    try {
+      const usage = await this.getUsageForCredential(cred, { forceRefresh: false, signal });
+      if (!usage) {
+        return { id: cred.id, label: cred.label, active: cred.active, healthy: false, bottleneckPercent: null };
+      }
+      const observed = !this.usageCache.get(cred.id)?.synthetic;
+      const lockTs = this.isLocked(cred.id, nowMs) ?? getDepletedResetTimestamp(usage, nowMs);
+      const locked = lockTs != null && lockTs > nowMs;
+      return {
+        id: cred.id,
+        label: cred.label,
+        active: cred.active,
+        healthy: !locked && isAccountHealthy(usage),
+        bottleneckPercent: observed ? computeBottleneckPercent(usage) : null,
+        ...observed ? { rolling: usage.rolling, weekly: usage.weekly, monthly: usage.monthly } : {},
+        ...locked && lockTs ? { rateLimitedUntil: new Date(lockTs).toISOString() } : {}
+      };
+    } catch (err) {
+      return { id: cred.id, label: cred.label, active: cred.active, healthy: false, bottleneckPercent: null, error: err.message };
+    }
+  }
+};
+
 // src/control-center/native/service.ts
-import fs17 from "node:fs";
+import fs20 from "node:fs";
 import os2 from "node:os";
-import path16 from "node:path";
+import path18 from "node:path";
 
 // src/opencode/process.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import fs16 from "node:fs";
+import fs19 from "node:fs";
 
 // src/opencode/process-helpers.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
-import fs15 from "node:fs";
+import fs18 from "node:fs";
 import os from "node:os";
-import path15 from "node:path";
+import path17 from "node:path";
 function readProcessArgv(pid) {
   try {
     if (process.platform === "linux") {
       const cmdlinePath = `/proc/${pid}/cmdline`;
-      if (!fs15.existsSync(cmdlinePath)) return null;
-      const tokens = fs15.readFileSync(cmdlinePath, "utf8").split("\0").filter((t2) => t2.length > 0);
+      if (!fs18.existsSync(cmdlinePath)) return null;
+      const tokens = fs18.readFileSync(cmdlinePath, "utf8").split("\0").filter((t2) => t2.length > 0);
       return tokens.length > 0 ? tokens : null;
     }
     if (process.platform === "darwin" || process.platform === "freebsd") {
@@ -25917,29 +27255,29 @@ function isOpencodeServeArgv(argv) {
 }
 var SHIM_EXTENSIONS = /* @__PURE__ */ new Set([".cmd", ".bat", ".ps1"]);
 function isWindowsShim(filePath) {
-  return process.platform === "win32" && SHIM_EXTENSIONS.has(path15.extname(filePath).toLowerCase());
+  return process.platform === "win32" && SHIM_EXTENSIONS.has(path17.extname(filePath).toLowerCase());
 }
 function windowsOpencodeCandidates(env, home) {
-  const appData = env.APPDATA || path15.join(home, "AppData", "Roaming");
-  const localAppData = env.LOCALAPPDATA || path15.join(home, "AppData", "Local");
+  const appData = env.APPDATA || path17.join(home, "AppData", "Roaming");
+  const localAppData = env.LOCALAPPDATA || path17.join(home, "AppData", "Local");
   return [
-    path15.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
-    path15.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
-    path15.join(home, ".opencode", "bin", "opencode.exe")
+    path17.join(appData, "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
+    path17.join(localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"),
+    path17.join(home, ".opencode", "bin", "opencode.exe")
   ];
 }
 function defaultOpencodeCandidates(env, home) {
   if (process.platform === "win32") return windowsOpencodeCandidates(env, home);
-  return [path15.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
+  return [path17.join(home, ".opencode", "bin", "opencode"), "/usr/local/bin/opencode", "/usr/bin/opencode"];
 }
 function pathOpencodeCandidates(env) {
-  return (env.PATH || "").split(path15.delimiter).filter(Boolean).map((dir) => path15.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
+  return (env.PATH || "").split(path17.delimiter).filter(Boolean).map((dir) => path17.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode"));
 }
 function isRunnableOpencodeFile(candidate) {
   if (!candidate || isWindowsShim(candidate)) return false;
   try {
-    if (!fs15.statSync(candidate).isFile()) return false;
-    if (process.platform !== "win32") fs15.accessSync(candidate, fs15.constants.X_OK);
+    if (!fs18.statSync(candidate).isFile()) return false;
+    if (process.platform !== "win32") fs18.accessSync(candidate, fs18.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -25973,8 +27311,8 @@ function buildAuthHeaders(password, bearerToken, username = "opencode") {
 // src/opencode/process.ts
 function readLinuxStartIdentity(pid) {
   const statPath = `/proc/${pid}/stat`;
-  if (!fs16.existsSync(statPath)) return null;
-  const raw = fs16.readFileSync(statPath, "utf8");
+  if (!fs19.existsSync(statPath)) return null;
+  const raw = fs19.readFileSync(statPath, "utf8");
   const rparen = raw.lastIndexOf(")");
   if (rparen === -1) return null;
   const fields = raw.slice(rparen + 2).trim().split(/\s+/);
@@ -26015,11 +27353,53 @@ function verifyOpencodeServeProcess(pid, expectedStartId) {
 
 // src/control-center/native/service.ts
 var MAX_SERVICE_JSON_BYTES = 64 * 1024;
+var MAX_SERVICE_RESPONSE_BYTES = 1024 * 1024;
+async function readResponseTextCapped(res, maxBytes, truncate) {
+  const body = res.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        const remaining = maxBytes - total;
+        if (buf.length > remaining) {
+          try {
+            await reader.cancel?.();
+          } catch {
+          }
+          if (!truncate) throw new Error("Service response too large");
+          if (remaining > 0) {
+            chunks.push(buf.subarray(0, remaining));
+            total += remaining;
+          }
+          break;
+        }
+        chunks.push(buf);
+        total += buf.length;
+      }
+    } finally {
+      try {
+        reader.releaseLock?.();
+      } catch {
+      }
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  if (!truncate) throw new Error("Service response too large");
+  return Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
+}
 function resolveServiceJsonPath(env = process.env, homeOverride) {
   const xdg = env.XDG_STATE_HOME?.trim();
-  if (xdg && path16.isAbsolute(xdg)) return path16.join(xdg, "opencode", "service.json");
+  if (xdg && path18.isAbsolute(xdg)) return path18.join(xdg, "opencode", "service.json");
   const home = homeOverride || env.HOME?.trim() || os2.homedir();
-  return path16.join(home, ".local", "state", "opencode", "service.json");
+  return path18.join(home, ".local", "state", "opencode", "service.json");
 }
 function rawAuthority(raw) {
   const match = /^http:\/\/([^/?#]+)/i.exec(raw.trim());
@@ -26104,35 +27484,40 @@ function parseRegistration(rawText, includePassword) {
   return reg;
 }
 function readWindowsRegistration(filePath) {
+  const unverified = (registration = null) => ({ status: "unverified", reason: "windows_unverified", registration, canSendCredentials: false });
+  let stat;
+  try {
+    stat = fs20.lstatSync(filePath);
+  } catch {
+    return unverified();
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_SERVICE_JSON_BYTES) return unverified();
   let text;
   try {
-    text = fs17.readFileSync(filePath, "utf8");
+    text = fs20.readFileSync(filePath, "utf8");
   } catch {
-    return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
+    return unverified();
   }
-  if (Buffer.byteLength(text, "utf8") > MAX_SERVICE_JSON_BYTES) {
-    return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
-  }
+  if (Buffer.byteLength(text, "utf8") > MAX_SERVICE_JSON_BYTES) return unverified();
   const reg = parseRegistration(text, false);
-  if (!reg) return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
-  return { status: "unverified", reason: "windows_unverified", registration: reg, canSendCredentials: false };
+  return unverified(reg);
 }
 function readVerifiedServiceRegistration(opts = {}) {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
   const filePath = resolveServiceJsonPath(env, opts.homedir);
   if (platform === "win32") return readWindowsRegistration(filePath);
-  const dirPath = path16.dirname(filePath);
+  const dirPath = path18.dirname(filePath);
   let dirStat;
   let fileStat;
   try {
-    dirStat = fs17.lstatSync(dirPath);
+    dirStat = fs20.lstatSync(dirPath);
   } catch {
     return unavailable("not_found");
   }
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return unavailable("symlink_rejected");
   try {
-    fileStat = fs17.lstatSync(filePath);
+    fileStat = fs20.lstatSync(filePath);
   } catch {
     return unavailable("not_found");
   }
@@ -26143,15 +27528,15 @@ function readVerifiedServiceRegistration(opts = {}) {
   }
   if ((dirStat.mode & 63) !== 0) return unavailable("mode_rejected");
   if ((fileStat.mode & 63) !== 0) return unavailable("mode_rejected");
-  const nofollow = fs17.constants.O_NOFOLLOW ?? 0;
+  const nofollow = fs20.constants.O_NOFOLLOW ?? 0;
   let fd;
   try {
-    fd = fs17.openSync(filePath, fs17.constants.O_RDONLY | nofollow);
+    fd = fs20.openSync(filePath, fs20.constants.O_RDONLY | nofollow);
   } catch {
     return unavailable("open_rejected");
   }
   try {
-    const opened = fs17.fstatSync(fd);
+    const opened = fs20.fstatSync(fd);
     if (!opened.isFile()) return unavailable("not_regular_file");
     if (opened.ino !== fileStat.ino || opened.dev !== fileStat.dev || opened.uid !== fileStat.uid) {
       return unavailable("race_rejected");
@@ -26161,7 +27546,7 @@ function readVerifiedServiceRegistration(opts = {}) {
     const buf = Buffer.alloc(MAX_SERVICE_JSON_BYTES);
     let offset = 0;
     while (offset < MAX_SERVICE_JSON_BYTES) {
-      const read = fs17.readSync(fd, buf, offset, MAX_SERVICE_JSON_BYTES - offset, null);
+      const read = fs20.readSync(fd, buf, offset, MAX_SERVICE_JSON_BYTES - offset, null);
       if (read <= 0) break;
       offset += read;
     }
@@ -26172,7 +27557,7 @@ function readVerifiedServiceRegistration(opts = {}) {
     return unavailable("read_rejected");
   } finally {
     try {
-      fs17.closeSync(fd);
+      fs20.closeSync(fd);
     } catch {
     }
   }
@@ -26192,8 +27577,8 @@ async function fetchInfo(baseUrl, fetchFn, headers, timeoutMs) {
       headers: { accept: "application/json", ...headers },
       signal: controller.signal
     });
-    const text = await res.text();
-    return { status: res.status, text: text.slice(0, 1024 * 1024) };
+    const text = await readResponseTextCapped(res, MAX_SERVICE_RESPONSE_BYTES, true);
+    return { status: res.status, text };
   } finally {
     clearTimeout(timer);
   }
@@ -26247,8 +27632,7 @@ async function fetchServiceJson(reg, route, opts = {}) {
   if (typeof timer.unref === "function") timer.unref();
   try {
     const res = await fetchFn(`${reg.url}${route}`, { method: "GET", headers, signal: controller.signal });
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > 1024 * 1024) throw new Error("Service response too large");
+    const text = await readResponseTextCapped(res, MAX_SERVICE_RESPONSE_BYTES, false);
     if (res.status < 200 || res.status >= 300) throw new Error(`Service request failed (${res.status})`);
     return JSON.parse(text);
   } finally {
@@ -26611,6 +27995,7 @@ var NativeSessionResolver = class {
   #fetchFn;
   #verifyProcess;
   #standalone;
+  #goUsageFetch;
   #tier1Enabled;
   #tier2Enabled;
   #cacheMax;
@@ -26627,6 +28012,7 @@ var NativeSessionResolver = class {
     this.#homedir = opts.homedir;
     this.#fetchFn = opts.fetchFn;
     this.#verifyProcess = opts.verifyProcess;
+    this.#goUsageFetch = opts.goUsageFetch;
     this.#tier1Enabled = opts.tier1Enabled ?? true;
     this.#tier2Enabled = opts.tier2Enabled ?? true;
     this.#cacheMax = Math.max(1, opts.cacheMaxEntries ?? 200);
@@ -26650,9 +28036,9 @@ var NativeSessionResolver = class {
     this.#cache.set(key, entry);
     return entry.value;
   }
-  #cacheSet(key, value) {
+  #cacheSet(key, value, ttlMs = this.#cacheTtlMs) {
     this.#cache.delete(key);
-    this.#cache.set(key, { value, expiresAt: this.#now() + this.#cacheTtlMs });
+    this.#cache.set(key, { value, expiresAt: this.#now() + ttlMs });
     while (this.#cache.size > this.#cacheMax) {
       const oldest = this.#cache.keys().next().value;
       if (oldest === void 0) break;
@@ -26804,10 +28190,59 @@ var NativeSessionResolver = class {
     const t2 = await this.#tryTier2("/api/agent");
     return t2.ok && Array.isArray(t2.data) ? t2.data : [];
   }
+  async getGoAccountsSummary() {
+    const cacheKey = "go-accounts-summary";
+    const cached2 = this.#cacheGet(cacheKey);
+    if (cached2 !== void 0) return cached2;
+    const tier1 = await this.#tryTier1("/api/credential");
+    const tier2 = tier1.ok ? null : await this.#tryTier2("/api/credential");
+    const raw = tier1.ok ? tier1.data : tier2?.ok ? tier2.data : null;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      this.#cacheSet(cacheKey, [], 6e4);
+      return [];
+    }
+    try {
+      const rotator = new OpenCodeGoQuotaRotator({ fetchUsage: this.#goUsageFetch });
+      const summary = await rotator.getAccountsSummary({
+        listCredentials: async () => raw
+      });
+      const safe = summary.map(toSafeGoSummary);
+      this.#cacheSet(cacheKey, safe, 6e4);
+      return safe;
+    } catch {
+      return [];
+    }
+  }
 };
+function safeWindow(raw) {
+  const rec = asRecord2(raw);
+  if (!rec || typeof rec.status !== "string") return void 0;
+  if (typeof rec.percent !== "number" || !Number.isFinite(rec.percent)) return void 0;
+  return {
+    status: rec.status.slice(0, 32),
+    percent: rec.percent,
+    resetsAt: typeof rec.resetsAt === "string" && rec.resetsAt ? rec.resetsAt.slice(0, 64) : null
+  };
+}
+function toSafeGoSummary(raw) {
+  const rolling = safeWindow(raw.rolling);
+  const weekly = safeWindow(raw.weekly);
+  const monthly = safeWindow(raw.monthly);
+  return {
+    id: String(raw.id ?? ""),
+    label: String(raw.label ?? "").slice(0, 64),
+    active: raw.active === true,
+    healthy: raw.healthy === true,
+    bottleneckPercent: finiteNumber(raw.bottleneckPercent),
+    ...rolling ? { rolling } : {},
+    ...weekly ? { weekly } : {},
+    ...monthly ? { monthly } : {},
+    ...typeof raw.rateLimitedUntil === "string" && raw.rateLimitedUntil ? { rateLimitedUntil: raw.rateLimitedUntil.slice(0, 64) } : {}
+  };
+}
 
 // src/control-center/router-helpers.ts
-function isRecord(v3) {
+function isRecord2(v3) {
   return Boolean(v3) && typeof v3 === "object" && !Array.isArray(v3);
 }
 function firstDefined(...vs) {
@@ -26931,14 +28366,12 @@ function buildTaskHints(taskId) {
   };
 }
 function normalizeNativeResult(raw, sessionId) {
-  if (isRecord(raw) && ("data" in raw || "source" in raw || "tier" in raw)) {
-    return { ...raw, sessionId: typeof raw.sessionId === "string" ? raw.sessionId : sessionId };
-  }
+  if (isRecord2(raw) && ("data" in raw || "source" in raw || "tier" in raw)) return { ...raw, sessionId: typeof raw.sessionId === "string" ? raw.sessionId : sessionId };
   return { source: "disk", tier: 3, sessionId, data: raw ?? null, degraded: true };
 }
 function applyUsageLimitGuard(p3) {
-  if (!isRecord(p3)) return p3;
-  const limit = finiteOrNull(p3.windowLimit) ?? (isRecord(p3.window) ? finiteOrNull(p3.window.limit) : null);
+  if (!isRecord2(p3)) return p3;
+  const limit = finiteOrNull(p3.windowLimit) ?? (isRecord2(p3.window) ? finiteOrNull(p3.window.limit) : null);
   const bad = typeof p3.usageRatio === "number" && !Number.isFinite(p3.usageRatio);
   return limit !== null && limit <= 0 || bad ? { ...p3, usageRatio: null } : p3;
 }
@@ -26952,7 +28385,7 @@ function errorAsApi(err) {
 function createRouterContext(deps) {
   const now = typeof deps.now === "function" ? deps.now : () => Date.now();
   const dataDir = typeof deps.dataDir === "string" ? deps.dataDir : void 0;
-  const runsDir = dataDir ? path17.join(dataDir, "runs") : void 0;
+  const runsDir = dataDir ? path19.join(dataDir, "runs") : void 0;
   const explicitRoots = firstDefined(deps.workspaceRoots, deps.workspaces, deps.workspacePaths, deps.roots);
   const authorizerObj = pickObject(deps, ["authorizer", "workspaceAuthorizer", "workspaceAuth", "authz"]);
   const explicitAuthorizer = explicitRoots ? new WorkspaceAuthorizer(explicitRoots) : authorizerObj ?? null;
@@ -27073,9 +28506,9 @@ function createRouterContext(deps) {
     return effectiveWs;
   };
   const filterSnapshot = (snapshot) => {
-    if (!isExplicitAuth || !isRecord(snapshot)) return snapshot;
+    if (!isExplicitAuth || !isRecord2(snapshot)) return snapshot;
     const keep = (ws) => typeof ws === "string" && isAllowedWorkspaceId(ws);
-    const filterByWs = (items) => Array.isArray(items) ? items.filter((item) => isRecord(item) && keep(item.workspaceId)) : [];
+    const filterByWs = (items) => Array.isArray(items) ? items.filter((item) => isRecord2(item) && keep(item.workspaceId)) : [];
     const tasks = Array.isArray(snapshot.tasks) ? filterByWs(snapshot.tasks) : snapshot.tasks;
     const taskSummaries = Array.isArray(snapshot.taskSummaries) ? filterByWs(snapshot.taskSummaries) : snapshot.taskSummaries;
     const liveTasks = Array.isArray(snapshot.liveTasks) ? filterByWs(snapshot.liveTasks) : snapshot.liveTasks;
@@ -27083,16 +28516,18 @@ function createRouterContext(deps) {
     const attentionSrc = Array.isArray(snapshot.attention) ? snapshot.attention : Array.isArray(snapshot.attentionItems) ? snapshot.attentionItems : void 0;
     const attention = attentionSrc !== void 0 ? filterByWs(attentionSrc) : void 0;
     const instances = Array.isArray(snapshot.instances) ? snapshot.instances.map((inst) => {
-      const instTasks = Array.isArray(inst.tasks) ? inst.tasks.filter((t2) => isRecord(t2) && keep(t2.workspaceId)) : inst.tasks;
+      const instTasks = Array.isArray(inst.tasks) ? inst.tasks.filter((t2) => isRecord2(t2) && keep(t2.workspaceId)) : inst.tasks;
       return { ...inst, tasks: instTasks, taskCount: Array.isArray(instTasks) ? instTasks.length : inst.taskCount };
     }) : snapshot.instances;
-    const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces.filter((w3) => isRecord(w3) && keep(w3.workspaceId)) : snapshot.workspaces;
+    const workspaces = Array.isArray(snapshot.workspaces) ? snapshot.workspaces.filter((w3) => isRecord2(w3) && keep(w3.workspaceId)) : snapshot.workspaces;
+    const batches = Array.isArray(snapshot.batches) ? filterBatchManifests(snapshot.batches, (m3) => keep(m3.workspaceId), (it, m3) => keep(it.workspaceId ?? m3.workspaceId)) : snapshot.batches;
     const next = { ...snapshot, tasks, taskSummaries, liveTasks, leases, instances, workspaces };
+    if (batches !== void 0) next.batches = batches;
     if (attention !== void 0) {
       next.attention = attention;
       next.attentionItems = attention;
     }
-    if (isRecord(snapshot.counts)) {
+    if (isRecord2(snapshot.counts)) {
       const hotCount = Array.isArray(tasks) ? tasks.filter((t2) => t2.storageTier === "hot").length : snapshot.counts.hotCount;
       next.counts = {
         ...snapshot.counts,
@@ -27137,20 +28572,20 @@ function createRouterContext(deps) {
   };
   const getSnapshot = async () => {
     const via = await callFirstDefinedFn([deps.getSnapshot, deps.currentSnapshot, deps.snapshotFn, deps.getCurrentSnapshot], [], [{ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }]);
-    if (via.found && isRecord(via.value)) return filterSnapshot(via.value);
+    if (via.found && isRecord2(via.value)) return filterSnapshot(via.value);
     const watcher = getWatcher();
     if (watcher) {
       const current = findMethod(watcher, ["getSnapshot", "currentSnapshot"]);
       if (current) {
         const v3 = current();
-        if (isRecord(v3)) return filterSnapshot(v3);
+        if (isRecord2(v3)) return filterSnapshot(v3);
       }
       const refreshed = await callFirstDefinedFn([watcher], ["refresh", "rebuild"], []);
-      if (isRecord(refreshed.value)) return filterSnapshot(refreshed.value);
+      if (isRecord2(refreshed.value)) return filterSnapshot(refreshed.value);
     }
     const built = await callFirstDefinedFn([deps.buildSnapshot], [], [{ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }]);
-    if (built.found && isRecord(built.value)) return filterSnapshot(built.value);
-    if (isRecord(deps.snapshot)) return filterSnapshot(deps.snapshot);
+    if (built.found && isRecord2(built.value)) return filterSnapshot(built.value);
+    if (isRecord2(deps.snapshot)) return filterSnapshot(deps.snapshot);
     if (!dataDir) throw new ApiError("source_unavailable", "Snapshot source is unavailable", true);
     return filterSnapshot(buildSnapshot({ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }));
   };
@@ -27163,7 +28598,7 @@ function createRouterContext(deps) {
   };
   const getPersistedRecord = async (taskId) => {
     const via = await callFirstDefinedFn([deps.getTaskRecord, deps.getRecord, deps.findTaskRecord, deps.taskRecord, deps.runLogs, deps.store, deps.runLogStore], ["getTaskRecord", "getRecord", "loadRecord"], [taskId]);
-    if (isRecord(via.value)) return via.value;
+    if (isRecord2(via.value)) return via.value;
     const records = await readIndexRecords();
     return records.find((r2) => r2.taskId === taskId) ?? null;
   };
@@ -27180,7 +28615,7 @@ function createRouterContext(deps) {
     const via = await callFirstDefinedFn([deps.findTaskBySessionId, deps.getTaskBySessionId, deps.taskForSessionId, deps.findOwningTask], [], [sessionId]);
     let record2 = null;
     let summary = null;
-    if (isRecord(via.value)) record2 = via.value;
+    if (isRecord2(via.value)) record2 = via.value;
     else {
       const matches = (r2) => r2.sessionId === sessionId || Array.isArray(r2.previousSessionIds) && r2.previousSessionIds.includes(sessionId) || Array.isArray(r2.attempts) && r2.attempts.some((a3) => a3?.sessionId === sessionId);
       record2 = (await readIndexRecords()).find(matches) ?? null;
@@ -27202,11 +28637,11 @@ function createRouterContext(deps) {
     if (capCache && t2 - capCache.at < 3e4) return structuredClone(capCache.value);
     const resolver = getNativeResolver();
     const rawResult = resolver ? await callFirstDefinedFn([resolver], ["getCapabilities", "capabilities", "getNativeCapabilities"], []) : { found: false, value: void 0 };
-    const raw = isRecord(rawResult.value) ? stripKeysDeep(rawResult.value, /* @__PURE__ */ new Set(["password", "token", "secret", "apikey", "authorization", "cookie"])) : {};
+    const raw = isRecord2(rawResult.value) ? stripKeysDeep(rawResult.value, /* @__PURE__ */ new Set(["password", "token", "secret", "apikey", "authorization", "cookie"])) : {};
     const tierRaw = firstDefined(raw.resolvedTier, raw.tier, raw.nativeTier);
     const resolvedTier = tierRaw === 1 || tierRaw === 2 || tierRaw === 3 ? tierRaw : 3;
-    const tiersRaw = isRecord(raw.tiers) ? raw.tiers : {};
-    const registration = isRecord(tiersRaw.tier1) && isRecord(tiersRaw.tier1.registration) ? tiersRaw.tier1.registration : null;
+    const tiersRaw = isRecord2(raw.tiers) ? raw.tiers : {};
+    const registration = isRecord2(tiersRaw.tier1) && isRecord2(tiersRaw.tier1.registration) ? tiersRaw.tier1.registration : null;
     const opencodeVersion = firstDefined(
       deps.opencodeVersion,
       deps.openCodeVersion,
@@ -27214,7 +28649,7 @@ function createRouterContext(deps) {
       typeof raw.openCodeVersion === "string" ? raw.openCodeVersion : void 0,
       registration && typeof registration.version === "string" ? registration.version : void 0
     ) ?? null;
-    const experimentalRaw = isRecord(raw.experimental) ? raw.experimental : {};
+    const experimentalRaw = isRecord2(raw.experimental) ? raw.experimental : {};
     const payload = {
       ...raw,
       version: deps.version ?? PLUGIN_VERSION,
@@ -27288,10 +28723,10 @@ async function assertCollabGroupAuthorized(ctx, groupId, result) {
   if (!ctx.isExplicitAuth) return;
   const records = await ctx.readIndexRecords().catch(() => []);
   const byTask = /* @__PURE__ */ new Map();
-  for (const r2 of records) if (isRecord(r2) && typeof r2.taskId === "string") byTask.set(r2.taskId, r2);
+  for (const r2 of records) if (isRecord2(r2) && typeof r2.taskId === "string") byTask.set(r2.taskId, r2);
   const snap = await ctx.getSnapshotSafe();
   const summaries = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
-  for (const t2 of summaries) if (isRecord(t2) && typeof t2.taskId === "string" && !byTask.has(t2.taskId)) byTask.set(t2.taskId, t2);
+  for (const t2 of summaries) if (isRecord2(t2) && typeof t2.taskId === "string" && !byTask.has(t2.taskId)) byTask.set(t2.taskId, t2);
   const evidenced = /* @__PURE__ */ new Set();
   let unknown2 = false;
   let unauthorized = false;
@@ -27317,9 +28752,9 @@ async function assertCollabGroupAuthorized(ctx, groupId, result) {
     else noteWs(hit.workspaceId);
   };
   const noteEntry = (e2) => {
-    if (!isRecord(e2)) return;
+    if (!isRecord2(e2)) return;
     noteTask(e2.taskId);
-    if (isRecord(e2.from)) noteTask(e2.from.taskId);
+    if (isRecord2(e2.from)) noteTask(e2.from.taskId);
     noteWs(e2.workspaceId);
     noteCwd(e2.cwd);
   };
@@ -27333,7 +28768,7 @@ async function assertCollabGroupAuthorized(ctx, groupId, result) {
       else noteEntry(m3);
     }
   }
-  for (const r2 of records) if (isRecord(r2) && r2.collaborationGroupId === groupId) noteTask(r2.taskId);
+  for (const r2 of records) if (isRecord2(r2) && r2.collaborationGroupId === groupId) noteTask(r2.taskId);
   for (const key of ["entries", "unresolvedQuestions", "questions", "unresolvedBlockers", "blockers"]) {
     const list = result[key];
     if (Array.isArray(list)) list.forEach(noteEntry);
@@ -27342,12 +28777,42 @@ async function assertCollabGroupAuthorized(ctx, groupId, result) {
     throw new ApiError("forbidden_workspace", "Collaboration group workspace is not authorized");
   }
 }
+function sanitizeProjected(value, parent = null, seen = /* @__PURE__ */ new Set()) {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((i3) => sanitizeProjected(i3, parent, seen));
+    const out = {};
+    for (const [k3, c3] of Object.entries(value)) {
+      if (k3 === "__proto__" || k3 === "constructor" || k3 === "prototype") continue;
+      const probe = parent === null ? { [k3]: true } : { [parent]: { [k3]: true } };
+      const key = findForbiddenSecrets(probe).length === 0 ? k3 : `redacted_${k3}`;
+      out[key] = sanitizeProjected(c3, key, seen);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+function detailContract(record2, summary) {
+  const rec = record2 ?? {}, sum = summary ?? {};
+  const raw = rec.structured?.contract ?? sum.structured?.contract ?? rec.contract ?? sum.contract;
+  if (!isRecord2(raw)) return void 0;
+  const bounded = boundContractResult(raw);
+  return bounded ? sanitizeProjected(bounded) : void 0;
+}
 function persistedSafeFields(record2, summary, wsId) {
-  if (summary) return summary;
   const rec = record2 ?? {};
+  const contract = detailContract(record2, summary);
+  const rawWarnings = Array.isArray(rec.warnings) ? rec.warnings : Array.isArray(summary?.warnings) ? summary.warnings : [];
+  const warnings = rawWarnings.filter((w3) => typeof w3 === "string").map((w3) => redactText(w3));
+  const extras = { ...contract ? { contract, structured: { contract } } : {}, warnings };
+  if (summary) return { ...summary, ...extras };
   const omitted = new Set(Array.isArray(rec.tokenPresence?.omitted) ? rec.tokenPresence.omitted : []);
   const f3 = (n2) => omitted.has(n2) ? null : finiteOrNull(rec.tokens?.[n2]);
   return {
+    ...extras,
     taskId: rec.taskId ?? null,
     workspaceId: wsId(rec),
     role: rec.role ?? null,
@@ -27404,6 +28869,8 @@ function buildTaskDetailPayload(ctx, taskId, t2) {
   const persisted = persistedSafeFields(t2.record, t2.summary, ctx.workspaceIdForRecord);
   const src = t2.summary ?? t2.record ?? {};
   const hints = buildTaskHints(taskId);
+  const contract = isRecord2(persisted.contract) ? persisted.contract : void 0;
+  const warnings = Array.isArray(persisted.warnings) ? persisted.warnings : [];
   return {
     taskId,
     workspaceId: t2.workspaceId ?? persisted.workspaceId ?? null,
@@ -27412,6 +28879,8 @@ function buildTaskDetailPayload(ctx, taskId, t2) {
     persisted,
     liveTask: t2.live,
     live: t2.live,
+    ...contract ? { contract, structured: { contract } } : {},
+    warnings,
     lineage: {
       batchId: src.batchId ?? null,
       batchItemId: src.batchItemId ?? null,
@@ -27438,7 +28907,8 @@ function buildTaskDetailPayload(ctx, taskId, t2) {
 
 // src/control-center/export/json.ts
 var WIN_ABS_PATH_RE3 = /\b[A-Za-z]:\\[^\s"'`)\],;]*/g;
-var POSIX_ABS_PATH_RE3 = /(?:^|(?<=[\s"'`(\[=:]))\/[^\s"'`)\],;]+/g;
+var WIN_UNC_PATH_RE3 = /\\\\[^\s"'`)\],;]+/g;
+var POSIX_ABS_PATH_RE3 = /(?<![A-Za-z0-9_./:~-])\/[^\s"'`)\],;]+/g;
 var FORBIDDEN_T4_KEYS = /* @__PURE__ */ new Set([
   "password",
   "passwd",
@@ -27561,6 +29031,7 @@ function scrubString(text, includeT2) {
   if (includeT2) return sanitizeFeedbackText(text);
   let out = redactText(text);
   out = out.replace(WIN_ABS_PATH_RE3, "<path>");
+  out = out.replace(WIN_UNC_PATH_RE3, "<path>");
   out = out.replace(POSIX_ABS_PATH_RE3, "<path>");
   return out;
 }
@@ -27698,6 +29169,34 @@ function applyExportScopeFilter(snapshot, scope) {
   const joinFiltered = (taskId) => !batch && !skill && !attemptModel && !attemptStatus || !originalTaskIds.has(String(taskId)) || keptTaskIds.has(String(taskId));
   const liveTasks = filterList(source.liveTasks, (t2) => liveMatches(t2) && joinFiltered(t2.taskId));
   const keptLiveIds = new Set(liveTasks.map((t2) => String(t2.taskId)));
+  const batches = Array.isArray(source.batches) ? filterBatchManifests(
+    source.batches,
+    (m3) => {
+      if (ws && m3.workspaceId !== ws) return false;
+      if (instance && m3.instanceId !== instance) return false;
+      if (batch && m3.batchId !== batch) return false;
+      if (cutoff !== null) {
+        const at = recordTime(m3, ["finishedAt", "updatedAt", "createdAt"]);
+        if (at === null || at < cutoff) return false;
+      }
+      return true;
+    },
+    (item, m3) => {
+      if (ws && (item.workspaceId ?? m3.workspaceId) !== ws) return false;
+      if (instance && m3.instanceId !== instance) return false;
+      if (role && item.role !== role) return false;
+      if (model && !exportModelMatches(item.modelUsed ?? null, null, model)) return false;
+      if (status && !exportStatusMatches(item.status, status)) return false;
+      if (cutoff !== null) {
+        const at = recordTime(item, ["finishedAt", "startedAt"]) ?? recordTime(m3, ["createdAt"]);
+        if (at !== null && at < cutoff) return false;
+      }
+      if (needle && !haystackMatches([item.itemId, item.taskId, item.role, item.modelUsed, item.status, item.errorCategory, item.errorExcerpt])) return false;
+      if ((skill || attemptModel || attemptStatus) && typeof item.taskId !== "string") return false;
+      if ((batch || skill || attemptModel || attemptStatus) && typeof item.taskId === "string" && originalTaskIds.has(item.taskId) && !keptTaskIds.has(item.taskId)) return false;
+      return true;
+    }
+  ) : void 0;
   const leases = filterList(source.leases, (l3) => {
     if (ws && l3.workspaceId !== ws) return false;
     if (instance && l3.ownerInstanceId !== instance && l3.instanceId !== instance) return false;
@@ -27734,6 +29233,7 @@ function applyExportScopeFilter(snapshot, scope) {
   const attention = attentionSrc?.filter((x3) => isExportRecord(x3) && (keptTaskIds.has(String(x3.taskId)) || keptLiveIds.has(String(x3.taskId))));
   const hotCount = tasks.filter((t2) => t2.storageTier === "hot").length;
   const next = { ...source, tasks, liveTasks, leases, instances, workspaces };
+  if (batches !== void 0) next.batches = batches;
   if (Array.isArray(source.taskSummaries)) next.taskSummaries = taskSummaries;
   if (attention !== void 0) {
     next.attention = attention;
@@ -28498,7 +29998,9 @@ function createControlCenterRouter(deps = {}) {
     } catch {
       count = 0;
     }
-    if (count >= 8) throw new ApiError("rate_limited", "Too many SSE clients", true);
+    const configured = Number(deps.maxSseClients ?? deps.maxClients ?? 8);
+    const maxClients = Number.isFinite(configured) && configured > 0 ? Math.trunc(configured) : 8;
+    if (count >= maxClients) throw new ApiError("rate_limited", "Too many SSE clients", true);
     const direct = await callFirstDefinedFn([deps.handleEvents, deps.handleSse, deps.subscribeEvents], ["handleSseRequest", "handleRequest", "connect", "handleConnection", "addClient"], [req, res]);
     let handled = direct.found && (direct.value === true || res.headersSent === true);
     if (!handled && watcher) {
@@ -28631,8 +30133,8 @@ function createControlCenterRouter(deps = {}) {
       };
       let draft;
       const via = await callFirstDefinedFn([deps.buildFeedbackDraft, deps.getFeedbackDraft, deps.feedbackDraft], [], [common]);
-      if (via.found && isRecord(via.value)) draft = via.value;
-      else if (isRecord(deps.feedbackDraft)) draft = deps.feedbackDraft;
+      if (via.found && isRecord2(via.value)) draft = via.value;
+      else if (isRecord2(deps.feedbackDraft)) draft = deps.feedbackDraft;
       else if (dataDir) draft = buildFeedbackDraft({ ...common, runLogs: deps.runLogs ?? new RunLogStore(dataDir) });
       else throw new ApiError("source_unavailable", "Feedback source is unavailable", true);
       const prefilledIssueUrl = typeof draft.title === "string" && Array.isArray(draft.labels) && typeof draft.body === "string" ? buildPrefilledIssueUrl(draft.title, draft.labels, draft.body) : draft.prefilledIssueUrl;
@@ -28690,7 +30192,7 @@ function createControlCenterRouter(deps = {}) {
         else if (typeof deps.readTaskLogPage === "function") page = await deps.readTaskLogPage(runsDir, taskId, opts);
         else if (runsDir) page = readTaskLogPage(runsDir, taskId, opts);
         else throw new ApiError("source_unavailable", "Log source is unavailable", true);
-        if (!isRecord(page)) throw new ApiError("source_unavailable", "Log source is unavailable", true);
+        if (!isRecord2(page)) throw new ApiError("source_unavailable", "Log source is unavailable", true);
         sendProjectedJson(res, { ...page, taskId });
         return true;
       }
@@ -28715,7 +30217,7 @@ function createControlCenterRouter(deps = {}) {
           worktreeInspectorLazy ??= createWorktreeInspector();
           result = await worktreeInspectorLazy.inspect(taskId, worktreePath, { refresh });
         }
-        if (!isRecord(result)) throw new ApiError("source_unavailable", "Worktree status is unavailable", true);
+        if (!isRecord2(result)) throw new ApiError("source_unavailable", "Worktree status is unavailable", true);
         sendProjectedJson(res, { ...result, taskId, worktreeStatus: result, cached: result.cached ?? false });
         return true;
       }
@@ -28731,7 +30233,7 @@ function createControlCenterRouter(deps = {}) {
         const cwd = typeof t2.record?.cwd === "string" ? t2.record.cwd : typeof t2.record?.lockRoot === "string" ? t2.record.lockRoot : "";
         const fn = typeof deps.inspectEvidenceFreshness === "function" ? deps.inspectEvidenceFreshness : typeof deps.evidenceFreshness === "function" ? deps.evidenceFreshness : inspectEvidenceFreshness;
         const result = await fn(cwd, record2);
-        if (!isRecord(result)) throw new ApiError("source_unavailable", "Evidence freshness is unavailable", true);
+        if (!isRecord2(result)) throw new ApiError("source_unavailable", "Evidence freshness is unavailable", true);
         sendProjectedJson(res, { ...result, taskId });
         return true;
       }
@@ -28747,7 +30249,7 @@ function createControlCenterRouter(deps = {}) {
         collabReaderLazy ??= createCollabReader(runsDir);
         result = collabReaderLazy.readGroup(groupId);
       } else throw new ApiError("source_unavailable", "Collaboration source is unavailable", true);
-      if (!isRecord(result)) throw new ApiError("source_unavailable", "Collaboration source is unavailable", true);
+      if (!isRecord2(result)) throw new ApiError("source_unavailable", "Collaboration source is unavailable", true);
       await assertCollabGroupAuthorized(ctx, groupId, result);
       sendProjectedJson(res, result);
       return true;
@@ -28787,7 +30289,7 @@ function createControlCenterRouter(deps = {}) {
         if (!resolver) throw new ApiError("native_unavailable", "Native session source is unavailable", true);
         const raw = await callFirstMethod(resolver, ["getSessionContextUsage", "getContextUsage", "getUsage", "sessionUsage", "usage"], [sessionId]);
         const projected = applyUsageLimitGuard(raw);
-        sendProjectedJson(res, isRecord(projected) && !("sessionId" in projected) ? normalizeNativeResult(projected, sessionId) : projected);
+        sendProjectedJson(res, isRecord2(projected) && !("sessionId" in projected) ? normalizeNativeResult(projected, sessionId) : projected);
         return true;
       }
       return false;
@@ -28825,178 +30327,8 @@ function createControlCenterRouter(deps = {}) {
 }
 
 // src/control-center/snapshot/watcher.ts
-import fs18 from "node:fs";
-import path18 from "node:path";
-
-// src/control-center/snapshot/diff.ts
-var DELTA_RING_MAX_DELTAS = 256;
-var DELTA_RING_MAX_BYTES = 512 * 1024;
-function leaseKey(lease) {
-  return lease.leaseId ?? `${lease.taskId}:${lease.ownerInstanceId}:${lease.acquiredAt}:${lease.ownerPid ?? ""}`;
-}
-function stableStringify(value) {
-  try {
-    return JSON.stringify(value) ?? "null";
-  } catch {
-    return String(value);
-  }
-}
-function diffById(prev, next, keyOf) {
-  const prevMap = /* @__PURE__ */ new Map();
-  for (const item of prev) prevMap.set(keyOf(item), item);
-  const nextKeys = /* @__PURE__ */ new Set();
-  const upserts = [];
-  for (const item of next) {
-    const key = keyOf(item);
-    nextKeys.add(key);
-    const before = prevMap.get(key);
-    if (before === void 0 || stableStringify(before) !== stableStringify(item)) {
-      upserts.push(item);
-    }
-  }
-  const removals = [...prevMap.keys()].filter((k3) => !nextKeys.has(k3)).sort();
-  return { upserts, removals };
-}
-function emptyDeltaLike(next) {
-  const taskDelta = diffById([], next.tasks, (t2) => t2.taskId);
-  const liveDelta = diffById([], next.liveTasks, (t2) => t2.taskId);
-  const instDelta = diffById([], next.instances, (i3) => i3.instanceId);
-  const leaseDelta = diffById([], next.leases, leaseKey);
-  const wsDelta = diffById([], next.workspaces, (w3) => w3.workspaceId);
-  return assemble(next, null, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta);
-}
-function assemble(next, prevSeq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta) {
-  const changedTaskIds = [.../* @__PURE__ */ new Set([...taskDelta.upserts.map((t2) => t2.taskId), ...taskDelta.removals])].sort();
-  const changedInstanceIds = [.../* @__PURE__ */ new Set([...instDelta.upserts.map((i3) => i3.instanceId), ...instDelta.removals])].sort();
-  void prevSeq;
-  return {
-    resyncRequired: false,
-    taskUpserts: taskDelta.upserts,
-    tasksUpserted: taskDelta.upserts,
-    upsertedTasks: taskDelta.upserts,
-    taskRemovals: taskDelta.removals,
-    tasksRemoved: taskDelta.removals,
-    removedTaskIds: taskDelta.removals,
-    liveTaskUpserts: liveDelta.upserts,
-    liveTasksUpserted: liveDelta.upserts,
-    liveTaskRemovals: liveDelta.removals,
-    liveTasksRemoved: liveDelta.removals,
-    instanceUpserts: instDelta.upserts,
-    instancesUpserted: instDelta.upserts,
-    instanceRemovals: instDelta.removals,
-    instancesRemoved: instDelta.removals,
-    leaseUpserts: leaseDelta.upserts,
-    leasesUpserted: leaseDelta.upserts,
-    leaseRemovals: leaseDelta.removals,
-    leasesRemoved: leaseDelta.removals,
-    workspaceUpserts: wsDelta.upserts,
-    workspacesUpserted: wsDelta.upserts,
-    workspaceRemovals: wsDelta.removals,
-    attention: next.attention,
-    retentionStats: next.retentionStats,
-    counts: next.counts,
-    changedTaskIds,
-    changedInstanceIds,
-    meta: {
-      changedTasks: taskDelta.upserts.length + taskDelta.removals.length,
-      changedLiveTasks: liveDelta.upserts.length + liveDelta.removals.length,
-      changedInstances: instDelta.upserts.length + instDelta.removals.length,
-      changedLeases: leaseDelta.upserts.length + leaseDelta.removals.length
-    }
-  };
-}
-function computeSnapshotDelta(prev, next) {
-  if (!prev) {
-    return { seq: next.seq, prevSeq: null, asOf: next.asOf, ...emptyDeltaLike(next) };
-  }
-  const taskDelta = diffById(prev.tasks ?? [], next.tasks ?? [], (t2) => t2.taskId);
-  const liveDelta = diffById(prev.liveTasks ?? [], next.liveTasks ?? [], (t2) => t2.taskId);
-  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i3) => i3.instanceId);
-  const leaseDelta = diffById(prev.leases ?? [], next.leases ?? [], leaseKey);
-  const wsDelta = diffById(prev.workspaces ?? [], next.workspaces ?? [], (w3) => w3.workspaceId);
-  return {
-    seq: next.seq,
-    prevSeq: prev.seq,
-    asOf: next.asOf,
-    ...assemble(next, prev.seq, taskDelta, liveDelta, instDelta, leaseDelta, wsDelta)
-  };
-}
-var DeltaRingBuffer = class {
-  #maxDeltas;
-  #maxBytes;
-  #deltas = [];
-  #bytes = 0;
-  #latestSeq = 0;
-  constructor(maxDeltas = DELTA_RING_MAX_DELTAS, maxBytes = DELTA_RING_MAX_BYTES) {
-    this.#maxDeltas = Math.max(1, Math.trunc(maxDeltas));
-    this.#maxBytes = Math.max(1, Math.trunc(maxBytes));
-  }
-  get size() {
-    return this.#deltas.length;
-  }
-  get bytes() {
-    return this.#bytes;
-  }
-  get latestSeq() {
-    return this.#latestSeq;
-  }
-  get floorSeq() {
-    return this.#deltas[0]?.seq ?? this.#latestSeq + 1;
-  }
-  get oldestSeq() {
-    return this.floorSeq;
-  }
-  push(delta) {
-    const bytes = Buffer.byteLength(JSON.stringify(delta), "utf8");
-    this.#latestSeq = Math.max(this.#latestSeq, delta.seq);
-    if (bytes > this.#maxBytes) return;
-    this.#deltas.push(delta);
-    this.#bytes += bytes;
-    while (this.#deltas.length > this.#maxDeltas || this.#bytes > this.#maxBytes) {
-      const evicted = this.#deltas.shift();
-      if (!evicted) break;
-      this.#bytes -= Buffer.byteLength(JSON.stringify(evicted), "utf8");
-    }
-    if (this.#bytes < 0) this.#bytes = 0;
-  }
-  append(delta) {
-    this.push(delta);
-  }
-  replay(lastEventId) {
-    if (!Number.isFinite(lastEventId) || lastEventId < 0) return { resyncRequired: true, deltas: [] };
-    if (lastEventId > this.#latestSeq) return { resyncRequired: true, deltas: [] };
-    if (lastEventId === this.#latestSeq) return { resyncRequired: false, deltas: [] };
-    const needed = lastEventId + 1;
-    if (this.#deltas.length === 0) return { resyncRequired: true, deltas: [] };
-    if ((this.#deltas[0]?.seq ?? Number.POSITIVE_INFINITY) > needed) {
-      return { resyncRequired: true, deltas: [] };
-    }
-    const missed = this.#deltas.filter((d3) => d3.seq > lastEventId);
-    for (let i3 = 0; i3 < missed.length; i3++) {
-      if (missed[i3]?.seq !== needed + i3) return { resyncRequired: true, deltas: [] };
-    }
-    if (missed.length === 0 || missed[missed.length - 1]?.seq !== this.#latestSeq) {
-      return { resyncRequired: true, deltas: [] };
-    }
-    return { resyncRequired: false, deltas: missed };
-  }
-  since(lastEventId) {
-    return this.replay(lastEventId);
-  }
-  getSince(lastEventId) {
-    return this.replay(lastEventId);
-  }
-  clear() {
-    this.#deltas = [];
-    this.#bytes = 0;
-  }
-  reset(latestSeq = 0) {
-    this.clear();
-    this.#latestSeq = Math.max(0, Math.trunc(latestSeq));
-  }
-};
-
-// src/control-center/snapshot/watcher.ts
+import fs21 from "node:fs";
+import path20 from "node:path";
 var WATCHER_MAX_CLIENTS = 8;
 var WATCHER_DEBOUNCE_MS = 150;
 var WATCHER_MAX_WAIT_MS = 500;
@@ -29015,8 +30347,10 @@ function parseLastEventId(value) {
   return null;
 }
 function stripVolatile(snapshot) {
-  const { seq: _seq, asOf: _asOf, resync: _resync, ...rest } = snapshot;
-  return rest;
+  const { seq: _seq, asOf: _asOf, resync: _resync, sources, ...rest } = snapshot;
+  if (!sources || typeof sources !== "object") return rest;
+  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a3, ...stable } = sources;
+  return Object.keys(stable).length > 0 ? { ...rest, sources: stable } : rest;
 }
 function createSnapshotWatcher(opts) {
   if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) {
@@ -29219,6 +30553,7 @@ data: ${data}
       current = { ...built, seq: seqCounter };
       currentJson = JSON.stringify(stripVolatile(current));
       ring.reset(seqCounter);
+      if (clients.size > 0) broadcast("snapshot", current.seq, current);
       return current;
     }
     const nextVolatile = JSON.stringify(stripVolatile(built));
@@ -29250,7 +30585,7 @@ data: ${data}
     }
     const run = (async () => {
       let result = await refreshOnce();
-      if (refreshQueued && !closed) {
+      while (refreshQueued && !closed) {
         refreshQueued = false;
         result = await refreshOnce();
       }
@@ -29287,21 +30622,27 @@ data: ${data}
       if (typeof maxWaitTimer.unref === "function") maxWaitTimer.unref();
     }
   };
-  const onFsEvent = (_eventType, filename) => {
-    if (closed) return;
-    const name = filename ? String(filename) : "";
-    if (name.includes(".tmp.") || name.endsWith(".lock")) return;
-    scheduleRefresh();
-  };
-  for (const dir of [path18.join(dataDir, "runs"), path18.join(dataDir, "locks")]) {
+  let batchesWatched = false;
+  const watchDir = (dir) => {
     try {
-      const handle = fs18.watch(dir, { persistent: false }, onFsEvent);
+      const handle = fs21.watch(dir, { persistent: false }, onFsEvent);
       handle.on("error", () => {
       });
       handles.push(handle);
+      return true;
     } catch {
+      return false;
     }
-  }
+  };
+  const onFsEvent = (_eventType, filename) => {
+    if (closed) return;
+    const name = filename ? String(filename) : "";
+    if (name.endsWith(".tmp") || name.includes(".tmp.") || name.endsWith(".lock")) return;
+    if (name === "batches" && !batchesWatched) batchesWatched = watchDir(path20.join(dataDir, "runs", "batches"));
+    scheduleRefresh();
+  };
+  for (const dir of [path20.join(dataDir, "runs"), path20.join(dataDir, "locks")]) watchDir(dir);
+  batchesWatched = watchDir(path20.join(dataDir, "runs", "batches"));
   const setSseHeaders = (res) => {
     try {
       res.statusCode = 200;
@@ -29331,6 +30672,23 @@ data: ${data}
     if (clients.size >= maxClients) return false;
     if (!current) await refresh();
     if (closed || clients.size >= maxClients) return false;
+    if (!current) {
+      const body = JSON.stringify({ error: { code: "source_unavailable", message: "Snapshot is not ready", retryable: true } });
+      try {
+        res.statusCode = 503;
+        if (typeof res.setHeader === "function") {
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("Retry-After", "2");
+        }
+      } catch {
+      }
+      try {
+        res.end(body);
+      } catch {
+      }
+      return true;
+    }
     setSseHeaders(res);
     const client = {
       res,
@@ -29386,7 +30744,7 @@ data: ${JSON.stringify({ ...snapshot, resync: true })}
     } else {
       writeClient(client, `event: snapshot
 id: ${snapshot.seq}
-data: ${JSON.stringify(snapshot)}
+data: ${JSON.stringify({ ...snapshot, resync: true })}
 
 `);
     }
@@ -29573,17 +30931,17 @@ function formatControlCenterHelp(version2 = PLUGIN_VERSION) {
 var controlCenterHelp = formatControlCenterHelp;
 function hasMarker(dir) {
   try {
-    return fs19.existsSync(path19.join(dir, "runs", "index.json")) || fs19.existsSync(path19.join(dir, "config.json"));
+    return fs22.existsSync(path21.join(dir, "runs", "index.json")) || fs22.existsSync(path21.join(dir, "config.json"));
   } catch {
     return false;
   }
 }
 function ensurePrivateDataDir(dir) {
-  const existed = fs19.existsSync(dir);
-  fs19.mkdirSync(dir, { recursive: true, mode: 448 });
+  const existed = fs22.existsSync(dir);
+  fs22.mkdirSync(dir, { recursive: true, mode: 448 });
   if (!existed && process.platform !== "win32") {
     try {
-      fs19.chmodSync(dir, 448);
+      fs22.chmodSync(dir, 448);
     } catch {
     }
   }
@@ -29592,25 +30950,25 @@ function resolveDataDir(opts = {}) {
   const o3 = typeof opts === "string" ? { explicit: opts } : opts;
   const env = o3.env ?? process.env;
   const explicit = o3.explicit ?? o3.dataDir ?? o3.cliDataDir;
-  if (explicit?.trim()) return path19.resolve(explicit.trim());
+  if (explicit?.trim()) return path21.resolve(explicit.trim());
   const envDir = env.AOM_DATA_DIR?.trim() || env.PLUGIN_DATA?.trim();
-  if (envDir) return path19.resolve(envDir);
+  if (envDir) return path21.resolve(envDir);
   const home = o3.homeDir ?? o3.home ?? (env !== process.env && env.HOME?.trim() ? env.HOME.trim() : os3.homedir());
-  const geminiDir = path19.join(home, ".gemini", "antigravity-cli", "plugin_data", "agy-opencode-maestro");
+  const geminiDir = path21.join(home, ".gemini", "antigravity-cli", "plugin_data", "agy-opencode-maestro");
   if (hasMarker(geminiDir)) return geminiDir;
-  const configDir = path19.join(home, ".config", "agy-opencode-maestro");
+  const configDir = path21.join(home, ".config", "agy-opencode-maestro");
   if (hasMarker(configDir)) return configDir;
-  const xdgDir = path19.join(env.XDG_DATA_HOME?.trim() || path19.join(home, ".local", "share"), "agy-opencode-maestro");
+  const xdgDir = path21.join(env.XDG_DATA_HOME?.trim() || path21.join(home, ".local", "share"), "agy-opencode-maestro");
   if (hasMarker(xdgDir)) return xdgDir;
   const cwd = o3.cwd ?? process.cwd();
-  if (hasMarker(cwd)) return path19.resolve(cwd);
+  if (hasMarker(cwd)) return path21.resolve(cwd);
   return geminiDir;
 }
 var resolveControlCenterDataDir = resolveDataDir;
 var discoverDataDir = resolveDataDir;
 function readJsonFile(p3) {
   try {
-    const v3 = JSON.parse(fs19.readFileSync(p3, "utf8"));
+    const v3 = JSON.parse(fs22.readFileSync(p3, "utf8"));
     return v3 && typeof v3 === "object" ? v3 : null;
   } catch {
     return null;
@@ -29620,7 +30978,7 @@ function checkControlCenterCmdline(pid) {
   if (process.platform === "win32") return "unverifiable";
   if (process.platform === "linux") {
     try {
-      const raw = fs19.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+      const raw = fs22.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
       if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
     } catch {
     }
@@ -29643,19 +31001,19 @@ function isReclaimableControlCenterLock(info) {
 }
 function writePrivateReissueKey(filePath, secret) {
   try {
-    const st = fs19.lstatSync(filePath);
-    if (st.isSymbolicLink() || !st.isFile()) fs19.unlinkSync(filePath);
+    const st = fs22.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) fs22.unlinkSync(filePath);
   } catch {
   }
   try {
-    fs19.unlinkSync(filePath);
+    fs22.unlinkSync(filePath);
   } catch {
   }
-  fs19.writeFileSync(filePath, `${secret}
+  fs22.writeFileSync(filePath, `${secret}
 `, { mode: 384 });
   if (process.platform !== "win32") {
     try {
-      fs19.chmodSync(filePath, 384);
+      fs22.chmodSync(filePath, 384);
     } catch {
     }
   }
@@ -29713,7 +31071,7 @@ async function startControlCenter(opts = {}) {
   const cli = opts.argv ? parseControlCenterArgs(opts.argv) : null;
   if (cli?.help) throw new Error("help requested");
   const cwd = opts.cwd ?? process.cwd();
-  const dataDir = path19.resolve(opts.dataDir ?? cli?.dataDir ?? resolveDataDir({ env, homeDir: opts.homeDir, cwd }));
+  const dataDir = path21.resolve(opts.dataDir ?? cli?.dataDir ?? resolveDataDir({ env, homeDir: opts.homeDir, cwd }));
   const explicitRoots = [
     ...Array.isArray(opts.workspace) ? opts.workspace : opts.workspace ? [opts.workspace] : [],
     ...opts.workspaces ?? [],
@@ -29738,8 +31096,8 @@ async function startControlCenter(opts = {}) {
   });
   const resolvedHost = assertLoopbackHost(opts.host ?? cli?.host ?? "127.0.0.1");
   ensurePrivateDataDir(dataDir);
-  const lockPath = path19.join(dataDir, "control-center.lock");
-  const discoveryPath = path19.join(dataDir, "control-center.json");
+  const lockPath = path21.join(dataDir, "control-center.lock");
+  const discoveryPath = path21.join(dataDir, "control-center.json");
   const lockRaw = readJsonFile(lockPath);
   const discRaw = readJsonFile(discoveryPath);
   const lockPid = typeof lockRaw?.pid === "number" && Number.isInteger(lockRaw.pid) ? lockRaw.pid : null;
@@ -29765,8 +31123,8 @@ async function startControlCenter(opts = {}) {
     const pid = readJsonFile(lockPath)?.pid;
     throw new ControlCenterAlreadyRunningError(dataDir, typeof disc?.url === "string" ? disc.url : null, typeof pid === "number" ? pid : null);
   }
-  const reissueKeyPath = path19.join(dataDir, "control-center.reissue-key");
-  const requestedSecret = opts.reissueSecret === void 0 ? crypto9.randomBytes(32).toString("hex") : opts.reissueSecret;
+  const reissueKeyPath = path21.join(dataDir, "control-center.reissue-key");
+  const requestedSecret = opts.reissueSecret === void 0 ? crypto10.randomBytes(32).toString("hex") : opts.reissueSecret;
   const reissueSecretText = requestedSecret === null ? null : Buffer.isBuffer(requestedSecret) ? requestedSecret.toString("hex") : String(requestedSecret).trim();
   let serverReissueSecret = reissueSecretText;
   if (reissueSecretText) {
@@ -29776,65 +31134,86 @@ async function startControlCenter(opts = {}) {
       serverReissueSecret = null;
     }
   }
-  const indexReader = opts.indexReader ?? createIndexReader(dataDir);
-  const getRecords = () => {
-    try {
-      const r2 = indexReader;
-      const res = typeof r2.readRecords === "function" ? r2.readRecords() : typeof r2.read === "function" ? r2.read() : [];
-      return Array.isArray(res) ? res : res && Array.isArray(res.records) ? res.records : [];
-    } catch {
-      return [];
+  let watcher;
+  let router;
+  let serverHandle;
+  try {
+    const indexReader = opts.indexReader ?? createIndexReader(dataDir);
+    const getRecords = () => {
+      try {
+        const r2 = indexReader;
+        const res = typeof r2.readRecords === "function" ? r2.readRecords() : typeof r2.read === "function" ? r2.read() : [];
+        return Array.isArray(res) ? res : res && Array.isArray(res.records) ? res.records : [];
+      } catch {
+        return [];
+      }
+    };
+    const providedAuthorizer = opts.authorizer ?? opts.workspaceAuthorizer;
+    const snapshotAuthorizer = providedAuthorizer ?? (explicitRoots.length > 0 ? new WorkspaceAuthorizer(explicitRoots) : createDerivedAuthorizer(getRecords));
+    const routerAuthorizer = providedAuthorizer ?? (explicitRoots.length > 0 ? snapshotAuthorizer : void 0);
+    const safeLeases = () => {
+      try {
+        return readActiveLeases(dataDir);
+      } catch {
+        return [];
+      }
+    };
+    const buildFn = typeof opts.buildSnapshot === "function" ? opts.buildSnapshot : typeof opts.getSnapshot === "function" ? opts.getSnapshot : () => buildSnapshot({ dataDir, authorizer: snapshotAuthorizer, leases: safeLeases(), explicitWorkspace: explicitRoots.length > 0 || providedAuthorizer != null });
+    watcher = opts.watcher ?? createSnapshotWatcher({ dataDir, buildFn, ...opts.maxSseClients ? { maxClients: opts.maxSseClients } : {} });
+    const nativeResolver = opts.nativeResolver ?? opts.nativeSessionResolver ?? new NativeSessionResolver({ dataDir, env });
+    const configReader = opts.configReader ?? opts.doctorReader ?? opts.configDoctorReader ?? createConfigAndDoctorReader({ dataDir, resolver: opts.doctorResolver ?? nativeResolver });
+    const routerDeps = {
+      ...opts,
+      dataDir,
+      watcher,
+      snapshotWatcher: watcher,
+      authorizer: routerAuthorizer,
+      nativeResolver,
+      nativeSessionResolver: nativeResolver,
+      configReader,
+      doctorReader: configReader,
+      indexReader,
+      buildSnapshot: buildFn,
+      version: version2,
+      protocolVersion
+    };
+    if (explicitRoots.length > 0) routerDeps.workspaceRoots = explicitRoots;
+    router = createControlCenterRouter(routerDeps);
+    serverHandle = createControlCenterServer({
+      ...opts.auth ? { auth: opts.auth } : {},
+      ...opts.authOptions ? { authOptions: opts.authOptions } : {},
+      issueBootstrapOnCreate: opts.issueBootstrapOnCreate ?? true,
+      handleApi: router,
+      assets: opts.assets ?? loadControlCenterAssets({ dir: path21.dirname(fileURLToPath2(import.meta.url)) }),
+      ...opts.indexHtml ? { indexHtml: opts.indexHtml } : {},
+      allowHosts,
+      host: resolvedHost,
+      port,
+      ...socketPath ? { socketPath: path21.resolve(socketPath) } : {},
+      idleTimeoutMs: 0,
+      version: version2,
+      protocolVersion,
+      ...opts.instanceId ? { instanceId: opts.instanceId } : {},
+      ...opts.now ? { now: opts.now } : {},
+      reissueSecret: serverReissueSecret
+    });
+  } catch (err) {
+    if (watcher) {
+      try {
+        await watcher.close();
+      } catch {
+      }
     }
-  };
-  const providedAuthorizer = opts.authorizer ?? opts.workspaceAuthorizer;
-  const snapshotAuthorizer = providedAuthorizer ?? (explicitRoots.length > 0 ? new WorkspaceAuthorizer(explicitRoots) : createDerivedAuthorizer(getRecords));
-  const routerAuthorizer = providedAuthorizer ?? (explicitRoots.length > 0 ? snapshotAuthorizer : void 0);
-  const safeLeases = () => {
     try {
-      return readActiveLeases(dataDir);
+      if (reissueSecretText && fs22.readFileSync(reissueKeyPath, "utf8").trim() === reissueSecretText) fs22.unlinkSync(reissueKeyPath);
     } catch {
-      return [];
     }
-  };
-  const buildFn = typeof opts.buildSnapshot === "function" ? opts.buildSnapshot : typeof opts.getSnapshot === "function" ? opts.getSnapshot : () => buildSnapshot({ dataDir, authorizer: snapshotAuthorizer, leases: safeLeases(), explicitWorkspace: explicitRoots.length > 0 || providedAuthorizer != null });
-  const watcher = opts.watcher ?? createSnapshotWatcher({ dataDir, buildFn, ...opts.maxSseClients ? { maxClients: opts.maxSseClients } : {} });
-  const nativeResolver = opts.nativeResolver ?? opts.nativeSessionResolver ?? new NativeSessionResolver({ dataDir, env });
-  const configReader = opts.configReader ?? opts.doctorReader ?? opts.configDoctorReader ?? createConfigAndDoctorReader({ dataDir, resolver: opts.doctorResolver ?? nativeResolver });
-  const routerDeps = {
-    ...opts,
-    dataDir,
-    watcher,
-    snapshotWatcher: watcher,
-    authorizer: routerAuthorizer,
-    nativeResolver,
-    nativeSessionResolver: nativeResolver,
-    configReader,
-    doctorReader: configReader,
-    indexReader,
-    buildSnapshot: buildFn,
-    version: version2,
-    protocolVersion
-  };
-  if (explicitRoots.length > 0) routerDeps.workspaceRoots = explicitRoots;
-  const router = createControlCenterRouter(routerDeps);
-  const serverHandle = createControlCenterServer({
-    ...opts.auth ? { auth: opts.auth } : {},
-    ...opts.authOptions ? { authOptions: opts.authOptions } : {},
-    issueBootstrapOnCreate: opts.issueBootstrapOnCreate ?? true,
-    handleApi: router,
-    assets: opts.assets ?? loadControlCenterAssets({ dir: path19.dirname(fileURLToPath2(import.meta.url)) }),
-    ...opts.indexHtml ? { indexHtml: opts.indexHtml } : {},
-    allowHosts,
-    host: resolvedHost,
-    port,
-    ...socketPath ? { socketPath: path19.resolve(socketPath) } : {},
-    idleTimeoutMs: 0,
-    version: version2,
-    protocolVersion,
-    ...opts.instanceId ? { instanceId: opts.instanceId } : {},
-    ...opts.now ? { now: opts.now } : {},
-    reissueSecret: serverReissueSecret
-  });
+    try {
+      releaseIndexLock(lock);
+    } catch {
+    }
+    throw err;
+  }
   let idleTimer = null;
   let closePromise = null;
   let signalHandler = null;
@@ -29857,11 +31236,11 @@ async function startControlCenter(opts = {}) {
     }
     try {
       const d3 = readJsonFile(discoveryPath);
-      if (!d3 || d3.pid === process.pid) fs19.unlinkSync(discoveryPath);
+      if (!d3 || d3.pid === process.pid) fs22.unlinkSync(discoveryPath);
     } catch {
     }
     try {
-      if (reissueSecretText && fs19.readFileSync(reissueKeyPath, "utf8").trim() === reissueSecretText) fs19.unlinkSync(reissueKeyPath);
+      if (reissueSecretText && fs22.readFileSync(reissueKeyPath, "utf8").trim() === reissueSecretText) fs22.unlinkSync(reissueKeyPath);
     } catch {
     }
     try {
@@ -29876,7 +31255,7 @@ async function startControlCenter(opts = {}) {
     bootstrapCode: serverHandle.bootstrapCode,
     url: null,
     port: null,
-    socketPath: socketPath ? path19.resolve(socketPath) : null,
+    socketPath: socketPath ? path21.resolve(socketPath) : null,
     dataDir,
     workspaceRoots: explicitRoots,
     workspaces: explicitRoots,
@@ -30001,8 +31380,8 @@ async function main(argv = process.argv.slice(2), runtime = {}) {
     return 1;
   }
 }
-var entryPath = process.argv[1] ? path19.resolve(process.argv[1]) : "";
-var isMain = entryPath.length > 0 && path19.resolve(entryPath) === path19.resolve(fileURLToPath2(import.meta.url));
+var entryPath = process.argv[1] ? path21.resolve(process.argv[1]) : "";
+var isMain = entryPath.length > 0 && path21.resolve(entryPath) === path21.resolve(fileURLToPath2(import.meta.url));
 if (isMain) void (async () => {
   const code = await main();
   if (code !== 0) process.exit(code);

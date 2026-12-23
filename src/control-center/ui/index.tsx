@@ -5,10 +5,11 @@
 import { useEffect, useState } from "preact/hooks";
 import { render } from "preact";
 import type { JSX } from "preact";
-import { ApiError, apiFetch, connectEventStream, setCsrfToken } from "./api.js";
+import { ApiError, apiFetch, clearCsrfToken, connectEventStream, setCsrfToken } from "./api.js";
 import type { ConnectionState } from "./api.js";
-import { buildHash, getCurrentRoute, navigate, subscribeToRoute } from "./router.js";
+import { buildHash, getCurrentRoute, hasInAppHistory, navigate, subscribeToRoute } from "./router.js";
 import type { Route } from "./router.js";
+import { createInFlightCoalescer } from "./live-refresh.js";
 import { controlCenterStore, useControlCenterStore } from "./store.js";
 import type { ControlCenterCapabilities } from "./store.js";
 import type { ControlCenterSnapshot, SnapshotDelta } from "../snapshot/types.js";
@@ -78,6 +79,7 @@ export function ControlCenterApp(): JSX.Element {
   const [lastSyncAtMs, setLastSyncAtMs] = useState<number | null>(null);
   const [shutdownNotice, setShutdownNotice] = useState(false);
   const [everLive, setEverLive] = useState(false);
+  const [bootNonce, setBootNonce] = useState(0);
 
   useEffect(() => subscribeToRoute(setRoute), []);
 
@@ -90,6 +92,7 @@ export function ControlCenterApp(): JSX.Element {
 
   useEffect(() => {
     let cancelled = false;
+    controlCenterStore.setError(null);
     const boot = async (): Promise<void> => {
       const initialHash = typeof window !== "undefined" ? window.location.hash : "";
       const fragmentCode = extractBootstrapCode(initialHash);
@@ -119,7 +122,7 @@ export function ControlCenterApp(): JSX.Element {
         controlCenterStore.setCapabilities(capabilities);
         controlCenterStore.setSnapshot(snapshot);
         controlCenterStore.setAuthState("authenticated");
-        controlCenterStore.setConnectionState("live");
+        controlCenterStore.setConnectionState("reconnecting");
         setLastSyncAtMs(snapshot.asOf);
       } catch (err) {
         if (cancelled) return;
@@ -138,39 +141,44 @@ export function ControlCenterApp(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bootNonce]);
 
   useEffect(() => {
     if (state.authState !== "authenticated" || typeof window === "undefined") return;
-    const refetchSnapshot = (): void => {
-      apiFetch<ControlCenterSnapshot>("/api/snapshot")
-        .then((snapshot) => {
-          controlCenterStore.setSnapshot(snapshot);
-          setLastSyncAtMs(snapshot.asOf);
-        })
-        .catch((err: unknown) => {
-          if (err instanceof ApiError && err.status === 401) controlCenterStore.setAuthState("unauthenticated");
-          else controlCenterStore.setConnectionState("offline");
-        });
-    };
+    const refetchSnapshot = createInFlightCoalescer(async () => {
+      try {
+        const snapshot = await apiFetch<ControlCenterSnapshot>("/api/snapshot");
+        controlCenterStore.setSnapshot(snapshot);
+        setLastSyncAtMs(snapshot.asOf);
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.status === 401) {
+          clearCsrfToken();
+          controlCenterStore.setAuthState("unauthenticated");
+        } else {
+          controlCenterStore.setConnectionState("offline");
+        }
+      }
+    });
     const handle = connectEventStream("/api/events", {
       onDelta: (data: unknown) => {
         if (data === null || data === undefined) return;
         try {
           if (isSnapshotPayload(data)) {
-            controlCenterStore.setSnapshot(data);
+            // Full SSE snapshot events are authoritative; a server restart may
+            // legitimately reset seq (e.g. 500 -> 1).
+            controlCenterStore.setSnapshot(data, { authoritative: true });
             setLastSyncAtMs(data.asOf);
           } else {
             controlCenterStore.applyDelta(data as SnapshotDelta);
             const current = controlCenterStore.getState();
-            if (current.error !== null) refetchSnapshot();
+            if (current.error !== null) void refetchSnapshot();
             else if (current.snapshot) setLastSyncAtMs(current.snapshot.asOf);
           }
         } catch {
-          refetchSnapshot();
+          void refetchSnapshot();
         }
       },
-      onResync: () => refetchSnapshot(),
+      onResync: () => { void refetchSnapshot(); },
       onStateChange: (next: ConnectionState) => {
         controlCenterStore.setConnectionState(next);
         if (next === "live") {
@@ -178,6 +186,10 @@ export function ControlCenterApp(): JSX.Element {
           setShutdownNotice(false);
         }
         if (next === "offline") setShutdownNotice(true);
+      },
+      onAuthExpired: () => {
+        clearCsrfToken();
+        controlCenterStore.setAuthState("unauthenticated");
       },
     });
     return () => handle.disconnect();
@@ -187,7 +199,23 @@ export function ControlCenterApp(): JSX.Element {
     return (
       <div class="cc-root">
         <div class="cc-main">
-          <SkeletonRows rows={5} label="Checking session" />
+          {state.error !== null ? (
+            <div class="cc-card">
+              <ErrorBox title="Control Center unavailable" detail={state.error} />
+              <button
+                type="button"
+                class="cc-btn cc-btn-small"
+                onClick={() => {
+                  controlCenterStore.setError(null);
+                  setBootNonce((n) => n + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <SkeletonRows rows={5} label="Checking session" />
+          )}
         </div>
       </div>
     );
@@ -200,7 +228,7 @@ export function ControlCenterApp(): JSX.Element {
           <div class="cc-card">
             <h1 class="cc-page-title">Bootstrap locked</h1>
             <div class="cc-error-box" role="alert">
-              <p style={{ margin: 0 }}>Too many failed bootstrap attempts — exchange is locked. Restart the Control Center process to issue a fresh code.</p>
+              <p style={{ margin: 0 }}>Too many failed bootstrap attempts — bootstrap exchange is temporarily locked. Wait for the cooldown to expire and try again, or reissue a fresh code from the Control Center process.</p>
             </div>
           </div>
         </main>
@@ -228,7 +256,7 @@ export function ControlCenterApp(): JSX.Element {
           controlCenterStore.setCapabilities(capabilities);
           controlCenterStore.setSnapshot(snapshot);
           controlCenterStore.setAuthState("authenticated");
-          controlCenterStore.setConnectionState("live");
+          controlCenterStore.setConnectionState("reconnecting");
           setLastSyncAtMs(snapshot.asOf);
         })
         .catch((err: unknown) => {
@@ -263,7 +291,7 @@ export function ControlCenterApp(): JSX.Element {
               </p>
             </form>
             {formError !== null ? <ErrorBox title="Sign-in failed" detail={formError} /> : null}
-            <p class="cc-token-note">Codes are single-use and expire; five failures lock bootstrap exchange.</p>
+            <p class="cc-token-note">Codes are single-use and expire; repeated failures trigger a temporary lockout cooldown — wait or reissue a fresh code.</p>
           </div>
         </main>
       </div>
@@ -284,6 +312,14 @@ export function ControlCenterApp(): JSX.Element {
 
   const selectTask = (taskId: string): void => {
     navigate({ section: "tasks", taskId, scope: route.scope });
+  };
+
+  const goBack = (): void => {
+    if (typeof window !== "undefined" && hasInAppHistory() && typeof window.history?.back === "function") {
+      window.history.back();
+      return;
+    }
+    navigate({ section: "tasks", scope: route.scope });
   };
 
   const scopeWithout = (patch: Partial<Route["scope"]>): Route["scope"] => {
@@ -307,7 +343,7 @@ export function ControlCenterApp(): JSX.Element {
       attentionCount={attentionCount}
       statusNote={statusNote}
       onScopeChange={(patch) => navigate({ section: route.section, taskId: route.taskId, tab: route.tab, scope: scopeWithout(patch) })}
-      onSearch={(q) => navigate({ section: route.section, taskId: route.taskId, tab: route.tab, scope: scopeWithout({ q: q || undefined }) })}
+      onSearch={(q) => navigate({ section: route.section, taskId: route.taskId, tab: route.tab, scope: scopeWithout({ q: q || undefined }) }, { replace: true })}
       onNavigate={(section) => navigate({ section, scope: route.scope })}
     >
       {shutdownNotice && everLive ? (
@@ -336,7 +372,7 @@ export function ControlCenterApp(): JSX.Element {
           scope={route.scope}
           onChangeTab={(tab) => navigate({ section: "tasks", taskId: route.taskId, tab, scope: route.scope })}
           onSelectTask={selectTask}
-          onBack={() => navigate({ section: "tasks", scope: route.scope })}
+          onBack={goBack}
           onOpenCollab={(groupId: string) => setDrawer({ kind: "collab", groupId })}
         />
       ) : null}

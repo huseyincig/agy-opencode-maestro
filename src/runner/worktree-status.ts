@@ -120,7 +120,7 @@ export function describeWorktreeStatus(opts: DescribeWorktreeOptions): WorktreeI
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : undefined;
   const parentHeadFull = parentRepo ? readFullHead(parentRepo) : undefined;
   const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : undefined;
-  const baseRevision = opts.baseRevision ?? (status.ok ? readShortHead(opts.worktreePath) : undefined);
+  const baseRevision = opts.baseRevision?.trim() || undefined;
   const headDrifted =
     baseRevision && currentMainHead ? baseRevision !== currentMainHead : undefined;
 

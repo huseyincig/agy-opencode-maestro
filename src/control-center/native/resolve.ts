@@ -1,5 +1,12 @@
 import { ApiError } from "../security/project.js";
 import {
+  OpenCodeGoQuotaRotator,
+  type GoAccountStatusSummary,
+  type GoUsageFetcher,
+  type GoUsageWindow,
+  type OpenCodeCredentialEntry,
+} from "../../opencode/go-quota.js";
+import {
   fetchServiceJson,
   probeVerifiedService,
   readVerifiedServiceRegistration,
@@ -111,6 +118,8 @@ interface Tier1Access {
   usable: boolean;
 }
 
+export type GoUsageFetchFn = GoUsageFetcher;
+
 export interface NativeResolverOptions {
   dataDir: string;
   env?: NodeJS.ProcessEnv;
@@ -120,6 +129,7 @@ export interface NativeResolverOptions {
   verifyProcess?: (pid: number, startId?: string) => boolean;
   standalone?: StandaloneRunner;
   standaloneOptions?: Omit<StandaloneRunnerOptions, "dataDir">;
+  goUsageFetch?: GoUsageFetchFn;
   tier1Enabled?: boolean;
   tier2Enabled?: boolean;
   cacheMaxEntries?: number;
@@ -148,6 +158,7 @@ export class NativeSessionResolver {
   readonly #fetchFn?: ServiceFetch;
   readonly #verifyProcess?: (pid: number, startId?: string) => boolean;
   readonly #standalone: StandaloneRunner | null;
+  readonly #goUsageFetch?: GoUsageFetchFn;
   readonly #tier1Enabled: boolean;
   readonly #tier2Enabled: boolean;
   readonly #cacheMax: number;
@@ -165,6 +176,7 @@ export class NativeSessionResolver {
     this.#homedir = opts.homedir;
     this.#fetchFn = opts.fetchFn;
     this.#verifyProcess = opts.verifyProcess;
+    this.#goUsageFetch = opts.goUsageFetch;
     this.#tier1Enabled = opts.tier1Enabled ?? true;
     this.#tier2Enabled = opts.tier2Enabled ?? true;
     this.#cacheMax = Math.max(1, opts.cacheMaxEntries ?? 200);
@@ -193,9 +205,9 @@ export class NativeSessionResolver {
     return entry.value;
   }
 
-  #cacheSet(key: string, value: unknown): void {
+  #cacheSet(key: string, value: unknown, ttlMs = this.#cacheTtlMs): void {
     this.#cache.delete(key);
-    this.#cache.set(key, { value, expiresAt: this.#now() + this.#cacheTtlMs });
+    this.#cache.set(key, { value, expiresAt: this.#now() + ttlMs });
     while (this.#cache.size > this.#cacheMax) {
       const oldest = this.#cache.keys().next().value;
       if (oldest === undefined) break;
@@ -364,6 +376,61 @@ export class NativeSessionResolver {
     const t2 = await this.#tryTier2("/api/agent");
     return t2.ok && Array.isArray(t2.data) ? t2.data : [];
   }
+
+  async getGoAccountsSummary(): Promise<GoAccountStatusSummary[]> {
+    const cacheKey = "go-accounts-summary";
+    const cached = this.#cacheGet(cacheKey);
+    if (cached !== undefined) return cached as GoAccountStatusSummary[];
+    const tier1 = await this.#tryTier1("/api/credential");
+    const tier2 = tier1.ok ? null : await this.#tryTier2("/api/credential");
+    const raw = tier1.ok ? tier1.data : tier2?.ok ? tier2.data : null;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      this.#cacheSet(cacheKey, [], 60_000);
+      return [];
+    }
+    try {
+      const rotator = new OpenCodeGoQuotaRotator({ fetchUsage: this.#goUsageFetch });
+      const summary = await rotator.getAccountsSummary({
+        listCredentials: async () => raw as OpenCodeCredentialEntry[],
+      });
+      const safe = summary.map(toSafeGoSummary);
+      this.#cacheSet(cacheKey, safe, 60_000);
+      return safe;
+    } catch {
+      return [];
+    }
+  }
+}
+
+function safeWindow(raw: unknown): GoUsageWindow | undefined {
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.status !== "string") return undefined;
+  if (typeof rec.percent !== "number" || !Number.isFinite(rec.percent)) return undefined;
+  return {
+    status: rec.status.slice(0, 32),
+    percent: rec.percent,
+    resetsAt: typeof rec.resetsAt === "string" && rec.resetsAt ? rec.resetsAt.slice(0, 64) : null,
+  };
+}
+
+/** Projects the rotator summary onto strictly display-safe metadata (never credential material). */
+function toSafeGoSummary(raw: GoAccountStatusSummary): GoAccountStatusSummary {
+  const rolling = safeWindow(raw.rolling);
+  const weekly = safeWindow(raw.weekly);
+  const monthly = safeWindow(raw.monthly);
+  return {
+    id: String(raw.id ?? ""),
+    label: String(raw.label ?? "").slice(0, 64),
+    active: raw.active === true,
+    healthy: raw.healthy === true,
+    bottleneckPercent: finiteNumber(raw.bottleneckPercent),
+    ...(rolling ? { rolling } : {}),
+    ...(weekly ? { weekly } : {}),
+    ...(monthly ? { monthly } : {}),
+    ...(typeof raw.rateLimitedUntil === "string" && raw.rateLimitedUntil
+      ? { rateLimitedUntil: raw.rateLimitedUntil.slice(0, 64) }
+      : {}),
+  };
 }
 
 export function createNativeSessionResolver(opts: NativeResolverOptions): NativeSessionResolver {

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readProcessStartTime } from "./run-log-lock.js";
-import { redactText, writeFileAtomicPrivate } from "./security.js";
+import { redactExcerpt, redactText, writeFileAtomicPrivate } from "./security.js";
 import type { RoleId, RoleName, TaskPhase, TaskStatus } from "./types.js";
 
 export interface LiveRuntimeSnapshot {
@@ -36,6 +36,13 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+export interface LiveToolCounts {
+  read: number;
+  write: number;
+  shell: number;
+  other: number;
+}
+
 export interface LiveTaskEntry {
   taskId: string;
   role: RoleId;
@@ -51,6 +58,10 @@ export interface LiveTaskEntry {
   outputChars?: number;
   activeBackgroundJobs?: number;
   lastTool?: string;
+  toolCounts?: LiveToolCounts;
+  touchedFiles?: string[];
+  touchedCount?: number;
+  lastBreadcrumb?: string;
   pendingQuestion?: string;
   hydratedFromDisk?: boolean;
   cwd: string;
@@ -86,6 +97,13 @@ export interface LiveTaskLike {
   outputChars?: number;
   activeBackgroundJobs?: number;
   lastTool?: string;
+  toolCounts?: LiveToolCounts;
+  touchedFiles?: string[];
+  touchedCount?: number;
+  lastBreadcrumb?: string;
+  /** Compatibility inputs from ManagedTask; serialized as bounded live fields. */
+  recentBreadcrumbs?: readonly string[];
+  confirmedTouchedPaths?: Iterable<string>;
   pendingQuestion?: string;
   hydratedFromDisk?: boolean;
   cwd: string;
@@ -159,9 +177,59 @@ function cleanLiveText(text: string | undefined, maxLen: number): string | undef
   return redactText(text).replace(/\s+/g, " ").trim().slice(0, maxLen);
 }
 
+function cleanNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : undefined;
+}
+
+function cleanLiveToolCounts(raw: unknown): LiveToolCounts | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rec = raw as Record<string, unknown>;
+  const counts: LiveToolCounts = {
+    read: cleanNonNegInt(rec.read) ?? 0,
+    write: cleanNonNegInt(rec.write) ?? 0,
+    shell: cleanNonNegInt(rec.shell) ?? 0,
+    other: cleanNonNegInt(rec.other) ?? 0,
+  };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : undefined;
+}
+
+function isSafeLiveTouchedPath(raw: string): boolean {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+function cleanLiveTouchedPaths(
+  raw: Iterable<string> | undefined,
+): { touchedFiles?: string[]; touchedCount?: number } {
+  if (!raw || typeof raw === "string") return {};
+  const safe: string[] = [];
+  const seen = new Set<string>();
+  try {
+    for (const value of raw) {
+      if (typeof value !== "string") continue;
+      const trimmed = value.trim();
+      if (!trimmed || !isSafeLiveTouchedPath(trimmed)) continue;
+      const cleaned = redactExcerpt(trimmed, 120);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      safe.push(cleaned);
+    }
+  } catch {
+    return {};
+  }
+  if (safe.length === 0) return {};
+  return { touchedFiles: safe.slice(0, 8), touchedCount: safe.length };
+}
+
 function toLiveTaskEntry(t: LiveTaskLike): LiveTaskEntry {
   const cleanTool = cleanLiveText(t.lastTool, 48);
   const cleanQ = cleanLiveText(t.pendingQuestion, 80);
+  const toolCounts = cleanLiveToolCounts(t.toolCounts);
+  const touched = cleanLiveTouchedPaths(t.touchedFiles ?? t.confirmedTouchedPaths);
+  const explicitTouchedCount = cleanNonNegInt(t.touchedCount);
+  const touchedCount = Math.max(touched.touchedCount ?? 0, explicitTouchedCount ?? 0);
+  const latestBreadcrumb = t.lastBreadcrumb || t.recentBreadcrumbs?.at(-1);
+  const cleanBreadcrumb = cleanLiveText(latestBreadcrumb, 120);
   return {
     taskId: t.taskId,
     role: t.role,
@@ -177,6 +245,10 @@ function toLiveTaskEntry(t: LiveTaskLike): LiveTaskEntry {
     ...(t.outputChars ? { outputChars: t.outputChars } : {}),
     ...(t.activeBackgroundJobs ? { activeBackgroundJobs: t.activeBackgroundJobs } : {}),
     ...(cleanTool ? { lastTool: cleanTool } : {}),
+    ...(toolCounts ? { toolCounts } : {}),
+    ...(touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {}),
+    ...(touchedCount > 0 ? { touchedCount } : {}),
+    ...(cleanBreadcrumb ? { lastBreadcrumb: cleanBreadcrumb } : {}),
     ...(cleanQ ? { pendingQuestion: cleanQ } : {}),
     cwd: t.cwd,
     ...(t.mcpRoots && t.mcpRoots.length > 0 ? { mcpRoots: [...t.mcpRoots] } : {}),
@@ -206,6 +278,10 @@ function computeLiveSignature(active: LiveTaskEntry[], runtime?: LiveRuntimeSnap
       Math.floor((a.outputChars ?? 0) / 200),
       a.activeBackgroundJobs ?? 0,
       a.lastTool ?? "",
+      a.toolCounts ? [a.toolCounts.read, a.toolCounts.write, a.toolCounts.shell, a.toolCounts.other] : null,
+      a.touchedFiles ?? [],
+      a.touchedCount ?? 0,
+      a.lastBreadcrumb ?? "",
       a.pendingQuestion ?? "",
     ]),
   ]);
@@ -218,19 +294,36 @@ function shouldThrottleWrite(lastSignature: string, lastWriteAt: number, sig: st
 
 function sweepSiblingFile(dir: string, name: string, now: number): void {
   const siblingPath = path.join(dir, name);
+  let fd: number | null = null;
   try {
-    let parsed: unknown;
+    let stat: fs.Stats;
+    let raw: string;
     try {
-      parsed = JSON.parse(fs.readFileSync(siblingPath, "utf8"));
+      fd = fs.openSync(siblingPath, fs.constants.O_RDONLY);
+      stat = fs.fstatSync(fd);
+      raw = fs.readFileSync(fd, "utf8");
+    } catch {
+      // Vanished or unreadable; nothing safe to remove.
+      return;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* ignore */ }
+      }
+    }
+    let dead = false;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      dead = name === LEGACY_FILE_NAME ? !legacyHasLiveInstance(parsed, now) : isDeadInstanceFile(parsed, now);
     } catch {
       // Corrupt/mid-write leftovers: only reclaim them once clearly old.
-      const st = fs.statSync(siblingPath);
-      if (now - st.mtimeMs > STALE_INSTANCE_MS) fs.rmSync(siblingPath, { force: true });
-      return;
+      dead = now - stat.mtimeMs > STALE_INSTANCE_MS;
     }
-    const dead =
-      name === LEGACY_FILE_NAME ? !legacyHasLiveInstance(parsed, now) : isDeadInstanceFile(parsed, now);
-    if (dead) fs.rmSync(siblingPath, { force: true });
+    if (!dead) return;
+    // E2-14: Verify the path still identifies the same dev/ino before unlinking so an
+    // atomically replaced fresh sibling file cannot be removed due to TOCTOU.
+    const current = fs.lstatSync(siblingPath);
+    if (current.dev !== stat.dev || current.ino !== stat.ino) return;
+    fs.rmSync(siblingPath, { force: true });
   } catch {
     // Ignore individual sweep failures; other live writers may be rotating files.
   }

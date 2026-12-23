@@ -7,6 +7,7 @@ import {
   formatReasoningNote,
   formatSampleDenominator,
 } from "../../metrics/stats.js";
+import { formatDuration, formatShortDate, formatTokens } from "../format.js";
 import type {
   AttemptModelAggregate,
   CostAggregate,
@@ -31,7 +32,7 @@ export interface MetricDisplayRow {
 }
 
 function msLabel(value: number | null | undefined): string {
-  return typeof value === "number" && Number.isFinite(value) ? `${value} ms` : "Not reported";
+  return typeof value === "number" && Number.isFinite(value) ? formatDuration(value) : "Not reported";
 }
 function numLabel(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : "Not reported";
@@ -215,6 +216,13 @@ export interface TokenFieldDisplayRow {
   reportedZeroCount: number;
 }
 
+export interface GoUsageWindowRow {
+  status: string;
+  percent: number;
+  resetsAt: string | null;
+  resetLabel: string;
+}
+
 export interface GoAccountRow {
   id: string;
   label: string;
@@ -222,6 +230,10 @@ export interface GoAccountRow {
   healthy: boolean;
   bottleneckPercent: number | null;
   bottleneckLabel: string;
+  rolling: GoUsageWindowRow | null;
+  weekly: GoUsageWindowRow | null;
+  monthly: GoUsageWindowRow | null;
+  usageAvailable: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -232,32 +244,65 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
+function firstNonEmptyArray(...candidates: unknown[]): unknown[] {
+  for (const candidate of candidates) {
+    const items = asArray(candidate);
+    if (items.length > 0) return items;
+  }
+  return [];
+}
 function str(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
+const MAX_ACCOUNT_TEXT = 64;
+function cappedText(value: unknown): string | null {
+  const plain = str(value);
+  return plain === null ? null : plain.slice(0, MAX_ACCOUNT_TEXT);
+}
 function num(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function toUsageWindow(value: unknown): GoUsageWindowRow | null {
+  const rec = asRecord(value);
+  if (rec === null) return null;
+  const percent = num(rec.percent);
+  if (percent === null) return null;
+  const resetsAt = str(rec.resetsAt);
+  return {
+    status: str(rec.status) ?? "unknown",
+    percent,
+    resetsAt,
+    resetLabel: formatShortDate(resetsAt),
+  };
 }
 
 /** Whitelist projection of displayed Go accounts: credential material is never copied. */
 export function toGoAccountRows(doctor: unknown): GoAccountRow[] {
   const rec = asRecord(doctor);
   if (rec === null) return [];
-  const raw = asArray(rec.opencodeGoAccounts ?? rec.goAccounts ?? rec.accounts);
+  const raw = firstNonEmptyArray(rec.opencodeGoAccounts, rec.goAccounts, rec.accounts);
   const rows: GoAccountRow[] = [];
   for (const entry of raw) {
     const account = asRecord(entry);
     if (account === null) continue;
-    const id = str(account.id);
+    const id = cappedText(account.id);
     if (id === null) continue;
     const bottleneck = num(account.bottleneckPercent);
+    const rolling = toUsageWindow(account.rolling);
+    const weekly = toUsageWindow(account.weekly);
+    const monthly = toUsageWindow(account.monthly);
     rows.push({
       id,
-      label: str(account.label) ?? "",
+      label: cappedText(account.label) ?? "",
       active: account.active === true,
       healthy: account.healthy === true,
       bottleneckPercent: bottleneck,
       bottleneckLabel: bottleneck === null ? "Not reported" : `${bottleneck}%`,
+      rolling,
+      weekly,
+      monthly,
+      usageAvailable: rolling !== null || weekly !== null || monthly !== null || bottleneck !== null,
     });
   }
   return rows;
@@ -268,6 +313,9 @@ export interface PerformanceViewModel {
   asOf: number | null;
   totalTasks: number | null;
   totalTasksLabel: string;
+  totalTokens: number | null;
+  totalTokensLabel: string;
+  costMeasuredCount: number;
   models: PerformanceModelRow[];
   attemptModels: PerformanceAttemptModelRow[];
   roles: PerformanceModelRow[];
@@ -353,6 +401,10 @@ export function buildPerformanceViewModel(
   // Token rows in canonical field order when present.
   const FIELD_ORDER = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
   tokenRows.sort((a, b) => FIELD_ORDER.indexOf(a.field) - FIELD_ORDER.indexOf(b.field));
+  let totalTokens: number | null = null;
+  for (const row of tokenRows) {
+    if (row.total !== null) totalTokens = (totalTokens ?? 0) + row.total;
+  }
 
   let reasoningLabel = "Not reported";
   let reasoningKind = "omitted";
@@ -374,6 +426,9 @@ export function buildPerformanceViewModel(
     asOf: report?.asOf ?? null,
     totalTasks: report?.totalTasks ?? null,
     totalTasksLabel: numLabel(report?.totalTasks ?? null),
+    totalTokens,
+    totalTokensLabel: formatTokens(totalTokens),
+    costMeasuredCount: tokensReport?.cost.measuredCount ?? 0,
     models: (report?.models ?? report?.byModel ?? []).map(toModelRow),
     attemptModels: (report?.attemptModels ?? []).map(toAttemptRow),
     roles: (report?.roles ?? report?.byRole ?? []).map(toRoleRow),

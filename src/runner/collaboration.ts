@@ -87,6 +87,7 @@ interface GroupRecord {
 }
 
 const KINDS = new Set<CollaborationKind>(["evidence", "inform", "question", "answer", "blocker"]);
+export const MAX_COLLAB_MEMBERS = 200;
 
 function makeId(prefix: "grp" | "ent"): string {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(6).toString("hex")}`;
@@ -164,7 +165,13 @@ export class CollaborationStore {
 
   enrollTask(groupId: string, taskId: string, consumerWorkspace: string, workspaceRoots?: string[]): void {
     const group = this.assertEnrollable(groupId, consumerWorkspace, workspaceRoots);
-    if (!group.memberTaskIds.includes(taskId)) group.memberTaskIds.push(taskId);
+    if (group.memberTaskIds.includes(taskId)) return;
+    if (group.memberTaskIds.length >= MAX_COLLAB_MEMBERS) {
+      throw new Error(
+        `Collaboration group "${groupId}" reached the maximum of ${MAX_COLLAB_MEMBERS} enrolled members; create a new group for additional work.`,
+      );
+    }
+    group.memberTaskIds.push(taskId);
   }
 
   acquireGroupHold(groupId: string, isTaskActive?: (id: string) => boolean): () => void {

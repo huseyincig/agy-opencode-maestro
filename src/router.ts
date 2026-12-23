@@ -462,10 +462,14 @@ export function analyzeTaskRouting(opts: { prompt: string; requestedRole?: RoleO
 
   const roleCfg = getEffectiveRoleConfig(opts.config, roleResult.role);
   const shouldApplyEffortVariant = opts.config.autoRouting || requestedEffort !== "auto";
+  const effortVariants = roleCfg.variantsByEffort;
   const mappedVariant = shouldApplyEffortVariant
-    ? (roleCfg.variantsByEffort[effortResult.effort] ?? undefined)
+    ? (effortVariants[effortResult.effort] ?? undefined)
     : undefined;
-  const preferredVariant = mappedVariant ?? roleCfg.variant ?? undefined;
+  const suppressedByEffort = shouldApplyEffortVariant
+    && Object.prototype.hasOwnProperty.call(effortVariants, effortResult.effort)
+    && effortVariants[effortResult.effort] === null;
+  const preferredVariant = suppressedByEffort ? undefined : (mappedVariant ?? roleCfg.variant ?? undefined);
 
   const autoSelectedSkills =
     opts.config.autoSelectSkills && (!opts.explicitSkills || opts.explicitSkills.length === 0) && opts.discoveredSkills

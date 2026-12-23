@@ -1,8 +1,9 @@
 import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
 import { CURRENT_PROCESS_START_TIME, type PersistedTaskRecord } from "../run-log.js";
 import type { PersistedAttemptRecord, PersistedTokenPresence } from "../run-log-lock.js";
+import { boundContractResult } from "../output-contract.js";
 import { classifyErrorCategory } from "../structured.js";
-import type { RoleName, TaskResult, TaskStatus } from "../types.js";
+import type { RoleName, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage } from "../types.js";
 import { emptyTokens } from "./helpers.js";
 import { pickLineageFields } from "./lineage.js";
 import type { ManagedTask, RunnerState } from "./types.js";
@@ -12,6 +13,20 @@ export type TaskResultWithExtensions = TaskResult & {
   attempts?: PersistedAttemptRecord[];
   executionStartedAt?: number;
 };
+
+export interface PendingTaskEvidence {
+  tokens: TokenUsage; costUsd: number; filesChanged: string[]; summary: string;
+}
+const pendingTaskEvidenceByTask = new WeakMap<ManagedTask, PendingTaskEvidence>();
+export function setPendingTaskEvidence(managed: ManagedTask, evidence: PendingTaskEvidence): void {
+  pendingTaskEvidenceByTask.set(managed, {
+    tokens: { ...evidence.tokens }, costUsd: evidence.costUsd,
+    filesChanged: [...evidence.filesChanged], summary: evidence.summary,
+  });
+}
+export function clearPendingTaskEvidence(managed: ManagedTask): void {
+  pendingTaskEvidenceByTask.delete(managed);
+}
 
 export function resultExtensions(result: TaskResult | undefined): TaskResultWithExtensions | undefined {
   return result as TaskResultWithExtensions | undefined;
@@ -76,14 +91,15 @@ function buildPersistedExecution(managed: ManagedTask, result: TaskResult | unde
 
 function buildPersistedMetrics(state: RunnerState, managed: ManagedTask, result: TaskResult | undefined) {
   const ext = resultExtensions(result);
+  const pending = result ? undefined : pendingTaskEvidenceByTask.get(managed);
   const tokenPresence = ext?.tokenPresence ?? managed.tokenPresence;
   return {
-    tokens: result?.tokens ?? emptyTokens(),
+    tokens: result?.tokens ?? pending?.tokens ?? emptyTokens(),
     ...(tokenPresence ? { tokenPresence } : {}),
-    costUsd: result?.costUsd ?? 0,
+    costUsd: result?.costUsd ?? pending?.costUsd ?? 0,
     ...(result?.costProvenance ? { costProvenance: result.costProvenance } : {}),
-    filesChanged: result?.filesChanged ?? [],
-    summaryExcerpt: result?.summary ?? "",
+    filesChanged: result?.filesChanged ?? pending?.filesChanged ?? [],
+    summaryExcerpt: result?.summary ?? pending?.summary ?? "",
     logPath: result?.logPath ?? state.runLogs.getLogPath(managed.taskId),
   };
 }
@@ -97,6 +113,14 @@ function buildPersistedVerification(result: TaskResult | undefined): PersistedTa
     ...(v.failingTests && v.failingTests.length > 0 ? { failedTests: v.failingTests } : {}),
     ...(v.verifiedByToolEvents !== undefined ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}),
   };
+}
+
+function boundStructured(structured: StructuredTaskOutput): StructuredTaskOutput {
+  if (!structured.contract) return structured;
+  const bounded = boundContractResult(structured.contract);
+  if (bounded) return { ...structured, contract: bounded };
+  const { contract: _contract, ...rest } = structured;
+  return rest;
 }
 
 function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefined) {
@@ -120,7 +144,7 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
     ...(result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {}),
     ...(result?.truncated !== undefined ? { truncated: result.truncated } : {}),
     ...(result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-    ...(result?.structured ? { structured: result.structured } : {}),
+    ...(result?.structured ? { structured: boundStructured(result.structured) } : {}),
     ...(verification ? { verification } : {}),
     ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
     ...(managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0
@@ -160,6 +184,11 @@ function reconstructStructured(
 ): TaskResult["structured"] {
   if (!structured && !verification) return undefined;
   const merged: NonNullable<TaskResult["structured"]> = structured ? { ...structured } : {};
+  if (merged.contract) {
+    const bounded = boundContractResult(merged.contract);
+    if (bounded) merged.contract = bounded;
+    else delete merged.contract;
+  }
   if (!verification) return merged;
   const existing = merged.verification;
   const hasRichCommands = Array.isArray(existing?.verifiedCommands) && existing.verifiedCommands.length > 0;
@@ -191,6 +220,7 @@ export function buildReconstructedResult(
     modelUsed: rec.modelUsed,
     ...(rec.actualModelUsed ? { actualModelUsed: rec.actualModelUsed } : {}),
     fallbackUsed: rec.fallbackUsed === true,
+    ...(rec.fallbackReason ? { fallbackReason: rec.fallbackReason } : {}),
     durationMs: rec.durationMs,
     ...(rec.queueMs !== undefined ? { queueMs: rec.queueMs } : {}),
     ...(rec.executionMs !== undefined ? { executionMs: rec.executionMs } : {}),
@@ -213,7 +243,10 @@ export function buildReconstructedResult(
     warnings: rec.warnings ?? [],
     ...(structured ? { structured } : {}),
     ...(error ? { error } : {}),
-    ...(error ? { errorCategory: classifyErrorCategory({ status, error }) } : {}),
+    ...(rec.boundaryViolation ? { boundaryViolation: true } : {}),
+    ...(rec.errorCategory
+      ? { errorCategory: rec.errorCategory }
+      : error ? { errorCategory: classifyErrorCategory({ status, error }) } : {}),
     ...(rec.routing ? { routing: rec.routing } : {}),
   };
 }

@@ -49,7 +49,24 @@ export interface DoctorResolver {
   getNativeAgents?: () => Promise<unknown> | unknown;
   probeHealth?: () => Promise<unknown> | unknown;
   getHealth?: () => Promise<unknown> | unknown;
+  clearCache?: () => void;
   [key: string]: unknown;
+}
+
+export type SafeGlobalSettings = ReturnType<typeof buildGlobalSettings> & {
+  batchDefaultTimeoutMs: number;
+  diffMaxChars: number;
+};
+
+function buildSafeGlobalSettings(
+  cfg: Parameters<typeof buildGlobalSettings>[0],
+  includeMaxOutputChars: boolean,
+): SafeGlobalSettings {
+  return {
+    ...buildGlobalSettings(cfg, includeMaxOutputChars),
+    batchDefaultTimeoutMs: cfg.batchDefaultTimeoutMs,
+    diffMaxChars: cfg.diffMaxChars,
+  };
 }
 
 export interface DoctorSnapshot {
@@ -71,7 +88,7 @@ export interface DoctorSnapshot {
   goAccounts: SafeCredentialSummary[];
   accounts: SafeCredentialSummary[];
   capabilities: unknown;
-  globalSettings: ReturnType<typeof buildGlobalSettings>;
+  globalSettings: SafeGlobalSettings;
   warnings: string[];
   configWarnings: string[];
   configError?: string;
@@ -81,8 +98,8 @@ export interface DoctorSnapshot {
 }
 
 export interface SafeConfigSnapshot {
-  globalSettings: ReturnType<typeof buildGlobalSettings>;
-  global: ReturnType<typeof buildGlobalSettings>;
+  globalSettings: SafeGlobalSettings;
+  global: SafeGlobalSettings;
   roles: SafeRoleSummary[];
   customRoles: SafeRoleSummary[];
   warnings: string[];
@@ -147,21 +164,55 @@ function toSafeModel(raw: unknown): SafeModelSummary | null {
   };
 }
 
+function toSafeUsageWindow(raw: unknown): SafeCredentialSummary["rolling"] | undefined {
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.status !== "string") return undefined;
+  if (typeof rec.percent !== "number" || !Number.isFinite(rec.percent)) return undefined;
+  return {
+    status: rec.status.slice(0, 32),
+    percent: rec.percent,
+    resetsAt: typeof rec.resetsAt === "string" && rec.resetsAt ? rec.resetsAt.slice(0, 64) : null,
+  };
+}
+
 function toSafeAccount(raw: unknown): SafeCredentialSummary | null {
   const rec = asRecord(raw);
   if (!rec || typeof rec.id !== "string" || !rec.id) return null;
+  const rolling = toSafeUsageWindow(rec.rolling);
+  const weekly = toSafeUsageWindow(rec.weekly);
+  const monthly = toSafeUsageWindow(rec.monthly);
+  const rateLimitedUntil =
+    typeof rec.rateLimitedUntil === "string" && rec.rateLimitedUntil.trim()
+      ? rec.rateLimitedUntil.trim().slice(0, 64)
+      : undefined;
+  let base: SafeCredentialSummary;
   try {
     // Single T4 boundary: raw value/key material is never copied across.
-    return toSafeCredentialSummary(rec as never, rec as never);
+    const projected = toSafeCredentialSummary(rec as never, rec as never);
+    const { rolling: _r, weekly: _w, monthly: _m, rateLimitedUntil: _rl, ...rest } = projected;
+    base = rest;
   } catch {
-    return {
+    base = {
       id: String(rec.id),
       label: typeof rec.label === "string" ? rec.label.slice(0, 64) : "",
       active: rec.active === true,
       healthy: rec.healthy === true,
-      bottleneckPercent: typeof rec.bottleneckPercent === "number" ? rec.bottleneckPercent : null,
+      bottleneckPercent:
+        typeof rec.bottleneckPercent === "number" && Number.isFinite(rec.bottleneckPercent)
+          ? rec.bottleneckPercent
+          : null,
+      ...(typeof rec.integrationID === "string" && rec.integrationID
+        ? { integrationID: rec.integrationID.slice(0, 64) }
+        : {}),
     };
   }
+  return {
+    ...base,
+    ...(rolling ? { rolling } : {}),
+    ...(weekly ? { weekly } : {}),
+    ...(monthly ? { monthly } : {}),
+    ...(rateLimitedUntil ? { rateLimitedUntil } : {}),
+  };
 }
 
 function modelBaseKey(model: string): string {
@@ -232,7 +283,10 @@ export function createConfigAndDoctorReader(opts: ConfigDoctorReaderOptions): Co
     return health;
   };
 
-  const fetchDoctor = async (cwd?: string): Promise<DoctorSnapshot> => {
+  const fetchDoctor = async (cwd?: string, opts: { refresh?: boolean } = {}): Promise<DoctorSnapshot> => {
+    if (opts.refresh && typeof resolver?.clearCache === "function") {
+      try { resolver.clearCache(); } catch { /* best-effort refresh */ }
+    }
     const fetchedAt = now();
     const doctorRaw = asRecord(await callResolver(["getDoctorSnapshot", "getDoctor", "fetchDoctor", "doctor"], { cwd, refresh: true }));
     const { cfg, configError } = loadConfig(cwd);
@@ -330,7 +384,7 @@ export function createConfigAndDoctorReader(opts: ConfigDoctorReaderOptions): Co
       goAccounts: accounts,
       accounts,
       capabilities,
-      globalSettings: buildGlobalSettings(cfg, false),
+      globalSettings: buildSafeGlobalSettings(cfg, false),
       warnings: clean,
       configWarnings: clean,
       ...(configError ? { configError } : {}),
@@ -349,7 +403,7 @@ export function createConfigAndDoctorReader(opts: ConfigDoctorReaderOptions): Co
       return structuredCloneSafe(doctorCache.snapshot);
     }
     lastRefreshAttemptAt = t;
-    const snapshot = await fetchDoctor(o.cwd);
+    const snapshot = await fetchDoctor(o.cwd, { refresh: o.refresh === true });
     doctorCache = { snapshot, fetchedAt: snapshot.fetchedAt };
     return structuredCloneSafe(snapshot);
   };
@@ -364,7 +418,7 @@ export function createConfigAndDoctorReader(opts: ConfigDoctorReaderOptions): Co
       ...(configError ? [`User config error: ${configError}`] : []),
       ...cfg.warnings,
     ]);
-    const globalSettings = buildGlobalSettings(cfg, true);
+    const globalSettings = buildSafeGlobalSettings(cfg, true);
     const roles = Object.values(cfg.roles).map(toSafeRoleSummary);
     const customRoles = Object.values(cfg.customRoles).map(toSafeRoleSummary);
     const snapshot: SafeConfigSnapshot = {

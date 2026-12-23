@@ -1,6 +1,9 @@
 // Canonical snapshot types: pure TypeScript, zero runtime imports (UI-safe).
 // G08: metrics are `number | null` (missing is never 0); milestones stay separate.
 
+import type { SnapshotBatchManifest } from "../readers/batches.js";
+export type { SnapshotBatchItem, SnapshotBatchManifest } from "../readers/batches.js";
+
 export type TaskStatusLike =
   | "queued" | "running" | "needs_input" | "completed"
   | "empty" | "failed" | "timed_out" | "cancelled";
@@ -81,7 +84,7 @@ export interface SnapshotTaskSummary {
   turnGeneration?: number | null;
   turnGenerationLegacy: boolean;
   sessionId?: string | null;
-  sessionReused?: boolean;
+  sessionReused?: boolean | null;
   storageTier: "hot" | "cold";
   requestedSkills?: string[];
   skillsInjected?: string[];
@@ -116,6 +119,13 @@ export interface SnapshotLiveRuntime {
   activeCooldowns: Array<{ scope: "provider" | "model"; key: string; untilMs: number }>;
 }
 
+export interface SnapshotToolCounts {
+  read: number;
+  write: number;
+  shell: number;
+  other: number;
+}
+
 export interface SnapshotLiveTask {
   taskId: string;
   instanceId: string;
@@ -129,10 +139,14 @@ export interface SnapshotLiveTask {
   execStartedAt?: number | null;
   lastEventAt: number;
   toolCount: number | null;
+  toolCounts?: SnapshotToolCounts;
   reasoningChars: number | null;
   outputChars: number | null;
   activeBackgroundJobs?: number | null;
   lastTool?: string | null;
+  touchedFiles?: string[];
+  touchedCount?: number | null;
+  lastBreadcrumb?: string | null;
   pendingQuestion?: string | null;
   stale: boolean;
   liveness: "alive" | "alive_unverified" | "stale" | "dead" | "unknown";
@@ -226,6 +240,7 @@ export interface ControlCenterSnapshot {
   instances: SnapshotInstance[];
   tasks: SnapshotTaskSummary[];
   taskSummaries: SnapshotTaskSummary[];
+  batches?: SnapshotBatchManifest[];
   liveTasks: SnapshotLiveTask[];
   leases: SnapshotLease[];
   attention: AttentionItem[];
@@ -261,6 +276,10 @@ export interface SnapshotDelta {
   workspaceUpserts: SnapshotWorkspace[];
   workspacesUpserted: SnapshotWorkspace[];
   workspaceRemovals: string[];
+  upsertedBatches?: SnapshotBatchManifest[];
+  removedBatchIds?: string[];
+  degraded?: boolean;
+  sources?: SnapshotSourceAsOf;
   attention: AttentionItem[];
   retentionStats: RetentionStats;
   counts: SnapshotCounts;

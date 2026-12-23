@@ -86,8 +86,10 @@ function parseLastEventId(value: unknown): number | null {
 }
 
 function stripVolatile(snapshot: ControlCenterSnapshot): unknown {
-  const { seq: _seq, asOf: _asOf, resync: _resync, ...rest } = snapshot;
-  return rest;
+  const { seq: _seq, asOf: _asOf, resync: _resync, sources, ...rest } = snapshot;
+  if (!sources || typeof sources !== "object") return rest;
+  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a, ...stable } = sources;
+  return Object.keys(stable).length > 0 ? { ...rest, sources: stable } : rest;
 }
 
 export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWatcher {
@@ -271,6 +273,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
       current = { ...built, seq: seqCounter };
       currentJson = JSON.stringify(stripVolatile(current));
       ring.reset(seqCounter);
+      if (clients.size > 0) broadcast("snapshot", current.seq, current);
       return current;
     }
     const nextVolatile = JSON.stringify(stripVolatile(built));
@@ -300,7 +303,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     }
     const run = (async (): Promise<ControlCenterSnapshot | null> => {
       let result = await refreshOnce();
-      if (refreshQueued && !closed) {
+      while (refreshQueued && !closed) {
         refreshQueued = false;
         result = await refreshOnce();
       }
@@ -333,20 +336,24 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     }
   };
 
-  const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
-    if (closed) return;
-    const name = filename ? String(filename) : "";
-    if (name.includes(".tmp.") || name.endsWith(".lock")) return;
-    scheduleRefresh();
-  };
-
-  for (const dir of [path.join(dataDir, "runs"), path.join(dataDir, "locks")]) {
+  let batchesWatched = false;
+  const watchDir = (dir: string): boolean => {
     try {
       const handle = fs.watch(dir, { persistent: false }, onFsEvent);
       handle.on("error", () => { /* sweep remains authoritative */ });
       handles.push(handle);
-    } catch { /* sweep still detects changes while clients are connected */ }
-  }
+      return true;
+    } catch { return false; }
+  };
+  const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
+    if (closed) return;
+    const name = filename ? String(filename) : "";
+    if (name.endsWith(".tmp") || name.includes(".tmp.") || name.endsWith(".lock")) return;
+    if (name === "batches" && !batchesWatched) batchesWatched = watchDir(path.join(dataDir, "runs", "batches"));
+    scheduleRefresh();
+  };
+  for (const dir of [path.join(dataDir, "runs"), path.join(dataDir, "locks")]) watchDir(dir);
+  batchesWatched = watchDir(path.join(dataDir, "runs", "batches"));
 
   const setSseHeaders = (res: ServerResponse): void => {
     try { res.statusCode = 200; } catch { /* ignore */ }
@@ -373,6 +380,15 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     if (clients.size >= maxClients) return false; // caller responds 429 rate_limited
     if (!current) await refresh();
     if (closed || clients.size >= maxClients) return false;
+    if (!current) {
+      const body = JSON.stringify({ error: { code: "source_unavailable", message: "Snapshot is not ready", retryable: true } });
+      try {
+        res.statusCode = 503;
+        if (typeof res.setHeader === "function") { res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("Retry-After", "2"); }
+      } catch { /* best effort */ }
+      try { res.end(body); } catch { /* ignore */ }
+      return true;
+    }
     setSseHeaders(res);
     const client: SseClient = {
       res,
@@ -403,7 +419,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     ensureTimers();
     writeClient(client, "retry: 2000\n\n");
     const lastEventId = parseLastEventId(o.lastEventId ?? null);
-    const snapshot = current as ControlCenterSnapshot;
+    const snapshot = current;
     if (lastEventId !== null) {
       const replay = ring.replay(lastEventId);
       if (!replay.resyncRequired) {
@@ -414,7 +430,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
         writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify({ ...snapshot, resync: true })}\n\n`);
       }
     } else {
-      writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify(snapshot)}\n\n`);
+      writeClient(client, `event: snapshot\nid: ${snapshot.seq}\ndata: ${JSON.stringify({ ...snapshot, resync: true })}\n\n`);
     }
     return true;
   };

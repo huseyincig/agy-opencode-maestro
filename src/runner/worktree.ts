@@ -342,19 +342,16 @@ function assertWorktreeCleanupAllowed(
   taskId: string,
   t: ManagedTask | undefined,
   allowFinalizing = false,
+  force = false,
 ): void {
   const finalizingConfirmed =
-    allowFinalizing &&
-    t?.confirmedSessionTerminal === true &&
-    !t.needsReconciliation &&
-    !state.resumingTasks.has(taskId);
-  if (t && !finalizingConfirmed && (t.status === "queued" || t.status === "running" || state.resumingTasks.has(taskId))) {
+    allowFinalizing && t?.confirmedSessionTerminal === true && !t.needsReconciliation && !state.resumingTasks.has(taskId);
+  const active = t && (t.status === "queued" || t.status === "running" || state.resumingTasks.has(taskId));
+  if (t && !finalizingConfirmed && (active || (t.status === "needs_input" && !force))) {
     throw new Error(`Cannot clean up worktree for active/resuming task "${taskId}" (status=${t.status}). Cancel the task first.`);
   }
   if (t?.needsReconciliation) {
-    throw new Error(
-      `Cannot clean up worktree for task "${taskId}" while session termination has not been confirmed (reconciliation pending).`,
-    );
+    throw new Error(`Cannot clean up worktree for task "${taskId}" while session termination has not been confirmed (reconciliation pending).`);
   }
 }
 
@@ -444,7 +441,7 @@ export function cleanupWorktree(
     throw new Error(`Invalid taskId for worktree cleanup: "${taskId}"`);
   }
   const t = state.tasks.get(taskId);
-  assertWorktreeCleanupAllowed(state, taskId, t, opts.allowFinalizing === true);
+  assertWorktreeCleanupAllowed(state, taskId, t, opts.allowFinalizing === true, opts.force === true);
   if (!t) {
     const foreignOwner = findForeignLiveOwner(state, taskId);
     if (foreignOwner) {

@@ -36,12 +36,62 @@ export interface ServiceReadOptions {
   currentUid?: number;
 }
 
+export interface ServiceFetchReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel?(): Promise<unknown>;
+  releaseLock?(): void;
+}
+
+export interface ServiceFetchResponse {
+  status: number;
+  text(): Promise<string>;
+  body?: { getReader?: () => ServiceFetchReader } | null;
+}
+
 export type ServiceFetch = (
   url: string,
   init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal },
-) => Promise<{ status: number; text(): Promise<string> }>;
+) => Promise<ServiceFetchResponse>;
 
 const MAX_SERVICE_JSON_BYTES = 64 * 1024;
+const MAX_SERVICE_RESPONSE_BYTES = 1024 * 1024;
+
+async function readResponseTextCapped(
+  res: ServiceFetchResponse,
+  maxBytes: number,
+  truncate: boolean,
+): Promise<string> {
+  const body = res.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        const remaining = maxBytes - total;
+        if (buf.length > remaining) {
+          try { await reader.cancel?.(); } catch { /* ignore */ }
+          if (!truncate) throw new Error("Service response too large");
+          if (remaining > 0) { chunks.push(buf.subarray(0, remaining)); total += remaining; }
+          break;
+        }
+        chunks.push(buf);
+        total += buf.length;
+      }
+    } finally {
+      try { reader.releaseLock?.(); } catch { /* ignore */ }
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  if (!truncate) throw new Error("Service response too large");
+  return Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
+}
 
 export function resolveServiceJsonPath(
   env: NodeJS.ProcessEnv = process.env,
@@ -154,18 +204,24 @@ function parseRegistration(rawText: string, includePassword: boolean): VerifiedS
 }
 
 function readWindowsRegistration(filePath: string): VerifiedServiceResult {
+  const unverified = (registration: VerifiedServiceRegistration | null = null): VerifiedServiceResult =>
+    ({ status: "unverified", reason: "windows_unverified", registration, canSendCredentials: false });
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch {
+    return unverified();
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_SERVICE_JSON_BYTES) return unverified();
   let text: string;
   try {
     text = fs.readFileSync(filePath, "utf8");
   } catch {
-    return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
+    return unverified();
   }
-  if (Buffer.byteLength(text, "utf8") > MAX_SERVICE_JSON_BYTES) {
-    return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
-  }
+  if (Buffer.byteLength(text, "utf8") > MAX_SERVICE_JSON_BYTES) return unverified();
   const reg = parseRegistration(text, false);
-  if (!reg) return { status: "unverified", reason: "windows_unverified", registration: null, canSendCredentials: false };
-  return { status: "unverified", reason: "windows_unverified", registration: reg, canSendCredentials: false };
+  return unverified(reg);
 }
 
 /**
@@ -273,8 +329,8 @@ async function fetchInfo(
       headers: { accept: "application/json", ...headers },
       signal: controller.signal,
     });
-    const text = await res.text();
-    return { status: res.status, text: text.slice(0, 1024 * 1024) };
+    const text = await readResponseTextCapped(res, MAX_SERVICE_RESPONSE_BYTES, true);
+    return { status: res.status, text };
   } finally {
     clearTimeout(timer);
   }
@@ -342,8 +398,7 @@ export async function fetchServiceJson(
   if (typeof timer.unref === "function") timer.unref();
   try {
     const res = await fetchFn(`${reg.url}${route}`, { method: "GET", headers, signal: controller.signal });
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > 1024 * 1024) throw new Error("Service response too large");
+    const text = await readResponseTextCapped(res, MAX_SERVICE_RESPONSE_BYTES, false);
     if (res.status < 200 || res.status >= 300) throw new Error(`Service request failed (${res.status})`);
     return JSON.parse(text) as unknown;
   } finally {

@@ -21,7 +21,7 @@ import { acquireSharedWriteOwnership } from "../lock-leases.js";
 import { buildRoleInstructions, compileRolePermissions, isCodeWriteRole, isWriteRole } from "../roles.js";
 import { autoSelectRelevantSkills } from "../router.js";
 import { parseModelString, redactText } from "../security.js";
-import { recordSkippedAttempt } from "./attempt-ledger.js";
+import { cloneAttempts, recordSkippedAttempt } from "./attempt-ledger.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
 import { classifyErrorCategory } from "../structured.js";
 import { truncateSummary, type RunLogEntry } from "../run-log.js";
@@ -402,7 +402,7 @@ function buildFailureTaskResult(
       routing: opts.routing,
     }),
     ...(opts.tokenPresence ? { tokenPresence: opts.tokenPresence } : {}),
-    ...(opts.attempts && opts.attempts.length > 0 ? { attempts: opts.attempts } : {}),
+    ...(opts.attempts && opts.attempts.length > 0 ? { attempts: cloneAttempts(opts.attempts) } : {}),
     ...(opts.executionStartedAt !== undefined ? { executionStartedAt: opts.executionStartedAt } : {}),
   } as TaskResult;
 }

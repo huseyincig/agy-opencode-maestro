@@ -14,6 +14,8 @@ const MAX_BOOTSTRAP_POOL = 8;
 const REISSUE_WINDOW_MS = 30_000;
 const NONCE_TTL_MS = 60_000;
 const MAX_NONCES = 1024;
+const BASE_LOCKOUT_MS = 30_000;
+const MAX_LOCKOUT_MS = 15 * 60 * 1000;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 function encodeBase32(bytes: Buffer): string {
@@ -120,7 +122,8 @@ export class ControlCenterAuth {
   readonly #maxFailedAttempts: number;
   #bootstrapPool: Array<{ hashHex: string; expiresAt: number }> = [];
   #failedAttempts = 0;
-  #lockedOut = false;
+  #lockoutCount = 0;
+  #lockedUntil: number | null = null;
   #reissueSecret: Buffer | null = null;
   readonly #nonces = new Map<string, number>();
   readonly #sessionListeners = new Map<string, Set<(sessionId: string) => void>>();
@@ -187,24 +190,43 @@ export class ControlCenterAuth {
     return true;
   }
 
+  #lockoutActive(): boolean {
+    if (this.#lockedUntil === null) return false;
+    if (this.#now() < this.#lockedUntil) return true;
+    this.#lockedUntil = null;
+    this.#failedAttempts = 0;
+    return false;
+  }
+
   isLockedOut(): boolean {
-    return this.#lockedOut;
+    return this.#lockoutActive();
   }
 
   failedAttemptCount(): number {
-    return this.#failedAttempts;
+    return this.#lockoutActive() ? this.#failedAttempts : 0;
+  }
+
+  clearLockout(): void {
+    this.#failedAttempts = 0;
+    this.#lockoutCount = 0;
+    this.#lockedUntil = null;
+  }
+
+  clearBootstrapLockout(): void {
+    this.clearLockout();
   }
 
   #recordFailure(): void {
     this.#failedAttempts += 1;
-    if (this.#failedAttempts >= this.#maxFailedAttempts) {
-      this.#lockedOut = true;
-      this.#bootstrapPool = [];
-    }
+    if (this.#failedAttempts < this.#maxFailedAttempts) return;
+    this.#lockoutCount += 1;
+    const cooldownMs = Math.min(MAX_LOCKOUT_MS, BASE_LOCKOUT_MS * 2 ** (this.#lockoutCount - 1));
+    this.#lockedUntil = this.#now() + cooldownMs;
+    this.#bootstrapPool = [];
   }
 
   exchangeBootstrapCode(code: unknown): ExchangeResult {
-    if (this.#lockedOut) throw new ApiError("unauthorized", "Bootstrap exchange locked out");
+    if (this.#lockoutActive()) throw new ApiError("unauthorized", "Bootstrap exchange locked out");
     const fail = (message: string): never => {
       this.#recordFailure();
       throw new ApiError("unauthorized", message);
@@ -221,6 +243,7 @@ export class ControlCenterAuth {
     });
     if (index === -1) return fail("Invalid bootstrap code");
     this.#bootstrapPool.splice(index, 1);
+    this.clearLockout();
     return this.#createSession();
   }
 

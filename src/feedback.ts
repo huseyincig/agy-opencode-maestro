@@ -19,9 +19,10 @@ export const ALLOWED_FEEDBACK_LABELS = [
 ] as const;
 
 const ALLOWED_LABEL_SET = new Set<string>(ALLOWED_FEEDBACK_LABELS);
-const POSIX_ABS_PATH_RE = /(?:^|(?<=[\s"'`(\[=:]))\/(?:opt|home|Users|root|tmp|var|srv|mnt|etc|usr|workspace|projects|Volumes|private)\/[^\s"'`)\],;]+/g;
+const POSIX_ABS_PATH_RE = /(?<![A-Za-z0-9_./:~-])(?:\/(?:[^/\s"'`()\[\],;]+\/)+[^/\s"'`()\[\],;]+|(?:~|\$HOME|\$\{HOME\})\/(?:[^/\s"'`()\[\],;]+\/?)+)/g;
 const WIN_ABS_PATH_RE = /\b[A-Za-z]:\\[^\s"'`)\],;]+/g;
-const REL_FILE_PATH_RE = /(?<![A-Za-z0-9_./:-])[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?:-\d+)?)?/g;
+const WIN_UNC_PATH_RE = /\\\\[^\s"'`)\],;]+/g;
+const REL_FILE_PATH_RE = /(?<![A-Za-z0-9_./:-])[A-Za-z0-9_.-]*[A-Za-z0-9_-](?:\/[A-Za-z0-9_.-]*[A-Za-z0-9_-])+(?::\d+(?:-\d+)?)?/g;
 const BARE_CODE_FILE_RE = /\b[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|cs|rb|php|swift|sql|json|jsonc|yaml|yml|toml|env|pem|key|sh|md|mdx)\b/gi;
 const QUOTED_SKILL_RE = /\b((?:Requested\s+)?[Ss]kill\s+)"[^"\r\n]{1,120}"/g;
 const DISALLOWED_PATH_RE = /\b(disallowed\s+path\s+)"[^"\r\n]{1,200}"/gi;
@@ -32,6 +33,7 @@ export function sanitizeFeedbackText(raw: string): string {
   out = out.replace(DISALLOWED_PATH_RE, '$1"<file>"');
   out = out.replace(POSIX_ABS_PATH_RE, "<path>");
   out = out.replace(WIN_ABS_PATH_RE, "<path>");
+  out = out.replace(WIN_UNC_PATH_RE, "<path>");
   out = out.replace(REL_FILE_PATH_RE, "<file>");
   out = out.replace(BARE_CODE_FILE_RE, "<file>");
   return out;

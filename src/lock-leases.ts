@@ -39,7 +39,7 @@ export interface CrossProcessLeaseHandle {
   leaseId: string;
   bindSession: (sessionId: string) => void;
   retainForReconciliation: () => void;
-  release: () => void;
+  release: () => boolean;
 }
 
 export interface AcquireCrossProcessLeaseOptions {
@@ -358,10 +358,16 @@ export async function acquireCrossProcessWriteLease(
       }
     },
     release() {
-      if (released) return;
+      if (released) return false;
+      try {
+        removeLeaseRecord(opts.dataDir, opts.lockRoot, leaseId);
+      } catch {
+        // Keep the lease tracked so shutdown/exit cleanup can retry removal later.
+        return false;
+      }
       released = true;
       activeOwnedLeases.delete(leaseId);
-      try { removeLeaseRecord(opts.dataDir, opts.lockRoot, leaseId); } catch { /* best-effort */ }
+      return true;
     },
   };
 }
@@ -405,8 +411,8 @@ export async function acquireSharedWriteOwnership(
         if (opts.isSessionUnconfirmed?.()) {
           lease.retainForReconciliation();
         } else {
-          lease.release();
-          opts.onLeaseReleased?.();
+          const removed = lease.release();
+          if (removed) opts.onLeaseReleased?.();
         }
         releaseInProcess();
       },

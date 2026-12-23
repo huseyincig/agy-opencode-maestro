@@ -91,3 +91,86 @@ export function summaryLine(text: string | null | undefined, max = 120): string 
   if (!picked) return null;
   return picked.length > max ? `${picked.slice(0, max - 1)}…` : picked;
 }
+
+/** Compact token count: 0 · 820 · 42.5k · 1.4M. Missing/non-finite is "—". */
+export function formatTokens(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs < 1000) return `${sign}${Math.round(abs)}`;
+  const units: ReadonlyArray<readonly [number, string]> = [
+    [1000, "k"], [1_000_000, "M"], [1_000_000_000, "B"],
+  ];
+  let idx = abs >= 1_000_000_000 ? 2 : abs >= 1_000_000 ? 1 : 0;
+  const scaled = (n: number, unit: string): string => {
+    const amount = abs / n;
+    const label = amount >= 100
+      ? String(Math.round(amount))
+      : amount.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${label}${unit}`;
+  };
+  let out = scaled(units[idx][0], units[idx][1]);
+  // Roll over before rendering so e.g. 999_950 renders "1M", not "1000k".
+  const amount = abs / units[idx][0];
+  const rounded = amount >= 100 ? Math.round(amount) : Number(amount.toFixed(1));
+  if (rounded >= 1000 && idx < units.length - 1) {
+    idx += 1;
+    out = scaled(units[idx][0], units[idx][1]);
+  }
+  return out;
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatDayMonth(day: number, month: number, hours: number, minutes: number): string {
+  const date = `${day} ${SHORT_MONTHS[month]}`;
+  return hours === 0 && minutes === 0 ? date : `${date} ${pad(hours)}:${pad(minutes)}`;
+}
+
+/** Short local date/time: "8 Jan" · "23 Dec 14:54"; invalid/missing is "—". */
+export function formatShortDate(value: string | number | null | undefined): string {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "—";
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "—";
+    return formatDayMonth(d.getDate(), d.getMonth(), d.getHours(), d.getMinutes());
+  }
+  if (typeof value !== "string") return "—";
+  const trimmed = value.trim();
+  if (!trimmed) return "—";
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const d = new Date(year, month - 1, day);
+    if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return "—";
+    return `${day} ${SHORT_MONTHS[month - 1]}`;
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    if (!/^-?\d{10,}$/.test(trimmed)) return "—";
+    return formatShortDate(Number(trimmed));
+  }
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return "—";
+  return formatDayMonth(d.getDate(), d.getMonth(), d.getHours(), d.getMinutes());
+}
+
+/** Compact non-zero tool breakdown: "12r · 2w · 1sh"; missing/all-zero is null. */
+export function formatToolMix(
+  counts: { read: number; write: number; shell: number; other: number } | null | undefined,
+): string | null {
+  if (!counts || typeof counts !== "object") return null;
+  const n = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+  const parts: string[] = [];
+  const read = n(counts.read);
+  const write = n(counts.write);
+  const shell = n(counts.shell);
+  const other = n(counts.other);
+  if (read > 0) parts.push(`${read}r`);
+  if (write > 0) parts.push(`${write}w`);
+  if (shell > 0) parts.push(`${shell}sh`);
+  if (other > 0) parts.push(`${other}o`);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}

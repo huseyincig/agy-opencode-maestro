@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_DIFF_MAX_CHARS } from "../config/schema.js";
@@ -98,6 +98,70 @@ function resolveDiffTarget(cwd: string, scope: GitDiffScope): string {
     env: readonlyGitEnv(),
   }).trim();
   return `${sha}...HEAD`;
+}
+
+function spawnPatchCapture(cwd: string, gitOpts: GitOpts, args: string[]): { stdout: string; overflow: boolean } {
+  const res = spawnSync("git", args, {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    timeout: gitOpts.timeout, maxBuffer: gitOpts.maxBuffer, env: gitOpts.env,
+  });
+  if (!res.error) return { stdout: typeof res.stdout === "string" ? res.stdout : "", overflow: false };
+  const code = (res.error as NodeJS.ErrnoException).code;
+  if (code === "ENOBUFS") return { stdout: typeof res.stdout === "string" ? res.stdout : "", overflow: true };
+  throw res.error;
+}
+
+function capturePerFilePatchBody(
+  gitOpts: GitOpts,
+  diffTarget: string,
+  files: string[],
+  maxChars: number,
+): { body: string; overflow: boolean } {
+  if (files.length === 0) return { body: "", overflow: false };
+  let repoRoot = gitOpts.cwd;
+  try {
+    repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], gitOpts).trim() || gitOpts.cwd;
+  } catch { /* keep cwd */ }
+  const parts: string[] = [];
+  let used = 0;
+  let overflow = false;
+  for (const rel of files) {
+    if (used >= maxChars) break;
+    try {
+      const capture = spawnPatchCapture(
+        repoRoot, gitOpts, ["--literal-pathspecs", "diff", "--no-ext-diff", diffTarget, "--", rel],
+      );
+      overflow = overflow || capture.overflow;
+      const chunk = capture.stdout.replace(/\s+$/, "");
+      if (chunk) {
+        parts.push(chunk);
+        used += chunk.length;
+      } else if (capture.overflow) {
+        const placeholder = `diff --git a/${rel} b/${rel}\n[file diff omitted: patch exceeded capture buffer]`;
+        parts.push(placeholder);
+        used += placeholder.length;
+        break;
+      }
+    } catch {
+      // skip unreadable per-file entries
+    }
+  }
+  return { body: parts.join("\n"), overflow };
+}
+
+function capturePatchBody(
+  gitOpts: GitOpts,
+  diffTarget: string,
+  excludeSpecs: string[],
+  includedFiles: string[],
+  maxChars: number,
+): { body: string; overflow: boolean } {
+  const whole = spawnPatchCapture(
+    gitOpts.cwd, gitOpts, ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs],
+  );
+  if (!whole.overflow) return { body: whole.stdout, overflow: false };
+  if (whole.stdout.trim()) return { body: whole.stdout, overflow: true };
+  return capturePerFilePatchBody(gitOpts, diffTarget, includedFiles, maxChars);
 }
 
 function isNotSecretFloorPath(rel: string): boolean {
@@ -372,9 +436,13 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
     const allChangedFiles = fullStat ? collectNameOnlyFiles(gitOpts, diffTarget) : [];
     const includedFiles = collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allChangedFiles);
     const excludedFiles = allChangedFiles.filter((f) => !includedFiles.has(f));
-    const patchBody = fullStat
-      ? execFileSync("git", ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs], gitOpts)
-      : "";
+    const patchCapture = fullStat
+      ? capturePatchBody(
+          gitOpts, diffTarget, excludeSpecs,
+          allChangedFiles.filter((f) => includedFiles.has(f)), maxChars,
+        )
+      : { body: "", overflow: false };
+    const patchBody = patchCapture.body;
 
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
@@ -398,7 +466,15 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
     }
 
     const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
-    const { combined, warning } = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
+    const assembled = assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles);
+    let { combined, warning } = assembled;
+    if (patchCapture.overflow) {
+      warning ??= `Reviewer git diff truncated at ${maxChars} chars: git patch output exceeded the capture buffer.`;
+      if (!assembled.warning) {
+        const note = "\n\n[diff truncated: git patch output exceeded the capture buffer — use your read tool to inspect omitted files directly]";
+        combined = `${combined.slice(0, Math.max(0, maxChars - note.length))}${note}`;
+      }
+    }
     return { fenced: fenceUntrustedContent("GIT DIFF", redactText(combined)).fenced, warning };
   } catch (err) {
     return {

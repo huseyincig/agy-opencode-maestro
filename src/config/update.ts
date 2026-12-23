@@ -46,6 +46,8 @@ type RoleDefinition = (typeof ROLE_DEFINITIONS)[RoleName];
 const GLOBAL_PATCH_KEYS = [
   "maxConcurrency",
   "maxOutputChars",
+  "batchDefaultTimeoutMs",
+  "diffMaxChars",
   "maxRetainedRuns",
   "maxFallbackAttempts",
   "stallThresholdMs",
@@ -73,6 +75,12 @@ function applyGlobalNumericFields(global: GlobalConfigOverride, opts: ApplyRoleC
   if (patch.maxConcurrency !== undefined) global.maxConcurrency = clampConcurrency(patch.maxConcurrency);
   if (patch.maxOutputChars !== undefined) {
     global.maxOutputChars = Math.max(500, Math.min(200_000, Math.trunc(patch.maxOutputChars)));
+  }
+  if (patch.batchDefaultTimeoutMs !== undefined) {
+    global.batchDefaultTimeoutMs = Math.max(10_000, Math.min(1_800_000, Math.trunc(patch.batchDefaultTimeoutMs)));
+  }
+  if (patch.diffMaxChars !== undefined) {
+    global.diffMaxChars = Math.max(4_000, Math.min(200_000, Math.trunc(patch.diffMaxChars)));
   }
   if (opts.scope === "user" && patch.maxRetainedRuns !== undefined) {
     global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);

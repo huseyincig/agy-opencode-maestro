@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { acquireIndexLock, releaseIndexLock } from "../run-log-lock.js";
+import { acquireIndexLock, isOwnerProcessAlive, releaseIndexLock, type StaleLockInfo } from "../run-log-lock.js";
 import type { GoAccountStatusSummary, GoAccountUsage, GoUsageWindow, OpenCodeCredentialEntry } from "./go-quota.js";
 
 export const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+export const GO_ROTATION_LOCK_TIMEOUT_MS = 1_500;
+export const GO_ROTATION_LOCK_STALE_MS = 40_000;
+const GO_ROTATION_LOCK_BACKOFF_START_MS = 20;
+const GO_ROTATION_LOCK_BACKOFF_MAX_MS = 250;
 
 export function extractApiKey(cred: OpenCodeCredentialEntry): string | null {
   for (const candidate of [cred.value?.key, cred.value?.apiKey]) {
@@ -88,9 +92,8 @@ function compareResetTs(a: GoUsageWindow, b: GoUsageWindow): number {
   return va === vb ? 0 : va < vb ? -1 : 1;
 }
 
-export function selectBestHealthyAccount<T extends { id: string; usage: GoAccountUsage }>(candidates: T[]): T | null {
+export function sortHealthyAccounts<T extends { id: string; usage: GoAccountUsage }>(candidates: T[]): T[] {
   const healthy = candidates.filter((c) => isAccountHealthy(c.usage));
-  if (healthy.length === 0) return null;
   healthy.sort(
     (a, b) =>
       compareResetTs(a.usage.monthly, b.usage.monthly) ||
@@ -100,7 +103,11 @@ export function selectBestHealthyAccount<T extends { id: string; usage: GoAccoun
       a.usage.weekly.percent - b.usage.weekly.percent ||
       a.usage.rolling.percent - b.usage.rolling.percent,
   );
-  return healthy[0];
+  return healthy;
+}
+
+export function selectBestHealthyAccount<T extends { id: string; usage: GoAccountUsage }>(candidates: T[]): T | null {
+  return sortHealthyAccounts(candidates)[0] ?? null;
 }
 
 function positiveNumber(value: unknown): number | undefined {
@@ -167,27 +174,105 @@ export function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSign
   });
 }
 
+function isFreshLegacyRotationLock(lockPath: string): boolean {
+  try {
+    const raw = fs.readFileSync(lockPath, "utf8");
+    const parsed = JSON.parse(raw) as { pid?: unknown; ts?: unknown };
+    if (typeof parsed.pid === "number") return false;
+    const ts = typeof parsed.ts === "number" && Number.isFinite(parsed.ts)
+      ? parsed.ts
+      : fs.statSync(lockPath).mtimeMs;
+    return Date.now() - ts < GO_ROTATION_LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function isRotationLockStale(info: StaleLockInfo): boolean {
+  if (typeof info.pid === "number") {
+    return !isOwnerProcessAlive(info.pid, { expectedStartTime: info.pidStartTime });
+  }
+  try {
+    const parsed = JSON.parse(info.raw) as { ts?: unknown };
+    if (typeof parsed.ts === "number" && Number.isFinite(parsed.ts)) {
+      return Date.now() - parsed.ts >= GO_ROTATION_LOCK_STALE_MS;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Aborted while waiting for Go rotation lock"));
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted while waiting for Go rotation lock"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /**
  * Coordinates cross-process OpenCode Go credential activation around the brief
  * re-check + activateCredential critical section so concurrent Maestro processes
- * never thrash shared OpenCode Server credentials.
+ * never thrash shared OpenCode Server credentials. Acquisition never spins the
+ * Node event loop synchronously; contention sleeps asynchronously with backoff.
  */
 export async function withGoRotationLock<T>(
   dataDir: string | undefined,
   fn: () => Promise<T>,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<{ locked: true; value: T } | { locked: false; reason: string }> {
   if (!dataDir) return { locked: true, value: await fn() };
   const dir = path.join(dataDir, "locks");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lockPath = path.join(dir, "go-rotation.lock");
-  let handle: ReturnType<typeof acquireIndexLock>;
-  try {
-    handle = acquireIndexLock(lockPath);
-  } catch (err) {
-    return {
-      locked: false,
-      reason: `Could not acquire cross-process OpenCode Go rotation lock (${(err as Error).message}); deferring credential activation.`,
-    };
+  const timeoutMs = Math.max(0, opts.timeoutMs ?? GO_ROTATION_LOCK_TIMEOUT_MS);
+  const deadline = Date.now() + timeoutMs;
+  const lockOptions = { timeoutMs: 0, isStaleLock: isRotationLockStale };
+  let handle: ReturnType<typeof acquireIndexLock> | null = null;
+  let lastError: Error | null = null;
+  let delayMs = GO_ROTATION_LOCK_BACKOFF_START_MS;
+  while (!handle) {
+    if (opts.signal?.aborted) {
+      return {
+        locked: false,
+        reason: `Aborted while waiting for cross-process OpenCode Go rotation lock (${String(opts.signal.reason ?? "aborted")}); deferring credential activation.`,
+      };
+    }
+    if (isFreshLegacyRotationLock(lockPath)) {
+      lastError = new Error(`lock "${lockPath}" is still fresh (stale threshold ${GO_ROTATION_LOCK_STALE_MS}ms)`);
+    } else {
+      try {
+        handle = acquireIndexLock(lockPath, lockOptions);
+        break;
+      } catch (err) {
+        lastError = err as Error;
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return {
+        locked: false,
+        reason: `Could not acquire cross-process OpenCode Go rotation lock (${lastError?.message ?? "timed out"}); deferring credential activation.`,
+      };
+    }
+    try {
+      await sleepAbortable(Math.min(delayMs, remaining), opts.signal);
+    } catch (err) {
+      return {
+        locked: false,
+        reason: `Could not acquire cross-process OpenCode Go rotation lock (${(err as Error).message}); deferring credential activation.`,
+      };
+    }
+    delayMs = Math.min(GO_ROTATION_LOCK_BACKOFF_MAX_MS, delayMs * 2);
   }
   try {
     return { locked: true, value: await fn() };
@@ -280,8 +365,12 @@ export async function verifyAndActivateGoCredential(opts: {
   activateCredential: (id: string) => Promise<void>;
   expectedActiveId: string;
   bestId: string;
+  candidateIds?: string[];
+  verifyCandidateHealthy?: (credential: OpenCodeCredentialEntry) => Promise<boolean>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<
-  | { status: "activated" }
+  | { status: "activated"; activatedId: string }
   | { status: "already_changed"; current: OpenCodeCredentialEntry }
   | { status: "deferred"; reason: string }
 > {
@@ -305,9 +394,33 @@ export async function verifyAndActivateGoCredential(opts: {
     if (liveActive[0].id !== opts.expectedActiveId) {
       return { status: "already_changed" as const, current: liveActive[0] };
     }
-    await opts.activateCredential(opts.bestId);
-    return { status: "activated" as const };
-  });
+    const orderedIds = opts.candidateIds && opts.candidateIds.length > 0 ? opts.candidateIds : [opts.bestId];
+    const liveById = new Map(liveCreds.map((cred) => [cred.id, cred]));
+    let activatedId: string | null = null;
+    for (const id of orderedIds) {
+      const liveCred = liveById.get(id);
+      if (!liveCred || liveCred.id === opts.expectedActiveId) continue;
+      if (opts.verifyCandidateHealthy) {
+        let healthy = false;
+        try {
+          healthy = await opts.verifyCandidateHealthy(liveCred);
+        } catch {
+          healthy = false;
+        }
+        if (!healthy) continue;
+      }
+      activatedId = liveCred.id;
+      break;
+    }
+    if (!activatedId) {
+      return {
+        status: "deferred" as const,
+        reason: "No verified healthy OpenCode Go candidate remained under the rotation lock; preserving active credential.",
+      };
+    }
+    await opts.activateCredential(activatedId);
+    return { status: "activated" as const, activatedId };
+  }, { signal: opts.signal, timeoutMs: opts.timeoutMs });
   if (!locked.locked) return { status: "deferred", reason: locked.reason };
   return locked.value;
 }

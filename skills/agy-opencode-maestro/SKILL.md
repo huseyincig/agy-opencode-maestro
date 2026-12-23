@@ -26,9 +26,9 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 
 | Tool | Purpose |
 |---|---|
-| `aom_delegate_task` | Single-task delegation. On Antigravity it runs as a host-native background task (non-blocking turn, reactive completion wakeup); elsewhere synchronous. |
-| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves within one bounded deadline. Host-native background task on Antigravity (see above). |
-| `aom_start_task` | Immediate async launch (not host-backgrounded; 1–10 tasks) returning `taskId`s immediately — for dynamic waves or parallel ad-hoc work alongside an active wave. Supports adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), and collaboration group enrollment. |
+| `aom_delegate_task` | Single-task delegation (with optional bounded `outputContract` JSON-Schema validation). On Antigravity it runs as a host-native background task (non-blocking turn, reactive completion wakeup); elsewhere synchronous. |
+| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves, `outputContract`, and persisted batch manifests (`runs/batches/`) within one bounded deadline. Host-native background task on Antigravity (see above). |
+| `aom_start_task` | Immediate async launch (not host-backgrounded; 1–10 tasks) returning `taskId`s immediately — for dynamic waves or parallel ad-hoc work alongside an active wave. Supports adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), `outputContract`, and collaboration group enrollment (cancels already-started items on mid-launch failure). |
 | `aom_wait_tasks` | Collect up to 20 async task IDs via `mode: "any"` or `"all"` and `summaryMode` (`"full"`, `"excerpt"`, `"metadata"`). Host-native background task on Antigravity. An expired wait window never cancels workers. Returned `TaskSnapshot`s expose live activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`) useful for crisp one-line progress updates and concrete stall/repetition diagnosis. |
 | `aom_task_status` | Inspect task state, phase, dependency wait reason, model, progress or recent results. Optional filters `activeOnly`, `taskIds`, `limit` inspect active/recent work compactly instead of dumping full history; omit `taskId` to list tasks. A single `taskId` ignores the list filters and throws if unknown. Pass `includeResult: false` on mixed `taskIds`/list peeks to return compact `resultSummary` instead of full `result` bodies (default `true` preserved). Live `TaskSnapshot` activity fields (`lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`) support crisp one-line progress updates and concrete stall/repetition diagnosis. |
 | `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
@@ -62,7 +62,7 @@ Use a configured custom role when it fits better. `role: "auto"` assists classif
 
 ## 3. Prepare and dispatch work
 
-Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes and skills in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions.
+Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes, skills and optional `outputContract` in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`, `outputContract`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions. When `outputContract` is supplied (a bounded root-`object` JSON-Schema subset, preflight-validated against unsupported keywords and contradictions), Maestro injects schema guidance, validates the worker's final fenced ` ```json ` object, and reports the result in `structured.contract` (`ok`, `data`, `errors`).
 
 - Fan out independent `explorer` slices via `aom_start_task` or `aom_delegate_batch` for broad unknown-scope discovery or codebase-wide bug scans; pass narrowed evidence via `contextFiles` and `handoffFromTaskIds`.
 - Dispatch `architect` or `sentinel` directly when a specific architectural or security target is already clear (using `gitDiffScope` for diff-focused reviews).
@@ -169,7 +169,7 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 | `aom_list_roles` | Discover effective roles, default skills, permissions, models and native agents. |
 | `aom_list_models` | Discover live models and supported reasoning variants. |
 | `aom_find_skills` | Discover relevant project, global, bundled and OpenCode skills. |
-| `aom_configure_role` | Apply authorized user/workspace configuration changes. |
+| `aom_configure_role` | Apply authorized user/workspace configuration changes (including declarative global settings such as `batchDefaultTimeoutMs` and `diffMaxChars`). |
 | `aom_feedback` | Draft a project-agnostic, sanitized AOM issue from recent run telemetry (`action: "draft"`) and open a GitHub issue (`action: "submit"`) only after explicit user approval (`confirmSubmit: true`, matching `draftHash`). |
 
 For the Control Center, pass `controlCenter: "open" | "status" | "stop"` to `aom_doctor`: `"open"` opens the dashboard or reissues a fresh 5-minute bootstrap link, `"status"` is the secret-free default, and `"stop"` stops the detached instance.

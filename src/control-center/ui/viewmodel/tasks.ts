@@ -1,7 +1,7 @@
 // Pure Tasks view-model (zero DOM, Node-safe). Emits Gantt/DAG inputs,
 // batch groups, G08 truthful-value row projections, and copyable read-only
 // MCP command hints (Control Center never executes mutations itself).
-import { formatCostDisplay, formatReasoningNote } from "../../metrics/stats.js";
+import { computeCacheHitRate, formatCostDisplay, formatReasoningNote } from "../../metrics/stats.js";
 import type {
   ControlCenterSnapshot,
   SnapshotTaskSummary,
@@ -17,6 +17,8 @@ import {
   taskMatchesScope,
 } from "./overview.js";
 import type { MilestoneView } from "./overview.js";
+import { buildBatchHistoryCards } from "./batches.js";
+import type { BatchHistoryCardView } from "./batches.js";
 
 export interface TaskRow {
   /** First meaningful line of the worker summary (clipped), for scanning lists. */
@@ -44,15 +46,20 @@ export interface TaskRow {
   toolCount: number | null;
   tokens: SnapshotTaskSummary["tokens"];
   tokenPresence: SnapshotTaskSummary["tokenPresence"];
+  tokensTotal: number | null;
+  cacheHitPct: number | null;
   reasoningLabel: string;
   reasoningKind: string;
   costUsd: number | null;
   costProvenance: string | undefined;
   costLabel: string;
   costKind: string;
+  hasMeasuredCost: boolean;
+  filesChangedCount: number;
   errorCategory: string | null;
   errorCategoryLabel: string;
   error: string | null;
+  errorExcerpt: string | null;
   boundaryViolation: boolean;
   needsReconciliation: boolean;
   pendingQuestion: string | null;
@@ -98,17 +105,26 @@ export interface TasksViewModel {
   attemptFilterLabel: string | null;
   groups: TaskBatchGroup[];
   batches: TaskBatchGroup[];
+  batchManifests: BatchHistoryCardView[];
   ganttItems: GanttInputItem[];
   ganttInputs: GanttInputItem[];
   dagNodes: DagInputNode[];
   dagInputs: DagInputNode[];
   legacyCount: number;
   hasLegacyPreG02: boolean;
+  hasMeasuredCost: boolean;
   isEmpty: boolean;
 }
 
 function labelFor(value: number | null, suffix = ""): string {
   return value === null ? "Not reported" : `${value}${suffix}`;
+}
+
+function errorExcerptOf(error: string | null | undefined, max = 160): string | null {
+  if (typeof error !== "string") return null;
+  const line = error.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0);
+  if (!line) return null;
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 export function isLegacyPreG02(task: SnapshotTaskSummary): boolean {
@@ -122,9 +138,17 @@ function toRow(task: SnapshotTaskSummary, scope: ScopeParams): TaskRow {
   const cost = formatCostDisplay(task.costUsd, task.costProvenance);
   const omitted = (task.tokenPresence?.omitted ?? []).includes("reasoning");
   const reasoning = formatReasoningNote(task.tokens?.reasoning ?? null, omitted);
+  const hasMeasuredCost = task.costProvenance === "measured" && typeof task.costUsd === "number" && Number.isFinite(task.costUsd) && task.costUsd >= 0;
   const integrationState = task.integrationState ?? task.worktreeStatus?.integrationState ?? null;
   const legacy = isLegacyPreG02(task);
   const turnGeneration = task.turnGeneration ?? null;
+  const rawTotal = task.tokens?.total;
+  const tokensTotal = typeof rawTotal === "number" && Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : null;
+  const cacheHitPct = computeCacheHitRate(task.tokens?.input, task.tokens?.cacheRead, task.tokenPresence?.omitted);
+  const rawFiles = task.filesChangedCount;
+  const filesChangedCount = typeof rawFiles === "number" && Number.isFinite(rawFiles)
+    ? Math.max(0, Math.trunc(rawFiles))
+    : (task.filesChanged?.length ?? 0);
   return {
     summary: summaryLine(task.summaryExcerpt),
     taskId: task.taskId,
@@ -150,15 +174,20 @@ function toRow(task: SnapshotTaskSummary, scope: ScopeParams): TaskRow {
     toolCount: task.toolCount,
     tokens: task.tokens,
     tokenPresence: task.tokenPresence ?? null,
+    tokensTotal,
+    cacheHitPct,
     reasoningLabel: reasoning.label,
     reasoningKind: reasoning.kind,
     costUsd: task.costUsd,
     costProvenance: task.costProvenance,
     costLabel: cost.label,
     costKind: cost.kind,
+    hasMeasuredCost,
+    filesChangedCount,
     errorCategory: task.errorCategory ?? null,
     errorCategoryLabel: task.errorCategory ?? "Not reported",
     error: task.error ?? null,
+    errorExcerpt: errorExcerptOf(task.error),
     boundaryViolation: task.boundaryViolation === true,
     needsReconciliation: task.needsReconciliation === true,
     pendingQuestion: task.pendingQuestion ?? null,
@@ -302,8 +331,8 @@ export function buildTasksViewModel(
     return {
       tasks: [], rows: [], filteredTasks: [], total: 0, distinctTaskCount: 0,
       attemptModel, attemptStatus, hasAttemptFilter, attemptFilterLabel,
-      groups: [], batches: [], ganttItems: [], ganttInputs: [],
-      dagNodes: [], dagInputs: [], legacyCount: 0, hasLegacyPreG02: false, isEmpty: true,
+      groups: [], batches: [], batchManifests: [], ganttItems: [], ganttInputs: [],
+      dagNodes: [], dagInputs: [], legacyCount: 0, hasLegacyPreG02: false, hasMeasuredCost: false, isEmpty: true,
     };
   }
   const cutoff = scopeCutoffMs(snapshot, scope);
@@ -365,6 +394,7 @@ export function buildTasksViewModel(
   }));
 
   const legacyCount = rows.filter((r) => r.isLegacyPreG02).length;
+  const batchManifests = buildBatchHistoryCards(snapshot.batches, snapshot, scope);
   return {
     tasks: rows,
     rows,
@@ -374,13 +404,15 @@ export function buildTasksViewModel(
     attemptModel, attemptStatus, hasAttemptFilter, attemptFilterLabel,
     groups,
     batches: groups,
+    batchManifests,
     ganttItems,
     ganttInputs: ganttItems,
     dagNodes,
     dagInputs: dagNodes,
     legacyCount,
     hasLegacyPreG02: legacyCount > 0,
-    isEmpty: rows.length === 0,
+    hasMeasuredCost: rows.some((r) => r.hasMeasuredCost),
+    isEmpty: rows.length === 0 && batchManifests.length === 0,
   };
 }
 

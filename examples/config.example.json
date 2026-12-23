@@ -31,8 +31,7 @@
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/deepseek-v4.1-flash#high",
-        "opencode-go/hy4-flash#high"
+        "opencode-go/deepseek-v4.1-flash#high"
       ],
       "agent": null,
       "defaultSkills": [
@@ -50,16 +49,15 @@
       ]
     },
     "architect": {
-      "model": "opencode-go/deepseek-v4.1-flash",
-      "variant": "high",
+      "model": "opencode-go/muse-ember-1.1",
+      "variant": "max",
       "variantsByEffort": {
-        "fast": "low",
+        "fast": "medium",
         "balanced": "high",
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/muse-ember-1.1#max",
-        "opencode-go/mimo-v2.6-flash"
+        "opencode-go/deepseek-v4.1-flash#max"
       ],
       "agent": null,
       "defaultSkills": [
@@ -81,8 +79,7 @@
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/deepseek-v4.1-flash#max",
-        "opencode-go/mimo-v2.6-flash"
+        "opencode-go/deepseek-v4.1-flash#max"
       ],
       "agent": null,
       "defaultSkills": [
@@ -104,8 +101,7 @@
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/muse-ember-1.1#max",
-        "opencode-go/mimo-v2.6-flash"
+        "opencode-go/muse-ember-1.1#max"
       ],
       "agent": null,
       "defaultSkills": [
@@ -245,8 +241,7 @@
         "deep": "max"
       },
       "fallbacks": [
-        "opencode-go/muse-ember-1.1#max",
-        "opencode-go/mimo-v2.6-flash"
+        "opencode-go/muse-ember-1.1#max"
       ],
       "agent": null,
       "defaultSkills": [
@@ -386,8 +381,7 @@
         "deep": "high"
       },
       "fallbacks": [
-        "opencode-go/muse-ember-1.1#high",
-        "opencode-go/deepseek-v4.1-flash#low"
+        "opencode-go/muse-ember-1.1#high"
       ],
       "agent": null,
       "defaultSkills": [
@@ -416,8 +410,7 @@
         "deep": null
       },
       "fallbacks": [
-        "opencode-go/muse-ember-1.1#high",
-        "opencode-go/hy4-flash#high"
+        "opencode-go/muse-ember-1.1#high"
       ],
       "agent": null,
       "defaultSkills": [

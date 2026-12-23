@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseIndexRecords, type PersistedTaskRecord } from "../../run-log-lock.js";
+import { readRegularFileText, statRegularFile } from "./safe-read.js";
 
 // Lock-free index reader (P03 §3.1): reads runs/index.json read-only with a
 // single-entry (mtimeMs, size, ino) cache, an 8 MiB hard cap, and last-good
@@ -141,24 +142,18 @@ export function createIndexReader(dataDir: string): IndexReader {
 
   const read = (): IndexReadResult => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let before: fs.Stats;
-      try {
-        before = fs.statSync(indexPath);
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === "ENOENT" || code === "ENOTDIR") {
+      const checked = statRegularFile(indexPath, { maxBytes: INDEX_MAX_BYTES });
+      if (!checked.ok) {
+        if (checked.reason === "not_found") {
           // Transient mid-rename ENOENT: keep retrying once, then last-good.
           if (attempt === 0) continue;
           lastDegraded = cache !== null;
           return resultFrom(cache, lastDegraded);
         }
-        lastDegraded = cache !== null;
-        return resultFrom(cache, true);
-      }
-      if (!before.isFile() || before.size > INDEX_MAX_BYTES) {
         lastDegraded = true;
         return resultFrom(cache, true);
       }
+      const before = checked.stat;
       if (
         cache &&
         cache.stamp.mtimeMs === before.mtimeMs &&
@@ -169,10 +164,8 @@ export function createIndexReader(dataDir: string): IndexReader {
         return resultFrom(cache, false);
       }
 
-      let rawText: string;
-      try {
-        rawText = fs.readFileSync(indexPath, "utf8");
-      } catch {
+      const read = readRegularFileText(indexPath, { maxBytes: INDEX_MAX_BYTES });
+      if (!read.ok) {
         if (attempt === 0) continue; // mid-rename: retry once
         lastDegraded = cache !== null;
         return resultFrom(cache, true);
@@ -181,7 +174,7 @@ export function createIndexReader(dataDir: string): IndexReader {
       let parsedJson: unknown;
       let parseOk = true;
       try {
-        parsedJson = JSON.parse(rawText);
+        parsedJson = JSON.parse(read.text);
       } catch {
         parseOk = false;
       }
@@ -191,24 +184,11 @@ export function createIndexReader(dataDir: string): IndexReader {
         return resultFrom(cache, true);
       }
 
-      let after: fs.Stats | null = null;
-      try {
-        after = fs.statSync(indexPath);
-      } catch {
-        after = null;
-      }
-      const unchanged =
-        after !== null &&
-        after.mtimeMs === before.mtimeMs &&
-        after.size === before.size &&
-        after.ino === before.ino;
-      if (!unchanged && attempt === 0) continue; // changed mid-read: retry once
-
-      const records = parseIndexRecords(rawText, false, indexPath);
+      const records = parseIndexRecords(read.text, false, indexPath);
       const entry: CacheEntry = {
-        stamp: { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino },
+        stamp: { mtimeMs: read.stat.mtimeMs, size: read.stat.size, ino: read.stat.ino },
         records,
-        indexBytes: before.size,
+        indexBytes: read.stat.size,
         asOf: Date.now(),
       };
       cache = entry;

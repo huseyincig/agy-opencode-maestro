@@ -177,14 +177,21 @@ export class ControlCenterLauncher {
   async #requestReissue(owner: VerifiedOwner, dataDir: string): Promise<ReissueAttempt> {
     const secret = readReissueSecret(dataDir);
     if (!secret || secret.length === 0) return { kind: "rejected" };
-    const port = owner.port ?? (owner.url ? Number(new URL(owner.url).port) : NaN);
-    if (!Number.isInteger(port) || port <= 0) return { kind: "rejected" };
+    let port = owner.port;
+    if (port === undefined && owner.url) {
+      try {
+        port = Number(new URL(owner.url).port);
+      } catch {
+        return { kind: "rejected" };
+      }
+    }
+    if (!Number.isInteger(port) || (port as number) <= 0) return { kind: "rejected" };
     const ts = String(Math.floor(this.#now() / 1000));
     const nonce = crypto.randomBytes(16).toString("hex");
     const hmac = crypto.createHmac("sha256", secret).update(`${ts}.${nonce}`).digest("hex");
     return new Promise((resolve) => {
       const req = http.request({
-        host: "127.0.0.1", port, method: "POST", path: "/api/auth/reissue", timeout: 2000,
+        host: "127.0.0.1", port: port as number, method: "POST", path: "/api/auth/reissue", timeout: 2000,
         headers: {
           Host: `127.0.0.1:${port}`, "Content-Length": "0",
           "X-Maestro-Reissue-Ts": ts, "X-Maestro-Reissue-Nonce": nonce, "X-Maestro-Reissue-Hmac": hmac,

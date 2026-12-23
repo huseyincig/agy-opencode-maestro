@@ -5,6 +5,11 @@ export type { PersistedAttemptRecord, AttemptStatus } from "../run-log-lock.js";
 
 export const MAX_PERSISTED_ATTEMPTS = 10;
 
+/** Clone attempt records so later attempts/resumes never mutate an earlier TaskResult. */
+export function cloneAttempts(attempts: PersistedAttemptRecord[]): PersistedAttemptRecord[] {
+  return attempts.map((attempt) => ({ ...attempt }));
+}
+
 export interface BeginAttemptOptions {
   model: string;
   credentialLabel?: string;

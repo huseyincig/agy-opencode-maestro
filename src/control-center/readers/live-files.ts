@@ -3,6 +3,7 @@ import path from "node:path";
 import { redactText } from "../../security.js";
 import { sanitizeLiveRuntimeSnapshot, type LiveRuntimeSnapshot } from "../../live-status.js";
 import { readProcessStartTime } from "../../run-log-lock.js";
+import { readRegularFileText, statRegularFile } from "./safe-read.js";
 
 // Lock-free live-status reader (P03 §3.1 / G06): enumerates runs/live-*.json
 // read-only. Transient ENOENT / torn reads skip the file (or serve the last
@@ -24,14 +25,18 @@ export interface LiveFileTask {
   modelUsed: string;
   status: string;
   phase: string;
-  startedAt: number;
+  startedAt: number | null;
   execStartedAt?: number;
   lastEventAt: number;
-  toolCount: number;
+  toolCount: number | null;
   reasoningChars?: number;
   outputChars?: number;
   activeBackgroundJobs?: number;
   lastTool?: string;
+  toolCounts?: { read: number; write: number; shell: number; other: number };
+  touchedFiles?: string[];
+  touchedCount?: number;
+  lastBreadcrumb?: string;
   pendingQuestion?: string;
   cwd: string;
   stale: boolean;
@@ -164,19 +169,65 @@ export function classifyLiveness(input: {
   };
 }
 
+function cleanLiveToolCounts(raw: unknown): LiveFileTask["toolCounts"] | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const n = (v: unknown): number => {
+    const value = num(v);
+    return value === null ? 0 : Math.max(0, Math.trunc(value));
+  };
+  const counts = { read: n(rec.read), write: n(rec.write), shell: n(rec.shell), other: n(rec.other) };
+  return counts.read + counts.write + counts.shell + counts.other > 0 ? counts : undefined;
+}
+
+function isSafeTouchedPath(raw: string): boolean {
+  if (raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) return false;
+  return !raw.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+function cleanTouched(
+  rawFiles: unknown,
+  rawCount: unknown,
+): { touchedFiles?: string[]; touchedCount?: number } {
+  const safe: string[] = [];
+  if (Array.isArray(rawFiles)) {
+    const seen = new Set<string>();
+    for (const value of rawFiles) {
+      if (typeof value !== "string") continue;
+      const trimmed = value.trim();
+      if (!trimmed || !isSafeTouchedPath(trimmed)) continue;
+      const cleaned = cleanText(trimmed, 120);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      safe.push(cleaned);
+    }
+  }
+  const parsed = num(rawCount);
+  const explicit = parsed !== null ? Math.max(0, Math.trunc(parsed)) : 0;
+  const touchedCount = Math.max(explicit, safe.length);
+  if (safe.length === 0 && touchedCount === 0) return {};
+  return {
+    ...(safe.length > 0 ? { touchedFiles: safe.slice(0, 8) } : {}),
+    touchedCount,
+  };
+}
+
 function toLiveTask(rawTask: unknown, instanceStale: boolean): LiveFileTask | null {
   if (!rawTask || typeof rawTask !== "object") return null;
   const t = rawTask as Record<string, unknown>;
   const taskId = str(t.taskId);
   if (!taskId) return null;
-  const startedAt = num(t.startedAt) ?? 0;
-  const lastEventAt = num(t.lastEventAt) ?? startedAt;
+  const startedAt = num(t.startedAt);
+  const lastEventAt = num(t.lastEventAt) ?? startedAt ?? 0;
   const reasoningChars = num(t.reasoningChars);
   const outputChars = num(t.outputChars);
   const execStartedAt = num(t.execStartedAt);
   const activeBackgroundJobs = num(t.activeBackgroundJobs);
   const lastTool = cleanText(t.lastTool, 48);
   const pendingQuestion = cleanText(t.pendingQuestion, 80);
+  const toolCounts = cleanLiveToolCounts(t.toolCounts);
+  const touched = cleanTouched(t.touchedFiles, t.touchedCount);
+  const lastBreadcrumb = cleanText(t.lastBreadcrumb, 120);
   return {
     taskId: redactText(taskId).slice(0, 200),
     role: str(t.role),
@@ -187,11 +238,15 @@ function toLiveTask(rawTask: unknown, instanceStale: boolean): LiveFileTask | nu
     startedAt,
     ...(execStartedAt !== null ? { execStartedAt } : {}),
     lastEventAt,
-    toolCount: num(t.toolCount) ?? 0,
+    toolCount: num(t.toolCount),
     ...(reasoningChars !== null ? { reasoningChars } : {}),
     ...(outputChars !== null ? { outputChars } : {}),
     ...(activeBackgroundJobs !== null ? { activeBackgroundJobs } : {}),
     ...(lastTool ? { lastTool } : {}),
+    ...(toolCounts ? { toolCounts } : {}),
+    ...(touched.touchedFiles ? { touchedFiles: touched.touchedFiles } : {}),
+    ...(touched.touchedCount !== undefined ? { touchedCount: touched.touchedCount } : {}),
+    ...(lastBreadcrumb ? { lastBreadcrumb } : {}),
     ...(pendingQuestion ? { pendingQuestion } : {}),
     cwd: str(t.cwd),
     stale: instanceStale,
@@ -234,30 +289,24 @@ function toInstance(raw: RawInstance, instanceId: string, nowMs: number, staleMs
 }
 
 function readRawInstance(filePath: string): RawInstance | null {
-  let before: fs.Stats;
-  try {
-    before = fs.statSync(filePath);
-  } catch {
-    cache.delete(filePath);
+  const cached = cache.get(filePath);
+  const checked = statRegularFile(filePath, { maxBytes: LIVE_MAX_BYTES_PER_FILE });
+  if (!checked.ok) {
+    if (checked.reason === "not_found") cache.delete(filePath);
     return null;
   }
-  if (!before.isFile() || before.size > LIVE_MAX_BYTES_PER_FILE) return null;
-  const cached = cache.get(filePath);
+  const before = checked.stat;
   if (cached && cached.mtimeMs === before.mtimeMs && cached.size === before.size && cached.ino === before.ino) {
     cache.delete(filePath);
     cache.set(filePath, cached);
     return cached.raw;
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    let rawText: string;
-    try {
-      rawText = fs.readFileSync(filePath, "utf8");
-    } catch {
-      return cached?.raw ?? null; // transient ENOENT / mid-rename
-    }
+    const read = readRegularFileText(filePath, { maxBytes: LIVE_MAX_BYTES_PER_FILE });
+    if (!read.ok) return cached?.raw ?? null; // transient ENOENT / mid-rename
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = JSON.parse(read.text);
     } catch {
       if (attempt === 0) continue;
       return cached?.raw ?? null; // torn read: last-good
@@ -265,17 +314,8 @@ function readRawInstance(filePath: string): RawInstance | null {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return cached?.raw ?? null;
     }
-    let after: fs.Stats | null = null;
-    try {
-      after = fs.statSync(filePath);
-    } catch {
-      after = null;
-    }
-    const unchanged =
-      after !== null && after.mtimeMs === before.mtimeMs && after.size === before.size && after.ino === before.ino;
-    if (!unchanged && attempt === 0) continue;
     const raw = parsed as RawInstance;
-    cache.set(filePath, { mtimeMs: before.mtimeMs, size: before.size, ino: before.ino, raw });
+    cache.set(filePath, { mtimeMs: read.stat.mtimeMs, size: read.stat.size, ino: read.stat.ino, raw });
     while (cache.size > LIVE_CACHE_MAX) {
       const oldest = cache.keys().next().value;
       if (oldest === undefined) break;
