@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-24
+
+Live-log hardening: Node inline-eval shell deny-floor fix, ephemeral tool-cache write-audit filtering, and shared-tree editing hygiene (`939/939` tests across `108` suites).
+
+### Security
+
+- **Closed `node --test -e` / `--eval` / `-p` / `--print` shell deny-floor bypass (`src/roles/permissions.ts`):** Added `NODE_INLINE_DENY_PATTERNS` (`node -e*`, `node * -e*`, `node --eval*`, `node * --eval*`, `node -p*`, `node * -p*`, `node --print*`, `node * --print*`, combined short flags, and path-qualified `*/node ...` forms) to the final non-overridable deny floor while keeping legitimate `node --test <file>` and `node --check <file>` commands allowed.
+
+### Fixed
+
+- **Ephemeral tool-cache false `boundary_violation` failures (`src/runner/write-audit.ts`):** Passive verification-runner cache artifacts (`__pycache__/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.vitest/`, `*.pyc`, `*.pyo`, `*.tsbuildinfo`) in repo-wide git diffs are now ignored when not directly written via `write`/`edit` tools (`!ownTouchedNorm.has(norm)`), eliminating false `boundary_violation` failures on passing Python/TS verification runs while still catching explicit direct writes outside `writeScope`.
+
+### Changed
+
+- **Worker & orchestration guidance (`src/roles/instructions.ts`, `rules/AGENTS.md`):** Recommended `PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest` for clean Python verification and explicitly warned coordinators not to edit files directly in a shared working tree while non-worktree writers are actively running.
+
 ## [0.5.2] - 2026-12-23
 
 Deterministic primary-model protection, active-thinking cancel guard, and orchestration rule alignment preventing impatient cancellations or manual fallback overrides on healthy deep-reasoning models (`937/937` tests across `107` suites).
@@ -401,7 +417,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.4.6...v0.5.0

@@ -299,6 +299,13 @@ const PYTHON_INLINE_DENY_PATTERNS = [
   "python -*c'*", "python3 -*c'*",
   "python -*c\"*", "python3 -*c\"*",
 ] as const;
+const NODE_INLINE_DENY_PATTERNS = [
+  "node -e*", "*/node -e*", "node * -e*", "*/node * -e*",
+  "node --eval*", "*/node --eval*", "node * --eval*", "*/node * --eval*",
+  "node -p*", "*/node -p*", "node * -p*", "*/node * -p*",
+  "node --print*", "*/node --print*", "node * --print*", "*/node * --print*",
+  "node -*e *", "node -*p *", "*/node -*e *", "*/node -*p *",
+] as const;
 
 function pythonPreFlagPairs(): string[] {
   const pairs: string[] = [];
@@ -405,7 +412,7 @@ function pushFloorAndDenyRules(rules: PermissionRule[]): void {
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
-  for (const cmd of new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS])) {
+  for (const cmd of new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS, ...NODE_INLINE_DENY_PATTERNS])) {
     for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
       rules.push({ action: "shell", resource: form, effect: "deny" });
       rules.push({ action: "bash", resource: form, effect: "deny" });

@@ -30568,6 +30568,28 @@ var PYTHON_INLINE_DENY_PATTERNS = [
   'python -*c"*',
   'python3 -*c"*'
 ];
+var NODE_INLINE_DENY_PATTERNS = [
+  "node -e*",
+  "*/node -e*",
+  "node * -e*",
+  "*/node * -e*",
+  "node --eval*",
+  "*/node --eval*",
+  "node * --eval*",
+  "*/node * --eval*",
+  "node -p*",
+  "*/node -p*",
+  "node * -p*",
+  "*/node * -p*",
+  "node --print*",
+  "*/node --print*",
+  "node * --print*",
+  "*/node * --print*",
+  "node -*e *",
+  "node -*p *",
+  "*/node -*e *",
+  "*/node -*p *"
+];
 function pythonPreFlagPairs() {
   const pairs = [];
   for (const flag of PYTHON_SAFE_PRE_FLAGS) {
@@ -30660,7 +30682,7 @@ function pushFloorAndDenyRules(rules) {
   for (const pat of strictFloorPats) {
     rules.push({ action: "*", resource: pat, effect: "deny" });
   }
-  for (const cmd of /* @__PURE__ */ new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS])) {
+  for (const cmd of /* @__PURE__ */ new Set([...SHELL_SAFETY_DENY_COMMANDS, ...PYTHON_INLINE_DENY_PATTERNS, ...NODE_INLINE_DENY_PATTERNS])) {
     for (const form of [cmd, `* ${cmd}`, `*;${cmd}`, `*|${cmd}`, `*&${cmd}`]) {
       rules.push({ action: "shell", resource: form, effect: "deny" });
       rules.push({ action: "bash", resource: form, effect: "deny" });
@@ -44171,7 +44193,7 @@ ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
       );
     } else if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`python3 -I -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials \u2014 a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection \u2014 prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary inline scripts remain denied; do not create temporary workaround scripts to bypass shell denials \u2014 a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):
 ${pats.join(", ")}`
       );
     } else {
@@ -49175,6 +49197,10 @@ function collectOwnTouchedNorm(opts, execDir) {
     (opts.sessionTouchedPaths ?? []).map((p) => normalizeRelRepoPath(execDir, p)).filter(Boolean)
   );
 }
+var EPHEMERAL_TOOL_CACHE_RE = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vitest)(?:\/|$)|\.(?:pyc|pyo|tsbuildinfo)$/i;
+function isEphemeralToolCachePath(relPath) {
+  return EPHEMERAL_TOOL_CACHE_RE.test(relPath.replace(/\\/g, "/"));
+}
 async function collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings) {
   const { client, execDir, preDirtySnapshot } = opts;
   const siblingEvidenceCache = /* @__PURE__ */ new Map();
@@ -49187,16 +49213,13 @@ async function collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings)
       rawPathsSet.add(p);
       continue;
     }
+    if (isEphemeralToolCachePath(norm)) continue;
     if (isUnchangedFromSnapshot(execDir, norm, preDirtySnapshot)) continue;
-    if ((siblings.length > 0 || peerEvidence.size > 0) && await siblingHasPositiveWriteEvidence(client, siblings, execDir, norm, siblingEvidenceCache, sinceMs, peerEvidence)) {
-      continue;
-    }
+    if ((siblings.length > 0 || peerEvidence.size > 0) && await siblingHasPositiveWriteEvidence(client, siblings, execDir, norm, siblingEvidenceCache, sinceMs, peerEvidence)) continue;
     rawPathsSet.add(p);
   }
   for (const touched of ownTouchedNorm) {
-    if (!Array.from(rawPathsSet).some((p) => normalizeRelRepoPath(execDir, p) === touched)) {
-      rawPathsSet.add(touched);
-    }
+    if (!Array.from(rawPathsSet).some((p) => normalizeRelRepoPath(execDir, p) === touched)) rawPathsSet.add(touched);
   }
   return Array.from(rawPathsSet);
 }
@@ -56566,7 +56589,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.2";
+var PLUGIN_VERSION = "0.5.3";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";

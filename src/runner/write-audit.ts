@@ -418,6 +418,13 @@ function collectOwnTouchedNorm(opts: AuditSessionOptions, execDir: string): Set<
   );
 }
 
+const EPHEMERAL_TOOL_CACHE_RE =
+  /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vitest)(?:\/|$)|\.(?:pyc|pyo|tsbuildinfo)$/i;
+
+function isEphemeralToolCachePath(relPath: string): boolean {
+  return EPHEMERAL_TOOL_CACHE_RE.test(relPath.replace(/\\/g, "/"));
+}
+
 async function collectAuditedPaths(
   opts: AuditSessionOptions,
   rawDiffPaths: string[],
@@ -431,24 +438,18 @@ async function collectAuditedPaths(
   const rawPathsSet = new Set<string>();
   for (const p of rawDiffPaths) {
     const norm = normalizeRelRepoPath(execDir, p);
-    if (ownTouchedNorm.has(norm)) {
-      rawPathsSet.add(p);
-      continue;
-    }
+    if (ownTouchedNorm.has(norm)) { rawPathsSet.add(p); continue; }
+    if (isEphemeralToolCachePath(norm)) continue;
     if (isUnchangedFromSnapshot(execDir, norm, preDirtySnapshot)) continue;
-    // B04: Never excuse a path merely because it falls inside a sibling's scope — require positive write evidence from that sibling.
+    // B04: Require positive sibling write evidence (never excuse solely by scope).
     if (
       (siblings.length > 0 || peerEvidence.size > 0) &&
       (await siblingHasPositiveWriteEvidence(client, siblings, execDir, norm, siblingEvidenceCache, sinceMs, peerEvidence))
-    ) {
-      continue;
-    }
+    ) continue;
     rawPathsSet.add(p);
   }
   for (const touched of ownTouchedNorm) {
-    if (!Array.from(rawPathsSet).some((p) => normalizeRelRepoPath(execDir, p) === touched)) {
-      rawPathsSet.add(touched);
-    }
+    if (!Array.from(rawPathsSet).some((p) => normalizeRelRepoPath(execDir, p) === touched)) rawPathsSet.add(touched);
   }
   return Array.from(rawPathsSet);
 }

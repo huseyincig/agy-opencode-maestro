@@ -127,7 +127,7 @@ export function buildRoleInstructions(
       );
     } else if (pats.length > 0) {
       parts.push(
-        `Allowlisted verification shell commands (use read/glob/grep for file inspection — prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`python3 -I -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary scripts remain denied; do not create temporary workaround scripts to bypass shell denials — a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
+        `Allowlisted verification shell commands (use read/glob/grep for file inspection — prefer native \`read\`/\`grep\`/\`glob\`/\`list\` tools instead of shell \`rg\`/\`grep\`/\`ls\`, and run verification commands as separate shell calls rather than \`&&\` chains so allowlist matching succeeds on the first try; safe env prefixes like KEY=VAL and reordered node/python test flags like \`node --import ... --test\` or \`PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest\` are permitted for allowlisted commands, while dangerous loader env vars and arbitrary inline scripts remain denied; do not create temporary workaround scripts to bypass shell denials — a denial on one command does NOT mean shell is disabled, retry directly with an allowlisted command):\n${pats.join(", ")}`,
       );
     } else {
       parts.push(
