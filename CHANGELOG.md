@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-24
+
+Antigravity Marketplace manifest alignment (`1,028/1,028` tests across `117` suites).
+
+### Changed
+
+- **Official Antigravity Marketplace schema alignment (`plugin.json`):** Added `"$schema": "https://antigravity.google/schemas/v1/plugin.json"`, removed the non-schema `"category"` key (`additionalProperties: false`), updated `"displayName"` to `"OpenCode Maestro"` per Marketplace naming rules (keeping `"name": "agy-opencode-maestro"` unchanged for full backward compatibility), and tightened `"description"` to 138 characters for Marketplace cards.
+
 ## [0.5.5] - 2026-12-24
 
 Session-resume continuity for write roles, rotation effort/variant preservation, accurate modern skill tracking, and fail-closed write-audit floor hardening (`1,028/1,028` tests across `117` suites).
@@ -463,7 +471,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...v0.5.3

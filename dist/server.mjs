@@ -57265,7 +57265,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.5";
+var PLUGIN_VERSION = "0.5.6";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";

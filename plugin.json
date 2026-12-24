@@ -1,10 +1,10 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-opencode-maestro",
-  "displayName": "Antigravity OpenCode Maestro",
-  "version": "0.5.5",
-  "description": "Turn Antigravity into the Maestro orchestrating parallel OpenCode v2 specialist workers (explorer, architect, sentinel, coder, designer, writer, vision, and custom roles) with built-in specialist skills, file ownership, and strict model budgets.",
+  "displayName": "OpenCode Maestro",
+  "version": "0.5.6",
+  "description": "Orchestrate 7 permission-bounded OpenCode v2 specialist workers with bundled skills, file ownership, worktrees, and a live Control Center.",
   "logo": "assets/logo.svg",
-  "category": "Developer Tools",
   "keywords": [
     "antigravity",
     "opencode",
