@@ -5,6 +5,7 @@ import { getUserConfigPath } from "./defaults.js";
 import { isBlanketDiffExcludePattern, loadEffectiveConfig } from "./resolve.js";
 import {
   buildAuthorizedPoolSet,
+  clampVerificationRepairTurns,
   listAllEffectiveRoles,
   PRIVILEGE_KEYS,
   readConfigFile,
@@ -86,6 +87,9 @@ function collectCapacityViolations(before: EffectiveConfig, after: EffectiveConf
   }
   if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
     violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
+  }
+  if (after.maxVerificationRepairTurns > before.maxVerificationRepairTurns) {
+    violations.push(`maxVerificationRepairTurns=${after.maxVerificationRepairTurns} (> ${before.maxVerificationRepairTurns})`);
   }
   if (after.maxRetainedRuns !== before.maxRetainedRuns) {
     violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
@@ -225,6 +229,15 @@ export function assertEffectivePolicyNotWidened(opts: {
 function assertWorkspaceScopePatchAllowed(opts: PatchPolicyOptions): void {
   if (opts.mode === "init") {
     throw new Error('Cannot use mode="init" in workspace scope. Use scope="user" to initialize config.json.');
+  }
+  if (opts.patch.maxVerificationRepairTurns !== undefined) {
+    const cap = loadEffectiveConfig({ dataDir: opts.dataDir }).maxVerificationRepairTurns;
+    const clamped = clampVerificationRepairTurns(opts.patch.maxVerificationRepairTurns);
+    if (clamped > cap) {
+      throw new Error(
+        `Workspace scope cannot raise maxVerificationRepairTurns (${opts.patch.maxVerificationRepairTurns}) above user cap (${cap}); workspace .agy-opencode.json may only lower it.`,
+      );
+    }
   }
   for (const privKey of PRIVILEGE_KEYS) {
     if (opts.patch[privKey] !== undefined) {

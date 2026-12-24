@@ -91,6 +91,7 @@ export interface SnapshotTaskSummary {
   skillsRecommended?: string[];
   skillsUsed?: string[];
   verification: VerificationSnapshot | null;
+  hasWorktree?: boolean;
   worktreeStatus?: { integrationState: string | null } | null;
   integrationState?: string | null;
   acceptance: "unobservable";
@@ -193,7 +194,7 @@ export interface SnapshotLease {
 
 export type AttentionKind =
   | "needs_input" | "boundary_violation" | "needsReconciliation"
-  | "failed" | "timed_out" | "stale";
+  | "failed" | "timed_out" | "verification_failed" | "stale";
 
 export interface AttentionItem {
   taskId: string;

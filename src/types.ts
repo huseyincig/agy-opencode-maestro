@@ -1,3 +1,5 @@
+import type { OutputContractPresetName } from "./output-contract-presets.js";
+
 export const ROLE_NAMES = [
   "explorer",
   "architect",
@@ -224,5 +226,6 @@ export interface TaskResult {
 declare module "./runner/types.js" {
   interface TaskInput {
     outputContract?: Record<string, unknown>;
+    outputContractPreset?: OutputContractPresetName;
   }
 }

@@ -55,6 +55,7 @@ export interface DoctorResolver {
 
 export type SafeGlobalSettings = ReturnType<typeof buildGlobalSettings> & {
   batchDefaultTimeoutMs: number;
+  waitDefaultTimeoutMs: number;
   diffMaxChars: number;
 };
 
@@ -64,7 +65,7 @@ function buildSafeGlobalSettings(
 ): SafeGlobalSettings {
   return {
     ...buildGlobalSettings(cfg, includeMaxOutputChars),
-    batchDefaultTimeoutMs: cfg.batchDefaultTimeoutMs,
+    batchDefaultTimeoutMs: cfg.batchDefaultTimeoutMs, waitDefaultTimeoutMs: cfg.waitDefaultTimeoutMs,
     diffMaxChars: cfg.diffMaxChars,
   };
 }

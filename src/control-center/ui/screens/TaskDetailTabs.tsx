@@ -69,11 +69,11 @@ export function SummaryPanel(props: {
   const hasOutcome = files.length > 0 || fileCount > 0 || verification !== null || t.contract != null;
   const shownFiles = files.slice(0, MAX_FILES);
   const moreFiles = Math.max(0, Math.max(fileCount, files.length) - shownFiles.length);
-  const stages: Array<[string, string[] | undefined]> = [
+  const stages: Array<[string, string[] | undefined, string?]> = [
     ["Requested", t.requestedSkills],
-    ["Injected", t.skillsInjected],
+    ["Injected (active)", t.skillsInjected],
     ["Recommended", t.skillsRecommended],
-    ["Used", t.skillsUsed],
+    ["Native tool calls", t.skillsUsed, "Used"],
   ];
   const filledStages = stages.filter(([, skills]) => (skills ?? []).length > 0);
   const hasLineage = Boolean(t.batchId) || (t.dependsOnTaskIds ?? []).length > 0 ||
@@ -198,7 +198,7 @@ export function SummaryPanel(props: {
           <p class="cc-muted" style={{ margin: 0 }}>No skills recorded</p>
         ) : (
           <div style={{ display: "grid", gap: "6px" }}>
-            {filledStages.map(([stage, skills]) => (
+            {filledStages.map(([stage, skills, legacyLabel]) => (
               <div key={stage} class="cc-completion-meta">
                 <span class="cc-muted">{`${stage}:`}</span>
                 {(skills ?? []).map((skill) => (
@@ -207,7 +207,7 @@ export function SummaryPanel(props: {
                     scope={skillScope}
                     patch={{ skill }}
                     class="cc-chip cc-skill-chip"
-                    title={`${stage}: ${skill} — show matching tasks`}
+                    title={`${stage}: ${skill} — show matching tasks${legacyLabel ? ` (formerly ${legacyLabel}: ${skill})` : ""}`}
                   >
                     {skill}
                   </TasksLink>

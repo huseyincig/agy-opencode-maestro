@@ -356,9 +356,10 @@ describe("end-to-end output contract evaluation without autonomous repair", () =
   });
 });
 
-function makeRunnerWithReply(replyText: string) {
+function makeRunnerWithReply(replyText: string, maxVerificationRepairTurns?: number) {
   const dataDir = makeTmp("aom-oc-run-data-");
   const cwd = makeTmp("aom-oc-run-work-");
+  if (maxVerificationRepairTurns !== undefined) fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ global: { maxVerificationRepairTurns } }));
   const createCalls: unknown[] = [];
   const promptCalls: unknown[] = [];
   const instructions: string[] = [];
@@ -420,7 +421,7 @@ describe("execution preflight validation and contract plumbing", () => {
     expect(h.promptCalls).toHaveLength(0);
   });
 
-  it("injects contract guidance, evaluates worker output, and never auto-repairs a failed contract", async () => {
+  it("injects contract guidance, evaluates worker output, and bounds contract repair by maxVerificationRepairTurns", async () => {
     const good = makeRunnerWithReply(`Done\n${jsonBlock(VALID_DATA)}`);
     const okRes = await good.runner.runSync(
       { role: "explorer", prompt: "Do work", cwd: good.cwd, outputContract: VALID_SCHEMA },
@@ -433,15 +434,17 @@ describe("execution preflight validation and contract plumbing", () => {
     expect(good.instructions.some((v) => v.includes("```json") && v.includes('"findings"'))).toBe(true);
 
     const bad = makeRunnerWithReply(`Done\n${jsonBlock({ findings: [], count: "nope" })}`);
-    const badRes = await bad.runner.runSync(
-      { role: "explorer", prompt: "Do work", cwd: bad.cwd, outputContract: VALID_SCHEMA },
-      { mcpRoots: [bad.cwd] },
-    );
+    const badRes = await bad.runner.runSync({ role: "explorer", prompt: "Do work", cwd: bad.cwd, outputContract: VALID_SCHEMA }, { mcpRoots: [bad.cwd] });
     expect(badRes.status).toBe("completed");
     expect(badRes.structured?.contract?.ok).toBe(false);
     expect(badRes.warnings.some((w) => w.startsWith("Output failed requested outputContract validation ("))).toBe(true);
     expect(bad.createCalls).toHaveLength(1);
-    expect(bad.promptCalls).toHaveLength(1);
+    expect(bad.promptCalls).toHaveLength(2);
+    const noRepair = makeRunnerWithReply(`Done\n${jsonBlock({ findings: [], count: "nope" })}`, 0);
+    const noRepairRes = await noRepair.runner.runSync({ role: "explorer", prompt: "Do work", cwd: noRepair.cwd, outputContract: VALID_SCHEMA }, { mcpRoots: [noRepair.cwd] });
+    expect(noRepairRes.structured?.contract?.ok).toBe(false);
+    expect(noRepair.createCalls).toHaveLength(1);
+    expect(noRepair.promptCalls).toHaveLength(1);
   });
 
   it("blocks async dependsOnTaskIds successors when upstream structured.contract failed", async () => {

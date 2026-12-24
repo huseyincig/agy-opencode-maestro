@@ -88,6 +88,7 @@ export interface DetailTask {
   filesChanged?: string[];
   filesChangedCount?: number;
   integrationState?: string | null;
+  hasWorktree?: boolean;
   warnings?: string[];
   summaryExcerpt?: string | null;
   fallbackUsed?: boolean;

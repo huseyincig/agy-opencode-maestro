@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-24
+
+Self-healing verification & contract engine, declarative wait heartbeat, built-in `outputContractPreset` shortcuts, async multi-task Batch Manifests, and truthful Control Center milestone & skill telemetry (`1,012/1,012` tests across `115` suites).
+
+### Added
+
+- **Bounded same-session verification & `outputContract` repair (`src/runner/verification-repair.ts`, `src/runner/execution.ts`, `src/config/*`):**
+  - Added declarative `global.maxVerificationRepairTurns` (default `1`, clamped `0..3`; workspace config may lower but never raise above the user cap), exposed in `aom_configure_role`, `aom_doctor`, and all example configs.
+  - When a completed turn ends with `verification.ok === false` (code/shell roles) or `contract.ok === false` (all roles) and remaining deadline budget is `>= 30 s`, Maestro automatically sends a bounded same-session repair steer reusing the active session, prompt cache, slots, and write lease.
+  - Enforced target-bound anti-gaming verification acceptance (`verifiedByToolEvents` + passing coverage/supersession of originally failing targets), nonce-fenced untrusted failure evidence (`fenceUntrustedContent`) truncated before fixed host constraints, and safe preservation of prior completed outcomes on non-abort/empty repair errors.
+- **Declarative `aom_wait_tasks` heartbeat default (`global.waitDefaultTimeoutMs`):** Added schema-validated `global.waitDefaultTimeoutMs` (default `180,000` ms / 180 s, range `10,000..300,000` ms) across config, `aom_configure_role`, `aom_doctor`, `aom_wait_tasks`, Control Center's `System` screen (`Wait heartbeat default`), examples, and coordinator rules/skill — eliminating hardcoded 60 s polling while preserving instant wakeups on completion or `needs_input`.
+- **Built-in `outputContractPreset` shortcuts (`src/output-contract-presets.ts`, `src/mcp/schemas.ts`, `src/runner/execution.ts`):** Added zero-friction named presets (`"review_findings"`, `"investigation_report"`, `"verification_summary"`) across `aom_delegate_task`, `aom_delegate_batch`, and `aom_start_task`, preflight-validated before launch and before dependency waits (rejecting conflicts when both `outputContract` and `outputContractPreset` are provided).
+- **Persisted Batch Manifests for multi-task `aom_start_task` waves (`src/runner/async-batch-manifest.ts`, `src/runner/index.ts`, `src/mcp/task-tools.ts`):** Multi-task `aom_start_task({ tasks: [...] })` launches (`tasks.length >= 2`) now stamp `batchId`/`batchItemId`/`batchWave`, persist live manifests under `runs/batches/bat_*.json` after atomic launch confirmation, return `batchId`, and track settlement with prune-safe ordering and `(taskId, turnGeneration, status)` generation fencing across `needs_input` and `aom_steer_task` resumptions.
+
+### Changed
+
+- **Truthful Control Center Verification & Integration milestones (`src/control-center/snapshot/build.ts`, `router-helpers.ts`, `ui/viewmodel/milestones.ts`, `Overview.tsx`, `TaskDetail.tsx`, `States.tsx`):**
+  - Replaced unconditional `worktreeStatus: { integrationState: null }` with boolean `hasWorktree` projection (never leaking raw `worktreePath`) and `worktreeStatus: null` on non-worktree tasks, fixing the `worktreeTracked` bug that displayed `Integration: unknown` on all shared-tree tasks.
+  - Unified milestone semantics across screens: no-shell roles show `Verification: N/A (no shell)` (omitted from Overview noise); shell roles distinguish `Verified`, `Failed`, `Not run`, and `Incomplete`; non-worktree tasks show `Integration: Direct (working tree)` or `Integration: N/A (read-only)` while reserving `Integration: unknown` strictly for genuine worktree ambiguity.
+  - Added `rec.verification ?? rec.structured?.verification` fallback projection and elevated unresolved recent `completed` tasks with `verification.ok === false` into Control Center `Attention` (`verification_failed`, red tone).
+- **Honest Skill Telemetry labels (`src/control-center/ui/viewmodel/performance.ts`, `Performance.tsx`, `TaskDetailTabs.tsx`):** Distinguished `Injected (active in prompt)` from `Native skill tool calls` with an explanatory note so injected local skills are never misread as unused, without fabricating or inflating `skillsUsed`.
+- **Coordinator & worker guidance (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `src/mcp/server.ts`, `src/roles/instructions.ts`):** Added clear activation guidance for `aom_steer_task` session reuse, `outputContractPreset`, `useWorktree: true`, collaboration group thresholds, `--noEmit` / `writeScope` build-output hygiene, and non-acceptance of `verification.ok === false` tasks (keeping `SKILL.md` cleanly under the 24 KB loader ceiling).
+
+### Fixed
+
+- **False `Verification: failed` from non-test probes (`src/structured-verification.ts`):** Treated Python 3.12+ `unittest` exit code `5` (`NO TESTS RAN`) on non-test source targets as a non-failure probe when a real test suite passes, and allowed unsupported-file lint probes (`No parser could be inferred` / `Unsupported file`) to be superseded strictly when the same lint tool passes on every remaining supported file.
+- **Mixed-workspace batch item authorization under non-enumerable authorizers (`src/control-center/snapshot/build.ts`):** Prevented unauthorized batch items with an explicit `item.workspaceId` from falling back to `manifest.workspaceId` under non-enumerable R03 authorizers.
+
 ## [0.5.3] - 2026-12-24
 
 Live-log hardening: Node inline-eval shell deny-floor fix, ephemeral tool-cache write-audit filtering, and shared-tree editing hygiene (`939/939` tests across `108` suites).
@@ -417,7 +445,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.0...v0.5.1

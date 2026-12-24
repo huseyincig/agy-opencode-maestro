@@ -209,7 +209,10 @@ export class TaskRunner {
 
   async startAsync(
     input: TaskInput,
-    opts: { mcpRoots?: string[]; allowCwdFallback?: boolean } = {},
+    opts: {
+      mcpRoots?: string[]; allowCwdFallback?: boolean;
+      batchId?: string; batchItemId?: string; batchWave?: number;
+    } = {},
   ): Promise<{
     taskId: string;
     sessionId?: string;
@@ -221,7 +224,8 @@ export class TaskRunner {
     waitingForTaskIds?: string[];
     collaborationGroupId?: string;
   }> {
-    const task = this.launchInternal(input, { mcpRoots: opts.mcpRoots, allowCwdFallback: opts.allowCwdFallback });
+    const task = this.launchInternal(input, { mcpRoots: opts.mcpRoots, allowCwdFallback: opts.allowCwdFallback,
+      batchId: opts.batchId, batchItemId: opts.batchItemId, batchWave: opts.batchWave });
     await Promise.race([
       new Promise((r) => setTimeout(r, 30)),
       task.promise.catch(() => undefined),
@@ -238,8 +242,11 @@ export class TaskRunner {
 
   private launchInternal(
     input: TaskInput,
-    opts: { mcpRoots?: string[]; allowCwdFallback?: boolean; externalSignal?: AbortSignal; batchLimiter?: BatchSlotLimiter },
+    opts: { mcpRoots?: string[]; allowCwdFallback?: boolean; externalSignal?: AbortSignal; batchLimiter?: BatchSlotLimiter; batchId?: string; batchItemId?: string; batchWave?: number },
   ): ManagedTask {
+    if (opts.batchId || opts.batchItemId || typeof opts.batchWave === "number") {
+      input = { ...input, ...(opts.batchId ? { batchId: opts.batchId } : {}), ...(opts.batchItemId ? { batchItemId: opts.batchItemId } : {}), ...(typeof opts.batchWave === "number" ? { batchWave: opts.batchWave } : {}) };
+    }
     const userPolicy = loadEffectiveConfig({ dataDir: this.state.dataDir, strictUserPolicy: true });
     const cwd = resolveSafeCwd({
       explicitCwd: input.cwd,
@@ -370,12 +377,12 @@ export class TaskRunner {
         try {
           captureResultEvidence(managed, result);
           persistTask(this.state, managed, result);
-          pruneTaskMap(this.state);
         } catch {
           // In-memory terminal state remains authoritative for status/waiters.
         }
         this.stampCollaborationTerminal(managed, result);
         notifyTaskProgress(this.state, managed.taskId);
+        try { pruneTaskMap(this.state); } catch { /* best-effort pruning */ }
         return result;
       })
       .catch((err) => {
@@ -395,12 +402,12 @@ export class TaskRunner {
         try {
           captureResultEvidence(managed, result);
           persistTask(this.state, managed, result);
-          pruneTaskMap(this.state);
         } catch {
           // Keep the resolved in-memory terminal state.
         }
         this.stampCollaborationTerminal(managed, result);
         notifyTaskProgress(this.state, managed.taskId);
+        try { pruneTaskMap(this.state); } catch { /* best-effort pruning */ }
         return result;
       })
       .finally(() => {
@@ -437,6 +444,26 @@ export class TaskRunner {
     return subscribeTaskProgress(this.state, listener);
   }
 
+  onTaskSettled(taskId: string, listener: (result: TaskResult) => void): () => void {
+    let active = true, deliveredKey: string | undefined;
+    const deliver = (): void => {
+      if (!active || this.state.resumingTasks.has(taskId)) return;
+      const task = this.state.tasks.get(taskId);
+      if (!task) return;
+      if (task.status === "queued" || task.status === "running") { deliveredKey = undefined; return; }
+      const result = task.result; if (!result) return;
+      if (task.status !== "needs_input" && task.status !== "completed" && task.status !== "empty" &&
+        task.status !== "failed" && task.status !== "timed_out" && task.status !== "cancelled") return;
+      const key = `${task.taskId}:${task.turnGeneration}:${task.status}`;
+      if (key === deliveredKey) return;
+      deliveredKey = key;
+      try { listener(result); } catch { /* settlement observers must never affect task execution */ }
+    };
+    const unsubscribe = this.subscribeProgress((id) => { if (id === taskId) deliver(); });
+    deliver();
+    return () => { active = false; unsubscribe(); };
+  }
+
   getStatus(taskId?: string, filter?: TaskStatusFilter): TaskSnapshot | TaskSnapshot[] {
     return getStatus(this.state, taskId, filter);
   }
@@ -445,7 +472,14 @@ export class TaskRunner {
     taskId: string, message: string, delivery: "steer" | "queue" = "steer",
     timeoutMsOverride?: number, liveMcpRoots?: string[], allowCwdFallback = true,
   ): Promise<SteerTaskResult> {
-    return steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
+    const previousPromise = this.state.tasks.get(taskId)?.promise;
+    const pending = steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
+    notifyTaskProgress(this.state, taskId);
+    const result = await pending;
+    const task = this.state.tasks.get(taskId);
+    if (task && task.promise !== previousPromise) void task.promise.then(() => notifyTaskProgress(this.state, taskId), () => notifyTaskProgress(this.state, taskId));
+    notifyTaskProgress(this.state, taskId);
+    return result;
   }
 
   async cancelTask(
@@ -453,11 +487,14 @@ export class TaskRunner {
   ): Promise<{ taskId: string; cancelled: boolean; status: TaskStatus; worktreeRemoved?: boolean }> {
     const result = await cancelTask(this.state, taskId, opts);
     this.state.liveStatus.sync(this.state.tasks.values(), { immediate: true });
+    notifyTaskProgress(this.state, taskId);
     return result;
   }
 
   async cancelAll(): Promise<void> {
+    const needsInput = [...this.state.tasks.values()].filter((t) => t.status === "needs_input").map((t) => t.taskId);
     await cancelAll(this.state);
     this.state.liveStatus.clear();
+    for (const id of needsInput) notifyTaskProgress(this.state, id);
   }
 }

@@ -93,7 +93,7 @@ function normalizeContract(value: unknown): DetailContract | null | undefined {
 const TOP_LEVEL_KEYS = [
   "attempts", "tokens", "tokenPresence", "verification", "sessionId", "acceptance", "workspaceId",
   "error", "errorCategory", "filesChanged", "filesChangedCount", "warnings", "costUsd",
-  "costProvenance", "summaryExcerpt", "integrationState", "boundaryViolation",
+  "costProvenance", "summaryExcerpt", "integrationState", "hasWorktree", "boundaryViolation",
   "needsReconciliation", "pendingQuestion", "requestedSkills", "skillsInjected",
   "skillsRecommended", "skillsUsed", "lastTool", "toolCounts", "touchedFiles",
   "touchedCount", "lastBreadcrumb", "liveStatus", "livePhase", "lastEventAt", "stale", "liveness",

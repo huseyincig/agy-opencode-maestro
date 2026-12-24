@@ -1,3 +1,4 @@
+import { DEFAULT_WAIT_DEFAULT_TIMEOUT_MS, loadEffectiveConfig } from "../config.js";
 import { redactExcerpt, redactText } from "../security.js";
 import type { LiveTaskLike } from "../live-status.js";
 import type { TaskResult } from "../types.js";
@@ -317,7 +318,11 @@ export async function waitTasks(
   } = {},
 ): Promise<{ completed: TaskResult[]; running: TaskSnapshot[]; missing: string[] }> {
   const mode = opts.mode ?? "all";
-  const timeoutMs = Math.max(50, Math.min(300_000, Math.trunc(opts.timeoutMs ?? 60_000)));
+  let defaultWaitTimeoutMs = DEFAULT_WAIT_DEFAULT_TIMEOUT_MS;
+  if (typeof state.dataDir === "string" && state.dataDir.trim()) {
+    try { defaultWaitTimeoutMs = loadEffectiveConfig({ dataDir: state.dataDir }).waitDefaultTimeoutMs; } catch { /* fallback default */ }
+  }
+  const timeoutMs = Math.max(50, Math.min(300_000, Math.trunc(opts.timeoutMs ?? defaultWaitTimeoutMs)));
   const uniqueIds = Array.from(new Set(taskIds));
   const missing = uniqueIds.filter((id) => !state.tasks.has(id));
   const tracked = uniqueIds

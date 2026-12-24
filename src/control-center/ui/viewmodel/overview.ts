@@ -6,29 +6,11 @@ import type { ControlCenterSnapshot, SnapshotLiveTask, SnapshotTaskSummary, Snap
 import { scopeToParams } from "../router.js";
 import type { ScopeParams } from "../router.js";
 import { summaryLine } from "../format.js";
+import { buildMilestones } from "./milestones.js";
+import type { MilestoneView } from "./milestones.js";
 
-export interface MilestoneView {
-  key: "execution" | "verification" | "integration" | "acceptance";
-  label: string; state: string; detail: string; observed: boolean;
-}
-
-export function buildMilestones(task: SnapshotTaskSummary): MilestoneView[] {
-  const integrationState = task.integrationState ?? task.worktreeStatus?.integrationState ?? null;
-  const verification = task.verification;
-  const hasVerification = verification !== null && verification !== undefined;
-  const verifyState = !hasVerification ? "unknown" : verification.ok === true ? "verified" : verification.ok === false ? "failed" : "unknown";
-  const verifyDetail = !hasVerification
-    ? "No tool verification evidence"
-    : verification.ok === true
-      ? `Verified${verification.commands && verification.commands.length > 0 ? `: ${verification.commands.length} cmd(s) exit 0` : ""}`
-      : verification.ok === false ? "Verification failed" : "No tool verification evidence";
-  return [
-    { key: "execution", label: `Execution: ${task.status}`, state: String(task.status), detail: String(task.status), observed: true },
-    { key: "verification", label: `Verification: ${verifyState}`, state: verifyState, detail: verifyDetail, observed: hasVerification },
-    { key: "integration", label: `Integration: ${integrationState ?? "unknown"}`, state: integrationState ?? "unknown", detail: integrationState ?? "unknown", observed: integrationState !== null && integrationState !== undefined },
-    { key: "acceptance", label: "Acceptance: Unobservable", state: "unobservable", detail: "Acceptance: Unobservable — human only", observed: false },
-  ];
-}
+export { buildMilestones };
+export type { MilestoneView };
 
 function parseRangeMs(range: string | undefined): number | null {
   if (range === undefined) return null;
@@ -329,7 +311,7 @@ export function buildOverviewViewModel(
       tone:
         item.kind === "needs_input"
           ? "needs-input"
-          : item.kind === "failed" || item.kind === "timed_out" || item.kind === "boundary_violation"
+          : item.kind === "failed" || item.kind === "timed_out" || item.kind === "boundary_violation" || item.kind === "verification_failed"
             ? "failed"
             : "stale",
       priority: item.priority,
@@ -414,6 +396,7 @@ export function buildOverviewViewModel(
       const tokensTotal = finiteNum(task.tokens?.total);
       const cacheHitPct = computeCacheHitRate(task.tokens?.input, task.tokens?.cacheRead, task.tokenPresence?.omitted);
       const filesChanged = finiteNum(task.filesChangedCount);
+      const integrationState = task.integrationState ?? task.worktreeStatus?.integrationState ?? null;
       return {
         summary: summaryLine(task.summaryExcerpt),
         startedAt: task.startedAt,
@@ -432,8 +415,8 @@ export function buildOverviewViewModel(
         filesChangedCount: filesChanged === null ? (task.filesChanged?.length ?? 0) : Math.max(0, Math.trunc(filesChanged)),
         verifiedOk: verification === null || verification === undefined ? null : verification.ok === true ? true : verification.ok === false ? false : null,
         verifiedCommandsCount: Array.isArray(verification?.commands) ? verification.commands.length : 0,
-        integrationState: task.integrationState ?? task.worktreeStatus?.integrationState ?? null,
-        worktreeTracked: task.worktreeStatus != null || typeof (task as { worktreePath?: unknown }).worktreePath === "string",
+        integrationState,
+        worktreeTracked: task.hasWorktree === true || (integrationState !== null && integrationState !== ""),
         milestones,
         executionMilestone: milestones[0] as MilestoneView,
         verificationMilestone: milestones[1] as MilestoneView,

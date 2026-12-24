@@ -3,8 +3,11 @@ import { z } from "zod";
 import { validateTaskAttachments } from "../attachments.js";
 import { executeBatch, type BatchTaskInput } from "../batch.js";
 import { validateWriteScope } from "../locks.js";
+import { validateOutputContractSchema } from "../output-contract.js";
+import { resolveEffectiveOutputContract } from "../output-contract-presets.js";
 import type { RunLogStore } from "../run-log.js";
 import type { TaskInput, TaskRunner } from "../runner.js";
+import { createAsyncBatchLauncher } from "../runner/async-batch-manifest.js";
 import { allocateSummaryBudgets } from "../runner/handoff.js";
 import { parseModelString, redactText, validateContextFiles } from "../security.js";
 import { runToolHandler, type ToolResult } from "./config-tools.js";
@@ -139,6 +142,11 @@ function validateTaskLaunch(
   if (input.attachments && input.attachments.length > 0) validateTaskAttachments(resolvedCwd, input.attachments, mcpRoots);
   if (input.contextFiles && input.contextFiles.length > 0) validateContextFiles(resolvedCwd, input.contextFiles);
   if (input.writeScope && input.writeScope.length > 0) validateWriteScope(resolvedCwd, input.writeScope);
+  const contract = resolveEffectiveOutputContract(input);
+  if (contract !== undefined) {
+    const check = validateOutputContractSchema(contract);
+    if (!check.ok) throw new Error(`Invalid outputContract: ${check.errors.join("; ")}`);
+  }
 }
 
 function allowCwdFallbackFor(ctx: TaskHandlerContext): boolean {
@@ -215,8 +223,10 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
     const groupId = creatingNewGroup ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd! }).groupId : existingDefaultGroup;
     const tasks = groupId ? args.tasks.map((t) => (t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId })) : args.tasks;
     const started: Array<Awaited<ReturnType<TaskRunner["startAsync"]>>> = [];
+    const wave = tasks.length >= 2 ? createAsyncBatchLauncher(ctx.runner, tasks, { cwds: validated.map((v) => v.cwd), collaborationGroupId: groupId }) : undefined;
     try {
-      for (const t of tasks) started.push(await ctx.runner.startAsync(t, { mcpRoots, allowCwdFallback }));
+      for (const [idx, t] of tasks.entries()) started.push(await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback }));
+      wave?.commit(started);
     } catch (launchErr) {
       const cancelled: string[] = [], cancelErrors: string[] = [];
       for (const s of started) {
@@ -241,7 +251,7 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
         const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;
         return actualGroupId ? { ...s, collaborationGroupId: actualGroupId } : s;
       }),
-      ...(groupId ? { collaborationGroupId: groupId } : {}),
+      ...(groupId ? { collaborationGroupId: groupId } : {}), ...(wave ? { batchId: wave.batchId } : {}),
     });
   }
   if (!args.prompt) {
@@ -387,15 +397,8 @@ export function registerTaskTools(deps: TaskToolDeps): void {
       maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
       timeoutMs: z.number().int().min(1000).max(1_800_000).optional().describe("Overall batch deadline in ms (1000–1800000, default 1800000 or configured batchDefaultTimeoutMs)."),
       failFast: z.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
-      enableCollaborationGroup: z
-        .boolean()
-        .optional()
-        .describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
-      collaborationGroupId: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("Apply an existing collaboration group to every item instead of creating a new one."),
+      enableCollaborationGroup: z.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      collaborationGroupId: z.string().min(1).optional().describe("Apply an existing collaboration group to every item instead of creating a new one."),
     },
     (args, extra) =>
       runToolHandler(awaitRootsReady, () => handleDelegateBatch(ctx, args, extra)),
@@ -420,11 +423,11 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 4. aom_wait_tasks
   server.tool(
     "aom_wait_tasks",
-    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode \"all\" and summaryMode \"full\"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: \"any\", timeoutMs: 60000. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode \"any\" with timeoutMs <= 60000.",
+    "Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode \"all\" and summaryMode \"full\"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: \"any\" and omit timeoutMs to honor configured global.waitDefaultTimeoutMs (default 180000 ms / 180 s), waking immediately on any task completion or needs_input. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode \"any\" with a shorter explicit timeoutMs when needed.",
     {
       taskIds: z.array(z.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: z.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
-      timeoutMs: z.number().int().min(1000).max(300_000).optional().describe("Wait window in ms (default 60000)."),
+      timeoutMs: z.number().int().min(1000).max(300_000).optional().describe("Wait window in ms (1000..300000; default configured global.waitDefaultTimeoutMs, 180000 ms / 180 s)."),
       summaryMode: z
         .enum(["full", "excerpt", "metadata"])
         .optional()

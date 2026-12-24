@@ -29042,8 +29042,10 @@ var DEFAULT_MAX_CONCURRENCY = 5;
 var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
 var DEFAULT_MAX_RETAINED_RUNS = 200;
 var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
+var DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
 var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
+var DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 18e4;
 var DEFAULT_DIFF_MAX_CHARS = 128e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
@@ -29110,8 +29112,10 @@ var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
   "maxOutputChars",
   "maxRetainedRuns",
   "maxFallbackAttempts",
+  "maxVerificationRepairTurns",
   "stallThresholdMs",
   "batchDefaultTimeoutMs",
+  "waitDefaultTimeoutMs",
   "diffMaxChars",
   "modelConcurrency",
   "strictModelPolicy",
@@ -29172,8 +29176,10 @@ var ConfigFileSchema = external_exports.object({
     maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
     maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
     maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
+    maxVerificationRepairTurns: external_exports.number().int().min(0).max(3).optional(),
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
     batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
+    waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional(),
     diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
@@ -29265,6 +29271,9 @@ function mergeVariantsByEffort(base, ...layers) {
 }
 function clampFallbackAttempts(value) {
   return Math.max(1, Math.min(10, Math.trunc(value)));
+}
+function clampVerificationRepairTurns(value) {
+  return Math.max(0, Math.min(3, Math.trunc(value)));
 }
 function clampRetainedRuns(value) {
   return Math.max(10, Math.min(1e3, Math.trunc(value)));
@@ -29853,9 +29862,11 @@ function buildDefaultConfigFile() {
       maxConcurrency: DEFAULT_MAX_CONCURRENCY,
       maxOutputChars: DEFAULT_MAX_OUTPUT_CHARS,
       batchDefaultTimeoutMs: DEFAULT_BATCH_TIMEOUT_MS,
+      waitDefaultTimeoutMs: DEFAULT_WAIT_DEFAULT_TIMEOUT_MS,
       diffMaxChars: DEFAULT_DIFF_MAX_CHARS,
       maxRetainedRuns: DEFAULT_MAX_RETAINED_RUNS,
       maxFallbackAttempts: DEFAULT_MAX_FALLBACK_ATTEMPTS,
+      maxVerificationRepairTurns: DEFAULT_MAX_VERIFICATION_REPAIR_TURNS,
       stallThresholdMs: DEFAULT_STALL_THRESHOLD_MS,
       modelConcurrency: {},
       strictModelPolicy: DEFAULT_STRICT_MODEL_POLICY,
@@ -29934,6 +29945,14 @@ function resolveMaxFallbackAttempts(userCfg, wsCfg, warnings) {
   }
   return wsAttempts;
 }
+function resolveMaxVerificationRepairTurns(userCfg, wsCfg, warnings) {
+  const cap2 = clampVerificationRepairTurns(userCfg.global?.maxVerificationRepairTurns ?? DEFAULT_MAX_VERIFICATION_REPAIR_TURNS);
+  if (typeof wsCfg.global?.maxVerificationRepairTurns !== "number") return cap2;
+  const wsTurns = clampVerificationRepairTurns(wsCfg.global.maxVerificationRepairTurns);
+  if (wsTurns <= cap2) return wsTurns;
+  warnings.push(`Workspace .agy-opencode.json attempted to raise maxVerificationRepairTurns (${wsCfg.global.maxVerificationRepairTurns}) above user cap (${cap2}); clamped to ${cap2}.`);
+  return cap2;
+}
 function resolveModelConcurrency(userCfg, wsCfg, warnings) {
   const modelConcurrency = {};
   for (const [k, v] of Object.entries(userCfg.global?.modelConcurrency ?? {})) {
@@ -29980,6 +29999,7 @@ function resolveIntInRange(value, fallback, min, max) {
 function resolveGlobalLimits(userCfg, wsCfg, warnings) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
+  const maxVerificationRepairTurns = resolveMaxVerificationRepairTurns(userCfg, wsCfg, warnings);
   const stallThresholdMs = clampStallThreshold(
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
   );
@@ -29989,6 +30009,12 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     DEFAULT_BATCH_TIMEOUT_MS,
     1e4,
     18e5
+  );
+  const waitDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.waitDefaultTimeoutMs ?? userCfg.global?.waitDefaultTimeoutMs,
+    DEFAULT_WAIT_DEFAULT_TIMEOUT_MS,
+    1e4,
+    3e5
   );
   const diffMaxChars = resolveIntInRange(
     wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
@@ -30002,9 +30028,11 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     maxConcurrency,
     maxOutputChars,
     batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs,
     diffMaxChars,
     maxRetainedRuns,
     maxFallbackAttempts,
+    maxVerificationRepairTurns,
     stallThresholdMs,
     modelConcurrency
   };
@@ -30047,9 +30075,11 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
     batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs: limits.waitDefaultTimeoutMs,
     diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
+    maxVerificationRepairTurns: limits.maxVerificationRepairTurns,
     stallThresholdMs: limits.stallThresholdMs,
     modelConcurrency: limits.modelConcurrency,
     strictModelPolicy: policyFlags.strictModelPolicy,
@@ -30282,16 +30312,7 @@ function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPo
   );
   for (const name of customRoleNames) {
     if (!isValidCustomRoleName(name)) continue;
-    const roleConfig = resolveCustomRole(
-      name,
-      userCfg,
-      wsCfg,
-      roles,
-      userPoolByRole,
-      strictModelPolicy,
-      allowWorkspaceModelExpansion,
-      warnings
-    );
+    const roleConfig = resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings);
     if (roleConfig) customRoles[name] = roleConfig;
   }
   return customRoles;
@@ -30302,14 +30323,7 @@ function resolveEffectiveConfigFromFiles(userCfg, wsCfg = {}, initialWarnings = 
   const roles = {};
   const userPoolByRole = /* @__PURE__ */ new Map();
   for (const role of ROLE_NAMES) {
-    const resolved = resolveBuiltinRole(
-      role,
-      userCfg,
-      wsCfg,
-      globalSettings.strictModelPolicy,
-      globalSettings.allowWorkspaceModelExpansion,
-      warnings
-    );
+    const resolved = resolveBuiltinRole(role, userCfg, wsCfg, globalSettings.strictModelPolicy, globalSettings.allowWorkspaceModelExpansion, warnings);
     roles[role] = resolved.roleConfig;
     userPoolByRole.set(role, resolved.userPool);
   }
@@ -30780,6 +30794,9 @@ function collectCapacityViolations(before, after, violations) {
   if (after.maxFallbackAttempts > before.maxFallbackAttempts) {
     violations.push(`maxFallbackAttempts=${after.maxFallbackAttempts} (> ${before.maxFallbackAttempts})`);
   }
+  if (after.maxVerificationRepairTurns > before.maxVerificationRepairTurns) {
+    violations.push(`maxVerificationRepairTurns=${after.maxVerificationRepairTurns} (> ${before.maxVerificationRepairTurns})`);
+  }
   if (after.maxRetainedRuns !== before.maxRetainedRuns) {
     violations.push(`maxRetainedRuns=${after.maxRetainedRuns} (!= ${before.maxRetainedRuns})`);
   }
@@ -30871,6 +30888,15 @@ function assertEffectivePolicyNotWidened(opts) {
 function assertWorkspaceScopePatchAllowed(opts) {
   if (opts.mode === "init") {
     throw new Error('Cannot use mode="init" in workspace scope. Use scope="user" to initialize config.json.');
+  }
+  if (opts.patch.maxVerificationRepairTurns !== void 0) {
+    const cap2 = loadEffectiveConfig({ dataDir: opts.dataDir }).maxVerificationRepairTurns;
+    const clamped = clampVerificationRepairTurns(opts.patch.maxVerificationRepairTurns);
+    if (clamped > cap2) {
+      throw new Error(
+        `Workspace scope cannot raise maxVerificationRepairTurns (${opts.patch.maxVerificationRepairTurns}) above user cap (${cap2}); workspace .agy-opencode.json may only lower it.`
+      );
+    }
   }
   for (const privKey of PRIVILEGE_KEYS) {
     if (opts.patch[privKey] !== void 0) {
@@ -30966,9 +30992,11 @@ var GLOBAL_PATCH_KEYS = [
   "maxConcurrency",
   "maxOutputChars",
   "batchDefaultTimeoutMs",
+  "waitDefaultTimeoutMs",
   "diffMaxChars",
   "maxRetainedRuns",
   "maxFallbackAttempts",
+  "maxVerificationRepairTurns",
   "stallThresholdMs",
   "modelConcurrency",
   "strictModelPolicy",
@@ -30996,6 +31024,7 @@ function applyGlobalNumericFields(global, opts) {
   if (patch.batchDefaultTimeoutMs !== void 0) {
     global.batchDefaultTimeoutMs = Math.max(1e4, Math.min(18e5, Math.trunc(patch.batchDefaultTimeoutMs)));
   }
+  if (patch.waitDefaultTimeoutMs !== void 0) global.waitDefaultTimeoutMs = Math.max(1e4, Math.min(3e5, Math.trunc(patch.waitDefaultTimeoutMs)));
   if (patch.diffMaxChars !== void 0) {
     global.diffMaxChars = Math.max(4e3, Math.min(2e5, Math.trunc(patch.diffMaxChars)));
   }
@@ -31004,6 +31033,9 @@ function applyGlobalNumericFields(global, opts) {
   }
   if (patch.maxFallbackAttempts !== void 0) {
     global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);
+  }
+  if (patch.maxVerificationRepairTurns !== void 0) {
+    global.maxVerificationRepairTurns = clampVerificationRepairTurns(patch.maxVerificationRepairTurns);
   }
   if (patch.stallThresholdMs !== void 0) {
     global.stallThresholdMs = clampStallThreshold(patch.stallThresholdMs);
@@ -32632,15 +32664,15 @@ var makeIssue = (params) => {
       message: issueData.message
     };
   }
-  let errorMessage = "";
+  let errorMessage2 = "";
   const maps = errorMaps.filter((m) => !!m).slice().reverse();
   for (const map2 of maps) {
-    errorMessage = map2(fullIssue, { data, defaultError: errorMessage }).message;
+    errorMessage2 = map2(fullIssue, { data, defaultError: errorMessage2 }).message;
   }
   return {
     ...issueData,
     path: fullPath,
-    message: errorMessage
+    message: errorMessage2
   };
 };
 function addIssueToContext(ctx, issueData) {
@@ -36427,19 +36459,19 @@ var getRefs = (options) => {
 };
 
 // node_modules/zod-to-json-schema/dist/esm/errorMessages.js
-function addErrorMessage(res, key, errorMessage, refs) {
+function addErrorMessage(res, key, errorMessage2, refs) {
   if (!refs?.errorMessages)
     return;
-  if (errorMessage) {
+  if (errorMessage2) {
     res.errorMessage = {
       ...res.errorMessage,
-      [key]: errorMessage
+      [key]: errorMessage2
     };
   }
 }
-function setResponseValueAndErrors(res, key, value, errorMessage, refs) {
+function setResponseValueAndErrors(res, key, value, errorMessage2, refs) {
   res[key] = value;
-  addErrorMessage(res, key, errorMessage, refs);
+  addErrorMessage(res, key, errorMessage2, refs);
 }
 
 // node_modules/zod-to-json-schema/dist/esm/getRelativePath.js
@@ -37753,8 +37785,8 @@ var Protocol = class {
                   if (queuedMessage.type === "response") {
                     resolver(message);
                   } else {
-                    const errorMessage = message;
-                    const error62 = new McpError(errorMessage.error.code, errorMessage.error.message, errorMessage.error.data);
+                    const errorMessage2 = message;
+                    const error62 = new McpError(errorMessage2.error.code, errorMessage2.error.message, errorMessage2.error.data);
                     resolver(error62);
                   }
                 } else {
@@ -39065,23 +39097,23 @@ var Server = class extends Protocol {
       const wrappedHandler = async (request, extra) => {
         const validatedRequest = safeParse3(CallToolRequestSchema, request);
         if (!validatedRequest.success) {
-          const errorMessage = validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
-          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${errorMessage}`);
+          const errorMessage2 = validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
+          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${errorMessage2}`);
         }
         const { params } = validatedRequest.data;
         const result = await Promise.resolve(handler(request, extra));
         if (params.task) {
           const taskValidationResult = safeParse3(CreateTaskResultSchema, result);
           if (!taskValidationResult.success) {
-            const errorMessage = taskValidationResult.error instanceof Error ? taskValidationResult.error.message : String(taskValidationResult.error);
-            throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${errorMessage}`);
+            const errorMessage2 = taskValidationResult.error instanceof Error ? taskValidationResult.error.message : String(taskValidationResult.error);
+            throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${errorMessage2}`);
           }
           return taskValidationResult.data;
         }
         const validationResult = safeParse3(CallToolResultSchema, result);
         if (!validationResult.success) {
-          const errorMessage = validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
-          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${errorMessage}`);
+          const errorMessage2 = validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
+          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${errorMessage2}`);
         }
         return validationResult.data;
       };
@@ -39621,12 +39653,12 @@ var McpServer = class {
    * @param errorMessage - The error message.
    * @returns The tool error result.
    */
-  createToolError(errorMessage) {
+  createToolError(errorMessage2) {
     return {
       content: [
         {
           type: "text",
-          text: errorMessage
+          text: errorMessage2
         }
       ],
       isError: true
@@ -39647,8 +39679,8 @@ var McpServer = class {
     const parseResult = await safeParseAsync3(schemaToParse, args ?? {});
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
-      const errorMessage = getParseErrorMessage(error62);
-      throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${errorMessage}`);
+      const errorMessage2 = getParseErrorMessage(error62);
+      throw new McpError(ErrorCode.InvalidParams, `Input validation error: Invalid arguments for tool ${toolName}: ${errorMessage2}`);
     }
     return parseResult.data;
   }
@@ -39672,8 +39704,8 @@ var McpServer = class {
     const parseResult = await safeParseAsync3(outputObj, result.structuredContent);
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
-      const errorMessage = getParseErrorMessage(error62);
-      throw new McpError(ErrorCode.InvalidParams, `Output validation error: Invalid structured content for tool ${toolName}: ${errorMessage}`);
+      const errorMessage2 = getParseErrorMessage(error62);
+      throw new McpError(ErrorCode.InvalidParams, `Output validation error: Invalid structured content for tool ${toolName}: ${errorMessage2}`);
     }
   }
   /**
@@ -39885,8 +39917,8 @@ var McpServer = class {
         const parseResult = await safeParseAsync3(argsObj, request.params.arguments ?? {});
         if (!parseResult.success) {
           const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
-          const errorMessage = getParseErrorMessage(error62);
-          throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for prompt ${request.params.name}: ${errorMessage}`);
+          const errorMessage2 = getParseErrorMessage(error62);
+          throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for prompt ${request.params.name}: ${errorMessage2}`);
         }
         const args = parseResult.data;
         const cb = prompt.callback;
@@ -44185,6 +44217,11 @@ function buildRoleInstructions(role, options) {
 ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
     );
   }
+  if (isCodeWriteRole(role)) {
+    parts.push(
+      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`."
+    );
+  }
   if (isCodeWriteRole(role) && options.allowedShellPatterns !== void 0) {
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {
@@ -46202,6 +46239,10 @@ var NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
 var TEST_FILE_TOKEN_RE = /(?:^|\/)[^\s"'`]+\.(?:test|spec)\.[a-z0-9]+$/i;
 var GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
 var CLI_USAGE_OUTPUT_RE = /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
+var PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
+var PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
+var PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
+var UNSUPPORTED_LINT_OUTPUT_RE = /No parser could be inferred|Unsupported file|No files matching/i;
 var FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
   "--test-name-pattern",
   "--test-reporter",
@@ -46253,6 +46294,26 @@ function extractProjectScope(tokens) {
   }
   return void 0;
 }
+function normalizeFileToken(file2) {
+  return file2.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function escapeRegexText(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function outputMentionsFile(file2, excerpt) {
+  const normalized = normalizeFileToken(file2);
+  const basename = normalized.split("/").pop() ?? normalized;
+  const haystack = excerpt.replace(/\\/g, "/");
+  for (const candidate of /* @__PURE__ */ new Set([normalized, basename])) {
+    if (!candidate) continue;
+    const re = new RegExp(`(?:^|[^A-Za-z0-9_.-])${escapeRegexText(candidate)}(?:$|[^A-Za-z0-9_.-])`, "i");
+    if (re.test(haystack)) return true;
+  }
+  return false;
+}
+function commandOutputExcerpt(cmd) {
+  return cmd.outputExcerpt ?? "";
+}
 function extractTargetFiles(tokens) {
   const files = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -46263,7 +46324,7 @@ function extractTargetFiles(tokens) {
     }
     if (tok.startsWith("-")) continue;
     if (TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || tok.includes("/") && !tok.startsWith("http")) {
-      files.push(tok.replace(/^\.\//, ""));
+      files.push(normalizeFileToken(tok));
     }
   }
   return Array.from(new Set(files)).sort();
@@ -46330,16 +46391,38 @@ function canonicalVerificationTarget(rawCommand) {
   }
   return { key: clean, family: "other" };
 }
-function isCliUsageProbeFailure(cmd) {
+function isCliUsageProbeFailure(cmd, target, passingFamilies) {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
-  const excerpt = cmd.outputExcerpt ?? "";
-  if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(stripEnvPrefix(cmd.command))) return true;
+  const excerpt = commandOutputExcerpt(cmd);
+  const clean = stripEnvPrefix(cmd.command);
+  if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
+  if (cmd.exitCode === 5 && PYTHON_UNITTEST_CMD_RE.test(clean) && PYTHON_NO_TESTS_RAN_RE.test(excerpt)) {
+    if (!target || !target.files || target.files.length === 0 || !passingFamilies?.has("test")) return false;
+    if (target.files.some((file2) => PYTHON_TEST_FILE_RE.test(normalizeFileToken(file2)))) return false;
+    return true;
+  }
   return CLI_USAGE_OUTPUT_RE.test(excerpt);
 }
 function isSubset(subset, superset) {
   if (!subset || subset.length === 0 || !superset || superset.length === 0) return false;
   const set2 = new Set(superset);
   return subset.every((f) => set2.has(f));
+}
+function isUnsupportedLintProbeFailure(cmd, target) {
+  if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
+  if (target.family !== "lint" || !target.tool || !target.files || target.files.length === 0) return false;
+  return UNSUPPORTED_LINT_OUTPUT_RE.test(commandOutputExcerpt(cmd));
+}
+function unsupportedLintProbeCovered(prev, next, excerpt) {
+  if (next.family !== "lint" || prev.tool !== next.tool) return false;
+  const prevFiles = prev.files ?? [];
+  if (prevFiles.length === 0) return false;
+  const unsupported = new Set(prevFiles.filter((file2) => outputMentionsFile(file2, excerpt)));
+  if (unsupported.size === 0) return false;
+  const supported = prevFiles.filter((file2) => !unsupported.has(file2));
+  if (next.isSuite) return true;
+  const nextFiles = new Set((next.files ?? []).map(normalizeFileToken));
+  return supported.every((file2) => nextFiles.has(normalizeFileToken(file2)));
 }
 function supersedesPrevious(prev, next) {
   if (prev.family !== next.family) return false;
@@ -46382,16 +46465,21 @@ function summarizeExitEvidence(cmds, allowRerunRecovery) {
     if (c.exitCode !== 0) {
       anyRawFailure = true;
       rawFailures++;
-      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c)) {
+      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c, target, passingFamilies)) {
         ignoredUsageProbes++;
         continue;
       }
     }
-    latestByKey.set(target.key, { exitCode: c.exitCode, target });
+    latestByKey.set(target.key, {
+      exitCode: c.exitCode,
+      target,
+      ...c.exitCode !== 0 && isUnsupportedLintProbeFailure(c, target) ? { unsupportedLintProbe: true, lintProbeExcerpt: commandOutputExcerpt(c) } : {}
+    });
     if (allowRerunRecovery && c.exitCode === 0 && target.family !== "other") {
       for (const [prevKey, prev] of latestByKey) {
         if (prevKey === target.key || prev.exitCode === 0) continue;
-        if (supersedesPrevious(prev.target, target)) {
+        const superseded = supersedesPrevious(prev.target, target) || prev.unsupportedLintProbe === true && prev.lintProbeExcerpt !== void 0 && unsupportedLintProbeCovered(prev.target, target, prev.lintProbeExcerpt);
+        if (superseded) {
           latestByKey.set(prevKey, { exitCode: 0, target: prev.target });
         }
       }
@@ -51758,7 +51846,14 @@ async function waitForTrackedOutcome(state, t, signal) {
 }
 async function waitTasks(state, taskIds, opts = {}) {
   const mode = opts.mode ?? "all";
-  const timeoutMs = Math.max(50, Math.min(3e5, Math.trunc(opts.timeoutMs ?? 6e4)));
+  let defaultWaitTimeoutMs = DEFAULT_WAIT_DEFAULT_TIMEOUT_MS;
+  if (typeof state.dataDir === "string" && state.dataDir.trim()) {
+    try {
+      defaultWaitTimeoutMs = loadEffectiveConfig({ dataDir: state.dataDir }).waitDefaultTimeoutMs;
+    } catch {
+    }
+  }
+  const timeoutMs = Math.max(50, Math.min(3e5, Math.trunc(opts.timeoutMs ?? defaultWaitTimeoutMs)));
   const uniqueIds = Array.from(new Set(taskIds));
   const missing = uniqueIds.filter((id) => !state.tasks.has(id));
   const tracked = uniqueIds.map((id) => state.tasks.get(id)).filter((t) => Boolean(t));
@@ -54174,6 +54269,116 @@ async function handleAttemptFailure(ctx, sessionId, attemptErr, preDirty, ssePar
   if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
 }
 
+// src/output-contract-presets.ts
+var OUTPUT_CONTRACT_PRESET_NAMES = [
+  "review_findings",
+  "investigation_report",
+  "verification_summary"
+];
+var PRESETS = {
+  review_findings: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "clean", "findings"],
+    properties: {
+      summary: { type: "string", maxLength: 1e3 },
+      clean: { type: "boolean" },
+      findings: {
+        type: "array",
+        maxItems: 50,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["severity", "title", "evidence"],
+          properties: {
+            severity: { type: "string", enum: ["critical", "high", "medium", "low", "info"] },
+            file: { type: "string", maxLength: 300 },
+            line: { type: "integer", minimum: 1 },
+            title: { type: "string", maxLength: 200 },
+            evidence: { type: "string", maxLength: 1e3 },
+            fix: { type: "string", maxLength: 500 }
+          }
+        }
+      }
+    }
+  },
+  investigation_report: {
+    type: "object",
+    additionalProperties: false,
+    required: ["answer", "confidence", "evidence"],
+    properties: {
+      answer: { type: "string", maxLength: 2e3 },
+      confidence: { type: "string", enum: ["high", "medium", "low"] },
+      evidence: {
+        type: "array",
+        maxItems: 50,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["file", "detail"],
+          properties: {
+            file: { type: "string", maxLength: 300 },
+            line: { type: "integer", minimum: 1 },
+            detail: { type: "string", maxLength: 600 }
+          }
+        }
+      },
+      gaps: {
+        type: "array",
+        maxItems: 20,
+        items: { type: "string", maxLength: 300 }
+      }
+    }
+  },
+  verification_summary: {
+    type: "object",
+    additionalProperties: false,
+    required: ["verdict", "checks"],
+    properties: {
+      verdict: { type: "string", enum: ["pass", "fail", "blocked"] },
+      checks: {
+        type: "array",
+        maxItems: 50,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["command", "outcome"],
+          properties: {
+            command: { type: "string", maxLength: 300 },
+            outcome: { type: "string", enum: ["pass", "fail", "not_run"] },
+            detail: { type: "string", maxLength: 400 }
+          }
+        }
+      },
+      risks: {
+        type: "array",
+        maxItems: 20,
+        items: { type: "string", maxLength: 300 }
+      }
+    }
+  }
+};
+function isPresetName(name) {
+  return OUTPUT_CONTRACT_PRESET_NAMES.includes(name);
+}
+function clonePreset(name) {
+  return JSON.parse(JSON.stringify(PRESETS[name]));
+}
+function resolveEffectiveOutputContract(input2) {
+  if (input2.outputContract !== void 0 && input2.outputContractPreset !== void 0) {
+    throw new Error("Cannot specify both outputContract and outputContractPreset.");
+  }
+  if (input2.outputContractPreset !== void 0) {
+    if (!isPresetName(input2.outputContractPreset)) {
+      throw new Error(
+        `Unknown outputContractPreset "${input2.outputContractPreset}". Allowed presets: ${OUTPUT_CONTRACT_PRESET_NAMES.join(", ")}.`
+      );
+    }
+    return clonePreset(input2.outputContractPreset);
+  }
+  return input2.outputContract;
+}
+
 // src/batch-result.ts
 function isBatchTaskSuccess(input2) {
   if (typeof input2 === "string") return input2 === "completed";
@@ -55762,6 +55967,313 @@ function captureReviewerGitDiff(cwd, scope) {
   }
 }
 
+// src/runner/verification-repair.ts
+var MIN_REPAIR_BUDGET_MS = 3e4;
+var MAX_REPAIR_EVIDENCE_CHARS = 2800;
+function maxRepairTurns(ctx) {
+  const stateCap = ctx.state.config?.maxVerificationRepairTurns;
+  const configured = ctx.config?.maxVerificationRepairTurns ?? stateCap ?? 1;
+  const numeric = typeof configured === "number" && Number.isFinite(configured) ? configured : 1;
+  return Math.max(0, Math.min(3, Math.trunc(numeric)));
+}
+function remainingDeadlineMs(ctx, now = Date.now()) {
+  const startedAt = ctx.firstExecStartMs ?? ctx.managed.executionStartedAt ?? ctx.managed.execStartedAt ?? now;
+  const elapsed = Math.max(0, now - startedAt);
+  return Math.max(0, ctx.deadline.getEffectiveBudgetMs() - elapsed);
+}
+function cloneVerification(verification) {
+  return {
+    ...verification,
+    failingTests: [...verification.failingTests ?? []],
+    ...verification.verifiedCommands ? { verifiedCommands: verification.verifiedCommands.map((cmd) => ({ ...cmd })) } : {}
+  };
+}
+function isFailingVerification(outcome) {
+  return outcome.structured?.verification?.ok === false;
+}
+function isFailingContract(ctx, outcome) {
+  return Boolean(ctx.input.outputContract) && outcome.structured?.contract?.ok === false;
+}
+function isVerificationRepairRole(ctx) {
+  return ctx.baseRole === "coder" || ctx.baseRole === "designer";
+}
+function isRepairTriggered(ctx, outcome) {
+  if (isFailingVerification(outcome) && isVerificationRepairRole(ctx)) return true;
+  return isFailingContract(ctx, outcome);
+}
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function isRetryableOrAbortFailure(ctx, err) {
+  if (ctx.managed.abortController.signal.aborted) return true;
+  if (isRetryableProviderError(err)) return true;
+  return /(?:^|\b)(?:timeout|timed out|cancelled|canceled)(?:\b|$)/i.test(errorMessage(err));
+}
+function latestTargetStatuses(commands) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const command of commands ?? []) {
+    const target = canonicalVerificationTarget(command.command);
+    latest.set(target.key, { target, exitCode: command.exitCode });
+  }
+  return Array.from(latest.values());
+}
+function hasObservedFailingCommands(verification) {
+  return (verification?.verifiedCommands ?? []).some(
+    (command) => typeof command.exitCode === "number" && command.exitCode !== 0
+  );
+}
+function failingTargetsFor(verification) {
+  return latestTargetStatuses(verification?.verifiedCommands).filter((entry) => entry.target.family !== "other" && typeof entry.exitCode === "number" && entry.exitCode !== 0).map((entry) => entry.target);
+}
+function repairVerificationAccepted(previous, next) {
+  if (next.ok !== true) return false;
+  if (!hasObservedFailingCommands(previous)) return true;
+  if (next.verifiedByToolEvents !== true) return false;
+  const failingTargets = failingTargetsFor(previous);
+  if (failingTargets.length === 0) return true;
+  const passingCommands = (next.verifiedCommands ?? []).filter((command) => command.exitCode === 0);
+  return failingTargets.every(
+    (previousTarget) => passingCommands.some((command) => {
+      const nextTarget = canonicalVerificationTarget(command.command);
+      return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
+    })
+  );
+}
+function preserveCompletedOutcome(prior, repairOutcome) {
+  if (!repairOutcome) return prior;
+  const repairExt = repairOutcome;
+  return {
+    ...prior,
+    tokens: repairOutcome.tokens,
+    costUsd: repairOutcome.costUsd,
+    ...repairExt.tokenPresence ? { tokenPresence: repairExt.tokenPresence } : {},
+    filesChanged: Array.from(/* @__PURE__ */ new Set([...prior.filesChanged, ...repairOutcome.filesChanged]))
+  };
+}
+function isRepairEligible(ctx, outcome) {
+  return outcome.status === "completed" && !outcome.boundaryViolation && !outcome.pendingQuestion && !ctx.managed.needsReconciliation && !ctx.managed.abortController.signal.aborted;
+}
+function collectRepairEvidence(ctx, outcome) {
+  const reasons = [];
+  const lines = [];
+  const verification = outcome.structured?.verification;
+  if (verification?.ok === false) {
+    reasons.push("verification.ok=false");
+    lines.push("Failing verification evidence:");
+    const failingCommands = (verification.verifiedCommands ?? []).filter(
+      (cmd) => typeof cmd.exitCode === "number" && cmd.exitCode !== 0
+    );
+    for (const cmd of failingCommands.slice(0, 5)) {
+      const command = redactText(cmd.command).replace(/\s+/g, " ").trim();
+      lines.push(`- Command: ${command} (exit code ${cmd.exitCode})`);
+      if (cmd.outputExcerpt) {
+        const excerpt = redactText(cmd.outputExcerpt).replace(/\s+/g, " ").slice(0, 360);
+        lines.push(`  Output excerpt: ${excerpt}`);
+      }
+    }
+    if ((verification.failingTests?.length ?? 0) > 0) {
+      const tests = verification.failingTests.slice(0, 10).map((t) => `"${redactText(t)}"`).join(", ");
+      lines.push(`- Failing tests: ${tests}`);
+    }
+    if (verification.failed !== void 0 || verification.passed !== void 0 || verification.skipped !== void 0) {
+      lines.push(
+        `- Reported tests: passed=${verification.passed ?? 0}, failed=${verification.failed ?? 0}, skipped=${verification.skipped ?? 0}`
+      );
+    }
+    if (failingCommands.length === 0 && (verification.failingTests?.length ?? 0) === 0) {
+      lines.push("- Verification reported ok=false; inspect the workspace and rerun the relevant checks.");
+    }
+  }
+  const contract = outcome.structured?.contract;
+  if (Boolean(ctx.input.outputContract) && contract?.ok === false) {
+    reasons.push(`outputContract validation failed (${contract.errors?.length ?? 0} error(s))`);
+    lines.push("OutputContract validation errors:");
+    for (const error62 of (contract.errors ?? []).slice(0, 8)) {
+      lines.push(`- ${redactText(error62.path)}: ${redactText(error62.message)}`);
+    }
+    if ((contract.errors?.length ?? 0) === 0) {
+      lines.push("- No valid fenced ```json object matching the requested outputContract was found.");
+    }
+  }
+  return { reasons, lines };
+}
+function buildRepairPrompt(ctx, outcome, turnNumber, maxTurns) {
+  const { reasons, lines } = collectRepairEvidence(ctx, outcome);
+  const evidence = fenceUntrustedContent(
+    "REPAIR EVIDENCE",
+    lines.join("\n").slice(0, MAX_REPAIR_EVIDENCE_CHARS)
+  ).fenced;
+  const scope = ctx.validatedWriteScope && ctx.validatedWriteScope.length > 0 ? ` (${ctx.validatedWriteScope.join(", ")})` : "";
+  const contractLine = Boolean(ctx.input.outputContract) && outcome.structured?.contract?.ok === false ? ["- Return a valid final fenced ```json object that satisfies the requested outputContract."] : [];
+  return [
+    `Automatic verification repair turn ${turnNumber}/${maxTurns}: the previous turn completed but ${reasons.join(" and ")}.`,
+    "",
+    evidence,
+    "",
+    "Repair instructions:",
+    "- Diagnose the root cause from the failing evidence above.",
+    `- Apply the fix only within your assigned writeScope${scope}.`,
+    "- Re-run the failing verification check(s) and confirm each exits 0; report the command and observed exit code.",
+    ...contractLine,
+    "- If the failure is caused by out-of-scope code or an environment blocker, report it explicitly with evidence.",
+    "- Never fabricate results, weaken or skip checks, or claim success without observed exit 0."
+  ].join("\n");
+}
+async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
+  const maxTurns = maxRepairTurns(ctx);
+  if (maxTurns === 0) return initialOutcome;
+  if (!isRepairEligible(ctx, initialOutcome)) return initialOutcome;
+  if (!isRepairTriggered(ctx, initialOutcome)) return initialOutcome;
+  const warningsBefore = ctx.warnings.length;
+  let current = initialOutcome;
+  let repairTurns = 0;
+  const initialVerificationFailing = isVerificationRepairRole(ctx) && isFailingVerification(initialOutcome);
+  let verificationTriggered = initialVerificationFailing;
+  let lastFailingVerification = initialVerificationFailing ? cloneVerification(initialOutcome.structured.verification) : void 0;
+  const accumulatedFiles = new Set(initialOutcome.filesChanged);
+  while (repairTurns < maxTurns) {
+    if (!isRepairEligible(ctx, current)) break;
+    const verificationFailing = isVerificationRepairRole(ctx) && isFailingVerification(current);
+    const contractFailing = isFailingContract(ctx, current);
+    if (!verificationFailing && !contractFailing) break;
+    if (verificationFailing) {
+      verificationTriggered = true;
+      lastFailingVerification = cloneVerification(current.structured.verification);
+    }
+    const remainingMs = remainingDeadlineMs(ctx);
+    if (remainingMs < MIN_REPAIR_BUDGET_MS) {
+      ctx.warnings.push(
+        `Automatic verification repair skipped after ${repairTurns}/${maxTurns} turn(s): remaining deadline budget ${remainingMs}ms is below ${MIN_REPAIR_BUDGET_MS}ms.`
+      );
+      break;
+    }
+    const turnNumber = repairTurns + 1;
+    const { reasons } = collectRepairEvidence(ctx, current);
+    const prompt = buildRepairPrompt(ctx, current, turnNumber, maxTurns);
+    const repairWarning = `Automatic verification repair turn ${turnNumber}/${maxTurns} started in the same session: ${reasons.join(" and ")}.`;
+    ctx.warnings.push(repairWarning);
+    safeRunLogAppend(
+      ctx.state,
+      ctx.managed.taskId,
+      {
+        ts: (/* @__PURE__ */ new Date()).toISOString(),
+        type: "progress",
+        summary: repairWarning,
+        data: {
+          repairTurn: turnNumber,
+          maxRepairTurns: maxTurns,
+          sessionId: baseParams.sessionId,
+          reasons
+        }
+      },
+      ctx.warnings
+    );
+    const currentExt = current;
+    const repairParams = {
+      ...baseParams,
+      promptText: prompt,
+      sendPrompt: true,
+      isReusedSession: true,
+      delivery: "steer",
+      allowAutoContinue: false,
+      files: void 0,
+      revalidateFiles: void 0,
+      skills: void 0,
+      priorTokens: current.tokens,
+      priorCostUsd: current.costUsd,
+      priorTokenPresence: currentExt.tokenPresence ?? ctx.managed.tokenPresence,
+      priorModifiedFiles: new Set(accumulatedFiles),
+      priorBoundaryViolation: current.boundaryViolation === true,
+      priorSkillsUsed: current.skillsUsed ?? Array.from(ctx.partialSkillsUsed),
+      priorVerifiedCommands: current.structured?.verification?.verifiedCommands ?? ctx.partialVerifiedCommands,
+      ...ctx.input.outputContract ? { outputContract: ctx.input.outputContract } : {},
+      onPreDirtySnapshot: void 0,
+      onPartialEvidence: void 0,
+      onBaselineSnapshot: void 0
+    };
+    let repaired;
+    try {
+      repaired = await runSessionTurn(ctx.state, repairParams);
+    } catch (err) {
+      repairTurns = turnNumber;
+      if (isRetryableOrAbortFailure(ctx, err)) throw err;
+      ctx.warnings.push(
+        `Automatic verification repair turn ${turnNumber}/${maxTurns} did not complete cleanly (${redactText(errorMessage(err))}); preserving prior completed outcome and failing verification evidence.`
+      );
+      break;
+    }
+    repairTurns = turnNumber;
+    for (const file2 of repaired.filesChanged) accumulatedFiles.add(file2);
+    const repairedOutcome = { ...repaired, filesChanged: Array.from(accumulatedFiles) };
+    if (repairedOutcome.status === "empty") {
+      current = preserveCompletedOutcome(current, repairedOutcome);
+      ctx.warnings.push(
+        `Automatic verification repair turn ${turnNumber}/${maxTurns} returned an empty response and did not complete cleanly; preserving prior completed outcome and failing verification evidence.`
+      );
+      break;
+    }
+    if (repairedOutcome.status === "failed" && repairedOutcome.error && !repairedOutcome.boundaryViolation && !isRetryableOrAbortFailure(ctx, repairedOutcome.error)) {
+      current = preserveCompletedOutcome(current, repairedOutcome);
+      ctx.warnings.push(
+        `Automatic verification repair turn ${turnNumber}/${maxTurns} did not complete cleanly (${redactText(repairedOutcome.error)}); preserving prior completed outcome and failing verification evidence.`
+      );
+      break;
+    }
+    let nextOutcome = repairedOutcome;
+    const nextVerification = nextOutcome.structured?.verification;
+    if (verificationFailing && lastFailingVerification && nextVerification?.ok === true) {
+      if (!repairVerificationAccepted(lastFailingVerification, nextVerification)) {
+        const unresolvedTargets = failingTargetsFor(lastFailingVerification).map((target) => target.key);
+        ctx.warnings.push(
+          `Automatic verification repair turn ${turnNumber}/${maxTurns} claimed verification.ok=true without passing tool coverage for original failing target(s)${unresolvedTargets.length > 0 ? `: ${unresolvedTargets.join(", ")}` : ""}; rejecting false pass and preserving verification.ok=false.`
+        );
+        nextOutcome = {
+          ...nextOutcome,
+          structured: {
+            ...nextOutcome.structured ?? {},
+            verification: { ...cloneVerification(lastFailingVerification), ok: false }
+          }
+        };
+      } else {
+        lastFailingVerification = void 0;
+        verificationTriggered = false;
+      }
+    }
+    current = nextOutcome;
+    if (isVerificationRepairRole(ctx) && isFailingVerification(current)) {
+      verificationTriggered = true;
+      lastFailingVerification = cloneVerification(current.structured.verification);
+    }
+    if (current.status !== "completed" || current.boundaryViolation || current.pendingQuestion) break;
+  }
+  if (repairTurns > 0) {
+    if (verificationTriggered && current.structured?.verification?.ok !== true && lastFailingVerification) {
+      const preserved = { ...cloneVerification(lastFailingVerification), ok: false };
+      current = {
+        ...current,
+        structured: { ...current.structured ?? {}, verification: preserved }
+      };
+      ctx.warnings.push(
+        `Verification remained unresolved after automatic repair turn ${repairTurns}: the repair turn did not produce verification.ok === true; preserving prior failing verification evidence.`
+      );
+    }
+    const verificationStillFailing = isVerificationRepairRole(ctx) && current.structured?.verification?.ok === false;
+    const contractStillFailing = Boolean(ctx.input.outputContract) && current.structured?.contract?.ok === false;
+    if (verificationStillFailing || contractStillFailing) {
+      const failing = [];
+      if (verificationStillFailing) failing.push("verification.ok=false");
+      if (contractStillFailing) failing.push("outputContract failed");
+      ctx.warnings.push(
+        `Automatic verification repair exhausted after ${repairTurns}/${maxTurns} turn(s); ${failing.join(" and ")} remains unresolved and the task is not verified.`
+      );
+    }
+  }
+  if (ctx.warnings.length !== warningsBefore || repairTurns > 0) {
+    return { ...current, warnings: ctx.warnings.map((w) => redactText(w)) };
+  }
+  return current;
+}
+
 // src/runner/execution.ts
 async function prepareRouting(ctx) {
   const { state, managed, input: input2, config: config2 } = ctx;
@@ -56043,7 +56555,8 @@ async function runTurnForAttempt(ctx, sessionId, modelStr, attempt, queueMs, exe
       ...baseParams,
       ...ctx.input.outputContract ? { outputContract: ctx.input.outputContract } : {}
     };
-    const runOutcome = await runSessionTurn(ctx.state, params);
+    let runOutcome = await runSessionTurn(ctx.state, params);
+    runOutcome = await applyVerificationRepair(ctx, params, runOutcome);
     if (shouldRetryAttemptSuccess(ctx, runOutcome)) {
       ctx.accTokens = runOutcome.tokens;
       ctx.accCostUsd = runOutcome.costUsd;
@@ -56210,16 +56723,27 @@ async function resolveDependencyInput(state, managed, input2) {
   };
 }
 async function executeManaged(state, managed, input2, batchLimiter) {
-  const dependency = await resolveDependencyInput(state, managed, input2);
+  let dependencyInput = input2;
+  try {
+    const effectiveOutputContract = resolveEffectiveOutputContract(input2);
+    if (effectiveOutputContract !== void 0) {
+      const contractCheck = validateOutputContractSchema(effectiveOutputContract);
+      if (!contractCheck.ok) throw new Error(`Invalid outputContract: ${contractCheck.errors.join("; ")}`);
+      dependencyInput = { ...input2, outputContract: effectiveOutputContract };
+    }
+  } catch (err) {
+    const ctx2 = createExecContext(state, managed, input2, batchLimiter);
+    try {
+      return await finalizeTaskError(ctx2, err);
+    } finally {
+      ctx2.deadline.clear();
+      if (ctx2.releaseOuterWriteLock) ctx2.releaseOuterWriteLock();
+    }
+  }
+  const dependency = await resolveDependencyInput(state, managed, dependencyInput);
   if (dependency.failure) return finalizeDependencyFailure(state, managed, dependency.failure);
   const ctx = createExecContext(state, managed, dependency.input, batchLimiter);
   try {
-    if (dependency.input.outputContract !== void 0) {
-      const contractCheck = validateOutputContractSchema(dependency.input.outputContract);
-      if (!contractCheck.ok) {
-        throw new Error(`Invalid outputContract: ${contractCheck.errors.join("; ")}`);
-      }
-    }
     await prepareRouting(ctx);
     prepareInputContexts(ctx);
     await prepareModelsAndSkills(ctx);
@@ -56370,7 +56894,13 @@ var TaskRunner = class {
     return rec ? { sourceRevision: rec.sourceRevision, fileFingerprints: rec.fileFingerprints } : void 0;
   }
   async startAsync(input2, opts = {}) {
-    const task = this.launchInternal(input2, { mcpRoots: opts.mcpRoots, allowCwdFallback: opts.allowCwdFallback });
+    const task = this.launchInternal(input2, {
+      mcpRoots: opts.mcpRoots,
+      allowCwdFallback: opts.allowCwdFallback,
+      batchId: opts.batchId,
+      batchItemId: opts.batchItemId,
+      batchWave: opts.batchWave
+    });
     await Promise.race([
       new Promise((r) => setTimeout(r, 30)),
       task.promise.catch(() => void 0)
@@ -56388,6 +56918,9 @@ var TaskRunner = class {
     };
   }
   launchInternal(input2, opts) {
+    if (opts.batchId || opts.batchItemId || typeof opts.batchWave === "number") {
+      input2 = { ...input2, ...opts.batchId ? { batchId: opts.batchId } : {}, ...opts.batchItemId ? { batchItemId: opts.batchItemId } : {}, ...typeof opts.batchWave === "number" ? { batchWave: opts.batchWave } : {} };
+    }
     const userPolicy = loadEffectiveConfig({ dataDir: this.state.dataDir, strictUserPolicy: true });
     const cwd = resolveSafeCwd({
       explicitCwd: input2.cwd,
@@ -56509,11 +57042,14 @@ var TaskRunner = class {
       try {
         captureResultEvidence(managed, result);
         persistTask(this.state, managed, result);
-        pruneTaskMap(this.state);
       } catch {
       }
       this.stampCollaborationTerminal(managed, result);
       notifyTaskProgress(this.state, managed.taskId);
+      try {
+        pruneTaskMap(this.state);
+      } catch {
+      }
       return result;
     }).catch((err) => {
       const { result } = buildTerminalFailureResult({
@@ -56542,11 +57078,14 @@ var TaskRunner = class {
       try {
         captureResultEvidence(managed, result);
         persistTask(this.state, managed, result);
-        pruneTaskMap(this.state);
       } catch {
       }
       this.stampCollaborationTerminal(managed, result);
       notifyTaskProgress(this.state, managed.taskId);
+      try {
+        pruneTaskMap(this.state);
+      } catch {
+      }
       return result;
     }).finally(() => {
       opts.externalSignal?.removeEventListener("abort", onExternalAbort);
@@ -56571,25 +57110,65 @@ var TaskRunner = class {
   subscribeProgress(listener) {
     return subscribeTaskProgress(this.state, listener);
   }
+  onTaskSettled(taskId, listener) {
+    let active = true, deliveredKey;
+    const deliver = () => {
+      if (!active || this.state.resumingTasks.has(taskId)) return;
+      const task = this.state.tasks.get(taskId);
+      if (!task) return;
+      if (task.status === "queued" || task.status === "running") {
+        deliveredKey = void 0;
+        return;
+      }
+      const result = task.result;
+      if (!result) return;
+      if (task.status !== "needs_input" && task.status !== "completed" && task.status !== "empty" && task.status !== "failed" && task.status !== "timed_out" && task.status !== "cancelled") return;
+      const key = `${task.taskId}:${task.turnGeneration}:${task.status}`;
+      if (key === deliveredKey) return;
+      deliveredKey = key;
+      try {
+        listener(result);
+      } catch {
+      }
+    };
+    const unsubscribe = this.subscribeProgress((id) => {
+      if (id === taskId) deliver();
+    });
+    deliver();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }
   getStatus(taskId, filter) {
     return getStatus(this.state, taskId, filter);
   }
   async steerTask(taskId, message, delivery = "steer", timeoutMsOverride, liveMcpRoots, allowCwdFallback = true) {
-    return steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
+    const previousPromise = this.state.tasks.get(taskId)?.promise;
+    const pending = steerTask(this.state, taskId, message, delivery, timeoutMsOverride, liveMcpRoots, allowCwdFallback);
+    notifyTaskProgress(this.state, taskId);
+    const result = await pending;
+    const task = this.state.tasks.get(taskId);
+    if (task && task.promise !== previousPromise) void task.promise.then(() => notifyTaskProgress(this.state, taskId), () => notifyTaskProgress(this.state, taskId));
+    notifyTaskProgress(this.state, taskId);
+    return result;
   }
   async cancelTask(taskId, opts) {
     const result = await cancelTask(this.state, taskId, opts);
     this.state.liveStatus.sync(this.state.tasks.values(), { immediate: true });
+    notifyTaskProgress(this.state, taskId);
     return result;
   }
   async cancelAll() {
+    const needsInput = [...this.state.tasks.values()].filter((t) => t.status === "needs_input").map((t) => t.taskId);
     await cancelAll(this.state);
     this.state.liveStatus.clear();
+    for (const id of needsInput) notifyTaskProgress(this.state, id);
   }
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.3";
+var PLUGIN_VERSION = "0.5.4";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";
@@ -56625,7 +57204,9 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
     ...includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {},
     maxRetainedRuns: cfg.maxRetainedRuns,
     maxFallbackAttempts: cfg.maxFallbackAttempts,
+    maxVerificationRepairTurns: cfg.maxVerificationRepairTurns,
     stallThresholdMs: cfg.stallThresholdMs,
+    waitDefaultTimeoutMs: cfg.waitDefaultTimeoutMs,
     modelConcurrency: cfg.modelConcurrency,
     strictModelPolicy: cfg.strictModelPolicy,
     allowAdHocModelOverride: cfg.allowAdHocModelOverride,
@@ -56714,7 +57295,8 @@ var TaskPayloadFields = {
     "Optional hard execution timeout in ms (1000\u20131800000). Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap."
   ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
-  outputContract: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight.")
+  outputContract: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight."),
+  outputContractPreset: external_exports.enum(OUTPUT_CONTRACT_PRESET_NAMES).optional().describe("Optional built-in bounded outputContract preset (review_findings, investigation_report, verification_summary); cannot be combined with outputContract.")
 };
 var BatchItemSchema = external_exports.object({
   id: external_exports.string().optional().describe("Unique item ID within this batch for dependsOn."),
@@ -57059,9 +57641,11 @@ async function handleConfigureRole(ctx, args) {
       maxConcurrency: args.maxConcurrency,
       maxOutputChars: args.maxOutputChars,
       batchDefaultTimeoutMs: args.batchDefaultTimeoutMs,
+      waitDefaultTimeoutMs: args.waitDefaultTimeoutMs,
       diffMaxChars: args.diffMaxChars,
       maxRetainedRuns: args.maxRetainedRuns,
       maxFallbackAttempts: args.maxFallbackAttempts,
+      maxVerificationRepairTurns: args.maxVerificationRepairTurns,
       stallThresholdMs: args.stallThresholdMs,
       modelConcurrency: args.modelConcurrency,
       diffExcludePaths: args.diffExcludePaths,
@@ -57103,8 +57687,10 @@ var ConfigureRoleSchema = external_exports.object({
   maxOutputChars: external_exports.number().int().min(500).max(2e5).optional().describe("Default summary truncation cap in chars (500..200000, default 24000)."),
   batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional().describe("Default overall batch deadline in ms when timeoutMs is omitted (10000..1800000, default 1800000)."),
   diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional().describe("Default max characters for architect/sentinel captured diff bodies (4000..200000, default 128000)."),
+  waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional().describe("Default aom_wait_tasks wait window in ms when timeoutMs is omitted (10000..300000, default 180000)."),
   maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional().describe("User scope only: max persisted terminal records retained in runs/index.json (10..1000, default 200; newest 50 retain full .jsonl logs while older entries stay compact)."),
   maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional().describe("Max configured main+fallback attempts per task on retryable errors (default 3)."),
+  maxVerificationRepairTurns: external_exports.number().int().min(0).max(3).optional().describe("Max bounded same-session verification/outputContract repair turns after completion (0..3, default 1; workspace may lower but not raise user cap)."),
   stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional().describe("No-event duration in ms before flagging a running worker as stale (default 120000)."),
   modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(16)).optional().describe("Optional per-model concurrency caps."),
   diffExcludePaths: external_exports.array(external_exports.string()).optional().describe("Global extra glob patterns excluded from architect/sentinel gitDiffScope patches."),
@@ -57695,6 +58281,194 @@ function registerFeedbackTools(deps) {
   );
 }
 
+// src/runner/async-batch-manifest.ts
+import crypto17 from "node:crypto";
+var TERMINAL_ITEM_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_out", "cancelled", "skipped"]);
+function createAsyncBatchId(startedAt = Date.now()) {
+  const candidate = `bat_${Math.trunc(startedAt).toString(36)}_${crypto17.randomBytes(3).toString("hex")}`;
+  if (BATCH_ID_RE2.test(candidate)) return candidate;
+  return `bat_${Date.now().toString(36)}_${crypto17.randomBytes(4).toString("hex")}`;
+}
+function mapTaskStatus(status) {
+  if (status === "completed") return "completed";
+  if (status === "failed" || status === "empty") return "failed";
+  if (status === "timed_out") return "timed_out";
+  if (status === "cancelled") return "cancelled";
+  if (status === "needs_input") return "needs_input";
+  if (status === "running") return "running";
+  return "planned";
+}
+function resolveBatchStatus(items) {
+  if (items.every((item) => item.status === "cancelled")) return "cancelled";
+  const completed = items.filter((item) => item.status === "completed").length;
+  if (completed === items.length) return "completed";
+  return completed > 0 ? "partial_failure" : "failed";
+}
+function computeDependencies(tasks, itemIds) {
+  const aliasToItem = /* @__PURE__ */ new Map();
+  tasks.forEach((task, idx) => {
+    const itemId = itemIds[idx];
+    aliasToItem.set(itemId, itemId);
+    for (const value of [task.id, task.batchItemId]) {
+      if (typeof value === "string" && value.trim()) aliasToItem.set(value.trim(), itemId);
+    }
+  });
+  return tasks.map((task, idx) => {
+    const ownId = itemIds[idx];
+    const extraDeps = task.dependsOn;
+    const raw = [
+      ...Array.isArray(task.dependsOnTaskIds) ? task.dependsOnTaskIds : [],
+      ...Array.isArray(extraDeps) ? extraDeps : []
+    ];
+    const deps = /* @__PURE__ */ new Set();
+    for (const entry of raw) {
+      if (typeof entry !== "string") continue;
+      const mapped = aliasToItem.get(entry.trim());
+      if (mapped && mapped !== ownId) deps.add(mapped);
+    }
+    return Array.from(deps);
+  });
+}
+function computeWaves(itemIds, dependsOn) {
+  const indexById = new Map(itemIds.map((id, idx) => [id, idx]));
+  const waves = /* @__PURE__ */ new Map();
+  const visiting = /* @__PURE__ */ new Set();
+  const waveOf = (id) => {
+    const cached2 = waves.get(id);
+    if (cached2 !== void 0) return cached2;
+    if (visiting.has(id)) return 1;
+    visiting.add(id);
+    const idx = indexById.get(id);
+    let wave = 1;
+    if (idx !== void 0) for (const dep of dependsOn[idx] ?? []) wave = Math.max(wave, waveOf(dep) + 1);
+    visiting.delete(id);
+    waves.set(id, wave);
+    return wave;
+  };
+  for (const id of itemIds) waveOf(id);
+  return waves;
+}
+function plannedWavesFrom(itemIds, waves) {
+  const planned = Array.from({ length: Math.max(1, ...itemIds.map((id) => waves.get(id) ?? 1)) }, () => []);
+  for (const id of itemIds) planned[(waves.get(id) ?? 1) - 1].push(id);
+  return planned;
+}
+function createAsyncBatchLauncher(runner, tasks, opts = {}) {
+  const batchId = createAsyncBatchId();
+  const itemIds = tasks.map((_, idx) => `task_${idx + 1}`);
+  const dependsOn = computeDependencies(tasks, itemIds);
+  const waves = computeWaves(itemIds, dependsOn);
+  const plannedWaves = plannedWavesFrom(itemIds, waves);
+  return {
+    batchId,
+    metaAt(index) {
+      const itemId = itemIds[index] ?? `task_${index + 1}`;
+      return { batchId, batchItemId: itemId, batchWave: waves.get(itemId) ?? 1 };
+    },
+    commit(started) {
+      const runnerState = runner.state;
+      const dataDir = typeof runnerState?.dataDir === "string" && runnerState.dataDir.trim() ? runnerState.dataDir : null;
+      if (!dataDir) return;
+      const now = Date.now();
+      const items = tasks.map((task, idx) => {
+        const itemId = itemIds[idx];
+        const info = started[idx];
+        const wave = waves.get(itemId) ?? 1;
+        const workspaceId = normalizeWorkspaceRoot(opts.cwds?.[idx] ?? task.cwd) ?? null;
+        const waiting = Boolean(info?.waitingForTaskIds?.length || task.dependsOnTaskIds?.length || wave > 1);
+        return {
+          itemId,
+          role: String(info?.role ?? task.role ?? "auto"),
+          dependsOn: [...dependsOn[idx] ?? []],
+          wave,
+          taskId: info?.taskId ?? null,
+          status: waiting ? "planned" : "running",
+          workspaceId,
+          modelUsed: info?.model ?? task.model ?? null,
+          startedAt: now
+        };
+      });
+      const manifest = {
+        version: 1,
+        batchId,
+        workspaceId: items.find((item) => item.workspaceId)?.workspaceId ?? null,
+        instanceId: typeof runnerState?.instanceId === "string" && runnerState.instanceId ? runnerState.instanceId.slice(0, 200) : "unknown",
+        ownerPid: process.pid,
+        ...CURRENT_PROCESS_START_TIME ? { ownerPidStartTime: CURRENT_PROCESS_START_TIME } : {},
+        ...opts.collaborationGroupId ? { collaborationGroupId: opts.collaborationGroupId } : {},
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: null,
+        status: "running",
+        plannedWaves,
+        items
+      };
+      if (typeof runner.onTaskSettled !== "function") return;
+      const persist = () => {
+        try {
+          writeBatchManifest(dataDir, manifest);
+        } catch {
+        }
+      };
+      let closed = false;
+      const unsubscribers = [];
+      const cleanup = () => {
+        closed = true;
+        for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+      };
+      const reopenForActiveTurn = (item) => {
+        if (item.status === "running" || item.status === "planned") return;
+        item.status = "running";
+        item.finishedAt = null;
+        item.errorCategory = null;
+        item.errorExcerpt = null;
+        manifest.status = "running";
+        manifest.finishedAt = null;
+        manifest.updatedAt = Date.now();
+        persist();
+      };
+      persist();
+      for (const item of manifest.items) {
+        const taskId = item.taskId;
+        if (!taskId) continue;
+        const unsubscribe = runner.onTaskSettled(taskId, (result) => {
+          if (closed || result.taskId && result.taskId !== taskId) return;
+          const settledAt = Date.now();
+          const failedCompletion = result.status === "completed" && !isBatchTaskSuccess(result);
+          item.status = failedCompletion ? "failed" : mapTaskStatus(result.status);
+          item.modelUsed = result.actualModelUsed || result.modelUsed || item.modelUsed || null;
+          item.durationMs = typeof result.durationMs === "number" && Number.isFinite(result.durationMs) ? Math.trunc(result.durationMs) : null;
+          item.errorCategory = failedCompletion ? result.structured?.contract?.ok === false ? "contract_failed" : "verification_failed" : result.errorCategory ?? null;
+          item.errorExcerpt = result.error ?? result.pendingQuestion ?? (failedCompletion ? "Structured verification or output contract failed" : null);
+          item.finishedAt = item.status === "running" || item.status === "planned" ? null : settledAt;
+          if (!item.startedAt) item.startedAt = item.durationMs !== null ? Math.max(0, settledAt - item.durationMs) : settledAt;
+          manifest.updatedAt = settledAt;
+          if (manifest.items.every((entry) => TERMINAL_ITEM_STATUSES.has(entry.status))) {
+            manifest.status = resolveBatchStatus(manifest.items);
+            manifest.finishedAt = settledAt;
+            persist();
+            cleanup();
+          } else persist();
+        });
+        if (closed) unsubscribe();
+        else unsubscribers.push(unsubscribe);
+        if (!closed && typeof runner.subscribeProgress === "function" && typeof runner.getStatus === "function") {
+          const unsubscribeProgress = runner.subscribeProgress((id) => {
+            if (closed || id !== taskId) return;
+            try {
+              const snap = runner.getStatus(taskId, { includeResult: false });
+              if (!Array.isArray(snap) && (snap.status === "queued" || snap.status === "running")) reopenForActiveTurn(item);
+            } catch {
+            }
+          });
+          if (closed) unsubscribeProgress();
+          else unsubscribers.push(unsubscribeProgress);
+        }
+      }
+    }
+  };
+}
+
 // src/mcp/task-tools.ts
 var noRoots = async () => void 0;
 function createProgressNotifier(extra) {
@@ -57770,6 +58544,11 @@ function validateTaskLaunch(input2, resolveToolCwd, mcpRoots) {
   if (input2.attachments && input2.attachments.length > 0) validateTaskAttachments(resolvedCwd, input2.attachments, mcpRoots);
   if (input2.contextFiles && input2.contextFiles.length > 0) validateContextFiles(resolvedCwd, input2.contextFiles);
   if (input2.writeScope && input2.writeScope.length > 0) validateWriteScope(resolvedCwd, input2.writeScope);
+  const contract = resolveEffectiveOutputContract(input2);
+  if (contract !== void 0) {
+    const check2 = validateOutputContractSchema(contract);
+    if (!check2.ok) throw new Error(`Invalid outputContract: ${check2.errors.join("; ")}`);
+  }
 }
 function allowCwdFallbackFor(ctx) {
   return ctx.isRootsFailClosed?.() !== true;
@@ -57829,8 +58608,10 @@ async function handleStartTask(ctx, args) {
     const groupId2 = creatingNewGroup ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd }).groupId : existingDefaultGroup;
     const tasks = groupId2 ? args.tasks.map((t) => t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId2 }) : args.tasks;
     const started2 = [];
+    const wave = tasks.length >= 2 ? createAsyncBatchLauncher(ctx.runner, tasks, { cwds: validated2.map((v) => v.cwd), collaborationGroupId: groupId2 }) : void 0;
     try {
-      for (const t of tasks) started2.push(await ctx.runner.startAsync(t, { mcpRoots, allowCwdFallback }));
+      for (const [idx, t] of tasks.entries()) started2.push(await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback }));
+      wave?.commit(started2);
     } catch (launchErr) {
       const cancelled = [], cancelErrors = [];
       for (const s of started2) {
@@ -57864,7 +58645,8 @@ async function handleStartTask(ctx, args) {
         const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;
         return actualGroupId ? { ...s, collaborationGroupId: actualGroupId } : s;
       }),
-      ...groupId2 ? { collaborationGroupId: groupId2 } : {}
+      ...groupId2 ? { collaborationGroupId: groupId2 } : {},
+      ...wave ? { batchId: wave.batchId } : {}
     });
   }
   if (!args.prompt) {
@@ -57998,11 +58780,11 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_wait_tasks",
-    'Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode "all" and summaryMode "full"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: "any", timeoutMs: 60000. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode "any" with timeoutMs <= 60000.',
+    'Wait for one or more async tasks to complete, emitting MCP progress heartbeats while waiting. Defaults to mode "all" and summaryMode "full"; window expiry never cancels workers. For periodic multi-worker progress updates use mode: "any" and omit timeoutMs to honor configured global.waitDefaultTimeoutMs (default 180000 ms / 180 s), waking immediately on any task completion or needs_input. Auto-backgrounds on hosts supporting per-tool backgrounding; on foreground-only hosts prefer mode "any" with a shorter explicit timeoutMs when needed.',
     {
       taskIds: external_exports.array(external_exports.string()).min(1).max(20).describe("Async taskIds to wait for."),
       mode: external_exports.enum(["all", "any"]).optional().describe("Wait for all tasks or any single task (default all)."),
-      timeoutMs: external_exports.number().int().min(1e3).max(3e5).optional().describe("Wait window in ms (default 60000)."),
+      timeoutMs: external_exports.number().int().min(1e3).max(3e5).optional().describe("Wait window in ms (1000..300000; default configured global.waitDefaultTimeoutMs, 180000 ms / 180 s)."),
       summaryMode: external_exports.enum(["full", "excerpt", "metadata"]).optional().describe('Summary verbosity in returned completed tasks: "full" (default), "excerpt" (first 2000 chars + logPath), or "metadata" (omits summary body to keep multi-task responses compact).')
     },
     (args, extra) => runToolHandler(noRoots, () => handleWaitTasks(ctx, args, extra))
@@ -58117,7 +58899,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks with mode: "any", timeoutMs: 60000 for periodic progress updates. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements in the same workspace/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate. Use outputContractPreset="review_findings" for architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps. Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

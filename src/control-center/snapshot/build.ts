@@ -9,7 +9,7 @@ import type { LeaseSummary } from "../readers/locks.js";
 import { formatCostDisplay } from "../metrics/stats.js";
 import type {
   AttentionItem, AttentionKind, ControlCenterSnapshot, SnapshotBatchManifest, SnapshotInstance, SnapshotLease,
-  SnapshotLiveTask, SnapshotTaskSummary, SnapshotWorkspace, TokenField, TokenUsageSnapshot,
+  SnapshotLiveTask, SnapshotTaskSummary, SnapshotWorkspace, TokenField, TokenUsageSnapshot, VerificationSnapshot,
 } from "./types.js";
 
 // Canonical cross-process snapshot builder: deterministic join of persisted
@@ -42,11 +42,12 @@ export interface BuildSnapshotOptions {
 }
 
 const ATTENTION_PRIORITY: Record<AttentionKind, number> = {
-  needs_input: 0, boundary_violation: 1, needsReconciliation: 2, failed: 3, timed_out: 3, stale: 4,
+  needs_input: 0, boundary_violation: 1, needsReconciliation: 2, failed: 3, timed_out: 3, verification_failed: 3, stale: 4,
 };
 const ATTENTION_LABELS: Record<AttentionKind, string> = {
   needs_input: "Needs input", boundary_violation: "Boundary violation",
-  needsReconciliation: "Needs reconciliation", failed: "Failed", timed_out: "Timed out", stale: "Stale live task",
+  needsReconciliation: "Needs reconciliation", failed: "Failed", timed_out: "Timed out",
+  verification_failed: "Verification failed", stale: "Stale live task",
 };
 const ATTENTION_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 type AnyRecord = Record<string, any>;
@@ -131,6 +132,23 @@ function tokenPresence(rec: AnyRecord) {
     .filter((f): f is TokenField => TOKEN_NAMES.includes(f));
   return { reported: pick(rec.tokenPresence.reported), omitted: pick(rec.tokenPresence.omitted) };
 }
+export function verificationSnapshotFor(rec: AnyRecord): VerificationSnapshot | null {
+  const raw = rec.verification ?? rec.structured?.verification;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const v = raw as AnyRecord;
+  const rawCommands = Array.isArray(v.commands) ? v.commands
+    : Array.isArray(v.verifiedCommands) ? v.verifiedCommands.map((c: unknown) => (typeof c === "string" ? c : (c as AnyRecord)?.command)) : undefined;
+  const rawFailed = Array.isArray(v.failedTests) ? v.failedTests
+    : Array.isArray(v.failingTests) ? v.failingTests : undefined;
+  const commands = strArray(rawCommands, 30, 300);
+  const failedTests = strArray(rawFailed, 30, 200);
+  return {
+    ok: typeof v.ok === "boolean" ? v.ok : null,
+    ...(typeof v.verifiedByToolEvents === "boolean" ? { verifiedByToolEvents: v.verifiedByToolEvents } : {}),
+    ...(commands ? { commands } : {}),
+    ...(failedTests ? { failedTests } : {}),
+  };
+}
 
 interface ResolvedIndex { records: AnyRecord[]; indexBytes: number; degraded: boolean }
 function resolveIndex(opts: BuildSnapshotOptions): ResolvedIndex {
@@ -197,14 +215,10 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
   const turnGeneration = finiteNum(rec.turnGeneration);
   const filesChangedAll = Array.isArray(rec.filesChanged) ? rec.filesChanged.filter((x: unknown): x is string => typeof x === "string") : [];
   const filesChanged = strArray(rec.filesChanged, 100, 500) ?? [];
-  const verification = rec.verification && typeof rec.verification === "object" ? {
-    ok: typeof rec.verification.ok === "boolean" ? rec.verification.ok : null,
-    ...(typeof rec.verification.verifiedByToolEvents === "boolean" ? { verifiedByToolEvents: rec.verification.verifiedByToolEvents } : {}),
-    ...(strArray(rec.verification.commands, 30, 300) ? { commands: strArray(rec.verification.commands, 30, 300) } : {}),
-    ...(strArray(rec.verification.failedTests, 30, 200) ? { failedTests: strArray(rec.verification.failedTests, 30, 200) } : {}),
-  } : null;
+  const verification = verificationSnapshotFor(rec);
   const integrationState = typeof rec.worktreeStatus?.integrationState === "string" ? rec.worktreeStatus.integrationState
     : typeof rec.integrationState === "string" ? rec.integrationState : null;
+  const hasWorktree = typeof rec.worktreePath === "string" && rec.worktreePath.trim().length > 0;
   return {
     taskId: String(rec.taskId ?? ""), workspaceId: workspaceIdFor(auth, rec.cwd, rec.lockRoot),
     instanceId: typeof rec.ownerInstanceId === "string" ? rec.ownerInstanceId : typeof rec.instanceId === "string" ? rec.instanceId : null,
@@ -227,7 +241,7 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
     storageTier: storageTierFor(rec, hotIds, dataDir),
     requestedSkills: strArray(rec.requestedSkills, 50, 200), skillsInjected: strArray(rec.skillsInjected, 50, 200),
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200), skillsUsed: strArray(rec.skillsUsed, 50, 200),
-    verification, worktreeStatus: { integrationState }, integrationState, acceptance: "unobservable",
+    verification, hasWorktree, worktreeStatus: hasWorktree || integrationState !== null ? { integrationState } : null, integrationState, acceptance: "unobservable",
     fallbackUsed: typeof rec.fallbackUsed === "boolean" ? rec.fallbackUsed : undefined,
     fallbackReason: cleanStr(rec.fallbackReason, 500), filesChanged, filesChangedCount: filesChangedAll.length,
     summaryExcerpt: cleanStr(rec.summaryExcerpt, 1000) ?? undefined,
@@ -283,10 +297,17 @@ function synthesizeFromLive(lt: SnapshotLiveTask): SnapshotTaskSummary {
     costUsd: null, costProvenance: "unknown", costDisplay: formatCostDisplay(null, "unknown"), error: null, errorCategory: null,
     boundaryViolation: false, needsReconciliation: false, pendingQuestion: lt.pendingQuestion, turnGeneration: null,
     turnGenerationLegacy: false, sessionId: null, sessionReused: null, storageTier: "hot", verification: null,
-    worktreeStatus: { integrationState: null }, integrationState: null, acceptance: "unobservable",
+    hasWorktree: false, worktreeStatus: null, integrationState: null, acceptance: "unobservable",
     filesChanged: [], filesChangedCount: 0, collaborationGroupId: null, batchId: null, batchItemId: null, batchWave: null,
     rotationReason: null, liveStatus: lt.status, livePhase: lt.phase, lastEventAt: lt.lastEventAt, source: "live",
   };
+}
+function verificationFailureMessage(verification: SnapshotTaskSummary["verification"]): string {
+  const failed = verification?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
+  if (failed) return `Verification failed: ${failed}`;
+  const count = verification?.commands?.length ?? 0;
+  if (count > 0) return `Verification failed (${count} command${count === 1 ? "" : "s"})`;
+  return "Verification checks failed";
 }
 function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readonly SnapshotLiveTask[], nowMs: number): AttentionItem[] {
   const byTask = new Map<string, Omit<AttentionItem, "rank">>();
@@ -306,6 +327,7 @@ function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readon
     if (recentTerminal && t.boundaryViolation === true) add(t, "boundary_violation", terminalAt, t.error);
     if (recentTerminal && t.status === "failed") add(t, "failed", terminalAt, t.error);
     if (recentTerminal && t.status === "timed_out") add(t, "timed_out", terminalAt, t.error);
+    if (recentTerminal && t.status === "completed" && t.verification?.ok === false) add(t, "verification_failed", terminalAt, verificationFailureMessage(t.verification));
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });
@@ -399,7 +421,7 @@ export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot
   const batches: SnapshotBatchManifest[] = readBatchManifests(dataDir, batchFilter).flatMap((manifest) => {
     const manifestWsId = workspaceIdFor(auth, manifest.workspaceId);
     const mappedItems = manifest.items.flatMap((item) => {
-      const itemWsId = workspaceIdFor(auth, item.workspaceId, manifest.workspaceId);
+      const itemWsId = item.workspaceId ? workspaceIdFor(auth, item.workspaceId) : workspaceIdFor(auth, manifest.workspaceId);
       if (restrictToAuthorizer && !isAllowedWorkspace(itemWsId)) return [];
       return [{
         ...item,

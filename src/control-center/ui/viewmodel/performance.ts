@@ -346,6 +346,12 @@ export interface PerformanceViewModel {
 }
 
 const STAGE_ORDER: SkillStage[] = ["requested", "injected", "recommended", "used"];
+const SKILL_STAGE_LABELS: Record<SkillStage, string> = {
+  requested: "Requested",
+  injected: "Injected (active in prompt)",
+  recommended: "Recommended (native catalog)",
+  used: "Native skill tool calls",
+};
 
 export function buildPerformanceViewModel(
   report: PerformanceReport | null,
@@ -356,7 +362,7 @@ export function buildPerformanceViewModel(
     const stats = report?.skills?.stages?.[stage];
     return {
       stage,
-      label: stage,
+      label: SKILL_STAGE_LABELS[stage],
       knownCount: stats ? stats.knownCount : null,
       totalCount: stats ? stats.totalCount : null,
       knownLabel: numLabel(stats?.knownCount ?? null),

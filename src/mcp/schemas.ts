@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OUTPUT_CONTRACT_PRESET_NAMES } from "../output-contract-presets.js";
 import { redactText } from "../security.js";
 
 export const RoleEnum = z.enum(["explorer", "architect", "sentinel", "coder", "designer", "writer", "vision"]);
@@ -93,6 +94,10 @@ export const TaskPayloadFields = {
     .record(z.string(), z.unknown())
     .optional()
     .describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight."),
+  outputContractPreset: z
+    .enum(OUTPUT_CONTRACT_PRESET_NAMES)
+    .optional()
+    .describe("Optional built-in bounded outputContract preset (review_findings, investigation_report, verification_summary); cannot be combined with outputContract."),
 };
 
 export const BatchItemSchema = z.object({

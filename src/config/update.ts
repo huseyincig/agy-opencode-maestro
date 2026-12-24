@@ -8,6 +8,7 @@ import {
   assertValidVariantValue,
   clampConcurrency,
   clampFallbackAttempts,
+  clampVerificationRepairTurns,
   clampRetainedRuns,
   clampStallThreshold,
   getModelBaseKey,
@@ -46,10 +47,10 @@ type RoleDefinition = (typeof ROLE_DEFINITIONS)[RoleName];
 const GLOBAL_PATCH_KEYS = [
   "maxConcurrency",
   "maxOutputChars",
-  "batchDefaultTimeoutMs",
+  "batchDefaultTimeoutMs", "waitDefaultTimeoutMs",
   "diffMaxChars",
   "maxRetainedRuns",
-  "maxFallbackAttempts",
+  "maxFallbackAttempts", "maxVerificationRepairTurns",
   "stallThresholdMs",
   "modelConcurrency",
   "strictModelPolicy",
@@ -79,6 +80,7 @@ function applyGlobalNumericFields(global: GlobalConfigOverride, opts: ApplyRoleC
   if (patch.batchDefaultTimeoutMs !== undefined) {
     global.batchDefaultTimeoutMs = Math.max(10_000, Math.min(1_800_000, Math.trunc(patch.batchDefaultTimeoutMs)));
   }
+  if (patch.waitDefaultTimeoutMs !== undefined) global.waitDefaultTimeoutMs = Math.max(10_000, Math.min(300_000, Math.trunc(patch.waitDefaultTimeoutMs)));
   if (patch.diffMaxChars !== undefined) {
     global.diffMaxChars = Math.max(4_000, Math.min(200_000, Math.trunc(patch.diffMaxChars)));
   }
@@ -87,6 +89,9 @@ function applyGlobalNumericFields(global: GlobalConfigOverride, opts: ApplyRoleC
   }
   if (patch.maxFallbackAttempts !== undefined) {
     global.maxFallbackAttempts = clampFallbackAttempts(patch.maxFallbackAttempts);
+  }
+  if (patch.maxVerificationRepairTurns !== undefined) {
+    global.maxVerificationRepairTurns = clampVerificationRepairTurns(patch.maxVerificationRepairTurns);
   }
   if (patch.stallThresholdMs !== undefined) {
     global.stallThresholdMs = clampStallThreshold(patch.stallThresholdMs);

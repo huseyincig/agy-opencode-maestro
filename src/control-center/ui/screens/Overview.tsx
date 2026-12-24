@@ -57,18 +57,10 @@ function Kpi(props: { label: string; href: string | null; children: JSX.Element;
   );
 }
 
-const WRITE_ROLES = new Set(["writer", "coder", "designer"]);
-
 function completionIntegrateLabel(c: {
-  baseRole: string;
-  integrationState: string | null;
-  worktreeTracked: boolean;
-  integrationMilestone: { label: string };
+  integrationMilestone: { state: string; label: string };
 }): string | null {
-  if (!WRITE_ROLES.has(c.baseRole)) return null;
-  const state = (c.integrationState ?? "").toLowerCase();
-  if ((state === "" || state === "unknown") && !c.worktreeTracked) return null;
-  return c.integrationMilestone.label;
+  return c.integrationMilestone.state === "not_applicable" ? null : c.integrationMilestone.label;
 }
 
 function WorkspaceStrip(props: { workspaces: OverviewWorkspaceRow[]; scope: ScopeParams }): JSX.Element | null {
@@ -361,7 +353,7 @@ export function OverviewScreen(props: OverviewScreenProps): JSX.Element {
                         <td data-label="Milestones">
                           <MilestoneBadges
                             execLabel={c.executionMilestone.label}
-                            verifyLabel={c.verificationMilestone.label}
+                            verifyLabel={c.verificationMilestone.state === "not_applicable" ? null : c.verificationMilestone.label}
                             integrateLabel={completionIntegrateLabel(c)}
                             showAcceptance={false}
                           />

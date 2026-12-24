@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.3";
+var PLUGIN_VERSION = "0.5.4";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -23877,8 +23877,10 @@ var DEFAULT_MAX_CONCURRENCY = 5;
 var DEFAULT_MAX_OUTPUT_CHARS = 24e3;
 var DEFAULT_MAX_RETAINED_RUNS = 200;
 var DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
+var DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
 var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
+var DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 18e4;
 var DEFAULT_DIFF_MAX_CHARS = 128e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
@@ -23932,8 +23934,10 @@ var KNOWN_GLOBAL_KEYS = /* @__PURE__ */ new Set([
   "maxOutputChars",
   "maxRetainedRuns",
   "maxFallbackAttempts",
+  "maxVerificationRepairTurns",
   "stallThresholdMs",
   "batchDefaultTimeoutMs",
+  "waitDefaultTimeoutMs",
   "diffMaxChars",
   "modelConcurrency",
   "strictModelPolicy",
@@ -23994,8 +23998,10 @@ var ConfigFileSchema = external_exports.object({
     maxOutputChars: external_exports.number().int().min(500).max(2e5).optional(),
     maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional(),
     maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional(),
+    maxVerificationRepairTurns: external_exports.number().int().min(0).max(3).optional(),
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
     batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
+    waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional(),
     diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
@@ -24078,6 +24084,9 @@ function mergeVariantsByEffort(base, ...layers) {
 }
 function clampFallbackAttempts(value) {
   return Math.max(1, Math.min(10, Math.trunc(value)));
+}
+function clampVerificationRepairTurns(value) {
+  return Math.max(0, Math.min(3, Math.trunc(value)));
 }
 function clampRetainedRuns(value) {
   return Math.max(10, Math.min(1e3, Math.trunc(value)));
@@ -24466,6 +24475,14 @@ function resolveMaxFallbackAttempts(userCfg, wsCfg, warnings) {
   }
   return wsAttempts;
 }
+function resolveMaxVerificationRepairTurns(userCfg, wsCfg, warnings) {
+  const cap = clampVerificationRepairTurns(userCfg.global?.maxVerificationRepairTurns ?? DEFAULT_MAX_VERIFICATION_REPAIR_TURNS);
+  if (typeof wsCfg.global?.maxVerificationRepairTurns !== "number") return cap;
+  const wsTurns = clampVerificationRepairTurns(wsCfg.global.maxVerificationRepairTurns);
+  if (wsTurns <= cap) return wsTurns;
+  warnings.push(`Workspace .agy-opencode.json attempted to raise maxVerificationRepairTurns (${wsCfg.global.maxVerificationRepairTurns}) above user cap (${cap}); clamped to ${cap}.`);
+  return cap;
+}
 function resolveModelConcurrency(userCfg, wsCfg, warnings) {
   const modelConcurrency = {};
   for (const [k3, v3] of Object.entries(userCfg.global?.modelConcurrency ?? {})) {
@@ -24512,6 +24529,7 @@ function resolveIntInRange(value, fallback, min, max) {
 function resolveGlobalLimits(userCfg, wsCfg, warnings) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
+  const maxVerificationRepairTurns = resolveMaxVerificationRepairTurns(userCfg, wsCfg, warnings);
   const stallThresholdMs = clampStallThreshold(
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
   );
@@ -24521,6 +24539,12 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     DEFAULT_BATCH_TIMEOUT_MS,
     1e4,
     18e5
+  );
+  const waitDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.waitDefaultTimeoutMs ?? userCfg.global?.waitDefaultTimeoutMs,
+    DEFAULT_WAIT_DEFAULT_TIMEOUT_MS,
+    1e4,
+    3e5
   );
   const diffMaxChars = resolveIntInRange(
     wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
@@ -24534,9 +24558,11 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     maxConcurrency,
     maxOutputChars,
     batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs,
     diffMaxChars,
     maxRetainedRuns,
     maxFallbackAttempts,
+    maxVerificationRepairTurns,
     stallThresholdMs,
     modelConcurrency
   };
@@ -24579,9 +24605,11 @@ function resolveGlobalSettings(userCfg, wsCfg, warnings) {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
     batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs: limits.waitDefaultTimeoutMs,
     diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
     maxFallbackAttempts: limits.maxFallbackAttempts,
+    maxVerificationRepairTurns: limits.maxVerificationRepairTurns,
     stallThresholdMs: limits.stallThresholdMs,
     modelConcurrency: limits.modelConcurrency,
     strictModelPolicy: policyFlags.strictModelPolicy,
@@ -24814,16 +24842,7 @@ function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPo
   );
   for (const name of customRoleNames) {
     if (!isValidCustomRoleName(name)) continue;
-    const roleConfig = resolveCustomRole(
-      name,
-      userCfg,
-      wsCfg,
-      roles,
-      userPoolByRole,
-      strictModelPolicy,
-      allowWorkspaceModelExpansion,
-      warnings
-    );
+    const roleConfig = resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings);
     if (roleConfig) customRoles[name] = roleConfig;
   }
   return customRoles;
@@ -24834,14 +24853,7 @@ function resolveEffectiveConfigFromFiles(userCfg, wsCfg = {}, initialWarnings = 
   const roles = {};
   const userPoolByRole = /* @__PURE__ */ new Map();
   for (const role of ROLE_NAMES) {
-    const resolved = resolveBuiltinRole(
-      role,
-      userCfg,
-      wsCfg,
-      globalSettings.strictModelPolicy,
-      globalSettings.allowWorkspaceModelExpansion,
-      warnings
-    );
+    const resolved = resolveBuiltinRole(role, userCfg, wsCfg, globalSettings.strictModelPolicy, globalSettings.allowWorkspaceModelExpansion, warnings);
     roles[role] = resolved.roleConfig;
     userPoolByRole.set(role, resolved.userPool);
   }
@@ -24932,7 +24944,9 @@ function buildGlobalSettings(cfg, includeMaxOutputChars) {
     ...includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {},
     maxRetainedRuns: cfg.maxRetainedRuns,
     maxFallbackAttempts: cfg.maxFallbackAttempts,
+    maxVerificationRepairTurns: cfg.maxVerificationRepairTurns,
     stallThresholdMs: cfg.stallThresholdMs,
+    waitDefaultTimeoutMs: cfg.waitDefaultTimeoutMs,
     modelConcurrency: cfg.modelConcurrency,
     strictModelPolicy: cfg.strictModelPolicy,
     allowAdHocModelOverride: cfg.allowAdHocModelOverride,
@@ -25274,6 +25288,7 @@ function buildSafeGlobalSettings(cfg, includeMaxOutputChars) {
   return {
     ...buildGlobalSettings(cfg, includeMaxOutputChars),
     batchDefaultTimeoutMs: cfg.batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs: cfg.waitDefaultTimeoutMs,
     diffMaxChars: cfg.diffMaxChars
   };
 }
@@ -26103,6 +26118,7 @@ var ATTENTION_PRIORITY = {
   needsReconciliation: 2,
   failed: 3,
   timed_out: 3,
+  verification_failed: 3,
   stale: 4
 };
 var ATTENTION_LABELS = {
@@ -26111,6 +26127,7 @@ var ATTENTION_LABELS = {
   needsReconciliation: "Needs reconciliation",
   failed: "Failed",
   timed_out: "Timed out",
+  verification_failed: "Verification failed",
   stale: "Stale live task"
 };
 var ATTENTION_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1e3;
@@ -26197,6 +26214,21 @@ function tokenPresence(rec) {
   if (!rec.tokenPresence || typeof rec.tokenPresence !== "object") return null;
   const pick2 = (v3) => (strArray(v3, 10, 50) ?? []).filter((f3) => TOKEN_NAMES.includes(f3));
   return { reported: pick2(rec.tokenPresence.reported), omitted: pick2(rec.tokenPresence.omitted) };
+}
+function verificationSnapshotFor(rec) {
+  const raw = rec.verification ?? rec.structured?.verification;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const v3 = raw;
+  const rawCommands = Array.isArray(v3.commands) ? v3.commands : Array.isArray(v3.verifiedCommands) ? v3.verifiedCommands.map((c3) => typeof c3 === "string" ? c3 : c3?.command) : void 0;
+  const rawFailed = Array.isArray(v3.failedTests) ? v3.failedTests : Array.isArray(v3.failingTests) ? v3.failingTests : void 0;
+  const commands = strArray(rawCommands, 30, 300);
+  const failedTests = strArray(rawFailed, 30, 200);
+  return {
+    ok: typeof v3.ok === "boolean" ? v3.ok : null,
+    ...typeof v3.verifiedByToolEvents === "boolean" ? { verifiedByToolEvents: v3.verifiedByToolEvents } : {},
+    ...commands ? { commands } : {},
+    ...failedTests ? { failedTests } : {}
+  };
 }
 function resolveIndex(opts) {
   const fromValue = (value) => {
@@ -26300,13 +26332,9 @@ function toTaskSummary(rec, auth, hotIds, dataDir) {
   const turnGeneration = finiteNum3(rec.turnGeneration);
   const filesChangedAll = Array.isArray(rec.filesChanged) ? rec.filesChanged.filter((x3) => typeof x3 === "string") : [];
   const filesChanged = strArray(rec.filesChanged, 100, 500) ?? [];
-  const verification = rec.verification && typeof rec.verification === "object" ? {
-    ok: typeof rec.verification.ok === "boolean" ? rec.verification.ok : null,
-    ...typeof rec.verification.verifiedByToolEvents === "boolean" ? { verifiedByToolEvents: rec.verification.verifiedByToolEvents } : {},
-    ...strArray(rec.verification.commands, 30, 300) ? { commands: strArray(rec.verification.commands, 30, 300) } : {},
-    ...strArray(rec.verification.failedTests, 30, 200) ? { failedTests: strArray(rec.verification.failedTests, 30, 200) } : {}
-  } : null;
+  const verification = verificationSnapshotFor(rec);
   const integrationState = typeof rec.worktreeStatus?.integrationState === "string" ? rec.worktreeStatus.integrationState : typeof rec.integrationState === "string" ? rec.integrationState : null;
+  const hasWorktree = typeof rec.worktreePath === "string" && rec.worktreePath.trim().length > 0;
   return {
     taskId: String(rec.taskId ?? ""),
     workspaceId: workspaceIdFor(auth, rec.cwd, rec.lockRoot),
@@ -26348,7 +26376,8 @@ function toTaskSummary(rec, auth, hotIds, dataDir) {
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200),
     skillsUsed: strArray(rec.skillsUsed, 50, 200),
     verification,
-    worktreeStatus: { integrationState },
+    hasWorktree,
+    worktreeStatus: hasWorktree || integrationState !== null ? { integrationState } : null,
     integrationState,
     acceptance: "unobservable",
     fallbackUsed: typeof rec.fallbackUsed === "boolean" ? rec.fallbackUsed : void 0,
@@ -26450,7 +26479,8 @@ function synthesizeFromLive(lt) {
     sessionReused: null,
     storageTier: "hot",
     verification: null,
-    worktreeStatus: { integrationState: null },
+    hasWorktree: false,
+    worktreeStatus: null,
     integrationState: null,
     acceptance: "unobservable",
     filesChanged: [],
@@ -26465,6 +26495,13 @@ function synthesizeFromLive(lt) {
     lastEventAt: lt.lastEventAt,
     source: "live"
   };
+}
+function verificationFailureMessage(verification) {
+  const failed = verification?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
+  if (failed) return `Verification failed: ${failed}`;
+  const count = verification?.commands?.length ?? 0;
+  if (count > 0) return `Verification failed (${count} command${count === 1 ? "" : "s"})`;
+  return "Verification checks failed";
 }
 function buildAttention(tasks, liveTasks, nowMs) {
   const byTask = /* @__PURE__ */ new Map();
@@ -26482,6 +26519,7 @@ function buildAttention(tasks, liveTasks, nowMs) {
     if (recentTerminal && t2.boundaryViolation === true) add(t2, "boundary_violation", terminalAt, t2.error);
     if (recentTerminal && t2.status === "failed") add(t2, "failed", terminalAt, t2.error);
     if (recentTerminal && t2.status === "timed_out") add(t2, "timed_out", terminalAt, t2.error);
+    if (recentTerminal && t2.status === "completed" && t2.verification?.ok === false) add(t2, "verification_failed", terminalAt, verificationFailureMessage(t2.verification));
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });
@@ -26583,7 +26621,7 @@ function buildSnapshot(opts) {
   const batches = readBatchManifests(dataDir, batchFilter).flatMap((manifest) => {
     const manifestWsId = workspaceIdFor(auth, manifest.workspaceId);
     const mappedItems = manifest.items.flatMap((item) => {
-      const itemWsId = workspaceIdFor(auth, item.workspaceId, manifest.workspaceId);
+      const itemWsId = item.workspaceId ? workspaceIdFor(auth, item.workspaceId) : workspaceIdFor(auth, manifest.workspaceId);
       if (restrictToAuthorizer && !isAllowedWorkspace(itemWsId)) return [];
       return [{
         ...item,
@@ -28811,13 +28849,21 @@ function persistedSafeFields(record2, summary, wsId) {
   const rawWarnings = Array.isArray(rec.warnings) ? rec.warnings : Array.isArray(summary?.warnings) ? summary.warnings : [];
   const warnings = rawWarnings.filter((w3) => typeof w3 === "string").map((w3) => redactText(w3));
   const extras = { ...contract ? { contract, structured: { contract } } : {}, warnings };
-  if (summary) return { ...summary, ...extras };
+  const verification = verificationSnapshotFor(rec) ?? verificationSnapshotFor({ verification: summary?.verification }) ?? null;
+  const integrationState = rec.worktreeStatus?.integrationState ?? rec.integrationState ?? summary?.integrationState ?? null;
+  const hasWorktree = Boolean(rec.worktreePath ?? summary?.hasWorktree);
+  if (summary) {
+    const merged = { ...summary, ...extras, hasWorktree, verification, integrationState };
+    delete merged.worktreePath;
+    return merged;
+  }
   const omitted = new Set(Array.isArray(rec.tokenPresence?.omitted) ? rec.tokenPresence.omitted : []);
   const f3 = (n2) => omitted.has(n2) ? null : finiteOrNull(rec.tokens?.[n2]);
   return {
     ...extras,
     taskId: rec.taskId ?? null,
     workspaceId: wsId(rec),
+    integrationState,
     role: rec.role ?? null,
     baseRole: rec.baseRole ?? rec.role ?? null,
     status: rec.status ?? null,
@@ -28849,7 +28895,8 @@ function persistedSafeFields(record2, summary, wsId) {
     skillsInjected: rec.skillsInjected,
     skillsRecommended: rec.skillsRecommended,
     skillsUsed: rec.skillsUsed,
-    verification: rec.verification ?? null,
+    hasWorktree,
+    verification,
     acceptance: "unobservable",
     fallbackUsed: rec.fallbackUsed,
     fallbackReason: rec.fallbackReason ?? null,
@@ -28898,13 +28945,14 @@ function buildTaskDetailPayload(ctx, taskId, t2) {
     attempts: Array.isArray(src.attempts) ? src.attempts : Array.isArray(persisted.attempts) ? persisted.attempts : [],
     tokenPresence: src.tokenPresence ?? persisted.tokenPresence ?? null,
     tokens: src.tokens ?? persisted.tokens ?? null,
-    verification: src.verification ?? persisted.verification ?? null,
+    verification: persisted.verification ?? null,
     sessionId: src.sessionId ?? persisted.sessionId ?? null,
     acceptance: "unobservable",
     hints,
     cliHints: hints,
     steerHint: hints.steer,
-    cancelHint: hints.cancel
+    cancelHint: hints.cancel,
+    hasWorktree: persisted.hasWorktree
   };
 }
 

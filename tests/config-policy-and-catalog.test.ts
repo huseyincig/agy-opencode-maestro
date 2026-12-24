@@ -9,8 +9,10 @@ import {
   isValidCustomRoleName,
   loadEffectiveConfig,
 } from "../src/config.js";
+import { buildGlobalSettings } from "../src/config/display.js";
 import { ModelCatalogService, ProviderCooldownTracker } from "../src/models.js";
 import type { OpenCodeClient } from "../src/opencode/client.js";
+import { buildRoleInstructions } from "../src/roles.js";
 import { RunLogStore } from "../src/run-log.js";
 import { TaskRunner } from "../src/runner.js";
 import { toInstructionSkillKey } from "../src/runner/helpers.js";
@@ -315,5 +317,71 @@ describe("config policy enforcement, workspace admission, model catalog & skill 
     expect(k2).not.toBe(k1);
     expect(k3).not.toBe(k1);
     expect(k2).not.toBe(k3);
+  });
+
+  it("defaults maxVerificationRepairTurns to 1, clamps 0..3, and enforces workspace lower-only cap via MCP", () => {
+    const dataDir = makeTmp("aom-vrepair-cfg-data-");
+    const workDir = makeTmp("aom-vrepair-cfg-ws-");
+    const fresh = loadEffectiveConfig({ dataDir, cwd: workDir });
+    expect(fresh.maxVerificationRepairTurns).toBe(1);
+    expect(buildGlobalSettings(fresh, true).maxVerificationRepairTurns).toBe(1);
+
+    const clampedHigh = applyRoleConfigPatch({
+      dataDir, scope: "user", caller: "direct", mode: "replace", patch: { maxVerificationRepairTurns: 9 },
+    });
+    expect(clampedHigh.effective.maxVerificationRepairTurns).toBe(3);
+    const clampedLow = applyRoleConfigPatch({
+      dataDir, scope: "user", caller: "direct", mode: "replace", patch: { maxVerificationRepairTurns: -4 },
+    });
+    expect(clampedLow.effective.maxVerificationRepairTurns).toBe(0);
+
+    // MCP caller cannot raise the user cap (0 -> 2 rejected).
+    expect(() =>
+      applyRoleConfigPatch({
+        dataDir, scope: "user", caller: "mcp", mode: "replace", patch: { maxVerificationRepairTurns: 2 },
+      }),
+    ).toThrow(/maxVerificationRepairTurns/i);
+
+    // Restore a user cap of 2; workspace lower value is accepted.
+    applyRoleConfigPatch({
+      dataDir, scope: "user", caller: "direct", mode: "replace", patch: { maxVerificationRepairTurns: 2 },
+    });
+    const lowered = applyRoleConfigPatch({
+      dataDir, cwd: workDir, scope: "workspace", caller: "mcp", mode: "replace", patch: { maxVerificationRepairTurns: 1 },
+    });
+    expect(lowered.effective.maxVerificationRepairTurns).toBe(1);
+    expect(lowered.effective.warnings.some((w) => w.includes("maxVerificationRepairTurns"))).toBe(false);
+
+    // Workspace .agy-opencode.json attempting to raise above user cap clamps + warns.
+    fs.writeFileSync(path.join(workDir, ".agy-opencode.json"), JSON.stringify({ global: { maxVerificationRepairTurns: 3 } }));
+    const wsRaised = loadEffectiveConfig({ dataDir, cwd: workDir });
+    expect(wsRaised.maxVerificationRepairTurns).toBe(2);
+    expect(wsRaised.warnings.some((w) => w.includes("maxVerificationRepairTurns") && /raise/i.test(w))).toBe(true);
+
+    // MCP workspace mutation attempting to exceed the user cap is rejected.
+    expect(() =>
+      applyRoleConfigPatch({
+        dataDir, cwd: workDir, scope: "workspace", caller: "mcp", mode: "replace",
+        patch: { maxVerificationRepairTurns: 3 },
+      }),
+    ).toThrow(/maxVerificationRepairTurns/i);
+
+    // Workspace may lower the cap to 0.
+    fs.writeFileSync(path.join(workDir, ".agy-opencode.json"), JSON.stringify({ global: { maxVerificationRepairTurns: 0 } }));
+    const wsLowered = loadEffectiveConfig({ dataDir, cwd: workDir });
+    expect(wsLowered.maxVerificationRepairTurns).toBe(0);
+  });
+
+  it("documents repair/boundary acceptance and keeps SKILL.md under the 24KB budget", () => {
+    const coder = buildRoleInstructions("coder", { outputFormat: "structured" });
+    expect(coder).toMatch(/--noEmit/);
+    expect(coder).toContain("boundary_violation");
+    const agents = fs.readFileSync(path.resolve("rules/AGENTS.md"), "utf8");
+    expect(agents).toContain("maxVerificationRepairTurns");
+    expect(agents).toContain("verification_failed");
+    const skill = fs.readFileSync(path.resolve("skills/agy-opencode-maestro/SKILL.md"), "utf8");
+    expect(Buffer.byteLength(skill, "utf8")).toBeLessThan(24_000);
+    expect(skill).toContain("maxVerificationRepairTurns");
+    expect(skill).toContain("verification_failed");
   });
 });

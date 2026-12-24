@@ -147,15 +147,16 @@ export function MilestoneBadges({
   showAcceptance = true,
 }: {
   execLabel: string;
-  verifyLabel: string;
+  verifyLabel?: string | null;
   integrateLabel?: string | null;
   showAcceptance?: boolean;
 }): JSX.Element {
+  const hasVerify = typeof verifyLabel === "string" && verifyLabel.trim().length > 0;
   const hasIntegrate = typeof integrateLabel === "string" && integrateLabel.trim().length > 0;
   return (
     <div class="cc-milestones">
       <span class={`cc-milestone ${execTone(execLabel)}`}>{execLabel}</span>
-      <span class={`cc-milestone ${verifyTone(verifyLabel)}`}>{verifyLabel}</span>
+      {hasVerify ? <span class={`cc-milestone ${verifyTone(verifyLabel)}`}>{verifyLabel}</span> : null}
       {hasIntegrate ? <span class={`cc-milestone ${integrateTone(integrateLabel)}`}>{integrateLabel}</span> : null}
       {showAcceptance ? <span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span> : null}
     </div>

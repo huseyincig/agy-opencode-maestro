@@ -72,11 +72,13 @@ export interface SystemRuntimePolicy {
   maxConcurrency: number | null;
   stallThresholdMs: number | null;
   batchDefaultTimeoutMs: number | null;
+  waitDefaultTimeoutMs: number | null;
   diffMaxChars: number | null;
   maxRetainedRuns: number | null;
   maxConcurrencyLabel: string;
   stallThresholdLabel: string;
   batchDefaultTimeoutLabel: string;
+  waitDefaultTimeoutLabel: string;
   diffMaxCharsLabel: string;
   maxRetainedRunsLabel: string;
 }
@@ -202,21 +204,24 @@ function toRuntimePolicy(config: unknown): SystemRuntimePolicy {
   const maxConcurrency = pick("maxConcurrency");
   const stallThresholdMs = pick("stallThresholdMs");
   const batchDefaultTimeoutMs = pick("batchDefaultTimeoutMs");
+  const waitDefaultTimeoutMs = pick("waitDefaultTimeoutMs");
   const diffMaxChars = pick("diffMaxChars");
   const maxRetainedRuns = pick("maxRetainedRuns");
   const countLabel = (value: number | null): string => (value === null ? "Not reported" : String(value));
   const durationLabel = (value: number | null): string => (value === null ? "Not reported" : formatDuration(value));
   const charsLabel = (value: number | null): string => (value === null ? "Not reported" : `${formatTokens(value)} chars`);
   return {
-    available: [maxConcurrency, stallThresholdMs, batchDefaultTimeoutMs, diffMaxChars, maxRetainedRuns].some((v) => v !== null),
+    available: [maxConcurrency, stallThresholdMs, batchDefaultTimeoutMs, waitDefaultTimeoutMs, diffMaxChars, maxRetainedRuns].some((v) => v !== null),
     maxConcurrency,
     stallThresholdMs,
     batchDefaultTimeoutMs,
+    waitDefaultTimeoutMs,
     diffMaxChars,
     maxRetainedRuns,
     maxConcurrencyLabel: countLabel(maxConcurrency),
     stallThresholdLabel: durationLabel(stallThresholdMs),
     batchDefaultTimeoutLabel: durationLabel(batchDefaultTimeoutMs),
+    waitDefaultTimeoutLabel: durationLabel(waitDefaultTimeoutMs),
     diffMaxCharsLabel: charsLabel(diffMaxChars),
     maxRetainedRunsLabel: countLabel(maxRetainedRuns),
   };

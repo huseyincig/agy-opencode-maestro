@@ -8,6 +8,7 @@ import { normalizeTaskDetail } from "../detail.js";
 import { scopeHref, TasksLink } from "../components/Links.js";
 import { formatAgo, formatDateTimeSeconds, formatDuration, shortId, summaryLine } from "../format.js";
 import { buildReadOnlyCommandHints } from "../viewmodel/tasks.js";
+import { buildIntegrationMilestone, buildVerificationMilestone } from "../viewmodel/milestones.js";
 import {
   Banner,
   CostBadge,
@@ -121,14 +122,36 @@ export function selectedTaskSignature(
   ]);
 }
 
-export function verificationMilestoneLabel(verification: DetailTask["verification"]): string {
-  const ok = verification?.ok ?? null;
-  if (ok === true) {
+export function verificationMilestoneLabel(
+  verification: DetailTask["verification"],
+  baseRole?: string,
+): string {
+  const milestone = buildVerificationMilestone(verification, baseRole);
+  if (milestone.state === "verified") {
     const count = (verification?.commands ?? []).length;
     return `Verification: Verified${count > 0 ? `: ${count} cmds exit 0` : ""}`;
   }
-  if (ok === false) return "Verification: failed";
-  return "Verification: Not recorded";
+  return milestone.label;
+}
+
+export interface DetailMilestoneLabels {
+  execLabel: string;
+  verifyLabel: string;
+  integrateLabel: string;
+}
+
+export function buildDetailMilestoneLabels(detail: DetailTask): DetailMilestoneLabels {
+  const integration = buildIntegrationMilestone({
+    integrationState: detail.integrationState ?? null,
+    hasWorktree: detail.hasWorktree === true,
+    baseRole: detail.baseRole,
+    filesChangedCount: detail.filesChangedCount ?? detail.filesChanged?.length ?? 0,
+  });
+  return {
+    execLabel: `Execution: ${detail.status}`,
+    verifyLabel: verificationMilestoneLabel(detail.verification, detail.baseRole),
+    integrateLabel: integration.label,
+  };
 }
 
 export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
@@ -224,11 +247,7 @@ export function TaskDetailScreen(props: TaskDetailScreenProps): JSX.Element {
 
   const milestones = useMemo(() => {
     if (!detail) return null;
-    return {
-      execLabel: `Execution: ${detail.status}`,
-      verifyLabel: verificationMilestoneLabel(detail.verification),
-      integrateLabel: `Integration: ${detail.integrationState ?? "unknown"}`,
-    };
+    return buildDetailMilestoneLabels(detail);
   }, [detail]);
 
   return (

@@ -237,7 +237,8 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
       </div>
 
       <div class="cc-card">
-        <h2 class="cc-card-title">Skills funnel (requested → injected → recommended → used)</h2>
+        <h2 class="cc-card-title">Skills funnel (requested → injected → recommended → native tool calls)</h2>
+        <p class="cc-token-note">Local skills injected into session instructions are already active for the worker and do not require calling OpenCode's native skill tool; 'Native tool calls' tracks only on-demand native skill invocations.</p>
         <div class="cc-table-wrap cc-table-responsive">
           <table class="cc-table cc-table-responsive">
             <thead><tr><th>Stage</th><th>Known (K/N)</th><th>Assignments</th></tr></thead>
@@ -255,7 +256,7 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
         {vm.skillFunnel.length > 0 ? (
           <div class="cc-table-wrap cc-table-responsive" style={{ marginTop: "12px" }}>
             <table class="cc-table cc-table-responsive">
-              <thead><tr><th>Skill</th><th>Requested</th><th>Injected</th><th>Recommended</th><th>Used</th></tr></thead>
+              <thead><tr><th>Skill</th><th>Requested</th><th title="Local skills injected directly into session instructions and already active for the worker">Injected</th><th>Recommended</th><th title="On-demand invocations of OpenCode's native skill tool (separate from injected local skills)">Native tool calls</th></tr></thead>
               <tbody>
                 {visibleSkills.map((row) => (
                   <tr key={row.skill}>
@@ -263,7 +264,7 @@ export function PerformanceReportView(props: PerformanceReportViewProps): JSX.El
                     <td data-label="Requested"><span class="cc-value-zero">{row.requestedCount}</span></td>
                     <td data-label="Injected"><span class="cc-value-zero">{row.injectedCount}</span></td>
                     <td data-label="Recommended"><span class="cc-value-zero">{row.recommendedCount}</span></td>
-                    <td data-label="Used"><span class="cc-value-zero">{row.usedCount}</span></td>
+                    <td data-label="Native tool calls"><span class="cc-value-zero">{row.usedCount}</span></td>
                   </tr>
                 ))}
               </tbody>

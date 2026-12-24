@@ -2,10 +2,10 @@ import { ROLE_DEFINITIONS, isWriteRole } from "../roles/definitions.js";
 import { ROLE_NAMES, type OutputFormat, type RoleName } from "../types.js";
 import { getUserConfigPath, getWorkspaceConfigPath } from "./defaults.js";
 import {
-  buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampRetainedRuns, clampStallThreshold, combineModelAndVariant, dedupeStrings,
+  buildAuthorizedPoolSet, clampConcurrency, clampFallbackAttempts, clampRetainedRuns, clampStallThreshold, clampVerificationRepairTurns, combineModelAndVariant, dedupeStrings,
   DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE, DEFAULT_ALLOW_AGENT_POLICY_ESCALATION, DEFAULT_ALLOW_EXTERNAL_CWD,
   DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION, DEFAULT_AUTO_ROTATE_GO_ACCOUNTS, DEFAULT_AUTO_START_CONTROL_CENTER, DEFAULT_AUTO_ROUTING, DEFAULT_AUTO_SELECT_SKILLS, DEFAULT_CONTROL_CENTER_PORT,
-  DEFAULT_MAX_CONCURRENCY, DEFAULT_BATCH_TIMEOUT_MS, DEFAULT_DIFF_MAX_CHARS, DEFAULT_MAX_FALLBACK_ATTEMPTS,
+  DEFAULT_MAX_CONCURRENCY, DEFAULT_BATCH_TIMEOUT_MS, DEFAULT_WAIT_DEFAULT_TIMEOUT_MS, DEFAULT_DIFF_MAX_CHARS, DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_VERIFICATION_REPAIR_TURNS,
   DEFAULT_MAX_OUTPUT_CHARS, DEFAULT_MAX_RETAINED_RUNS, DEFAULT_STALL_THRESHOLD_MS,
   DEFAULT_STRICT_MODEL_POLICY, getModelBaseKey, isBuiltinRole, isValidCustomRoleName, mergeVariantsByEffort,
   normalizeInstructions, normalizeOptionalString, PRIVILEGE_KEYS, readConfigFile, USER_ONLY_GLOBAL_KEYS,
@@ -70,6 +70,15 @@ function resolveMaxFallbackAttempts(userCfg: ConfigFile, wsCfg: ConfigFile, warn
   return wsAttempts;
 }
 
+function resolveMaxVerificationRepairTurns(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: string[]): number {
+  const cap = clampVerificationRepairTurns(userCfg.global?.maxVerificationRepairTurns ?? DEFAULT_MAX_VERIFICATION_REPAIR_TURNS);
+  if (typeof wsCfg.global?.maxVerificationRepairTurns !== "number") return cap;
+  const wsTurns = clampVerificationRepairTurns(wsCfg.global.maxVerificationRepairTurns);
+  if (wsTurns <= cap) return wsTurns;
+  warnings.push(`Workspace .agy-opencode.json attempted to raise maxVerificationRepairTurns (${wsCfg.global.maxVerificationRepairTurns}) above user cap (${cap}); clamped to ${cap}.`);
+  return cap;
+}
+
 function resolveModelConcurrency(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: string[]): Record<string, number> {
   const modelConcurrency: Record<string, number> = {};
   for (const [k, v] of Object.entries(userCfg.global?.modelConcurrency ?? {})) {
@@ -119,6 +128,7 @@ function resolveIntInRange(value: number | undefined, fallback: number, min: num
 function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: string[]) {
   const maxConcurrency = resolveMaxConcurrency(userCfg, wsCfg, warnings);
   const maxFallbackAttempts = resolveMaxFallbackAttempts(userCfg, wsCfg, warnings);
+  const maxVerificationRepairTurns = resolveMaxVerificationRepairTurns(userCfg, wsCfg, warnings);
   const stallThresholdMs = clampStallThreshold(
     wsCfg.global?.stallThresholdMs ?? userCfg.global?.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS,
   );
@@ -126,14 +136,17 @@ function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: s
   const batchDefaultTimeoutMs = resolveIntInRange(
     wsCfg.global?.batchDefaultTimeoutMs ?? userCfg.global?.batchDefaultTimeoutMs, DEFAULT_BATCH_TIMEOUT_MS, 10_000, 1_800_000,
   );
+  const waitDefaultTimeoutMs = resolveIntInRange(
+    wsCfg.global?.waitDefaultTimeoutMs ?? userCfg.global?.waitDefaultTimeoutMs, DEFAULT_WAIT_DEFAULT_TIMEOUT_MS, 10_000, 300_000,
+  );
   const diffMaxChars = resolveIntInRange(
     wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars, DEFAULT_DIFF_MAX_CHARS, 4_000, 200_000,
   );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
   return {
-    maxConcurrency, maxOutputChars, batchDefaultTimeoutMs, diffMaxChars,
-    maxRetainedRuns, maxFallbackAttempts, stallThresholdMs, modelConcurrency,
+    maxConcurrency, maxOutputChars, batchDefaultTimeoutMs, waitDefaultTimeoutMs, diffMaxChars,
+    maxRetainedRuns, maxFallbackAttempts, maxVerificationRepairTurns, stallThresholdMs, modelConcurrency,
   };
 }
 
@@ -172,10 +185,10 @@ function resolveGlobalSettings(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
   return {
     maxConcurrency: limits.maxConcurrency,
     maxOutputChars: limits.maxOutputChars,
-    batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs,
+    batchDefaultTimeoutMs: limits.batchDefaultTimeoutMs, waitDefaultTimeoutMs: limits.waitDefaultTimeoutMs,
     diffMaxChars: limits.diffMaxChars,
     maxRetainedRuns: limits.maxRetainedRuns,
-    maxFallbackAttempts: limits.maxFallbackAttempts,
+    maxFallbackAttempts: limits.maxFallbackAttempts, maxVerificationRepairTurns: limits.maxVerificationRepairTurns,
     stallThresholdMs: limits.stallThresholdMs,
     modelConcurrency: limits.modelConcurrency,
     strictModelPolicy: policyFlags.strictModelPolicy,
@@ -453,16 +466,7 @@ function resolveCustomRoles(
   );
   for (const name of customRoleNames) {
     if (!isValidCustomRoleName(name)) continue;
-    const roleConfig = resolveCustomRole(
-      name,
-      userCfg,
-      wsCfg,
-      roles,
-      userPoolByRole,
-      strictModelPolicy,
-      allowWorkspaceModelExpansion,
-      warnings,
-    );
+    const roleConfig = resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings);
     if (roleConfig) customRoles[name] = roleConfig;
   }
   return customRoles;
@@ -476,14 +480,7 @@ export function resolveEffectiveConfigFromFiles(
   const roles = {} as Record<RoleName, EffectiveRoleConfig>;
   const userPoolByRole = new Map<RoleName, Set<string>>();
   for (const role of ROLE_NAMES) {
-    const resolved = resolveBuiltinRole(
-      role,
-      userCfg,
-      wsCfg,
-      globalSettings.strictModelPolicy,
-      globalSettings.allowWorkspaceModelExpansion,
-      warnings,
-    );
+    const resolved = resolveBuiltinRole(role, userCfg, wsCfg, globalSettings.strictModelPolicy, globalSettings.allowWorkspaceModelExpansion, warnings);
     roles[role] = resolved.roleConfig;
     userPoolByRole.set(role, resolved.userPool);
   }

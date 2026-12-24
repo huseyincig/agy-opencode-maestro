@@ -20,12 +20,14 @@ import {
   preparePermissionsAndInstructions, safeRunLogAppend, type ExecCtx,
 } from "./execution-helpers.js";
 import { buildOutputContractPromptGuidance, validateOutputContractSchema } from "../output-contract.js";
+import { resolveEffectiveOutputContract } from "../output-contract-presets.js";
 import { awaitDependencies, buildDependencyFailureResult, type AwaitDependenciesResult } from "./dependencies.js";
 import { buildHandoffContext, fenceRawUpstreamContext } from "./handoff.js";
 import { buildPartialStructured, collectPartialAttemptEvidence } from "./output.js";
 import { hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import { captureReviewerGitDiff } from "./reviewer-diff.js";
 import { runSessionTurn } from "./session-turn.js";
+import { applyVerificationRepair } from "./verification-repair.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
 import { attachTaskWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
@@ -281,7 +283,8 @@ async function runTurnForAttempt(
       ...baseParams,
       ...(ctx.input.outputContract ? { outputContract: ctx.input.outputContract } : {}),
     };
-    const runOutcome = await runSessionTurn(ctx.state, params);
+    let runOutcome = await runSessionTurn(ctx.state, params);
+    runOutcome = await applyVerificationRepair(ctx, params, runOutcome);
     if (shouldRetryAttemptSuccess(ctx, runOutcome)) {
       // runOutcome.tokens/costUsd already include priorTokens/priorCostUsd; adopt them so retryable failures never lose accounting.
       ctx.accTokens = runOutcome.tokens;
@@ -436,16 +439,23 @@ async function resolveDependencyInput(
 export async function executeManaged(
   state: RunnerState, managed: ManagedTask, input: TaskInput, batchLimiter?: BatchSlotLimiter,
 ): Promise<TaskResult> {
-  const dependency = await resolveDependencyInput(state, managed, input);
+  let dependencyInput = input;
+  try {
+    const effectiveOutputContract = resolveEffectiveOutputContract(input);
+    if (effectiveOutputContract !== undefined) {
+      const contractCheck = validateOutputContractSchema(effectiveOutputContract);
+      if (!contractCheck.ok) throw new Error(`Invalid outputContract: ${contractCheck.errors.join("; ")}`);
+      dependencyInput = { ...input, outputContract: effectiveOutputContract };
+    }
+  } catch (err) {
+    const ctx = createExecContext(state, managed, input, batchLimiter);
+    try { return await finalizeTaskError(ctx, err); }
+    finally { ctx.deadline.clear(); if (ctx.releaseOuterWriteLock) ctx.releaseOuterWriteLock(); }
+  }
+  const dependency = await resolveDependencyInput(state, managed, dependencyInput);
   if (dependency.failure) return finalizeDependencyFailure(state, managed, dependency.failure);
   const ctx = createExecContext(state, managed, dependency.input, batchLimiter);
   try {
-    if (dependency.input.outputContract !== undefined) {
-      const contractCheck = validateOutputContractSchema(dependency.input.outputContract);
-      if (!contractCheck.ok) {
-        throw new Error(`Invalid outputContract: ${contractCheck.errors.join("; ")}`);
-      }
-    }
     await prepareRouting(ctx);
     prepareInputContexts(ctx);
     await prepareModelsAndSkills(ctx);

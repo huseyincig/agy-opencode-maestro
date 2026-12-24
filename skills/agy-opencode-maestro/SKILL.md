@@ -18,7 +18,7 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 | Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
 | Long, uncertain-duration, dynamically evolving, or parallel ad-hoc work alongside an active wave | `aom_start_task` (returns `taskId`s immediately) + `aom_wait_tasks` / `aom_task_status` |
 | Dependencies on already-launched async tasks | `aom_start_task` with `dependsOnTaskIds` |
-| Follow-up, fix or course-correction on an existing task | `aom_steer_task` |
+| Follow-up fixes, review remediations or refinements in the same workspace/files of a finished or `needs_input` task | `aom_steer_task` (reuses session & prompt cache; prefer over a cold duplicate) |
 | Cooperating workers that need shared decisions/evidence | Opt-in collaboration group (`aom_collab_*`, `aom_team`) |
 | Independent second opinions on a high-stakes decision | Parallel read-only `aom_delegate_batch` |
 
@@ -62,7 +62,7 @@ Use a configured custom role when it fits better. `role: "auto"` assists classif
 
 ## 3. Prepare and dispatch work
 
-Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes, skills and optional `outputContract` in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`, `outputContract`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions. When `outputContract` is supplied (a bounded root-`object` JSON-Schema subset, preflight-validated against unsupported keywords and contradictions), Maestro injects schema guidance, validates the worker's final fenced ` ```json ` object, and reports the result in `structured.contract` (`ok`, `data`, `errors`).
+Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes, skills and optional `outputContract` in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`, `outputContract`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions. `outputContract` (bounded root-`object` JSON-Schema subset, preflight-validated for unsupported keywords/contradictions) injects schema guidance, validates the final fenced ` ```json ` object, and reports `structured.contract` (`ok`, `data`, `errors`). Built-in `outputContractPreset` shortcuts (mutually exclusive with `outputContract`): `review_findings` for `architect`/`sentinel` reviews, `investigation_report` for structured `explorer` audits, `verification_summary` for check rollups.
 
 - Fan out independent `explorer` slices via `aom_start_task` or `aom_delegate_batch` for broad unknown-scope discovery or codebase-wide bug scans; pass narrowed evidence via `contextFiles` and `handoffFromTaskIds`.
 - Dispatch `architect` or `sentinel` directly when a specific architectural or security target is already clear (using `gitDiffScope` for diff-focused reviews).
@@ -90,7 +90,7 @@ For dependent items (`dependsOn: ["api"]`), the ready queue requires `completed`
 
 ### Isolated worktrees & `worktreeStatus`
 
-`useWorktree: true` is available for `coder` and `designer` when separate Git working trees genuinely help. Default `worktreeBase: "head"` branches from `HEAD` and warns about uncommitted main-tree edits; `worktreeBase: "working-tree"` snapshots uncommitted tracked and safe untracked changes into the worktree. A worktree is not an OS sandbox.
+`useWorktree: true` (for `coder`/`designer`) is for concurrent edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint `writeScope` in the shared tree. Default `worktreeBase: "head"` branches from `HEAD` and warns about uncommitted main-tree edits; `worktreeBase: "working-tree"` snapshots uncommitted tracked and safe untracked changes into the worktree. A worktree is not an OS sandbox.
 
 Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrifted`, `unintegratedCommitCount`, `integrationState`) whenever returned (after a restart, call single-task `aom_task_status({taskId})` or `aom_wait_tasks` to refresh live `worktreeStatus` lazily rather than relying on the list-all view):
 
@@ -107,31 +107,31 @@ Use `architect` or `sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{
 
 Choose time budgets deliberately (milliseconds in tool inputs):
 
-- **Default standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** Pure liveness/stall watchdog with separate queue waiting — stays alive without arbitrary step extensions or warning noise while progress continues within `stallThresholdMs` (default 120 s; 3× during `receiving_reasoning`, `streaming_output`, `compacting`, active tools or background jobs), aborts promptly if stalled, and enforces a 1,800 s (30 min) safety cap. One wrap-up steer is sent 60 s before the cap, and bounded streaming finish grace adds 30 s steps (up to +120 s / 1,920 s total) while `streaming_output` grows.
-- **Explicit `timeoutMs` (1,000–1,800,000 ms):** Enforces a strict wall-clock execution cap. Tasks `>= 90 s` still send one pre-deadline wrap-up steer, and tasks `>= 60 s` still receive bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
+- **Default standalone (`aom_delegate_task` / `aom_start_task` without `timeoutMs`):** Liveness/stall watchdog with separate queue wait — stays alive while progress continues within `stallThresholdMs` (default 120 s; 3× during `receiving_reasoning`, `streaming_output`, `compacting`, active tools or background jobs), aborts promptly if stalled, and enforces a 1,800 s cap with one wrap-up steer 60 s before and bounded 30 s streaming grace steps (up to +120 s / 1,920 s total).
+- **Explicit `timeoutMs` (1,000–1,800,000 ms):** strict wall-clock cap; tasks `>= 90 s` still get one pre-deadline wrap-up steer, and tasks `>= 60 s` still get bounded streaming finish grace (+30 s steps up to +120 s) while `streaming_output` grows.
 - **Batch (`aom_delegate_batch`):** Overall deadline (default 1,800 s; configurable via `batchDefaultTimeoutMs`, max 1,800 s) covers queueing and dependencies; items receive explicit remaining-budget caps rather than standalone adaptive extensions.
-- **Wait (`aom_wait_tasks.timeoutMs`):** Wait window only (default 60 s, max 300 s), never the worker execution deadline.
+- **Wait (`aom_wait_tasks.timeoutMs`):** wait window only (omitted: `global.waitDefaultTimeoutMs`; explicit 1–300 s), not a worker deadline.
 
 Keep user chat responsive while workers execute — two-layer model:
 
-- **Antigravity (native tool backgrounding):** `mcp_config.json` sets per-tool `background: "always"` on `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks`, so they automatically run as host-native background tasks — no turn freeze, no 45–60 s polling loop; completion and `needs_input` wake the coordinator reactively.
-- **Parallel ad-hoc user work during active waves:** Answer user questions immediately without touching running tasks; dispatch independent extra tasks via `aom_start_task` (read-only tasks skip write locks; concurrent writers should use disjoint `writeScope` or `useWorktree: true` for `coder`/`designer`, mindful of `maxConcurrency` capacity).
-- **Foreground-only MCP hosts (no native tool backgrounding):** Launch multi-minute work with `aom_start_task` (without an explicit timeout for uncertain-duration work) and use a non-blocking host timer if available, or short `<= 60 s` `mode: "any"` `aom_wait_tasks` windows (also for collecting short/fast tasks).
+- **Antigravity (native tool backgrounding):** `mcp_config.json` sets per-tool `background: "always"` on `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks`, so they run as background tasks — no turn freeze or polling loop; completion and `needs_input` wake reactively.
+- **Parallel ad-hoc user work during active waves:** Answer user questions immediately without touching running tasks; dispatch independent extra tasks via `aom_start_task` (read-only tasks skip write locks; writers use disjoint `writeScope` or isolated worktree, mindful of `maxConcurrency`).
+- **Foreground-only hosts (no native backgrounding):** launch multi-minute work with `aom_start_task` (omit `timeoutMs` for uncertain duration) and use a non-blocking host timer if available, or `mode: "any"` `aom_wait_tasks` windows (also for short/fast tasks).
 
 **Canonical Antigravity multi-worker monitoring cadence:**
 
 1. Launch the wave with `aom_start_task`.
-2. Call background `aom_wait_tasks({ taskIds, mode: "any", timeoutMs: 60000, summaryMode: "excerpt" })`.
-3. On each wake (completion, `needs_input`, or 60 s heartbeat), emit one concise user-facing progress line naming each worker's concrete activity (e.g. finished result status, active `lastTool`/breadcrumb, `touchedFiles`/`touchedCount`, `toolCounts`/`toolCount`). Across ALL roles (including `coder`, `designer`, `writer`), `phase: "receiving_reasoning"` or `"streaming_output"` with growing `reasoningChars`/`outputChars` and `stale: false` is live forward progress even with `0` writes and `0` new tool calls across multiple consecutive wait windows — NEVER steer, cancel (`aom_cancel_task` deterministically blocks panic-cancelling live thinking without `confirmActiveCancel: true`), downgrade `effort`, or manually pass a fallback `model` merely because a configured primary model thinks deeply. Intervene ONLY on concrete pathology (repeated identical failing calls, rising `permissionRejectionCount`, or `stale: true` with zero delta across consecutive wakes), and re-wait remaining tasks.
-4. Avoid silent `mode: "all", timeoutMs: 300000` waits on active waves and avoid manual `schedule`+status polling loops when host-native background `aom_wait_tasks` is available.
+2. Call `aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" })` (omit `timeoutMs`, honoring configured `global.waitDefaultTimeoutMs`, default 180 s, customizable in `config.json`), waking immediately on completion or `needs_input`.
+3. On each wake, emit one concise progress line with concrete activity (result status, active `lastTool`/breadcrumb, `touchedFiles`/`touchedCount`, `toolCounts`). Across ALL roles, `receiving_reasoning`/`streaming_output` with growing `reasoningChars`/`outputChars` and `stale: false` is live progress even with `0` writes/tool calls — NEVER steer, cancel (`aom_cancel_task` blocks live thinking without `confirmActiveCancel: true`), downgrade `effort`, or pass a fallback `model` merely because a configured primary thinks deeply. Intervene only on concrete pathology (repeated failures, rising `permissionRejectionCount`, or `stale: true` with zero delta), then re-wait.
+4. Avoid silent `mode: "all"` waits and manual `schedule`+status polling with background `aom_wait_tasks`.
 
-Inspect `phase`, `reasoningChars`, `outputChars`, active tools/background jobs, event age, queue time and execution time before intervening. `stale: true` means missing recent events, not a proven model failure. Do not switch models or alter config merely for slow reasoning, compaction or active tools.
+Inspect `phase`, event age, active tools/jobs, queue and execution time before intervening; slow reasoning, compaction or active tools alone never justify switching models or config.
 
 ## 6. Continue, handoff, collaborate and accept
 
 ### Session continuation (`aom_steer_task`)
 
-Prefer continuing an existing compatible task for related follow-up work to preserve useful session context and avoid unnecessary re-investigation. Session reuse may improve prompt cache utilization, but actual cache hits depend on the provider, model and request prefix.
+Prefer `aom_steer_task` for follow-up fixes, review remediations or iterative refinements in the same workspace/files of a finished or `needs_input` task to reuse its session and prompt cache instead of a cold duplicate; actual cache hits depend on provider, model and request prefix.
 
 - Use `delivery: "steer"` for a meaningful course correction or `needs_input` answer, or `"queue"` for a follow-up to an active session. Never steer a queued task.
 - If a `needs_input` report is already sufficient and needs no follow-up, close it with `aom_cancel_task`.
@@ -153,13 +153,13 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 
 ### Optional collaboration groups & interruption recovery
 
-- Opt in to single-process shared context with `createCollaborationGroup: true` / `collaborationGroupId` (or `enableCollaborationGroup: true` on batch) and coordinate via `aom_collab_publish`, `aom_collab_read` and `aom_team`.
-- Implicit static-batch groups close automatically when the batch ends; explicit manager-created groups stay open and idle (holding no worker/model slots) until closed with `aom_team({action:"close", groupId})` once all members are settled (limits: 20 open groups, 50 retained closed groups; capacity rejects new groups rather than closing open ones). Worker-to-worker coordination remains manager-mediated.
+- Prefer `handoffFromTaskIds` + `dependsOnTaskIds` for ordinary 2–3 task waves; reserve `createCollaborationGroup` (`collaborationGroupId`; batch `enableCollaborationGroup: true`) for larger multi-wave (4+ worker) dynamic investigations needing shared live findings via `aom_collab_publish`, `aom_collab_read`, `aom_team`.
+- Implicit batch groups close automatically when the batch ends; explicit groups stay open and idle (no slots) until `aom_team({action:"close", groupId})` once members settle (limits: 20 open, 50 retained closed; capacity rejects new groups rather than closing open ones). Coordination remains manager-mediated.
 - For interrupted or restarted tasks, inspect actual files, task/session state, warnings and partial evidence before resuming or replacing. Respect pending reconciliation; do not launch conflicting work or assume interruption rolled back edits.
 
 ### Acceptance & verification
 
-`completed` is execution status, not unconditional acceptance. Inspect `filesChanged`, `warnings`, `errorCategory`, `actualModelUsed`, `fallbackUsed`, `skillsInjected`, `skillsRecommended`, `skillsUsed`, `structured`, `worktreeStatus` and progress evidence. Partial, failed, cancelled or timed-out tasks may still hold usable evidence or file changes. `verifiedByToolEvents` tracks observed numeric exit codes, not correctness or complete test coverage; parsed `structured.findings` is a bounded view of review text, not independent proof. Integrate contributions and run the smallest sufficient verification of the user's actual outcome.
+`completed` is execution status, not unconditional acceptance. Inspect `filesChanged`, `warnings`, `errorCategory`, `actualModelUsed`, `fallbackUsed`, `skillsInjected`, `skillsRecommended`, `skillsUsed`, `structured`, `worktreeStatus` and progress evidence. Partial, failed, cancelled or timed-out tasks may still hold usable evidence or changes. `verifiedByToolEvents` tracks observed numeric exit codes, not correctness or full coverage; parsed `structured.findings` is a bounded view of review text, not proof. Tasks with `verification.ok === false` or `boundaryViolation: true` are never accepted as verified; Maestro runs up to `maxVerificationRepairTurns` (default `1`) bounded same-session repair turns, and remaining failures surface in `Attention` (`verification_failed`) and must be resolved or reported explicitly. Integrate contributions and run the smallest sufficient verification of the user's actual outcome.
 
 ## 7. Skills, models and configuration
 
@@ -169,7 +169,7 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 | `aom_list_roles` | Discover effective roles, default skills, permissions, models and native agents. |
 | `aom_list_models` | Discover live models and supported reasoning variants. |
 | `aom_find_skills` | Discover relevant project, global, bundled and OpenCode skills. |
-| `aom_configure_role` | Apply authorized user/workspace configuration changes (including `batchDefaultTimeoutMs` and `diffMaxChars`). |
+| `aom_configure_role` | Apply authorized user/workspace configuration changes (including `batchDefaultTimeoutMs`, `waitDefaultTimeoutMs` and `diffMaxChars`). |
 | `aom_feedback` | Draft a sanitized AOM issue from run telemetry (`action: "draft"`) and submit (`action: "submit"`) only after explicit user approval (`confirmSubmit: true`, matching `draftHash`). |
 
 ### Skill selection & precedence
@@ -178,15 +178,15 @@ Use discovery when needed, not as a ritual before every call. Precedence is **pr
 
 - When a role's bundled default skill suffices, do not construct a manual `skills` list.
 - Pass explicit `skills` when the user requested a specific skill or the task needs specialized methodology; nonempty explicit `skills` suppresses automatic relevance selection, while omitting `skills` or passing `skills: []` does not disable auto-selection.
-- Local skill bodies inject up to 64,000 chars per skill (128,000 chars total); OpenCode-native-only skills not injected as bodies pass via native prompt `skills[]` without double-sending (falling back cleanly on older servers).
+- Local skill bodies inject up to 64,000 chars each (128,000 total); OpenCode-native-only skills pass via native `skills[]` without double-sending (clean fallback on older servers).
 - Distinguish `skillsInjected`, `skillsRecommended` (not proof of use) and `skillsUsed`. Avoid attaching oversized skills that add no value to the task. User `defaultSkills: []` clears role defaults; workspace defaults are additive.
 
 ### Models, agents & configuration policy
 
 - Use `agent` only when a discovered native agent fits the task and effective permissions.
-- Avoid redundant model overrides. While `allowAdHocModelOverride` is `false`, Maestro deterministically rejects manually passing a configured fallback model when the role's primary model is healthy and ready — fallbacks are reserved strictly for automatic runtime error, outage, or quota recovery (explicit `#variant` overrides on the primary model itself remain allowed). `allowAdHocModelOverride: true` permits explicit model switching; disabling `strictModelPolicy` widens catalog candidates; `strictExplicitModel: true` disables other-model fallback without disabling same-model Go account recovery.
+- Avoid redundant model overrides. While `allowAdHocModelOverride` is `false`, Maestro rejects manually passing a configured fallback while the primary is healthy — fallbacks are only for automatic runtime error/outage/quota recovery (primary `#variant` overrides remain allowed). `allowAdHocModelOverride: true` permits explicit switching; disabling `strictModelPolicy` widens catalog candidates; `strictExplicitModel: true` disables other-model fallback without disabling same-model Go account recovery.
 - Respect effective user (`${PLUGIN_DATA}/config.json`, reported in `configPaths`) and workspace configuration. Do not impose factory-default restrictions over permitted user policy, and never mutate configuration merely to finish an unrelated task.
-- **Cold/partial model catalog recovery:** Never abandon Maestro or propose replacing user models solely because an initial probe shows configured roles `unavailable`. Always inspect `opencodeGoAccounts` and call `aom_list_models({ refresh: true })` to force provider hydration first; Maestro also auto-hydrates stale/partial catalogs during `aom_doctor` and model resolution.
-- **OpenCode Go account quota & soonest-reset-first policy:** OpenCode Go account rotation follows user-only `autoRotateGoAccounts`: eligible quota/rate-limit failures automatically retry the same model on another native credential (up to 3 retries per execution, separate from `maxFallbackAttempts`), selecting the healthy account with the **earliest reset timestamp (`monthly.resetsAt` → `weekly.resetsAt`)**. Generic 429 with healthy quota or unavailable usage preserves the account; explicit quota signals can recover even when usage probes fail. When no healthy candidate is selected and any probe was unavailable, recovery falls back (`model_fallback` with `unverifiedCandidates: true`) rather than claiming `all_exhausted`.
-  - **Never manually switch away from an active healthy Go account (`< 100%`) to a lower-usage / later-resetting account** (do not start consuming a fresh `0%` account while a healthy account with an earlier `monthly.resetsAt` still has quota left).
-  - If manual account switching is explicitly requested or an active account is already `100%` depleted, **always select the healthy account with the earliest `monthly.resetsAt` (then `weekly.resetsAt`)**, never by lowest usage percentage.
+- **Cold/partial catalog recovery:** Never abandon Maestro or propose replacing user models solely because configured roles probe `unavailable`. Inspect `opencodeGoAccounts` and call `aom_list_models({ refresh: true })` first; `aom_doctor` and model resolution also auto-hydrate stale/partial catalogs.
+- **OpenCode Go account quota & soonest-reset-first policy:** With user-only `autoRotateGoAccounts`, eligible quota/rate-limit failures retry the same model on another native credential (up to 3 retries per execution, separate from `maxFallbackAttempts`), selecting the healthy account with the **earliest reset (`monthly.resetsAt` → `weekly.resetsAt`)**. Generic 429 with healthy quota or unavailable usage preserves the account; explicit quota signals recover even when usage probes fail. With no healthy candidate and any unavailable probe, recovery falls back (`model_fallback`, `unverifiedCandidates: true`), not `all_exhausted`.
+  - **Never manually switch away from an active healthy Go account (`< 100%`) to a lower-usage/later-resetting account** (do not start a fresh `0%` account while a healthy one with an earlier `monthly.resetsAt` has quota).
+  - If manual switching is explicitly requested or the active account is `100%` depleted, **select the healthy account with the earliest `monthly.resetsAt` (then `weekly.resetsAt`)**, never lowest usage %.

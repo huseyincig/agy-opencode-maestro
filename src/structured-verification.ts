@@ -25,6 +25,11 @@ const GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
 const CLI_USAGE_OUTPUT_RE =
   /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
 
+const PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
+const PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
+const PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
+const UNSUPPORTED_LINT_OUTPUT_RE = /No parser could be inferred|Unsupported file|No files matching/i;
+
 const FLAGS_WITH_VALUE = new Set([
   "--test-name-pattern", "--test-reporter", "--test-reporter-destination",
   "--import", "--require", "--loader", "--conditions", "--tsconfig", "--project",
@@ -58,6 +63,30 @@ function extractProjectScope(tokens: string[]): string | undefined {
   return undefined;
 }
 
+function normalizeFileToken(file: string): string {
+  return file.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function escapeRegexText(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function outputMentionsFile(file: string, excerpt: string): boolean {
+  const normalized = normalizeFileToken(file);
+  const basename = normalized.split("/").pop() ?? normalized;
+  const haystack = excerpt.replace(/\\/g, "/");
+  for (const candidate of new Set([normalized, basename])) {
+    if (!candidate) continue;
+    const re = new RegExp(`(?:^|[^A-Za-z0-9_.-])${escapeRegexText(candidate)}(?:$|[^A-Za-z0-9_.-])`, "i");
+    if (re.test(haystack)) return true;
+  }
+  return false;
+}
+
+function commandOutputExcerpt(cmd: VerifiedCommandRecord): string {
+  return (cmd as VerifiedCommandRecord & { outputExcerpt?: string }).outputExcerpt ?? "";
+}
+
 function extractTargetFiles(tokens: string[]): string[] {
   const files: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -68,7 +97,7 @@ function extractTargetFiles(tokens: string[]): string[] {
     }
     if (tok.startsWith("-")) continue;
     if (TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || (tok.includes("/") && !tok.startsWith("http"))) {
-      files.push(tok.replace(/^\.\//, ""));
+      files.push(normalizeFileToken(tok));
     }
   }
   return Array.from(new Set(files)).sort();
@@ -152,11 +181,23 @@ export function canonicalVerificationTarget(rawCommand: string): VerificationTar
   return { key: clean, family: "other" };
 }
 
-export function isCliUsageProbeFailure(cmd: VerifiedCommandRecord): boolean {
+export function isCliUsageProbeFailure(
+  cmd: VerifiedCommandRecord,
+  target?: VerificationTarget,
+  passingFamilies?: ReadonlySet<string>,
+): boolean {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
-  const excerpt = (cmd as VerifiedCommandRecord & { outputExcerpt?: string }).outputExcerpt ?? "";
+  const excerpt = commandOutputExcerpt(cmd);
+  const clean = stripEnvPrefix(cmd.command);
   // Node.js documented exit code 9 = Invalid Argument.
-  if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(stripEnvPrefix(cmd.command))) return true;
+  if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
+  // Python 3.12+ unittest exit code 5 = no tests ran, but only for a non-test source
+  // module target once a real test suite passed; an emptied real test file must stay failed.
+  if (cmd.exitCode === 5 && PYTHON_UNITTEST_CMD_RE.test(clean) && PYTHON_NO_TESTS_RAN_RE.test(excerpt)) {
+    if (!target || !target.files || target.files.length === 0 || !passingFamilies?.has("test")) return false;
+    if (target.files.some((file) => PYTHON_TEST_FILE_RE.test(normalizeFileToken(file)))) return false;
+    return true;
+  }
   return CLI_USAGE_OUTPUT_RE.test(excerpt);
 }
 
@@ -174,7 +215,29 @@ function isSubset(subset: string[] | undefined, superset: string[] | undefined):
   return subset.every((f) => set.has(f));
 }
 
-function supersedesPrevious(prev: VerificationTarget, next: VerificationTarget): boolean {
+function isUnsupportedLintProbeFailure(cmd: VerifiedCommandRecord, target: VerificationTarget): boolean {
+  if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
+  if (target.family !== "lint" || !target.tool || !target.files || target.files.length === 0) return false;
+  return UNSUPPORTED_LINT_OUTPUT_RE.test(commandOutputExcerpt(cmd));
+}
+
+function unsupportedLintProbeCovered(
+  prev: VerificationTarget,
+  next: VerificationTarget,
+  excerpt: string,
+): boolean {
+  if (next.family !== "lint" || prev.tool !== next.tool) return false;
+  const prevFiles = prev.files ?? [];
+  if (prevFiles.length === 0) return false;
+  const unsupported = new Set(prevFiles.filter((file) => outputMentionsFile(file, excerpt)));
+  if (unsupported.size === 0) return false;
+  const supported = prevFiles.filter((file) => !unsupported.has(file));
+  if (next.isSuite) return true;
+  const nextFiles = new Set((next.files ?? []).map(normalizeFileToken));
+  return supported.every((file) => nextFiles.has(normalizeFileToken(file)));
+}
+
+export function supersedesPrevious(prev: VerificationTarget, next: VerificationTarget): boolean {
   if (prev.family !== next.family) return false;
   if (next.family === "test") {
     if (next.isSuite) return true;
@@ -204,7 +267,12 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
     if (c.exitCode === 0 && target.family !== "other") passingFamilies.add(target.family);
   }
 
-  const latestByKey = new Map<string, { exitCode: number; target: VerificationTarget }>();
+  const latestByKey = new Map<string, {
+    exitCode: number;
+    target: VerificationTarget;
+    unsupportedLintProbe?: boolean;
+    lintProbeExcerpt?: string;
+  }>();
   let ignoredUsageProbes = 0;
 
   for (const c of verificationCmds) {
@@ -220,16 +288,26 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
     if (c.exitCode !== 0) {
       anyRawFailure = true;
       rawFailures++;
-      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c)) {
+      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) &&
+        isCliUsageProbeFailure(c, target, passingFamilies)) {
         ignoredUsageProbes++;
         continue;
       }
     }
-    latestByKey.set(target.key, { exitCode: c.exitCode, target });
+    latestByKey.set(target.key, {
+      exitCode: c.exitCode,
+      target,
+      ...(c.exitCode !== 0 && isUnsupportedLintProbeFailure(c, target)
+        ? { unsupportedLintProbe: true, lintProbeExcerpt: commandOutputExcerpt(c) }
+        : {}),
+    });
     if (allowRerunRecovery && c.exitCode === 0 && target.family !== "other") {
       for (const [prevKey, prev] of latestByKey) {
         if (prevKey === target.key || prev.exitCode === 0) continue;
-        if (supersedesPrevious(prev.target, target)) {
+        const superseded = supersedesPrevious(prev.target, target) ||
+          (prev.unsupportedLintProbe === true && prev.lintProbeExcerpt !== undefined &&
+            unsupportedLintProbeCovered(prev.target, target, prev.lintProbeExcerpt));
+        if (superseded) {
           latestByKey.set(prevKey, { exitCode: 0, target: prev.target });
         }
       }

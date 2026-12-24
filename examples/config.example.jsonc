@@ -27,11 +27,17 @@
     // Integer 1..10 (source default: 3). Maximum primary+fallback attempts per task on retryable errors.
     "maxFallbackAttempts": 3,
 
+    // Integer 0..3 (source default: 1). Max bounded same-session verification/outputContract repair turns after a completed worker turn (0 disables; workspace .agy-opencode.json may lower but never raise the user cap).
+    "maxVerificationRepairTurns": 1,
+
     // Integer 10000..600000 ms (source default: 120000). Idle event threshold for both stall watchdog and stale: true (3x during receiving_reasoning, streaming_output, compacting, active tools, or active background jobs).
     "stallThresholdMs": 120000,
 
     // Integer 10000..1800000 ms (source default: 1800000). Default overall deadline for aom_delegate_batch when timeoutMs is omitted.
     "batchDefaultTimeoutMs": 1800000,
+
+    // Integer 10000..300000 ms (source default: 180000). Default wait window for aom_wait_tasks when timeoutMs is omitted.
+    "waitDefaultTimeoutMs": 180000,
 
     // Integer 4000..200000 (source default: 128000). Default character budget for reviewer gitDiffScope capture when maxChars is omitted.
     "diffMaxChars": 128000,

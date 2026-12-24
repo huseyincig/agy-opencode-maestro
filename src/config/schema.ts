@@ -42,9 +42,9 @@ export interface CustomRoleConfigOverride extends RoleConfigOverride {
 
 export interface GlobalConfigOverride {
   maxConcurrency?: number;
-  maxOutputChars?: number; batchDefaultTimeoutMs?: number; diffMaxChars?: number;
+  maxOutputChars?: number; batchDefaultTimeoutMs?: number; waitDefaultTimeoutMs?: number; diffMaxChars?: number;
   maxRetainedRuns?: number;
-  maxFallbackAttempts?: number;
+  maxFallbackAttempts?: number; maxVerificationRepairTurns?: number;
   stallThresholdMs?: number;
   modelConcurrency?: Record<string, number>;
   strictModelPolicy?: boolean;
@@ -88,9 +88,9 @@ export interface EffectiveRoleConfig {
 
 export interface EffectiveConfig {
   maxConcurrency: number;
-  maxOutputChars: number; batchDefaultTimeoutMs: number; diffMaxChars: number;
+  maxOutputChars: number; batchDefaultTimeoutMs: number; waitDefaultTimeoutMs: number; diffMaxChars: number;
   maxRetainedRuns: number;
-  maxFallbackAttempts: number;
+  maxFallbackAttempts: number; maxVerificationRepairTurns: number;
   stallThresholdMs: number;
   modelConcurrency: Record<string, number>;
   strictModelPolicy: boolean;
@@ -113,9 +113,9 @@ export interface EffectiveConfig {
 export const DEFAULT_MAX_CONCURRENCY = 5;
 export const DEFAULT_MAX_OUTPUT_CHARS = 24_000;
 export const DEFAULT_MAX_RETAINED_RUNS = 200;
-export const DEFAULT_MAX_FALLBACK_ATTEMPTS = 3;
+export const DEFAULT_MAX_FALLBACK_ATTEMPTS = 3; export const DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 export const DEFAULT_STALL_THRESHOLD_MS = 120_000;
-export const DEFAULT_BATCH_TIMEOUT_MS = 1_800_000; export const DEFAULT_DIFF_MAX_CHARS = 128_000;
+export const DEFAULT_BATCH_TIMEOUT_MS = 1_800_000; export const DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 180_000; export const DEFAULT_DIFF_MAX_CHARS = 128_000;
 export const DEFAULT_STRICT_MODEL_POLICY = true;
 export const DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 export const DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -194,9 +194,9 @@ const KNOWN_GLOBAL_KEYS = new Set([
   "maxConcurrency",
   "maxOutputChars",
   "maxRetainedRuns",
-  "maxFallbackAttempts",
+  "maxFallbackAttempts", "maxVerificationRepairTurns",
   "stallThresholdMs",
-  "batchDefaultTimeoutMs", "diffMaxChars",
+  "batchDefaultTimeoutMs", "waitDefaultTimeoutMs", "diffMaxChars",
   "modelConcurrency",
   "strictModelPolicy",
   "allowAdHocModelOverride",
@@ -263,9 +263,9 @@ const ConfigFileSchema = z.object({
       maxConcurrency: z.number().int().min(1).optional(),
       maxOutputChars: z.number().int().min(500).max(200_000).optional(),
       maxRetainedRuns: z.number().int().min(10).max(1_000).optional(),
-      maxFallbackAttempts: z.number().int().min(1).max(10).optional(),
+      maxFallbackAttempts: z.number().int().min(1).max(10).optional(), maxVerificationRepairTurns: z.number().int().min(0).max(3).optional(),
       stallThresholdMs: z.number().int().min(10_000).max(600_000).optional(),
-      batchDefaultTimeoutMs: z.number().int().min(10_000).max(1_800_000).optional(), diffMaxChars: z.number().int().min(4_000).max(200_000).optional(),
+      batchDefaultTimeoutMs: z.number().int().min(10_000).max(1_800_000).optional(), waitDefaultTimeoutMs: z.number().int().min(10_000).max(300_000).optional(), diffMaxChars: z.number().int().min(4_000).max(200_000).optional(),
       modelConcurrency: z.record(z.string(), z.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
       strictModelPolicy: z.boolean().optional(),
       allowAdHocModelOverride: z.boolean().optional(),
@@ -381,6 +381,7 @@ export function mergeVariantsByEffort(
 export function clampFallbackAttempts(value: number): number {
   return Math.max(1, Math.min(10, Math.trunc(value)));
 }
+export function clampVerificationRepairTurns(value: number): number { return Math.max(0, Math.min(3, Math.trunc(value))); }
 
 export function clampRetainedRuns(value: number): number {
   return Math.max(10, Math.min(1_000, Math.trunc(value)));

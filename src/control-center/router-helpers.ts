@@ -11,7 +11,7 @@ import {
 import { LogTooLargeError } from "./readers/logs.js";
 import { createIndexReader } from "./readers/index-file.js";
 import { createConfigAndDoctorReader } from "./readers/config.js";
-import { buildSnapshot } from "./snapshot/build.js";
+import { buildSnapshot, verificationSnapshotFor } from "./snapshot/build.js";
 import { filterBatchManifests } from "./snapshot/diff.js";
 import { readActiveLeases } from "./readers/locks.js";
 import { NativeSessionResolver } from "./native/resolve.js";
@@ -23,8 +23,7 @@ export function firstDefined<T>(...vs: T[]): T | undefined { return vs.find((v) 
 export function normalizeKey(k: string): string { return k.toLowerCase().replace(/[-_.\s]/g, ""); }
 export function finiteOrNull(v: unknown): number | null { return typeof v === "number" && Number.isFinite(v) ? v : null; }
 function sendBody(res: ServerResponse, status: number, ct: string, body: string | Buffer): void {
-  if (res.writableEnded) return;
-  res.statusCode = status;
+  if (res.writableEnded) return; res.statusCode = status;
   if (!res.headersSent) {
     res.setHeader("Content-Type", ct); res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Length", Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body));
@@ -456,12 +455,13 @@ export function persistedSafeFields(record: AnyRecord | null, summary: AnyRecord
   const rawWarnings = Array.isArray(rec.warnings) ? rec.warnings : Array.isArray(summary?.warnings) ? summary.warnings : [];
   const warnings = rawWarnings.filter((w: unknown): w is string => typeof w === "string").map((w) => redactText(w));
   const extras = { ...(contract ? { contract, structured: { contract } } : {}), warnings };
-  if (summary) return { ...summary, ...extras };
+  const verification = verificationSnapshotFor(rec) ?? verificationSnapshotFor({ verification: summary?.verification }) ?? null; const integrationState = rec.worktreeStatus?.integrationState ?? rec.integrationState ?? summary?.integrationState ?? null; const hasWorktree = Boolean(rec.worktreePath ?? summary?.hasWorktree);
+  if (summary) { const merged: AnyRecord = { ...summary, ...extras, hasWorktree, verification, integrationState }; delete merged.worktreePath; return merged; }
   const omitted = new Set<string>(Array.isArray(rec.tokenPresence?.omitted) ? rec.tokenPresence.omitted : []);
   const f = (n: string) => (omitted.has(n) ? null : finiteOrNull(rec.tokens?.[n]));
   return {
     ...extras,
-    taskId: rec.taskId ?? null, workspaceId: wsId(rec), role: rec.role ?? null, baseRole: rec.baseRole ?? rec.role ?? null,
+    taskId: rec.taskId ?? null, workspaceId: wsId(rec), integrationState, role: rec.role ?? null, baseRole: rec.baseRole ?? rec.role ?? null,
     status: rec.status ?? null, modelUsed: rec.actualModelUsed ?? rec.modelUsed ?? null, actualModelUsed: rec.actualModelUsed ?? null,
     startedAt: finiteOrNull(rec.startedAt), executionStartedAt: finiteOrNull(rec.executionStartedAt),
     updatedAt: finiteOrNull(rec.updatedAt), finishedAt: finiteOrNull(rec.finishedAt), durationMs: finiteOrNull(rec.durationMs),
@@ -474,7 +474,7 @@ export function persistedSafeFields(record: AnyRecord | null, summary: AnyRecord
     turnGeneration: finiteOrNull(rec.turnGeneration), turnGenerationLegacy: rec.turnGenerationLegacy === true || (finiteOrNull(rec.turnGeneration) ?? 0) >= 1000,
     sessionId: rec.sessionId ?? null, storageTier: rec.storageTier ?? "hot",
     requestedSkills: rec.requestedSkills, skillsInjected: rec.skillsInjected, skillsRecommended: rec.skillsRecommended, skillsUsed: rec.skillsUsed,
-    verification: rec.verification ?? null, acceptance: "unobservable", fallbackUsed: rec.fallbackUsed,
+    hasWorktree, verification, acceptance: "unobservable", fallbackUsed: rec.fallbackUsed,
     fallbackReason: rec.fallbackReason ?? null, filesChanged: rec.filesChanged ?? [],
     filesChangedCount: Array.isArray(rec.filesChanged) ? rec.filesChanged.length : 0, summaryExcerpt: rec.summaryExcerpt,
     collaborationGroupId: rec.collaborationGroupId ?? null, batchId: rec.batchId ?? null, batchItemId: rec.batchItemId ?? null,
@@ -495,6 +495,6 @@ export function buildTaskDetailPayload(ctx: RouterContext, taskId: string, t: Ta
       rotationReason: src.rotationReason ?? null, collaborationGroupId: src.collaborationGroupId ?? null },
     attempts: Array.isArray(src.attempts) ? src.attempts : Array.isArray(persisted.attempts) ? persisted.attempts : [],
     tokenPresence: src.tokenPresence ?? persisted.tokenPresence ?? null, tokens: src.tokens ?? persisted.tokens ?? null,
-    verification: src.verification ?? persisted.verification ?? null, sessionId: src.sessionId ?? persisted.sessionId ?? null,
-    acceptance: "unobservable", hints, cliHints: hints, steerHint: hints.steer, cancelHint: hints.cancel };
+    verification: persisted.verification ?? null, sessionId: src.sessionId ?? persisted.sessionId ?? null,
+    acceptance: "unobservable", hints, cliHints: hints, steerHint: hints.steer, cancelHint: hints.cancel, hasWorktree: persisted.hasWorktree };
 }

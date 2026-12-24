@@ -119,6 +119,12 @@ export function buildRoleInstructions(
     );
   }
 
+  if (isCodeWriteRole(role)) {
+    parts.push(
+      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`.",
+    );
+  }
+
   if (isCodeWriteRole(role) && options.allowedShellPatterns !== undefined) {
     const pats = options.allowedShellPatterns.filter((p) => p && p !== "*");
     if (pats.some((p) => p.trim() === WORKSPACE_SAFE_SHELL_TOKEN)) {

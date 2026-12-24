@@ -52,7 +52,8 @@ export function toSafeRoleSummary(role: EffectiveRoleConfig): SafeRoleSummary {
 export function buildGlobalSettings(cfg: EffectiveConfig, includeMaxOutputChars: boolean) {
   return {
     maxConcurrency: cfg.maxConcurrency, ...(includeMaxOutputChars ? { maxOutputChars: cfg.maxOutputChars } : {}),
-    maxRetainedRuns: cfg.maxRetainedRuns, maxFallbackAttempts: cfg.maxFallbackAttempts, stallThresholdMs: cfg.stallThresholdMs,
+    maxRetainedRuns: cfg.maxRetainedRuns, maxFallbackAttempts: cfg.maxFallbackAttempts, maxVerificationRepairTurns: cfg.maxVerificationRepairTurns, stallThresholdMs: cfg.stallThresholdMs,
+    waitDefaultTimeoutMs: cfg.waitDefaultTimeoutMs,
     modelConcurrency: cfg.modelConcurrency, strictModelPolicy: cfg.strictModelPolicy,
     allowAdHocModelOverride: cfg.allowAdHocModelOverride, allowWorkspaceModelExpansion: cfg.allowWorkspaceModelExpansion,
     allowAgentPolicyEscalation: cfg.allowAgentPolicyEscalation, allowExternalCwd: cfg.allowExternalCwd,
