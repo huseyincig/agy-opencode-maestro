@@ -32,6 +32,11 @@ function isFloorBlockedPath(relPath: string): boolean {
   return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
 }
 
+/** True when a workspace-relative path escapes cwd or hits the non-overridable .git/secret floor. */
+export function isFloorBlockedInWorkspace(cwd: string, rawPath: string): boolean {
+  return !prepareChangedPath(resolveRealCwd(cwd), rawPath).ok;
+}
+
 function resolveRealCwd(cwd: string): string {
   return fs.existsSync(cwd) ? fs.realpathSync(path.resolve(cwd)) : path.resolve(cwd);
 }

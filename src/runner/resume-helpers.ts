@@ -3,7 +3,7 @@ import { OpenCodeHttpError, type OpenCodeClient, type PromptSkillAttachment } fr
 import type { RunLogEntry } from "../run-log.js";
 import { parseModelString, redactText } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
-import type { VerifiedCommandRecord } from "../types.js";
+import type { EffortLevel, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
 import { extractAssistantOutput } from "./output.js";
 import { persistTask } from "./recovery.js";
@@ -271,6 +271,42 @@ export function cleanupResumeWorktreeIfComplete(
       `Kept worktree "${managed.worktreePath}" for task "${managed.taskId}": ${redactText((err as Error).message)}`,
     );
   }
+}
+
+function normalizeResumeEffort(value: unknown): EffortLevel | undefined {
+  return value === "fast" || value === "balanced" || value === "deep" ? value : undefined;
+}
+
+export function resolveResumePreferredVariant(
+  managed: ManagedTask,
+  roleCfg: EffectiveRoleConfig,
+  rotationReason?: RotationReason,
+): string | undefined {
+  const effort = normalizeResumeEffort(managed.resolvedEffort ?? managed.result?.routing?.resolvedEffort);
+  if (effort && Object.prototype.hasOwnProperty.call(roleCfg.variantsByEffort ?? {}, effort)) {
+    const mapped = roleCfg.variantsByEffort?.[effort];
+    return typeof mapped === "string" && mapped.trim() ? mapped.trim() : undefined;
+  }
+  let previousVariant: string | undefined;
+  let previousBaseKey: string | undefined;
+  if (managed.modelUsed) {
+    try {
+      const parsed = parseModelString(managed.modelUsed);
+      previousVariant = parsed.variant;
+      previousBaseKey = `${parsed.providerID}/${parsed.modelID}`;
+    } catch { /* ignore malformed legacy modelUsed */ }
+  }
+  let primaryBaseKey: string | undefined;
+  let configuredVariant: string | undefined;
+  try {
+    const primary = parseModelString(roleCfg.model);
+    primaryBaseKey = `${primary.providerID}/${primary.modelID}`;
+    configuredVariant = primary.variant ?? roleCfg.variant ?? undefined;
+  } catch { /* ignore malformed configured primary model */ }
+  if (!previousVariant || !primaryBaseKey || previousBaseKey !== primaryBaseKey) return undefined;
+  if (configuredVariant && configuredVariant !== previousVariant) return configuredVariant;
+  if (rotationReason === "policy_or_model_drift" && !configuredVariant) return undefined;
+  return previousVariant;
 }
 
 export function isResumeModelAuthorized(

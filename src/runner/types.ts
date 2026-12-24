@@ -6,6 +6,7 @@ import type { OpenCodeClient } from "../opencode/client.js";
 import type { OpenCodeGoQuotaRotator } from "../opencode/go-quota.js";
 import type { RunLogStore } from "../run-log.js";
 import type {
+  EffortLevel,
   EffortOption,
   GitDiffScope,
   OutputFormat,
@@ -138,6 +139,9 @@ export interface ManagedTask extends PersistedLineageFields {
   agent?: string;
   explicitAgent?: string;
   requestedSkills?: string[];
+  /** True when hydrated from a record that predates task-specific requestedSkills tracking. */
+  legacySkillsUntracked?: boolean;
+  resolvedEffort?: EffortLevel;
   sourceRevision?: string;
   fileFingerprints?: Record<string, string>;
   hydratedFromDisk?: boolean;

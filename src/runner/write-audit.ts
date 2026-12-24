@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readonlyGitEnv } from "../git-env.js";
 import type { OpenCodeClient } from "../opencode/client.js";
-import { auditCoderDiff, auditWriterDiff, isWriteRole } from "../roles.js";
+import { auditCoderDiff, auditWriterDiff, isFloorBlockedInWorkspace, isWriteRole } from "../roles.js";
 import { isPathInsideDir, redactText, resolveCanonicalPath } from "../security.js";
 import type { RoleName } from "../types.js";
 import { extractAssistantOutput } from "./output.js";
@@ -420,10 +420,7 @@ function collectOwnTouchedNorm(opts: AuditSessionOptions, execDir: string): Set<
 
 const EPHEMERAL_TOOL_CACHE_RE =
   /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vitest)(?:\/|$)|\.(?:pyc|pyo|tsbuildinfo)$/i;
-
-function isEphemeralToolCachePath(relPath: string): boolean {
-  return EPHEMERAL_TOOL_CACHE_RE.test(relPath.replace(/\\/g, "/"));
-}
+const BUILD_ARTIFACT_SEGMENT_RE = /(?:^|\/)(?:dist|build)(?:\/|$)/i;
 
 async function collectAuditedPaths(
   opts: AuditSessionOptions,
@@ -439,8 +436,10 @@ async function collectAuditedPaths(
   for (const p of rawDiffPaths) {
     const norm = normalizeRelRepoPath(execDir, p);
     if (ownTouchedNorm.has(norm)) { rawPathsSet.add(p); continue; }
-    if (isEphemeralToolCachePath(norm)) continue;
     if (isUnchangedFromSnapshot(execDir, norm, preDirtySnapshot)) continue;
+    // Never allow ephemeral cache or sibling excuses to bypass the non-overridable .git/secret floor.
+    if (isFloorBlockedInWorkspace(execDir, norm)) { rawPathsSet.add(p); continue; }
+    if (EPHEMERAL_TOOL_CACHE_RE.test(norm.replace(/\\/g, "/"))) continue;
     // B04: Require positive sibling write evidence (never excuse solely by scope).
     if (
       (siblings.length > 0 || peerEvidence.size > 0) &&
@@ -461,14 +460,19 @@ function applyBoundaryAudit(
   allowedWriteGlobs: string[],
   writeScope: string[] | undefined,
   warnings: string[],
+  hasOverlappingSiblings = false,
 ): AuditResult {
-  const isWriter = baseRole === "writer";
-  const audit = isWriter
+  const audit = baseRole === "writer"
     ? auditWriterDiff(execDir, rawPaths, allowedWriteGlobs, writeScope)
     : auditCoderDiff(execDir, rawPaths, writeScope, allowedWriteGlobs);
   if (audit.violations.length === 0) return { filesChanged: rawPaths, boundaryViolation: false };
   for (const v of audit.violations) {
     warnings.push(`BOUNDARY VIOLATION: ${baseRole} modified disallowed path "${v.path}" (${v.reason})`);
+  }
+  if (hasOverlappingSiblings && audit.violations.some((v) => BUILD_ARTIFACT_SEGMENT_RE.test(v.path))) {
+    warnings.push(
+      "Hint: overlapping shared-tree write sibling(s) were active during this turn; for parallel monorepo builds emitting tracked dist/ artifacts, use useWorktree: true or --noEmit checks.",
+    );
   }
   return { filesChanged: rawPaths, boundaryViolation: true };
 }
@@ -478,9 +482,7 @@ export async function auditSessionFiles(
   opts: AuditSessionOptions,
 ): Promise<AuditResult> {
   const { client, managed, sessionId, baseRole, execDir, allowedWriteGlobs, writeScope, signal, warnings } = opts;
-  if (!isWriteRole(baseRole)) {
-    return { filesChanged: [], boundaryViolation: false };
-  }
+  if (!isWriteRole(baseRole)) return { filesChanged: [], boundaryViolation: false };
   try {
     const diffEntries = await client.getSessionDiff(sessionId, signal);
     const gitRoot = resolveGitTopLevel(execDir);
@@ -488,11 +490,9 @@ export async function auditSessionFiles(
     const ownTouchedNorm = collectOwnTouchedNorm(opts, execDir);
     const siblings = getOverlappingSiblings(state, managed, Date.now());
     const rawPaths = await collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings);
-    return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings);
+    return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings, siblings.length > 0);
   } catch (diffErr) {
-    warnings.push(
-      `BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText((diffErr as Error).message)})`,
-    );
+    warnings.push(`BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText((diffErr as Error).message)})`);
     return { filesChanged: [], boundaryViolation: true };
   }
 }

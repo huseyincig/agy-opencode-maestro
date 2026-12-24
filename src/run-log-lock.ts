@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import type { ErrorCategory, RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskStatus, TokenUsage } from "./types.js";
+import type { EffortLevel, ErrorCategory, RoleId, RoleName, RoutingDecision, StructuredTaskOutput, TaskStatus, TokenUsage } from "./types.js";
 import { isPersistedTaskRecord } from "./run-log-validation.js";
 export { isPersistedAttemptRecord, isPersistedTaskRecord, isTokenPresence } from "./run-log-validation.js";
 
@@ -68,7 +68,9 @@ export interface PersistedTaskRecord extends PersistedLineageFields {
   collaborationGroupId?: string;
   agent?: string;
   explicitAgent?: string;
+  /** Empty array is meaningful (modern task with no explicit skills); undefined means legacy. */
   requestedSkills?: string[];
+  resolvedEffort?: EffortLevel;
   ownerInstanceId?: string;
   ownerPid?: number;
   ownerPidStartTime?: string;

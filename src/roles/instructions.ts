@@ -121,7 +121,7 @@ export function buildRoleInstructions(
 
   if (isCodeWriteRole(role)) {
     parts.push(
-      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`.",
+      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`. In a monorepo, run package-scoped builds (e.g., `--workspace=<pkg>`) or `--noEmit` checks and never run unscoped root builds that emit tracked `dist/` outside your `writeScope`.",
     );
   }
 

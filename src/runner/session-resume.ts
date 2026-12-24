@@ -13,12 +13,14 @@ import {
   extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
 } from "./helpers.js";
 import { fenceRawUpstreamContext } from "./handoff.js";
+import { lookupDefaultWriteAgent } from "./execution-helpers.js";
 import { captureResultEvidence, hasUnreconciledWriteSessions, persistTask, reconcileHydratedTasks } from "./recovery.js";
 import {
   absorbResumePartialEvidence, appendResumeRunLogSafely, archiveOrphanedFreshSession, assertResumedModelNotCoolingDown,
   boundedSkillsUsed, cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
   isPrevModelCoolingDown, isResumeModelAuthorized, isStateTaskActive, planResumedSkills, raceResumePrepWithAbort,
-  reserveRotatedTurnGeneration, resumePrepTimeout, verifySessionReusable, type RotationReason, type SteerTaskResult,
+  reserveRotatedTurnGeneration, resolveResumePreferredVariant, resumePrepTimeout, verifySessionReusable,
+  type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
 import { handleResumeFailure, buildResumePriorFailureResult, captureResumePriorEvidence, type ResumePriorEvidence } from "./resume-failure.js";
 import { clearPendingTaskEvidence, setPendingTaskEvidence } from "./persisted-record.js";
@@ -132,11 +134,16 @@ async function prepareResumedSession(prep: PrepState): Promise<void> {
     extraMcpAllows: effectiveRoleCfg.extraMcpAllows,
     writeScope: t.writeScope,
   });
-  prep.effectiveAgent = t.explicitAgent ?? effectiveRoleCfg.agent ?? undefined;
+  const explicitOrConfiguredAgent = t.explicitAgent ?? effectiveRoleCfg.agent ?? undefined;
+  if (explicitOrConfiguredAgent !== undefined) prep.effectiveAgent = explicitOrConfiguredAgent;
+  else {
+    const lookup = await lookupDefaultWriteAgent(prep.client!, t.cwd, baseRole!, prep.prepAbort.signal);
+    prep.effectiveAgent = lookup.ok ? lookup.agent : t.agent;
+  }
   prep.currentHash = computePermissionHash(
-    currentPermissions, effectiveConfig.strictModelPolicy,
-    [effectiveRoleCfg.model, ...effectiveRoleCfg.fallbacks],
-    { allowAdHocModelOverride: effectiveConfig.allowAdHocModelOverride, agent: prep.effectiveAgent ?? null },
+    currentPermissions, effectiveConfig.strictModelPolicy, [effectiveRoleCfg.model, ...effectiveRoleCfg.fallbacks],
+    { allowAdHocModelOverride: effectiveConfig.allowAdHocModelOverride, agent: prep.effectiveAgent ?? null,
+      variantsByEffort: effectiveRoleCfg.variantsByEffort },
   );
   const modelStillAuthorized = isResumeModelAuthorized(effectiveConfig, effectiveRoleCfg, t.modelUsed);
   const prevModelCoolingDown = isPrevModelCoolingDown(state, t.modelUsed);
@@ -176,6 +183,7 @@ async function rotateResumeSession(
     directory: t.cwd,
     role: t.role,
     config: config!,
+    preferredVariant: resolveResumePreferredVariant(t, roleCfg!, prep.rotationReason),
     userConfigPath: getUserConfigPath(state.dataDir),
     signal: prepAbort.signal,
   });

@@ -22,6 +22,7 @@ import { buildRoleInstructions, compileRolePermissions, isCodeWriteRole, isWrite
 import { autoSelectRelevantSkills } from "../router.js";
 import { parseModelString, redactText } from "../security.js";
 import { cloneAttempts, recordSkippedAttempt } from "./attempt-ledger.js";
+import { ensureRequestedSkillsTracked } from "./execution-prepare.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
 import { classifyErrorCategory } from "../structured.js";
 import { truncateSummary, type RunLogEntry } from "../run-log.js";
@@ -67,6 +68,8 @@ export interface ExecCtx {
 
 export async function prepareModelsAndSkills(ctx: ExecCtx): Promise<void> {
   const { state, managed, input, config, roleCfg } = ctx;
+  ensureRequestedSkillsTracked(managed);
+  if (ctx.routing) managed.resolvedEffort = ctx.routing.resolvedEffort;
   if (input.attachments && input.attachments.length > 0) {
     ctx.validatedAttachments = validateTaskAttachments(managed.cwd, input.attachments, managed.workspaceRoots);
   }
@@ -197,19 +200,28 @@ export async function readGitHeadSummary(cwd: string): Promise<string | undefine
   }
 }
 
-async function resolveDefaultWriteAgent(
+export type DefaultWriteAgentLookup = { ok: true; agent?: string } | { ok: false };
+
+export async function lookupDefaultWriteAgent(
   client: OpenCodeClient, cwd: string, baseRole: RoleName, signal: AbortSignal,
-): Promise<string | undefined> {
-  if (!isWriteRole(baseRole)) return undefined;
+): Promise<DefaultWriteAgentLookup> {
+  if (!isWriteRole(baseRole)) return { ok: true };
   try {
     const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
     const buildAgent = agents.find(
       (a) => (a.id?.trim() || a.name?.trim() || "").toLowerCase() === "build" && a.mode !== "subagent",
     );
-    return buildAgent ? (buildAgent.id?.trim() || "build") : undefined;
+    return buildAgent ? { ok: true, agent: buildAgent.id?.trim() || "build" } : { ok: true };
   } catch {
-    return undefined;
+    return { ok: false };
   }
+}
+
+export async function resolveDefaultWriteAgent(
+  client: OpenCodeClient, cwd: string, baseRole: RoleName, signal: AbortSignal,
+): Promise<string | undefined> {
+  const lookup = await lookupDefaultWriteAgent(client, cwd, baseRole, signal);
+  return lookup.ok ? lookup.agent : undefined;
 }
 
 export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<void> {
@@ -226,7 +238,11 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
   managed.agent = resolvedAgent;
   managed.permissionHash = computePermissionHash(
     permissions, config.strictModelPolicy, [roleCfg.model, ...roleCfg.fallbacks],
-    { allowAdHocModelOverride: config.allowAdHocModelOverride, agent: resolvedAgent ?? null },
+    {
+      allowAdHocModelOverride: config.allowAdHocModelOverride,
+      agent: resolvedAgent ?? null,
+      variantsByEffort: roleCfg.variantsByEffort,
+    },
   );
   ctx.roleInstructions = buildRoleInstructions(baseRole, {
     roleDisplayName: resolvedRole, customInstructions: roleCfg.instructions ?? undefined,
@@ -422,7 +438,11 @@ export function computePermissionHash(
   permissions: PermissionRule[],
   strictModelPolicy: boolean,
   allowedModels: string[],
-  opts: { allowAdHocModelOverride?: boolean; agent?: string | null } = {},
+  opts: {
+    allowAdHocModelOverride?: boolean;
+    agent?: string | null;
+    variantsByEffort?: EffectiveRoleConfig["variantsByEffort"];
+  } = {},
 ): string {
   return crypto
     .createHash("sha256")
@@ -433,6 +453,7 @@ export function computePermissionHash(
         allowAdHocModelOverride: opts.allowAdHocModelOverride === true,
         allowedModels,
         agent: opts.agent ?? null,
+        ...(opts.variantsByEffort !== undefined ? { variantsByEffort: opts.variantsByEffort } : {}),
       }),
     )
     .digest("hex")

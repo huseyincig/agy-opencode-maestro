@@ -3,7 +3,8 @@ import { CURRENT_PROCESS_START_TIME, type PersistedTaskRecord } from "../run-log
 import type { PersistedAttemptRecord, PersistedTokenPresence } from "../run-log-lock.js";
 import { boundContractResult } from "../output-contract.js";
 import { classifyErrorCategory } from "../structured.js";
-import type { RoleName, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage } from "../types.js";
+import type { EffortLevel, RoleName, RoutingDecision, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage } from "../types.js";
+import { ensureRequestedSkillsTracked } from "./execution-prepare.js";
 import { emptyTokens } from "./helpers.js";
 import { pickLineageFields } from "./lineage.js";
 import type { ManagedTask, RunnerState } from "./types.js";
@@ -54,7 +55,7 @@ function buildPersistedWorkspace(managed: ManagedTask) {
     writeScopeRecorded: managed.writeScopeRecorded,
     ...(managed.agent ? { agent: managed.agent } : {}),
     ...(managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {}),
-    ...(managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}),
+    ...(managed.requestedSkills !== undefined ? { requestedSkills: managed.requestedSkills } : {}),
   };
 }
 
@@ -70,11 +71,14 @@ function buildPersistedOwnership(state: RunnerState, managed: ManagedTask) {
 function buildPersistedExecution(managed: ManagedTask, result: TaskResult | undefined) {
   const ext = resultExtensions(result);
   const executionStartedAt = managed.executionStartedAt ?? ext?.executionStartedAt;
+  const resolvedEffort =
+    normalizeResolvedEffort(managed.resolvedEffort) ?? normalizeResolvedEffort(result?.routing?.resolvedEffort);
   return {
     turnGeneration: managed.turnGeneration,
     ...(typeof managed.sessionReused === "boolean" ? { sessionReused: managed.sessionReused } : {}),
     modelUsed: result?.modelUsed ?? managed.modelUsed,
     ...(result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {}),
+    ...(resolvedEffort ? { resolvedEffort } : {}),
     ...(managed.permissionHash ? { permissionHash: managed.permissionHash } : {}),
     status: result?.status ?? managed.status,
     startedAt: managed.startedAt,
@@ -160,6 +164,7 @@ export function buildPersistedRecord(
   result: TaskResult | undefined,
   lockRoot: string,
 ): PersistedTaskRecord {
+  ensureRequestedSkillsTracked(managed);
   return {
     ...buildPersistedIdentity(managed, result, lockRoot),
     ...buildPersistedWorkspace(managed),
@@ -204,6 +209,13 @@ function reconstructStructured(
   return merged;
 }
 
+function normalizeRouting(rec: PersistedTaskRecord): RoutingDecision | undefined {
+  if (!rec.routing) return undefined;
+  const resolvedEffort =
+    normalizeResolvedEffort(rec.routing.resolvedEffort) ?? normalizeResolvedEffort(rec.resolvedEffort);
+  return resolvedEffort ? { ...rec.routing, resolvedEffort } : undefined;
+}
+
 export function buildReconstructedResult(
   rec: PersistedTaskRecord,
   baseRole: RoleName,
@@ -211,6 +223,7 @@ export function buildReconstructedResult(
   error: string | undefined,
 ): TaskResultWithExtensions {
   const structured = reconstructStructured(rec.structured, rec.verification);
+  const routing = normalizeRouting(rec);
   return {
     taskId: rec.taskId,
     sessionId: rec.sessionId,
@@ -247,8 +260,12 @@ export function buildReconstructedResult(
     ...(rec.errorCategory
       ? { errorCategory: rec.errorCategory }
       : error ? { errorCategory: classifyErrorCategory({ status, error }) } : {}),
-    ...(rec.routing ? { routing: rec.routing } : {}),
+    ...(routing ? { routing } : {}),
   };
+}
+
+function normalizeResolvedEffort(value: unknown): EffortLevel | undefined {
+  return value === "fast" || value === "balanced" || value === "deep" ? value : undefined;
 }
 
 export function buildManagedTask(
@@ -259,7 +276,11 @@ export function buildManagedTask(
   pendingReconcile: boolean,
   reconstructed: TaskResult,
 ): ManagedTask {
-  return {
+  const resolvedEffort =
+    normalizeResolvedEffort(rec.resolvedEffort) ??
+    normalizeResolvedEffort(rec.routing?.resolvedEffort) ??
+    normalizeResolvedEffort(reconstructed.routing?.resolvedEffort);
+  const managed: ManagedTask = {
     taskId: rec.taskId,
     role: rec.role,
     baseRole,
@@ -275,7 +296,9 @@ export function buildManagedTask(
     ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),
     agent: rec.agent,
     explicitAgent: rec.explicitAgent,
-    requestedSkills: rec.requestedSkills,
+    ...(rec.requestedSkills !== undefined ? { requestedSkills: [...rec.requestedSkills] } : {}),
+    ...(rec.requestedSkills === undefined ? { legacySkillsUntracked: true } : {}),
+    ...(resolvedEffort ? { resolvedEffort } : {}),
     sourceRevision: rec.sourceRevision,
     fileFingerprints: rec.fileFingerprints,
     hydratedFromDisk: true,
@@ -313,4 +336,5 @@ export function buildManagedTask(
     promise: Promise.resolve(reconstructed),
     result: reconstructed,
   };
+  return managed;
 }

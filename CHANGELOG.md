@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-24
+
+Session-resume continuity for write roles, rotation effort/variant preservation, accurate modern skill tracking, and fail-closed write-audit floor hardening (`1,028/1,028` tests across `117` suites).
+
+### Fixed
+
+- **Write-role `aom_steer_task` session reuse (`src/runner/execution-helpers.ts`, `src/runner/session-resume.ts`):** `prepareResumedSession` now resolves the default `"build"` write agent via `lookupDefaultWriteAgent` on resume (matching initial launch and falling back to the persisted `t.agent` on transient `listAgents` errors while still rotating when `"build"` is genuinely absent), eliminating false `policy_or_model_drift` session rotations on steered `coder`/`designer`/`writer` tasks and restoring genuine `sessionReused: true` + prompt-cache reuse.
+- **Rotation `#variant` / `resolvedEffort` preservation & config-drift fidelity (`src/runner/resume-helpers.ts`, `src/runner/session-resume.ts`, `src/runner/persisted-record.ts`, `src/run-log.ts`, `src/run-log-lock.ts`, `src/run-log-validation.ts`):** Persisted `resolvedEffort` with strict enum validation (`fast` / `balanced` / `deep`) and normalized hydration, hashed `variantsByEffort` into permission-drift checks, and updated `resolveResumePreferredVariant` so rotated sessions preserve the task's effort-mapped variant (e.g. `#max`) across rotations and restarts while immediately honoring user config variant changes (including explicit `null` suppression).
+- **False `"predates task-specific skill tracking"` warning on modern tasks (`src/runner/execution-prepare.ts`, `src/runner/types.ts`, `src/runner/persisted-record.ts`, `src/run-log-lock.ts`):** New tasks now persist `requestedSkills: []` even when no explicit skills were requested, and hydrated legacy records lacking the field are explicitly marked `legacySkillsUntracked`, so modern tasks no longer trigger legacy warnings on rotation while genuine pre-tracking records continue to warn.
+
+### Security
+
+- **Non-overridable `.git`/secret floor enforced before write-audit excuses (`src/roles/write-audit.ts`, `src/runner/write-audit.ts`):** Added `isFloorBlockedInWorkspace` and enforced it before ephemeral tool-cache filtering and sibling-evidence excuses so floor-blocked paths (`.git`, `.env`, `**/secrets/**`, keys, and workspace-escaping symlinks) can never be bypassed by concurrent sibling claims.
+
+### Changed
+
+- **Monorepo parallel build diagnostics & guidance (`src/runner/write-audit.ts`, `src/roles/instructions.ts`, `rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`):** Preserved strict fail-closed auditing on unattributed `dist/`/`build/` writes while adding a clear overlapping-sibling diagnostic hint recommending `useWorktree: true` or `--noEmit` checks, aligned with updated worker and coordinator guidance (`SKILL.md` kept under the 24 KB loader ceiling).
+
 ## [0.5.4] - 2026-12-24
 
 Self-healing verification & contract engine, declarative wait heartbeat, built-in `outputContractPreset` shortcuts, async multi-task Batch Manifests, and truthful Control Center milestone & skill telemetry (`1,012/1,012` tests across `115` suites).
@@ -445,7 +463,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.1...v0.5.2

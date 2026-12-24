@@ -90,7 +90,7 @@ For dependent items (`dependsOn: ["api"]`), the ready queue requires `completed`
 
 ### Isolated worktrees & `worktreeStatus`
 
-`useWorktree: true` (for `coder`/`designer`) is for concurrent edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint `writeScope` in the shared tree. Default `worktreeBase: "head"` branches from `HEAD` and warns about uncommitted main-tree edits; `worktreeBase: "working-tree"` snapshots uncommitted tracked and safe untracked changes into the worktree. A worktree is not an OS sandbox.
+`useWorktree: true` (for `coder`/`designer`) is for concurrent edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint `writeScope` in the shared tree. When parallel `coder` tasks run builds that emit tracked `dist/` artifacts in a monorepo, use `useWorktree: true` or `--noEmit` checks. Default `worktreeBase: "head"` branches from `HEAD` and warns about uncommitted main-tree edits; `worktreeBase: "working-tree"` snapshots uncommitted tracked and safe untracked changes into the worktree. A worktree is not an OS sandbox.
 
 Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrifted`, `unintegratedCommitCount`, `integrationState`) whenever returned (after a restart, call single-task `aom_task_status({taskId})` or `aom_wait_tasks` to refresh live `worktreeStatus` lazily rather than relying on the list-all view):
 

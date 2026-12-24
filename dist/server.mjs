@@ -31332,6 +31332,10 @@ var ATTEMPT_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_ou
 var ERROR_CATEGORIES = /* @__PURE__ */ new Set(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 var TASK_STATUSES = /* @__PURE__ */ new Set(["queued", "running", "needs_input", "completed", "empty", "failed", "timed_out", "cancelled"]);
+var EFFORT_LEVELS = /* @__PURE__ */ new Set(["fast", "balanced", "deep"]);
+function isEffortLevel(value) {
+  return typeof value === "string" && EFFORT_LEVELS.has(value);
+}
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -31435,6 +31439,7 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "batchItemId",
   "rotationReason"
 ];
+var OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"];
 var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"];
 var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated", "sessionReused"];
 var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
@@ -31457,8 +31462,14 @@ function hasValidOptionalTaskFields(record2) {
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "boolean")) return false;
   if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k) => record2[k] === void 0 || isStringArray(record2[k]))) return false;
+  if (!OPTIONAL_EFFORT_RECORD_KEYS.every((k) => record2[k] === void 0 || isEffortLevel(record2[k]))) return false;
   if (record2.rotationReason !== void 0 && !ROTATION_REASONS.has(String(record2.rotationReason))) return false;
-  if (record2.routing !== void 0 && (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing))) return false;
+  if (record2.routing !== void 0) {
+    if (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing)) return false;
+    const routing = record2.routing;
+    if (routing.resolvedEffort !== void 0 && !isEffortLevel(routing.resolvedEffort)) return false;
+    if (routing.preferredVariant !== void 0 && routing.preferredVariant !== null && typeof routing.preferredVariant !== "string") return false;
+  }
   if (record2.structured !== void 0 && !isStructuredTaskOutput(record2.structured)) return false;
   if (record2.verification !== void 0 && !isVerificationSummary(record2.verification)) return false;
   if (record2.tokenPresence !== void 0 && !isTokenPresence(record2.tokenPresence)) return false;
@@ -43169,7 +43180,12 @@ function sanitizeRecord(record2) {
     ...typeof error62 === "string" && error62 ? { error: redactText(error62) } : {},
     ...typeof fallbackReason === "string" && fallbackReason ? { fallbackReason: redactText(fallbackReason).slice(0, 500) } : {}
   };
-  if (record2.requestedSkills) sanitized.requestedSkills = sanitizeTextArray(record2.requestedSkills, 50, 200);
+  if (record2.requestedSkills !== void 0) sanitized.requestedSkills = sanitizeTextArray(record2.requestedSkills, 50, 200);
+  if (record2.resolvedEffort === "fast" || record2.resolvedEffort === "balanced" || record2.resolvedEffort === "deep") {
+    sanitized.resolvedEffort = record2.resolvedEffort;
+  } else {
+    delete sanitized.resolvedEffort;
+  }
   if (record2.skillsInjected) sanitized.skillsInjected = sanitizeTextArray(record2.skillsInjected, 50, 200);
   if (record2.skillsRecommended) sanitized.skillsRecommended = sanitizeTextArray(record2.skillsRecommended, 50, 200);
   if (record2.skillsUsed) sanitized.skillsUsed = sanitizeTextArray(record2.skillsUsed, 50, 200);
@@ -43548,6 +43564,9 @@ function toPlatformRelPath(p) {
 function isFloorBlockedPath(relPath) {
   const normalized = toPlatformRelPath(relPath).replace(/^\.\//, "");
   return FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(normalized, pat));
+}
+function isFloorBlockedInWorkspace(cwd, rawPath) {
+  return !prepareChangedPath(resolveRealCwd(cwd), rawPath).ok;
 }
 function resolveRealCwd(cwd) {
   return fs12.existsSync(cwd) ? fs12.realpathSync(path9.resolve(cwd)) : path9.resolve(cwd);
@@ -44219,7 +44238,7 @@ ${options.writeScope.map((p) => `- ${p}`).join("\n")}`
   }
   if (isCodeWriteRole(role)) {
     parts.push(
-      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`."
+      "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`. In a monorepo, run package-scoped builds (e.g., `--workspace=<pkg>`) or `--noEmit` checks and never run unscoped root builds that emit tracked `dist/` outside your `writeScope`."
     );
   }
   if (isCodeWriteRole(role) && options.allowedShellPatterns !== void 0) {
@@ -46226,6 +46245,13 @@ function statusFromTaskStatus(status) {
   }
 }
 
+// src/runner/execution-prepare.ts
+function ensureRequestedSkillsTracked(managed) {
+  if (managed.requestedSkills !== void 0) return;
+  if (managed.hydratedFromDisk === true || managed.legacySkillsUntracked === true) return;
+  managed.requestedSkills = [];
+}
+
 // src/structured-verification.ts
 var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
 function isReadOnlyInspectionCommand(command) {
@@ -46837,6 +46863,8 @@ function classifyErrorCategory(opts) {
 // src/runner/execution-helpers.ts
 async function prepareModelsAndSkills(ctx) {
   const { state, managed, input: input2, config: config2, roleCfg } = ctx;
+  ensureRequestedSkillsTracked(managed);
+  if (ctx.routing) managed.resolvedEffort = ctx.routing.resolvedEffort;
   if (input2.attachments && input2.attachments.length > 0) {
     ctx.validatedAttachments = validateTaskAttachments(managed.cwd, input2.attachments, managed.workspaceRoots);
   }
@@ -46966,17 +46994,21 @@ async function readGitHeadSummary(cwd) {
     return cacheGitHead(cwd, void 0, now);
   }
 }
-async function resolveDefaultWriteAgent(client, cwd, baseRole, signal) {
-  if (!isWriteRole(baseRole)) return void 0;
+async function lookupDefaultWriteAgent(client, cwd, baseRole, signal) {
+  if (!isWriteRole(baseRole)) return { ok: true };
   try {
     const agents = await client.listAgents(cwd, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
     const buildAgent = agents.find(
       (a) => (a.id?.trim() || a.name?.trim() || "").toLowerCase() === "build" && a.mode !== "subagent"
     );
-    return buildAgent ? buildAgent.id?.trim() || "build" : void 0;
+    return buildAgent ? { ok: true, agent: buildAgent.id?.trim() || "build" } : { ok: true };
   } catch {
-    return void 0;
+    return { ok: false };
   }
+}
+async function resolveDefaultWriteAgent(client, cwd, baseRole, signal) {
+  const lookup = await lookupDefaultWriteAgent(client, cwd, baseRole, signal);
+  return lookup.ok ? lookup.agent : void 0;
 }
 async function preparePermissionsAndInstructions(ctx) {
   const { state, managed, input: input2, config: config2, roleCfg, baseRole, resolvedRole } = ctx;
@@ -46995,7 +47027,11 @@ async function preparePermissionsAndInstructions(ctx) {
     permissions,
     config2.strictModelPolicy,
     [roleCfg.model, ...roleCfg.fallbacks],
-    { allowAdHocModelOverride: config2.allowAdHocModelOverride, agent: resolvedAgent ?? null }
+    {
+      allowAdHocModelOverride: config2.allowAdHocModelOverride,
+      agent: resolvedAgent ?? null,
+      variantsByEffort: roleCfg.variantsByEffort
+    }
   );
   ctx.roleInstructions = buildRoleInstructions(baseRole, {
     roleDisplayName: resolvedRole,
@@ -47175,7 +47211,8 @@ function computePermissionHash(permissions, strictModelPolicy, allowedModels, op
       strictModelPolicy,
       allowAdHocModelOverride: opts.allowAdHocModelOverride === true,
       allowedModels,
-      agent: opts.agent ?? null
+      agent: opts.agent ?? null,
+      ...opts.variantsByEffort !== void 0 ? { variantsByEffort: opts.variantsByEffort } : {}
     })
   ).digest("hex").slice(0, 16);
 }
@@ -47721,7 +47758,7 @@ function buildPersistedWorkspace(managed) {
     writeScopeRecorded: managed.writeScopeRecorded,
     ...managed.agent ? { agent: managed.agent } : {},
     ...managed.explicitAgent ? { explicitAgent: managed.explicitAgent } : {},
-    ...managed.requestedSkills && managed.requestedSkills.length > 0 ? { requestedSkills: managed.requestedSkills } : {}
+    ...managed.requestedSkills !== void 0 ? { requestedSkills: managed.requestedSkills } : {}
   };
 }
 function buildPersistedOwnership(state, managed) {
@@ -47735,11 +47772,13 @@ function buildPersistedOwnership(state, managed) {
 function buildPersistedExecution(managed, result) {
   const ext = resultExtensions(result);
   const executionStartedAt = managed.executionStartedAt ?? ext?.executionStartedAt;
+  const resolvedEffort = normalizeResolvedEffort(managed.resolvedEffort) ?? normalizeResolvedEffort(result?.routing?.resolvedEffort);
   return {
     turnGeneration: managed.turnGeneration,
     ...typeof managed.sessionReused === "boolean" ? { sessionReused: managed.sessionReused } : {},
     modelUsed: result?.modelUsed ?? managed.modelUsed,
     ...result?.actualModelUsed ? { actualModelUsed: result.actualModelUsed } : {},
+    ...resolvedEffort ? { resolvedEffort } : {},
     ...managed.permissionHash ? { permissionHash: managed.permissionHash } : {},
     status: result?.status ?? managed.status,
     startedAt: managed.startedAt,
@@ -47811,6 +47850,7 @@ function buildPersistedOutcome(managed, result) {
   };
 }
 function buildPersistedRecord(state, managed, result, lockRoot) {
+  ensureRequestedSkillsTracked(managed);
   return {
     ...buildPersistedIdentity(managed, result, lockRoot),
     ...buildPersistedWorkspace(managed),
@@ -47846,8 +47886,14 @@ function reconstructStructured(structured, verification) {
   };
   return merged;
 }
+function normalizeRouting(rec) {
+  if (!rec.routing) return void 0;
+  const resolvedEffort = normalizeResolvedEffort(rec.routing.resolvedEffort) ?? normalizeResolvedEffort(rec.resolvedEffort);
+  return resolvedEffort ? { ...rec.routing, resolvedEffort } : void 0;
+}
 function buildReconstructedResult(rec, baseRole, status, error62) {
   const structured = reconstructStructured(rec.structured, rec.verification);
+  const routing = normalizeRouting(rec);
   return {
     taskId: rec.taskId,
     sessionId: rec.sessionId,
@@ -47882,11 +47928,15 @@ function buildReconstructedResult(rec, baseRole, status, error62) {
     ...error62 ? { error: error62 } : {},
     ...rec.boundaryViolation ? { boundaryViolation: true } : {},
     ...rec.errorCategory ? { errorCategory: rec.errorCategory } : error62 ? { errorCategory: classifyErrorCategory({ status, error: error62 }) } : {},
-    ...rec.routing ? { routing: rec.routing } : {}
+    ...routing ? { routing } : {}
   };
 }
+function normalizeResolvedEffort(value) {
+  return value === "fast" || value === "balanced" || value === "deep" ? value : void 0;
+}
 function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile, reconstructed) {
-  return {
+  const resolvedEffort = normalizeResolvedEffort(rec.resolvedEffort) ?? normalizeResolvedEffort(rec.routing?.resolvedEffort) ?? normalizeResolvedEffort(reconstructed.routing?.resolvedEffort);
+  const managed = {
     taskId: rec.taskId,
     role: rec.role,
     baseRole,
@@ -47902,7 +47952,9 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
     agent: rec.agent,
     explicitAgent: rec.explicitAgent,
-    requestedSkills: rec.requestedSkills,
+    ...rec.requestedSkills !== void 0 ? { requestedSkills: [...rec.requestedSkills] } : {},
+    ...rec.requestedSkills === void 0 ? { legacySkillsUntracked: true } : {},
+    ...resolvedEffort ? { resolvedEffort } : {},
     sourceRevision: rec.sourceRevision,
     fileFingerprints: rec.fileFingerprints,
     hydratedFromDisk: true,
@@ -47938,6 +47990,7 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     promise: Promise.resolve(reconstructed),
     result: reconstructed
   };
+  return managed;
 }
 
 // src/runner/recovery.ts
@@ -49286,9 +49339,7 @@ function collectOwnTouchedNorm(opts, execDir) {
   );
 }
 var EPHEMERAL_TOOL_CACHE_RE = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vitest)(?:\/|$)|\.(?:pyc|pyo|tsbuildinfo)$/i;
-function isEphemeralToolCachePath(relPath) {
-  return EPHEMERAL_TOOL_CACHE_RE.test(relPath.replace(/\\/g, "/"));
-}
+var BUILD_ARTIFACT_SEGMENT_RE = /(?:^|\/)(?:dist|build)(?:\/|$)/i;
 async function collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings) {
   const { client, execDir, preDirtySnapshot } = opts;
   const siblingEvidenceCache = /* @__PURE__ */ new Map();
@@ -49301,8 +49352,12 @@ async function collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings)
       rawPathsSet.add(p);
       continue;
     }
-    if (isEphemeralToolCachePath(norm)) continue;
     if (isUnchangedFromSnapshot(execDir, norm, preDirtySnapshot)) continue;
+    if (isFloorBlockedInWorkspace(execDir, norm)) {
+      rawPathsSet.add(p);
+      continue;
+    }
+    if (EPHEMERAL_TOOL_CACHE_RE.test(norm.replace(/\\/g, "/"))) continue;
     if ((siblings.length > 0 || peerEvidence.size > 0) && await siblingHasPositiveWriteEvidence(client, siblings, execDir, norm, siblingEvidenceCache, sinceMs, peerEvidence)) continue;
     rawPathsSet.add(p);
   }
@@ -49311,20 +49366,22 @@ async function collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings)
   }
   return Array.from(rawPathsSet);
 }
-function applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings) {
-  const isWriter = baseRole === "writer";
-  const audit = isWriter ? auditWriterDiff(execDir, rawPaths, allowedWriteGlobs, writeScope) : auditCoderDiff(execDir, rawPaths, writeScope, allowedWriteGlobs);
+function applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings, hasOverlappingSiblings = false) {
+  const audit = baseRole === "writer" ? auditWriterDiff(execDir, rawPaths, allowedWriteGlobs, writeScope) : auditCoderDiff(execDir, rawPaths, writeScope, allowedWriteGlobs);
   if (audit.violations.length === 0) return { filesChanged: rawPaths, boundaryViolation: false };
   for (const v of audit.violations) {
     warnings.push(`BOUNDARY VIOLATION: ${baseRole} modified disallowed path "${v.path}" (${v.reason})`);
+  }
+  if (hasOverlappingSiblings && audit.violations.some((v) => BUILD_ARTIFACT_SEGMENT_RE.test(v.path))) {
+    warnings.push(
+      "Hint: overlapping shared-tree write sibling(s) were active during this turn; for parallel monorepo builds emitting tracked dist/ artifacts, use useWorktree: true or --noEmit checks."
+    );
   }
   return { filesChanged: rawPaths, boundaryViolation: true };
 }
 async function auditSessionFiles(state, opts) {
   const { client, managed, sessionId, baseRole, execDir, allowedWriteGlobs, writeScope, signal, warnings } = opts;
-  if (!isWriteRole(baseRole)) {
-    return { filesChanged: [], boundaryViolation: false };
-  }
+  if (!isWriteRole(baseRole)) return { filesChanged: [], boundaryViolation: false };
   try {
     const diffEntries = await client.getSessionDiff(sessionId, signal);
     const gitRoot = resolveGitTopLevel(execDir);
@@ -49332,11 +49389,9 @@ async function auditSessionFiles(state, opts) {
     const ownTouchedNorm = collectOwnTouchedNorm(opts, execDir);
     const siblings = getOverlappingSiblings(state, managed, Date.now());
     const rawPaths = await collectAuditedPaths(opts, rawDiffPaths, ownTouchedNorm, siblings);
-    return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings);
+    return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings, siblings.length > 0);
   } catch (diffErr) {
-    warnings.push(
-      `BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText(diffErr.message)})`
-    );
+    warnings.push(`BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText(diffErr.message)})`);
     return { filesChanged: [], boundaryViolation: true };
   }
 }
@@ -50425,6 +50480,38 @@ function cleanupResumeWorktreeIfComplete(state, managed, status, warnings) {
       `Kept worktree "${managed.worktreePath}" for task "${managed.taskId}": ${redactText(err.message)}`
     );
   }
+}
+function normalizeResumeEffort(value) {
+  return value === "fast" || value === "balanced" || value === "deep" ? value : void 0;
+}
+function resolveResumePreferredVariant(managed, roleCfg, rotationReason) {
+  const effort = normalizeResumeEffort(managed.resolvedEffort ?? managed.result?.routing?.resolvedEffort);
+  if (effort && Object.prototype.hasOwnProperty.call(roleCfg.variantsByEffort ?? {}, effort)) {
+    const mapped = roleCfg.variantsByEffort?.[effort];
+    return typeof mapped === "string" && mapped.trim() ? mapped.trim() : void 0;
+  }
+  let previousVariant;
+  let previousBaseKey;
+  if (managed.modelUsed) {
+    try {
+      const parsed = parseModelString(managed.modelUsed);
+      previousVariant = parsed.variant;
+      previousBaseKey = `${parsed.providerID}/${parsed.modelID}`;
+    } catch {
+    }
+  }
+  let primaryBaseKey;
+  let configuredVariant;
+  try {
+    const primary = parseModelString(roleCfg.model);
+    primaryBaseKey = `${primary.providerID}/${primary.modelID}`;
+    configuredVariant = primary.variant ?? roleCfg.variant ?? void 0;
+  } catch {
+  }
+  if (!previousVariant || !primaryBaseKey || previousBaseKey !== primaryBaseKey) return void 0;
+  if (configuredVariant && configuredVariant !== previousVariant) return configuredVariant;
+  if (rotationReason === "policy_or_model_drift" && !configuredVariant) return void 0;
+  return previousVariant;
 }
 function isResumeModelAuthorized(config2, roleCfg, modelUsed) {
   const allowedBaseKeys = /* @__PURE__ */ new Set();
@@ -52009,12 +52096,21 @@ async function prepareResumedSession(prep) {
     extraMcpAllows: effectiveRoleCfg.extraMcpAllows,
     writeScope: t.writeScope
   });
-  prep.effectiveAgent = t.explicitAgent ?? effectiveRoleCfg.agent ?? void 0;
+  const explicitOrConfiguredAgent = t.explicitAgent ?? effectiveRoleCfg.agent ?? void 0;
+  if (explicitOrConfiguredAgent !== void 0) prep.effectiveAgent = explicitOrConfiguredAgent;
+  else {
+    const lookup = await lookupDefaultWriteAgent(prep.client, t.cwd, baseRole, prep.prepAbort.signal);
+    prep.effectiveAgent = lookup.ok ? lookup.agent : t.agent;
+  }
   prep.currentHash = computePermissionHash(
     currentPermissions,
     effectiveConfig.strictModelPolicy,
     [effectiveRoleCfg.model, ...effectiveRoleCfg.fallbacks],
-    { allowAdHocModelOverride: effectiveConfig.allowAdHocModelOverride, agent: prep.effectiveAgent ?? null }
+    {
+      allowAdHocModelOverride: effectiveConfig.allowAdHocModelOverride,
+      agent: prep.effectiveAgent ?? null,
+      variantsByEffort: effectiveRoleCfg.variantsByEffort
+    }
   );
   const modelStillAuthorized = isResumeModelAuthorized(effectiveConfig, effectiveRoleCfg, t.modelUsed);
   const prevModelCoolingDown = isPrevModelCoolingDown(state, t.modelUsed);
@@ -52051,6 +52147,7 @@ async function rotateResumeSession(prep, currentPermissions, priorSummary) {
     directory: t.cwd,
     role: t.role,
     config: config2,
+    preferredVariant: resolveResumePreferredVariant(t, roleCfg, prep.rotationReason),
     userConfigPath: getUserConfigPath(state.dataDir),
     signal: prepAbort.signal
   });
@@ -57168,7 +57265,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.4";
+var PLUGIN_VERSION = "0.5.5";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";

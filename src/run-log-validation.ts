@@ -1,4 +1,4 @@
-import type { ErrorCategory, TaskStatus, TokenUsage } from "./types.js";
+import type { EffortLevel, ErrorCategory, TaskStatus, TokenUsage } from "./types.js";
 import type {
   PersistedAttemptRecord,
   PersistedTaskRecord,
@@ -11,6 +11,11 @@ const ATTEMPT_STATUSES = new Set(["completed", "failed", "timed_out", "cancelled
 const ERROR_CATEGORIES = new Set<ErrorCategory>(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 const SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const TASK_STATUSES = new Set<TaskStatus>(["queued", "running", "needs_input", "completed", "empty", "failed", "timed_out", "cancelled"]);
+const EFFORT_LEVELS = new Set<EffortLevel>(["fast", "balanced", "deep"]);
+
+function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === "string" && EFFORT_LEVELS.has(value as EffortLevel);
+}
 
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -106,6 +111,7 @@ const OPTIONAL_STRING_RECORD_KEYS = [
   "costProvenance", "pendingQuestion", "error", "errorCategory", "fallbackReason", "sourceRevision",
   "batchId", "batchItemId", "rotationReason",
 ] as const;
+const OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"] as const;
 const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"] as const;
 const OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated", "sessionReused"] as const;
 const OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
@@ -133,8 +139,18 @@ function hasValidOptionalTaskFields(record: Record<string, unknown>): boolean {
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "boolean")) return false;
   if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k) => record[k] === undefined || isStringArray(record[k]))) return false;
+  if (!OPTIONAL_EFFORT_RECORD_KEYS.every((k) => record[k] === undefined || isEffortLevel(record[k]))) return false;
   if (record.rotationReason !== undefined && !ROTATION_REASONS.has(String(record.rotationReason))) return false;
-  if (record.routing !== undefined && (!record.routing || typeof record.routing !== "object" || Array.isArray(record.routing))) return false;
+  if (record.routing !== undefined) {
+    if (!record.routing || typeof record.routing !== "object" || Array.isArray(record.routing)) return false;
+    const routing = record.routing as Record<string, unknown>;
+    if (routing.resolvedEffort !== undefined && !isEffortLevel(routing.resolvedEffort)) return false;
+    if (
+      routing.preferredVariant !== undefined &&
+      routing.preferredVariant !== null &&
+      typeof routing.preferredVariant !== "string"
+    ) return false;
+  }
   if (record.structured !== undefined && !isStructuredTaskOutput(record.structured)) return false;
   if (record.verification !== undefined && !isVerificationSummary(record.verification)) return false;
   if (record.tokenPresence !== undefined && !isTokenPresence(record.tokenPresence)) return false;

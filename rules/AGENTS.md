@@ -41,7 +41,7 @@ Use the Maestro skill for operational guidance and the `aom_*` MCP tools for Ope
 
 Use batch or asynchronous execution for independent work. Declare dependencies only when a task genuinely requires another task's output.
 
-Assign compatible write scopes to concurrent writers. Do not edit files directly in a shared working tree while non-worktree writers are actively running (otherwise shared-tree git diffs can falsely trigger boundary violations on active workers). Use worktrees when separate working trees provide meaningful isolation or reduce integration conflicts, not as a routine requirement.
+Assign compatible write scopes to concurrent writers. Do not edit files directly in a shared working tree while non-worktree writers are actively running (otherwise shared-tree git diffs can falsely trigger boundary violations on active workers). Use worktrees when separate working trees provide meaningful isolation or reduce integration conflicts, not as a routine requirement. When parallel `coder` tasks run builds that emit tracked `dist/` artifacts in a monorepo, use `useWorktree: true` (or `--noEmit` checks).
 
 Respect the effective user configuration, project instructions, authorized capabilities and runtime admission decisions. Do not invent additional restrictions or bypass existing boundaries.
 

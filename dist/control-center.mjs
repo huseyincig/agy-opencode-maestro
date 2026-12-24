@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.4";
+var PLUGIN_VERSION = "0.5.5";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -226,6 +226,10 @@ var ATTEMPT_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_ou
 var ERROR_CATEGORIES = /* @__PURE__ */ new Set(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 var TASK_STATUSES = /* @__PURE__ */ new Set(["queued", "running", "needs_input", "completed", "empty", "failed", "timed_out", "cancelled"]);
+var EFFORT_LEVELS = /* @__PURE__ */ new Set(["fast", "balanced", "deep"]);
+function isEffortLevel(value) {
+  return typeof value === "string" && EFFORT_LEVELS.has(value);
+}
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -329,6 +333,7 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "batchItemId",
   "rotationReason"
 ];
+var OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"];
 var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"];
 var OPTIONAL_BOOL_RECORD_KEYS = ["writeScopeRecorded", "needsReconciliation", "boundaryViolation", "fallbackUsed", "truncated", "sessionReused"];
 var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
@@ -351,8 +356,14 @@ function hasValidOptionalTaskFields(record2) {
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k3) => record2[k3] === void 0 || typeof record2[k3] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k3) => record2[k3] === void 0 || typeof record2[k3] === "boolean")) return false;
   if (!OPTIONAL_STRING_ARRAY_RECORD_KEYS.every((k3) => record2[k3] === void 0 || isStringArray(record2[k3]))) return false;
+  if (!OPTIONAL_EFFORT_RECORD_KEYS.every((k3) => record2[k3] === void 0 || isEffortLevel(record2[k3]))) return false;
   if (record2.rotationReason !== void 0 && !ROTATION_REASONS.has(String(record2.rotationReason))) return false;
-  if (record2.routing !== void 0 && (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing))) return false;
+  if (record2.routing !== void 0) {
+    if (!record2.routing || typeof record2.routing !== "object" || Array.isArray(record2.routing)) return false;
+    const routing = record2.routing;
+    if (routing.resolvedEffort !== void 0 && !isEffortLevel(routing.resolvedEffort)) return false;
+    if (routing.preferredVariant !== void 0 && routing.preferredVariant !== null && typeof routing.preferredVariant !== "string") return false;
+  }
   if (record2.structured !== void 0 && !isStructuredTaskOutput(record2.structured)) return false;
   if (record2.verification !== void 0 && !isVerificationSummary(record2.verification)) return false;
   if (record2.tokenPresence !== void 0 && !isTokenPresence(record2.tokenPresence)) return false;
@@ -21580,7 +21591,12 @@ function sanitizeRecord(record2) {
     ...typeof error62 === "string" && error62 ? { error: redactText(error62) } : {},
     ...typeof fallbackReason === "string" && fallbackReason ? { fallbackReason: redactText(fallbackReason).slice(0, 500) } : {}
   };
-  if (record2.requestedSkills) sanitized.requestedSkills = sanitizeTextArray(record2.requestedSkills, 50, 200);
+  if (record2.requestedSkills !== void 0) sanitized.requestedSkills = sanitizeTextArray(record2.requestedSkills, 50, 200);
+  if (record2.resolvedEffort === "fast" || record2.resolvedEffort === "balanced" || record2.resolvedEffort === "deep") {
+    sanitized.resolvedEffort = record2.resolvedEffort;
+  } else {
+    delete sanitized.resolvedEffort;
+  }
   if (record2.skillsInjected) sanitized.skillsInjected = sanitizeTextArray(record2.skillsInjected, 50, 200);
   if (record2.skillsRecommended) sanitized.skillsRecommended = sanitizeTextArray(record2.skillsRecommended, 50, 200);
   if (record2.skillsUsed) sanitized.skillsUsed = sanitizeTextArray(record2.skillsUsed, 50, 200);

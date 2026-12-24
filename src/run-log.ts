@@ -75,7 +75,12 @@ function sanitizeRecord(record: PersistedTaskRecord): PersistedTaskRecord {
       : {}),
   };
   // F15: bound and redact persisted recovery/status evidence alongside the task identity.
-  if (record.requestedSkills) sanitized.requestedSkills = sanitizeTextArray(record.requestedSkills, 50, 200);
+  if (record.requestedSkills !== undefined) sanitized.requestedSkills = sanitizeTextArray(record.requestedSkills, 50, 200);
+  if (record.resolvedEffort === "fast" || record.resolvedEffort === "balanced" || record.resolvedEffort === "deep") {
+    sanitized.resolvedEffort = record.resolvedEffort;
+  } else {
+    delete sanitized.resolvedEffort;
+  }
   if (record.skillsInjected) sanitized.skillsInjected = sanitizeTextArray(record.skillsInjected, 50, 200);
   if (record.skillsRecommended) sanitized.skillsRecommended = sanitizeTextArray(record.skillsRecommended, 50, 200);
   if (record.skillsUsed) sanitized.skillsUsed = sanitizeTextArray(record.skillsUsed, 50, 200);
