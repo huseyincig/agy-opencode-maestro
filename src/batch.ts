@@ -242,9 +242,12 @@ function mergeUpstreamSources(item: BatchTaskNode, upstreamSources: HandoffSourc
   const merged = [...(item.upstreamSources ?? []), ...upstreamSources];
   return merged.length > 0 ? merged : undefined;
 }
-function computeEffectiveTimeout(item: BatchTaskNode, deadline: number): number {
+function computeEffectiveTimeout(item: BatchTaskNode, deadline: number): { timeoutMs?: number; hardCapMs: number } {
   const remainingMs = Math.max(50, deadline - Date.now());
-  return item.timeoutMs ? Math.min(item.timeoutMs, remainingMs) : remainingMs;
+  return {
+    ...(item.timeoutMs !== undefined ? { timeoutMs: Math.min(item.timeoutMs, remainingMs) } : {}),
+    hardCapMs: remainingMs,
+  };
 }
 
 async function runBatchItem(ctx: BatchRunContext, item: BatchTaskNode): Promise<void> {
@@ -254,7 +257,7 @@ async function runBatchItem(ctx: BatchRunContext, item: BatchTaskNode): Promise<
     const waveNum = ctx.waveDepthById.get(item.batchItemId);
     if (waveNum !== undefined) ctx.executedWaves.add(waveNum);
     const upstreamSources = mergeUpstreamSources(item, buildUpstreamSources(ctx, item));
-    const effectiveTimeout = computeEffectiveTimeout(item, ctx.deadline);
+    const { timeoutMs: effectiveTimeout, hardCapMs } = computeEffectiveTimeout(item, ctx.deadline);
     const itemGroupId = item.collaborationGroupId ?? ctx.collaborationGroupId;
     const onTaskLaunched = (taskId: string): void => {
       launchedTaskId = taskId;
@@ -266,7 +269,8 @@ async function runBatchItem(ctx: BatchRunContext, item: BatchTaskNode): Promise<
     try {
       res = await ctx.runner.runSync({
         ...item, batchId: ctx.batchId, batchItemId: item.batchItemId,
-        ...(waveNum !== undefined ? { batchWave: waveNum } : {}), timeoutMs: effectiveTimeout,
+        ...(waveNum !== undefined ? { batchWave: waveNum } : {}), hardCapMs,
+        ...(effectiveTimeout !== undefined ? { timeoutMs: effectiveTimeout } : {}),
         ...(itemGroupId ? { collaborationGroupId: itemGroupId } : {}),
         ...(upstreamSources ? { upstreamSources } : {}),
       }, {

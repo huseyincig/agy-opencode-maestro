@@ -131,6 +131,8 @@ export const SHELL_SAFETY_DENY_PATTERNS = [
   "*~/.ssh*", "*~/.aws*", "*~/.gnupg*", "*~/.config/gh*",
   "*/.ssh/*", "*/.aws/*", "*/.gnupg/*", "*/.config/gh/*",
   "*$HOME/.ssh*", "*$HOME/.aws*", "*${HOME}/.ssh*", "*${HOME}/.aws*",
+  "*rg *--pre*", "*rg *--hostname-bin*", "*git *--output*", "*git * -o*",
+  "*<(*", "*>(*",
 ] as const;
 
 export function isCodeWriteRole(role: RoleName): boolean {

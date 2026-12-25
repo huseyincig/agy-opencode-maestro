@@ -1,14 +1,14 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import net from "node:net";
-import path from "node:path";
-import { redactText, writeFileAtomicPrivate } from "../security.js";
+import { redactText } from "../security.js";
 import { buildAuthHeaders, isSupportedV2Major, parseMajorVersion, readServiceRegistration, resolveOpencodeBinary } from "./process-helpers.js";
-import { getProcessStartIdentity, isPidRunning, terminateOwnedPid, terminateOwnedProcess, verifyOpencodeServeProcess } from "./process.js";
+import { getProcessStartIdentity, isPidRunning, terminateOwnedProcess } from "./process.js";
+import { reapOrphanDaemonStates, removeOwnedDaemonStates, writeDaemonStateFiles } from "./daemon-state.js";
 
 export { isSupportedV2Major, parseMajorVersion, readServiceRegistration, resolveOpencodeBinary, type ServiceRegistration } from "./process-helpers.js";
 export { verifyOpencodeServeProcess } from "./process.js";
+export type { DaemonState } from "./daemon-state.js";
 
 export interface DaemonEndpoint {
   url: string;
@@ -30,8 +30,6 @@ interface ManagedSpawn {
   spawnState: { error: Error | null };
   getStderrTail: () => string;
 }
-
-export interface DaemonState { pid: number; ownerPid: number; startId?: string; ownerStartId?: string; url?: string; startedAt?: string }
 
 interface EndpointHealth { ok: boolean; version?: string; timedOut?: boolean }
 
@@ -100,69 +98,12 @@ export class OpenCodeDaemonManager {
       this.orphanWarnings.push(`Orphan recovery failed: ${(err as Error).message ?? String(err)}`);
     });
   }
-  private get daemonStatePath(): string {
-    return path.join(this.dataDir, "daemon.json");
-  }
   private assertNotShuttingDown(): void { if (this.shuttingDown) throw new Error("OpenCode daemon manager is shutting down."); }
-  private readDaemonState(): DaemonState | null {
-    if (!fs.existsSync(this.daemonStatePath)) return null;
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.daemonStatePath, "utf8")) as Partial<DaemonState>;
-      if (typeof raw.pid !== "number" || typeof raw.ownerPid !== "number") return null;
-      return {
-        pid: raw.pid, ownerPid: raw.ownerPid, startId: raw.startId, ownerStartId: raw.ownerStartId,
-        ...(typeof raw.url === "string" ? { url: raw.url } : {}),
-        ...(typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}),
-      };
-    } catch {
-      return null;
-    }
-  }
-  private isOwnerProcessAlive(state: DaemonState): boolean {
-    if (state.ownerPid === process.pid) return true;
-    if (!isPidRunning(state.ownerPid)) return false;
-    if (state.ownerStartId) {
-      const currentStartId = getProcessStartIdentity(state.ownerPid);
-      if (currentStartId !== null && currentStartId !== state.ownerStartId) return false;
-    }
-    return true;
-  }
   private removeOwnedDaemonState(childPid: number | undefined, expectedStartId?: string): void {
-    // N48 + E2-05: Only unlink daemon.json if it still records this exact owned PID and start identity.
-    if (!childPid || !fs.existsSync(this.daemonStatePath)) return;
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.daemonStatePath, "utf8")) as { pid?: unknown; startId?: unknown };
-      if (parsed.pid === childPid && parsed.startId === expectedStartId) fs.unlinkSync(this.daemonStatePath);
-    } catch { /* preserve unreadable or foreign owner state */ }
+    removeOwnedDaemonStates(this.dataDir, process.pid, childPid, expectedStartId);
   }
-  /**
-   * F12 + F71: Only signal an orphan PID when the recorded start identity AND the exact
-   * `opencode serve` command line both match. Legacy records without a start identity are
-   * ambiguous and are never signalled. Ownership state is removed only after termination
-   * is confirmed; otherwise the record is retained with a warning.
-   */
   private async reapOrphanDaemon(): Promise<void> {
-    const state = this.readDaemonState();
-    if (!state) return;
-    if (this.isOwnerProcessAlive(state)) return;
-    if (!isPidRunning(state.pid)) {
-      this.removeOwnedDaemonState(state.pid, state.startId);
-      return;
-    }
-    if (!state.startId) {
-      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`);
-      return;
-    }
-    if (!verifyOpencodeServeProcess(state.pid, state.startId)) {
-      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`);
-      return;
-    }
-    const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1000 });
-    if (exited) {
-      this.removeOwnedDaemonState(state.pid, state.startId);
-      return;
-    }
-    this.orphanWarnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
+    await reapOrphanDaemonStates(this.dataDir, this.orphanWarnings);
   }
   private isManagedChildRunning(): boolean {
     return Boolean(this.managedChild && this.managedChild.exitCode === null && this.managedChild.signalCode === null);
@@ -426,7 +367,7 @@ export class OpenCodeDaemonManager {
       ...(url ? { url } : {}),
       startedAt: new Date().toISOString(),
     };
-    writeFileAtomicPrivate(this.daemonStatePath, JSON.stringify(state, null, 2));
+    writeDaemonStateFiles(this.dataDir, process.pid, state);
   }
   private getBinaryVersion(binary: string): { version: string | null; major: number | null } {
     try {

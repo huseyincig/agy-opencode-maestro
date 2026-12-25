@@ -1,9 +1,10 @@
-import type { VerifiedCommandRecord } from "./types.js";
+import type { StructuredVerification, VerifiedCommandRecord } from "./types.js";
 
 export const READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
 
 export function isReadOnlyInspectionCommand(command: string): boolean {
-  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
+  const trimmed = command.trim();
+  return !hasUnquotedShellControlOperators(trimmed) && READ_ONLY_INSPECTION_CMD_RE.test(trimmed);
 }
 
 export interface VerificationTarget {
@@ -14,7 +15,7 @@ export interface VerificationTarget {
   files?: string[];
 }
 
-const LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)+/;
+const LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
 const PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
 const NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
 const NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
@@ -24,6 +25,19 @@ const GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
 
 const CLI_USAGE_OUTPUT_RE =
   /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
+
+const TEST_EXECUTION_OUTPUT_RE =
+  /\b(?:FAIL|FAILED|PASS|AssertionError|Tests\s+\d|Test Files\s+\d|passed|failed|failing|not ok)\b|#\s*(?:fail|pass)\s+\d+|[✓×❯]/;
+
+const NOOP_LONG_FLAGS = new Set([
+  "--version", "--help", "--list", "--list-tests", "--listtests",
+  "--collect-only", "--co", "--show-config", "--showconfig",
+]);
+
+const SHORT_VERSION_FLAG_TOOLS = new Set([
+  "tsc", "vue-tsc", "eslint", "jest", "vitest", "oxlint", "biome", "prettier",
+  "node", "pkg:test", "pkg:typecheck", "pkg:lint", "pkg:format:check", "pkg:check", "pkg:build",
+]);
 
 const PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
 const PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
@@ -46,8 +60,49 @@ function stripEnvPrefix(cmd: string): string {
   return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
 }
 
+function hasUnquotedShellControlOperators(command: string): boolean {
+  let quote: "'" | '"' | "" = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote) {
+      if (ch === "\\" && quote === '"') { i++; continue; }
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === "\\") { i++; continue; }
+    if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
+    if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
+  }
+  return false;
+}
+
+function unquoteShellToken(token: string): string {
+  let out = "";
+  let quote: "'" | '"' | "" = "";
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]!;
+    if (!quote && ch === "$" && token[i + 1] === "'") { quote = "'"; i++; continue; }
+    if (!quote && (ch === "'" || ch === '"')) { quote = ch; continue; }
+    if (quote && ch === quote) { quote = ""; continue; }
+    if (ch === "\\" && quote !== "'" && i + 1 < token.length) { out += token[++i]!; continue; }
+    out += ch;
+  }
+  return out;
+}
+
+function isNoopFlagToken(token: string, tool = ""): boolean {
+  const unquoted = unquoteShellToken(token);
+  const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;
+  if (flag === "-V" || flag === "-h") return true;
+  if (flag.startsWith("--") && NOOP_LONG_FLAGS.has(flag.toLowerCase())) return true;
+  if (tool === "go-test" && flag === "-list") return true;
+  return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || tool.startsWith("pkg:test:"));
+}
+
 function hasTestFilterFlag(tokens: string[]): boolean {
-  return tokens.some((tok) => {
+  return tokens.some((raw) => {
+    const tok = unquoteShellToken(raw);
     const flag = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
     return TEST_FILTER_FLAGS.has(flag);
   });
@@ -103,7 +158,8 @@ function extractTargetFiles(tokens: string[]): string[] {
   return Array.from(new Set(files)).sort();
 }
 
-function buildTestTarget(clean: string, tokens: string[]): VerificationTarget {
+function buildTestTarget(clean: string, tokens: string[], tool = ""): VerificationTarget {
+  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
   const files = extractTargetFiles(tokens);
   const filtered = hasTestFilterFlag(tokens);
   if (filtered) {
@@ -120,10 +176,12 @@ function buildTestTarget(clean: string, tokens: string[]): VerificationTarget {
 }
 
 function buildScopedToolTarget(
+  clean: string,
   family: "typecheck" | "lint",
   tool: string,
   tokens: string[],
 ): VerificationTarget {
+  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
   const project = extractProjectScope(tokens);
   const files = extractTargetFiles(tokens);
   if (project) {
@@ -138,44 +196,57 @@ function buildScopedToolTarget(
 export function canonicalVerificationTarget(rawCommand: string): VerificationTarget {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
-  const tokens = clean.split(" ");
+  const tokens = clean.split(" ").map(unquoteShellToken);
+  if (hasUnquotedShellControlOperators(rawCommand)) return { key: clean, family: "other" };
 
   const pkg = lower.match(PKG_MGR_RUN_RE);
   if (pkg) {
     const script = pkg[1];
     const extraTokens = tokens.slice(tokens[1] === "run" ? 3 : 2);
-    if (script === "typecheck" || script === "check") return buildScopedToolTarget("typecheck", `pkg:${script}`, extraTokens);
-    if (script === "lint" || script === "format:check") return buildScopedToolTarget("lint", `pkg:${script}`, extraTokens);
-    if (script === "build") return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
-    if (script === "test" || script.startsWith("test:")) return buildTestTarget(clean, extraTokens);
+    if (script === "typecheck" || script === "check") return buildScopedToolTarget(clean, "typecheck", `pkg:${script}`, extraTokens);
+    if (script === "lint" || script === "format:check") return buildScopedToolTarget(clean, "lint", `pkg:${script}`, extraTokens);
+    if (script === "build") {
+      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
+      return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
+    }
+    if (script.startsWith("test:")) {
+      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
+      return { key: `verify:test:script:${script}`, family: "test", isSuite: false };
+    }
+    if (script === "test") return buildTestTarget(clean, extraTokens, `pkg:${script}`);
   }
 
-  if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1));
-  if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget("typecheck", "node-check", tokens.slice(1));
+  if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1), "node");
+  if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget(clean, "typecheck", "node-check", tokens.slice(1));
 
   const binMatch = lower.match(NPX_OR_LOCAL_BIN_RE);
   const bin = binMatch?.[1] ?? "";
   const argStart = lower.startsWith("npx ") ? 2 : 1;
   if (["tsc", "vue-tsc", "svelte-check", "mypy", "pyright"].includes(bin)) {
-    return buildScopedToolTarget("typecheck", bin, tokens.slice(argStart));
+    return buildScopedToolTarget(clean, "typecheck", bin, tokens.slice(argStart));
   }
   if (/^(?:cargo\s+check|go\s+vet)\b/.test(lower)) {
-    return buildScopedToolTarget("typecheck", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+    return buildScopedToolTarget(clean, "typecheck", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
   }
   if (["oxlint", "eslint", "biome", "prettier", "ruff", "flake8", "golangci-lint", "staticcheck", "shellcheck"].includes(bin)) {
-    return buildScopedToolTarget("lint", bin, tokens.slice(argStart));
+    return buildScopedToolTarget(clean, "lint", bin, tokens.slice(argStart));
   }
   if (/^cargo\s+(?:clippy|fmt)\b/.test(lower)) {
-    return buildScopedToolTarget("lint", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+    return buildScopedToolTarget(clean, "lint", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
   }
   if (/^(?:cargo\s+build|go\s+build|dotnet\s+build|swift\s+build|make\s+build)\b/.test(lower)) {
+    const buildTool = tokens.slice(0, 2).join("-").toLowerCase();
+    if (tokens.slice(2).some((tok) => isNoopFlagToken(tok, buildTool))) return { key: clean, family: "other" };
     return { key: `verify:build:${clean}`, family: "build", isSuite: true };
   }
   if (
     ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) ||
     /^(?:(?:npx\s+)?playwright\s+test|go\s+test|cargo\s+test|dotnet\s+test|swift\s+test|make\s+test|python3?\s+-m\s+(?:pytest|unittest)|uv\s+run\s+pytest)\b/.test(lower)
   ) {
-    return buildTestTarget(clean, tokens.slice(argStart));
+    const testTool = ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin)
+      ? bin
+      : /\bgo\s+test\b/.test(lower) ? "go-test" : "test";
+    return buildTestTarget(clean, tokens.slice(argStart), testTool);
   }
 
   return { key: clean, family: "other" };
@@ -188,7 +259,11 @@ export function isCliUsageProbeFailure(
 ): boolean {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
   const excerpt = commandOutputExcerpt(cmd);
+  if (TEST_EXECUTION_OUTPUT_RE.test(excerpt)) return false;
   const clean = stripEnvPrefix(cmd.command);
+  // Preserve the explicit Node --test/--eval mutual-exclusion usage error.
+  if (cmd.exitCode === 9 && /either\s+--test\s+or\s+--eval/i.test(excerpt)) return true;
+  if (target?.family === "test" && target.isSuite) return false;
   // Node.js documented exit code 9 = Invalid Argument.
   if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
   // Python 3.12+ unittest exit code 5 = no tests ran, but only for a non-test source
@@ -207,6 +282,7 @@ export interface ExitEvidenceSummary {
   anyFailed: boolean;
   hasVerificationCommand: boolean;
   intermediateFailures: number;
+  passingFamilies: VerificationTarget["family"][];
 }
 
 function isSubset(subset: string[] | undefined, superset: string[] | undefined): boolean {
@@ -248,6 +324,30 @@ export function supersedesPrevious(prev: VerificationTarget, next: VerificationT
     return isSubset(prev.files, next.files);
   }
   return false;
+}
+
+const FULL_VERIFIED_COMMANDS = Symbol("aom.fullVerifiedCommands");
+type HiddenVerificationCommands = { [FULL_VERIFIED_COMMANDS]?: VerifiedCommandRecord[] };
+
+export function attachFullVerifiedCommands(
+  verification: StructuredVerification,
+  commands: VerifiedCommandRecord[],
+): StructuredVerification {
+  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, {
+    value: commands,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return verification;
+}
+
+export function getFullVerifiedCommands(
+  verification: StructuredVerification | undefined,
+): VerifiedCommandRecord[] {
+  if (!verification) return [];
+  const hidden = (verification as StructuredVerification & HiddenVerificationCommands)[FULL_VERIFIED_COMMANDS];
+  return Array.isArray(hidden) ? hidden : (verification.verifiedCommands ?? []);
 }
 
 export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunRecovery: boolean): ExitEvidenceSummary {
@@ -328,6 +428,7 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
     anyFailed,
     hasVerificationCommand: hasRecognizedVerification,
     intermediateFailures,
+    passingFamilies: Array.from(passingFamilies),
   };
 }
 

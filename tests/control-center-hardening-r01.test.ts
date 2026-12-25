@@ -58,8 +58,14 @@ async function authedSnapshotStatus(port: number, cookie: string): Promise<numbe
   return (await httpReq(port, { path: "/api/snapshot", headers: { Host: `127.0.0.1:${port}`, Cookie: cookie } })).status;
 }
 
-function spawnDummy(extraArg?: string): number {
-  const args = ["-e", "setInterval(()=>{},1000)", ...(extraArg ? [extraArg] : [])];
+function spawnDummy(scriptName?: string): number {
+  let args = ["-e", "setInterval(()=>{},1000)"];
+  if (scriptName) {
+    const dir = makeTmp("aom-r01-dummy-");
+    const scriptPath = path.join(dir, scriptName);
+    fs.writeFileSync(scriptPath, "setInterval(()=>{},1000);\n");
+    args = [scriptPath];
+  }
   const child = spawn(process.execPath, args, { stdio: "ignore" });
   if (!child.pid) throw new Error("dummy spawn failed");
   return child.pid;

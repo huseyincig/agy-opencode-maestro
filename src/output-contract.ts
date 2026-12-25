@@ -220,7 +220,7 @@ function extractJsonObject(scan: string, truncated: boolean): { value?: PlainObj
   }
   return {
     error: lastError ?? (truncated
-      ? `No JSON object found within the first ${MAX_INPUT_CHARS} characters (output may exceed the ${MAX_PAYLOAD_BYTES}-byte payload limit).`
+      ? `No JSON object found within the last ${MAX_INPUT_CHARS} characters (output may exceed the ${MAX_PAYLOAD_BYTES}-byte payload limit).`
       : "No JSON object found in worker output."),
   };
 }
@@ -327,7 +327,7 @@ function evaluateOutputContractCore(rawText: string, schema: unknown): Structure
     return contractFailure("$", `JSON payload exceeds the ${MAX_PAYLOAD_BYTES}-byte limit.`);
   }
   const truncated = rawText.length > MAX_INPUT_CHARS;
-  const extracted = extractJsonObject(truncated ? rawText.slice(0, MAX_INPUT_CHARS) : rawText, truncated);
+  const extracted = extractJsonObject(truncated ? rawText.slice(-MAX_INPUT_CHARS) : rawText, truncated);
   if (!extracted.value) return contractFailure("$", extracted.error ?? "No JSON object found in worker output.");
   const ctx: ValidationCtx = { errors: [] };
   collectDangerousKeys(extracted.value, "$", ctx);
@@ -392,16 +392,106 @@ export function boundContractResult(input: StructuredContractResult | undefined)
   return out;
 }
 
+function boundedMinItems(schema: PlainObject): number {
+  const raw = typeof schema.minItems === "number" && Number.isFinite(schema.minItems) ? Math.max(0, Math.trunc(schema.minItems)) : 0;
+  return Math.min(raw, 2);
+}
+
+function sampleStringValue(schema: PlainObject): string {
+  const rawMin = typeof schema.minLength === "number" && Number.isFinite(schema.minLength)
+    ? Math.max(0, Math.trunc(schema.minLength)) : 0;
+  const min = Math.min(rawMin, 32);
+  const max = typeof schema.maxLength === "number" && Number.isFinite(schema.maxLength)
+    ? Math.max(0, Math.trunc(schema.maxLength)) : undefined;
+  let value = "...";
+  if (value.length < min) value = "x".repeat(min);
+  if (max !== undefined && value.length > max) value = max <= 0 ? "" : "x".repeat(Math.min(max, Math.max(min, 1)));
+  return value;
+}
+
+function sampleNumberValue(schema: PlainObject): number {
+  const integer = schema.type === "integer";
+  let value = 0;
+  if (typeof schema.minimum === "number") {
+    value = integer ? Math.ceil(schema.minimum) : schema.minimum;
+  }
+  if (typeof schema.maximum === "number") {
+    const max = integer ? Math.floor(schema.maximum) : schema.maximum;
+    if (value > max) value = max;
+  }
+  return value;
+}
+
+function sampleSchemaValue(schema: unknown, depth: number): unknown {
+  if (!isPlainObject(schema) || depth > 6) return "...";
+  if (hasOwn(schema, "const")) return schema.const;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+  if (schema.type === "string") return sampleStringValue(schema);
+  if (schema.type === "number" || schema.type === "integer") return sampleNumberValue(schema);
+  if (schema.type === "boolean") return true;
+  if (schema.type === "null") return null;
+  if (schema.type === "array") {
+    const count = boundedMinItems(schema);
+    return Array.from({ length: count }, () => sampleSchemaValue(schema.items, depth + 1));
+  }
+  if (schema.type === "object" || isPlainObject(schema.properties)) {
+    return sampleObjectValue(schema, depth + 1, false);
+  }
+  return null;
+}
+
+function sampleObjectValue(schema: PlainObject, depth: number, includeOptional: boolean): PlainObject {
+  const props = isPlainObject(schema.properties) ? schema.properties : {};
+  const required = new Set(
+    Array.isArray(schema.required)
+      ? schema.required.filter((key): key is string => typeof key === "string")
+      : [],
+  );
+  const names = Object.keys(props);
+  const selected = includeOptional || required.size === 0
+    ? names
+    : names.filter((name) => required.has(name));
+  const out: PlainObject = Object.create(null);
+  for (const name of selected) {
+    const prop = props[name];
+    if (isPlainObject(prop) && prop.type === "array" && !required.has(name)) {
+      const minItems = boundedMinItems(prop);
+      out[name] = Array.from({ length: minItems }, () => sampleSchemaValue(prop.items, depth + 1));
+    } else if (isPlainObject(prop) && prop.type === "array") {
+      out[name] = [sampleSchemaValue(prop.items, depth + 1)];
+    } else {
+      out[name] = sampleSchemaValue(prop, depth + 1);
+    }
+  }
+  return out;
+}
+
+function buildContractInstanceSkeleton(schema: Record<string, unknown>): string {
+  let skeleton = "{}";
+  try {
+    if (isPlainObject(schema)) {
+      const raw = JSON.stringify(sampleObjectValue(schema, 0, true));
+      if (typeof raw === "string" && raw) skeleton = raw;
+    }
+  } catch {
+    skeleton = "{}";
+  }
+  if (skeleton.length > 1600) skeleton = `${skeleton.slice(0, 1600)}…`;
+  return redactText(skeleton).replace(/```/g, "\\u0060\\u0060\\u0060");
+}
+
 export function buildOutputContractPromptGuidance(schema: Record<string, unknown>): string {
   let serialized = "";
   try { serialized = JSON.stringify(cloneSafe(schema)) ?? "{}"; } catch { serialized = "[unserializable schema]"; }
   const redacted = redactText(serialized).replace(/```/g, "\\u0060\\u0060\\u0060");
   const acceptedSchema = byteLength(serialized) <= MAX_SCHEMA_BYTES;
   const bounded = acceptedSchema || redacted.length <= MAX_GUIDANCE_CHARS ? redacted : `${redacted.slice(0, MAX_GUIDANCE_CHARS)}…`;
+  const skeleton = buildContractInstanceSkeleton(schema);
   return [
     "Output contract (required): End your final response with a single fenced ```json code block containing exactly one JSON object that conforms to this JSON Schema; do not include any other content inside the fence:",
     "```json",
     bounded,
     "```",
+    `Instance skeleton — return an instance with these exact keys (no extra keys, do not echo the schema); replace placeholder values with actual content:\n${skeleton}`,
   ].join("\n");
 }

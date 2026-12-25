@@ -1,7 +1,10 @@
 import type { PersistedTokenPresence } from "../run-log-lock.js";
 import { fenceUntrustedContent, redactText } from "../security.js";
 import {
+  attachFullVerifiedCommands,
   canonicalVerificationTarget,
+  compactVerifiedCommand,
+  getFullVerifiedCommands,
   supersedesPrevious,
   type VerificationTarget,
 } from "../structured-verification.js";
@@ -33,13 +36,17 @@ function remainingDeadlineMs(ctx: ExecCtx, now = Date.now()): number {
 }
 
 function cloneVerification(verification: StructuredVerification): StructuredVerification {
-  return {
+  const cloned: StructuredVerification = {
     ...verification,
     failingTests: [...(verification.failingTests ?? [])],
     ...(verification.verifiedCommands
       ? { verifiedCommands: verification.verifiedCommands.map((cmd) => ({ ...cmd })) }
       : {}),
   };
+  return attachFullVerifiedCommands(
+    cloned,
+    getFullVerifiedCommands(verification).map((cmd) => ({ ...cmd })),
+  );
 }
 
 function isFailingVerification(outcome: TaskResult): boolean {
@@ -82,13 +89,13 @@ function latestTargetStatuses(commands: VerifiedCommandRecord[] | undefined): Ar
 }
 
 function hasObservedFailingCommands(verification: StructuredVerification | undefined): boolean {
-  return (verification?.verifiedCommands ?? []).some(
+  return getFullVerifiedCommands(verification).some(
     (command) => typeof command.exitCode === "number" && command.exitCode !== 0,
   );
 }
 
 function failingTargetsFor(verification: StructuredVerification | undefined): VerificationTarget[] {
-  return latestTargetStatuses(verification?.verifiedCommands)
+  return latestTargetStatuses(getFullVerifiedCommands(verification))
     .filter((entry) =>
       entry.target.family !== "other" &&
       typeof entry.exitCode === "number" &&
@@ -96,19 +103,60 @@ function failingTargetsFor(verification: StructuredVerification | undefined): Ve
     .map((entry) => entry.target);
 }
 
-function repairVerificationAccepted(previous: StructuredVerification, next: StructuredVerification): boolean {
+function passingCommandsOf(verification: StructuredVerification): VerifiedCommandRecord[] {
+  return getFullVerifiedCommands(verification).filter((command) => command.exitCode === 0);
+}
+
+function targetCoveredBy(previousTarget: VerificationTarget, passingCommands: VerifiedCommandRecord[]): boolean {
+  return passingCommands.some((command) => {
+    const nextTarget = canonicalVerificationTarget(command.command);
+    return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
+  });
+}
+
+function repairVerificationAccepted(
+  next: StructuredVerification,
+  failingTargets: readonly VerificationTarget[],
+  hadObservedFailure: boolean,
+): boolean {
   if (next.ok !== true) return false;
-  if (!hasObservedFailingCommands(previous)) return true;
+  if (!hadObservedFailure) return true;
   if (next.verifiedByToolEvents !== true) return false;
-  const failingTargets = failingTargetsFor(previous);
   if (failingTargets.length === 0) return true;
-  const passingCommands = (next.verifiedCommands ?? []).filter((command) => command.exitCode === 0);
-  return failingTargets.every((previousTarget) =>
-    passingCommands.some((command) => {
-      const nextTarget = canonicalVerificationTarget(command.command);
-      return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
-    }),
-  );
+  const passingCommands = passingCommandsOf(next);
+  return failingTargets.every((previousTarget) => targetCoveredBy(previousTarget, passingCommands));
+}
+
+function mergePreservedVerification(
+  preserved: StructuredVerification,
+  current: StructuredVerification | undefined,
+): StructuredVerification {
+  const base = cloneVerification(preserved);
+  const merged: VerifiedCommandRecord[] = [];
+  const seen = new Set<string>();
+  const push = (command: VerifiedCommandRecord): void => {
+    const key = `${command.command}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(command);
+  };
+  const preservedCommands = getFullVerifiedCommands(preserved);
+  const currentCommands = getFullVerifiedCommands(current);
+  for (const command of preservedCommands) {
+    if (typeof command.exitCode === "number" && command.exitCode !== 0) push(command);
+  }
+  for (const command of currentCommands) {
+    if (command.exitCode === 0) push(command);
+  }
+  for (const command of currentCommands) {
+    if (typeof command.exitCode === "number" && command.exitCode !== 0) push(command);
+  }
+  for (const command of preservedCommands) push(command);
+  const out: StructuredVerification = { ...base, ok: false };
+  if (merged.length > 0 || base.verifiedCommands !== undefined) {
+    out.verifiedCommands = merged.slice(0, 30).map(compactVerifiedCommand);
+  }
+  return attachFullVerifiedCommands(out, merged.map((command) => ({ ...command })));
 }
 
 function preserveCompletedOutcome(
@@ -229,10 +277,22 @@ export async function applyVerificationRepair(
   const initialVerificationFailing =
     isVerificationRepairRole(ctx) && isFailingVerification(initialOutcome);
   let verificationTriggered = initialVerificationFailing;
-  let lastFailingVerification = initialVerificationFailing
-    ? cloneVerification(initialOutcome.structured!.verification!)
-    : undefined;
+  const pinnedTargets = new Map<string, VerificationTarget>();
+  let pinnedHadObservedFailure = false;
+  const pinFailingVerification = (verification: StructuredVerification | undefined): void => {
+    if (!verification) return;
+    if (hasObservedFailingCommands(verification)) pinnedHadObservedFailure = true;
+    for (const target of failingTargetsFor(verification)) {
+      if (!pinnedTargets.has(target.key)) pinnedTargets.set(target.key, target);
+    }
+  };
+  let lastFailingVerification: StructuredVerification | undefined;
+  if (initialVerificationFailing) {
+    pinFailingVerification(initialOutcome.structured?.verification);
+    lastFailingVerification = cloneVerification(initialOutcome.structured!.verification!);
+  }
   const accumulatedFiles = new Set<string>(initialOutcome.filesChanged);
+  let lastRepairCoverageRejected = false;
 
   while (repairTurns < maxTurns) {
     if (!isRepairEligible(ctx, current)) break;
@@ -241,8 +301,10 @@ export async function applyVerificationRepair(
     if (!verificationFailing && !contractFailing) break;
     if (verificationFailing) {
       verificationTriggered = true;
+      pinFailingVerification(current.structured?.verification);
       lastFailingVerification = cloneVerification(current.structured!.verification!);
     }
+    lastRepairCoverageRejected = false;
     const remainingMs = remainingDeadlineMs(ctx);
     if (remainingMs < MIN_REPAIR_BUDGET_MS) {
       ctx.warnings.push(
@@ -336,8 +398,13 @@ export async function applyVerificationRepair(
       lastFailingVerification &&
       nextVerification?.ok === true
     ) {
-      if (!repairVerificationAccepted(lastFailingVerification, nextVerification)) {
-        const unresolvedTargets = failingTargetsFor(lastFailingVerification).map((target) => target.key);
+      const failingTargets = Array.from(pinnedTargets.values());
+      if (!repairVerificationAccepted(nextVerification, failingTargets, pinnedHadObservedFailure)) {
+        const passingCommands = passingCommandsOf(nextVerification);
+        const unresolvedTargets = failingTargets
+          .filter((target) => !targetCoveredBy(target, passingCommands))
+          .map((target) => target.key);
+        lastRepairCoverageRejected = true;
         ctx.warnings.push(
           `Automatic verification repair turn ${turnNumber}/${maxTurns} claimed verification.ok=true without passing tool coverage for original failing target(s)${unresolvedTargets.length > 0 ? `: ${unresolvedTargets.join(", ")}` : ""}; rejecting false pass and preserving verification.ok=false.`,
         );
@@ -345,7 +412,7 @@ export async function applyVerificationRepair(
           ...nextOutcome,
           structured: {
             ...(nextOutcome.structured ?? {}),
-            verification: { ...cloneVerification(lastFailingVerification), ok: false },
+            verification: mergePreservedVerification(lastFailingVerification, nextVerification),
           },
         };
       } else {
@@ -356,6 +423,7 @@ export async function applyVerificationRepair(
     current = nextOutcome;
     if (isVerificationRepairRole(ctx) && isFailingVerification(current)) {
       verificationTriggered = true;
+      pinFailingVerification(current.structured?.verification);
       lastFailingVerification = cloneVerification(current.structured!.verification!);
     }
     if (current.status !== "completed" || current.boundaryViolation || current.pendingQuestion) break;
@@ -363,14 +431,21 @@ export async function applyVerificationRepair(
 
   if (repairTurns > 0) {
     if (verificationTriggered && current.structured?.verification?.ok !== true && lastFailingVerification) {
-      const preserved = { ...cloneVerification(lastFailingVerification), ok: false };
       current = {
         ...current,
-        structured: { ...(current.structured ?? {}), verification: preserved },
+        structured: {
+          ...(current.structured ?? {}),
+          verification: mergePreservedVerification(
+            lastFailingVerification,
+            current.structured?.verification,
+          ),
+        },
       };
-      ctx.warnings.push(
-        `Verification remained unresolved after automatic repair turn ${repairTurns}: the repair turn did not produce verification.ok === true; preserving prior failing verification evidence.`,
-      );
+      if (!lastRepairCoverageRejected) {
+        ctx.warnings.push(
+          `Verification remained unresolved after automatic repair turn ${repairTurns}: the repair turn did not produce verification.ok === true; preserving prior failing verification evidence.`,
+        );
+      }
     }
     const verificationStillFailing = isVerificationRepairRole(ctx) && current.structured?.verification?.ok === false;
     const contractStillFailing = Boolean(ctx.input.outputContract) && current.structured?.contract?.ok === false;

@@ -39,18 +39,35 @@ export type CmdlineCheckResult = "confirmed" | "different_process" | "unverifiab
  * such a PID, and open()/ensureStarted() must fail closed (contention) rather
  * than delete its lock or start a second server in that case.
  */
+const CC_BIN_RE = /^(?:control-center\.mjs|aom-control-center)$/i;
+const NODE_VAL_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--max-old-space-size", "--title", "--openssl-config", "--redirect-warnings", "--cpu-prof-dir", "--heap-prof-dir"]);
+function isControlCenterArgv(argv: readonly string[]): boolean {
+  const tokens = argv.map((t) => t.trim()).filter(Boolean);
+  const strip = (s: string): string => path.basename(s).replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
+  if (tokens.length === 0) return false;
+  const exe = strip(tokens[0]!);
+  if (CC_BIN_RE.test(exe)) return true;
+  if (exe !== "node" && exe !== "nodejs") return false;
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (/^(?:-[ep]|--eval(?:=|$)|--print(?:=|$))/.test(tok)) return false;
+    if (NODE_VAL_FLAGS.has(tok)) { i++; continue; }
+    if (!tok.startsWith("-")) return CC_BIN_RE.test(strip(tok));
+  }
+  return false;
+}
 export function checkControlCenterCmdline(pid: number): CmdlineCheckResult {
   if (process.platform === "win32") return "unverifiable";
   if (process.platform === "linux") {
     try {
-      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      if (raw.trim()) return isControlCenterArgv(raw.split("\0")) ? "confirmed" : "different_process";
     } catch { /* fall through to ps */ }
   }
   try {
     const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1000 });
     const out = res.stdout ?? "";
-    if (res.status === 0 && out.trim()) return out.includes("control-center.mjs") ? "confirmed" : "different_process";
+    if (res.status === 0 && out.trim()) return isControlCenterArgv(out.trim().split(/\s+/)) ? "confirmed" : "different_process";
   } catch { /* unverifiable */ }
   return "unverifiable";
 }

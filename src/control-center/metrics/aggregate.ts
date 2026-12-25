@@ -337,9 +337,9 @@ function filterTasks(tasks: readonly SnapshotTaskSummary[], filter?: Performance
       if (inst !== filter.instanceId) return false;
     }
     if (filter.rangeMs !== undefined && filter.rangeMs !== null && Number.isFinite(filter.rangeMs)) {
-      const startedAt = finiteNum(t.startedAt) ?? finiteNum(t.executionStartedAt);
-      if (startedAt === null) return false;
-      if (startedAt < nowMs - filter.rangeMs) return false;
+      const at = finiteNum(t.finishedAt) ?? finiteNum(t.updatedAt) ?? finiteNum(t.startedAt);
+      if (at === null) return false;
+      if (at < nowMs - filter.rangeMs) return false;
     }
     return true;
   });

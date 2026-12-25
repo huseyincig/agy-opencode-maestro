@@ -170,7 +170,7 @@ function isNotSecretFloorPath(rel: string): boolean {
 }
 
 // B15.2 + D014: Surface untracked new files in working-tree mode using NUL-delimited listing and strict boundary checks.
-function collectUntrackedFiles(scope: GitDiffScope, gitOpts: GitOpts, excludeSpecs: string[]): string[] {
+function collectUntrackedFiles(scope: GitDiffScope, gitOpts: GitOpts, excludeSpecs: string[] = []): string[] {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
   return execFileSync("git", untrackedArgs, gitOpts)
@@ -201,7 +201,13 @@ function collectIncludedFiles(
   return new Set(collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs));
 }
 
-function buildDiffHeader(fullStat: string, untrackedFiles: string[], excludedFiles: string[]): string {
+function formatExcludedNotice(label: string, files: string[]): string {
+  const listed = files.slice(0, 25);
+  const more = files.length > listed.length ? `, ... (+${files.length - listed.length} more)` : "";
+  return `\n[${label} (${files.length}): ${listed.join(", ")}${more}]`;
+}
+
+function buildDiffHeader(fullStat: string, untrackedFiles: string[], excludedFiles: string[], excludedUntrackedFiles: string[] = []): string {
   const headerLines: string[] = [];
   if (fullStat) {
     headerLines.push("### Diff Summary (--stat)", fullStat);
@@ -212,13 +218,8 @@ function buildDiffHeader(fullStat: string, untrackedFiles: string[], excludedFil
       ...untrackedFiles.slice(0, 50).map((f) => `- ${f}`),
     );
   }
-  if (excludedFiles.length > 0) {
-    const listed = excludedFiles.slice(0, 25);
-    const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
-    headerLines.push(
-      `\n[Excluded from patch body by lockfile/path filters (${excludedFiles.length}): ${listed.join(", ")}${more}]`,
-    );
-  }
+  if (excludedFiles.length > 0) headerLines.push(formatExcludedNotice("Excluded from patch body by lockfile/path filters", excludedFiles));
+  if (excludedUntrackedFiles.length > 0) headerLines.push(formatExcludedNotice("Excluded untracked files by lockfile/path filters", excludedUntrackedFiles));
   return `${headerLines.join("\n")}\n\n`;
 }
 
@@ -425,8 +426,10 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
     const gitOpts = createGitOpts(cwd);
     const fullStat = execFileSync("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
+    const includedUntracked = new Set(untrackedFiles);
+    const excludedUntrackedFiles = collectUntrackedFiles(scope, gitOpts).filter((f) => !includedUntracked.has(f));
 
-    if (!fullStat && untrackedFiles.length === 0) {
+    if (!fullStat && untrackedFiles.length === 0 && excludedUntrackedFiles.length === 0) {
       return {
         fenced: fenceUntrustedContent("GIT DIFF", "(no changes detected)").fenced,
         warning: "Requested gitDiffScope produced an empty diff.",
@@ -446,7 +449,7 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
 
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
-    const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles)}${coverageNotice ? `${coverageNotice}\n\n` : ""}`;
+    const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrackedFiles)}${coverageNotice ? `${coverageNotice}\n\n` : ""}`;
     const untrackedBody = untrackedSections.body;
 
     if (!patchBody.trim() && !untrackedBody.trim()) {
@@ -454,12 +457,13 @@ export function captureReviewerGitDiff(cwd: string, scope: GitDiffScope): { fenc
       const onlyExcludedNotice =
         "(no non-excluded diff hunks; all changed files were excluded by lockfile/path filters — inspect via read tool if needed)";
       const { combined } = assembleDiffBody(onlyExcludedNotice, "", header, maxChars);
-      const listed = excludedFiles.slice(0, 20);
-      const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
+      const allExcluded = [...excludedFiles, ...excludedUntrackedFiles];
+      const listed = allExcluded.slice(0, 20);
+      const more = allExcluded.length > listed.length ? `, ... (+${allExcluded.length - listed.length} more)` : "";
       return {
         fenced: fenceUntrustedContent("GIT DIFF", redactText(combined)).fenced,
         warning:
-          excludedFiles.length > 0
+          allExcluded.length > 0
             ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).`
             : "Requested gitDiffScope produced an empty diff.",
       };

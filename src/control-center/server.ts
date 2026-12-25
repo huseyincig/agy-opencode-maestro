@@ -316,7 +316,8 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
             const address = server.address();
             const port = address && typeof address === "object" ? address.port : null;
             const bindHost = opts.host ?? "127.0.0.1";
-            resolve({ port, url: port !== null ? `http://${bindHost}:${port}/` : null, socketPath: null });
+            const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
+            resolve({ port, url: port !== null ? `http://${urlHost}:${port}/` : null, socketPath: null });
           }
         };
         if (opts.socketPath) {

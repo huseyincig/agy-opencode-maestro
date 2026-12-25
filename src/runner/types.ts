@@ -48,6 +48,8 @@ export interface TaskInput {
   outputFormat?: OutputFormat;
   maxOutputChars?: number;
   timeoutMs?: number;
+  /** Internal runtime hard cap (e.g. remaining batch deadline); not exposed in public MCP schemas. */
+  hardCapMs?: number;
   gitDiffScope?: GitDiffScope;
   upstreamContext?: string;
   /** Internal structured evidence from upstream tasks; rendered through the unified handoff budget. */

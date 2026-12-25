@@ -98,7 +98,7 @@ export function parseControlCenterArgs(argv: string[]): ControlCenterCliOptions 
       case "--no-open": out.noOpen = true; break;
       case "--json-ready": out.jsonReady = true; break;
       case "--data-dir": [v, ni] = take(flag, inline, i); out.dataDir = v; i = ni; break;
-      case "--workspace": [v, ni] = take(flag, inline, i); out.workspaces.push(v); i = ni; break;
+      case "--workspace": [v, ni] = take(flag, inline, i); if (!v.trim()) throw new Error("Flag --workspace requires a non-empty value"); out.workspaces.push(v); i = ni; break;
       case "--port": [v, ni] = take(flag, inline, i); out.port = parsePort(v); i = ni; break;
       case "--socket": [v, ni] = take(flag, inline, i); out.socketPath = v; i = ni; break;
       case "--idle-timeout": {
@@ -179,18 +179,30 @@ export type CmdlineCheckResult = "confirmed" | "different_process" | "unverifiab
  * unavailable) is NOT proof of death/reuse — callers must fail closed on it
  * and never reclaim or signal the PID on that basis alone.
  */
+const CC_BIN_RE = /^(?:control-center\.mjs|aom-control-center)$/i;
+const NODE_VAL_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--max-old-space-size", "--title", "--openssl-config", "--redirect-warnings", "--cpu-prof-dir", "--heap-prof-dir"]);
+function isControlCenterArgv(argv: readonly string[]): boolean {
+  const tokens = argv.map((t) => t.trim()).filter(Boolean); if (tokens.length === 0) return false;
+  const strip = (s: string): string => path.basename(s).replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
+  const exe = strip(tokens[0]!); if (CC_BIN_RE.test(exe)) return true; if (exe !== "node" && exe !== "nodejs") return false;
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens[i]!; if (/^(?:-[ep]|--eval(?:=|$)|--print(?:=|$))/.test(tok)) return false;
+    if (NODE_VAL_FLAGS.has(tok)) { i++; continue; } if (!tok.startsWith("-")) return CC_BIN_RE.test(strip(tok));
+  }
+  return false;
+}
 export function checkControlCenterCmdline(pid: number): CmdlineCheckResult {
   if (process.platform === "win32") return "unverifiable";
   if (process.platform === "linux") {
     try {
-      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      if (raw.trim()) return isControlCenterArgv(raw.split("\0")) ? "confirmed" : "different_process";
     } catch { /* fall through to ps */ }
   }
   try {
     const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1000 });
     const out = res.stdout ?? "";
-    if (res.status === 0 && out.trim()) return out.includes("control-center.mjs") ? "confirmed" : "different_process";
+    if (res.status === 0 && out.trim()) return isControlCenterArgv(out.trim().split(/\s+/)) ? "confirmed" : "different_process";
   } catch { /* unverifiable */ }
   return "unverifiable";
 }
@@ -218,7 +230,7 @@ function writePrivateReissueKey(filePath: string, secret: string): void {
   fs.writeFileSync(filePath, `${secret}\n`, { mode: 0o600 });
   if (process.platform !== "win32") { try { fs.chmodSync(filePath, 0o600); } catch { /* best effort */ } }
 }
-function createDerivedAuthorizer(getRecords: () => any[]): any {
+export function createDerivedAuthorizer(getRecords: () => any[]): any {
   const roots = (): string[] => {
     const out: string[] = [];
     for (const rec of getRecords()) {
@@ -230,8 +242,9 @@ function createDerivedAuthorizer(getRecords: () => any[]): any {
   const idForPath = (candidate: string): string | null => {
     if (typeof candidate !== "string" || !candidate.trim()) return null;
     try {
-      for (const root of roots()) if (isPathInsideDir(candidate, root)) return buildWorkspaceId(resolveCanonicalPath(root));
-      return buildWorkspaceId(resolveCanonicalPath(candidate));
+      const matches = roots().filter((root) => isPathInsideDir(candidate, root)).map((root) => resolveCanonicalPath(root));
+      const best = matches.sort((a, b) => b.length - a.length)[0];
+      return buildWorkspaceId(best ?? resolveCanonicalPath(candidate));
     } catch { return null; }
   };
   return {
@@ -476,7 +489,11 @@ export async function main(
   }
 }
 
-const entryPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
-export const isMain = entryPath.length > 0 && path.resolve(entryPath) === path.resolve(fileURLToPath(import.meta.url));
+export function isMainEntry(entryPath: string | undefined, modulePath: string): boolean {
+  if (!entryPath) return false;
+  try { return fs.realpathSync(entryPath) === fs.realpathSync(modulePath); }
+  catch { return path.resolve(entryPath) === path.resolve(modulePath); }
+}
+export const isMain = isMainEntry(process.argv[1], fileURLToPath(import.meta.url));
 if (isMain) void (async () => { const code = await main(); if (code !== 0) process.exit(code); })();
 export default startControlCenter;

@@ -144,6 +144,7 @@ const T2_KEYS = new Set([
   "filepath",
   "filepaths",
   "fileschanged",
+  "touchedfiles",
   "changedfiles",
   "configpaths",
   "configpath",
@@ -229,8 +230,10 @@ function processValue(
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(record)) {
       const norm = normalizeKey(key);
+      const tokenOutput = parentNorm === "tokens" && norm === "output"
+        && (child === null || (typeof child === "number" && Number.isFinite(child)));
       if (isT4Key(norm, parentNorm)) continue;
-      if (isT3Key(norm)) continue;
+      if (isT3Key(norm) && !tokenOutput) continue;
       if (!includeT2 && T2_KEYS.has(norm)) continue;
       const processed = processValue(child, norm, includeT2, depth + 1, seen);
       if (processed !== undefined) out[key] = processed;
@@ -368,6 +371,7 @@ export function applyExportScopeFilter(snapshot: unknown, scope: ExportScopePara
       return true;
     },
     (item, m) => {
+      if (batch && m.batchId !== batch) return false;
       if (ws && (item.workspaceId ?? m.workspaceId) !== ws) return false;
       if (instance && m.instanceId !== instance) return false;
       if (role && item.role !== role) return false;

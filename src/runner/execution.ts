@@ -19,7 +19,7 @@ import {
   buildTerminalFailureResult, buildTurnParams, cooldownAction, prepareModelsAndSkills,
   preparePermissionsAndInstructions, safeRunLogAppend, type ExecCtx,
 } from "./execution-helpers.js";
-import { buildOutputContractPromptGuidance, validateOutputContractSchema } from "../output-contract.js";
+import { validateOutputContractSchema } from "../output-contract.js";
 import { resolveEffectiveOutputContract } from "../output-contract-presets.js";
 import { awaitDependencies, buildDependencyFailureResult, type AwaitDependenciesResult } from "./dependencies.js";
 import { buildHandoffContext, fenceRawUpstreamContext } from "./handoff.js";
@@ -460,9 +460,6 @@ export async function executeManaged(
     prepareInputContexts(ctx);
     await prepareModelsAndSkills(ctx);
     await preparePermissionsAndInstructions(ctx);
-    if (ctx.input.outputContract) {
-      ctx.roleInstructions = `${ctx.roleInstructions}\n\n${buildOutputContractPromptGuidance(ctx.input.outputContract)}`;
-    }
     return await runAttempts(ctx);
   } catch (err) {
     return await finalizeTaskError(ctx, err);

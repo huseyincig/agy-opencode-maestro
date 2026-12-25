@@ -110,10 +110,14 @@ export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArra
         const wave = waves.get(itemId) ?? 1;
         const workspaceId = normalizeWorkspaceRoot(opts.cwds?.[idx] ?? task.cwd) ?? null;
         const waiting = Boolean(info?.waitingForTaskIds?.length || task.dependsOnTaskIds?.length || wave > 1);
+        const status: BatchManifestItemStatus = waiting || !info || !info.status || info.status === "queued"
+          ? "planned"
+          : mapTaskStatus(info.status);
         return {
           itemId, role: String(info?.role ?? task.role ?? "auto"), dependsOn: [...(dependsOn[idx] ?? [])], wave,
-          taskId: info?.taskId ?? null, status: waiting ? "planned" : "running", workspaceId,
-          modelUsed: info?.model ?? task.model ?? null, startedAt: now,
+          taskId: info?.taskId ?? null, status, workspaceId,
+          modelUsed: info?.model ?? task.model ?? null,
+          ...(status === "running" ? { startedAt: now } : {}),
         };
       });
       const manifest: BatchManifest = {
@@ -128,11 +132,21 @@ export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArra
       let closed = false;
       const unsubscribers: Array<() => void> = [];
       const cleanup = (): void => { closed = true; for (const unsubscribe of unsubscribers.splice(0)) unsubscribe(); };
-      const reopenForActiveTurn = (item: BatchManifestItem): void => {
-        if (item.status === "running" || item.status === "planned") return;
-        item.status = "running"; item.finishedAt = null; item.errorCategory = null; item.errorExcerpt = null;
-        manifest.status = "running"; manifest.finishedAt = null; manifest.updatedAt = Date.now();
+      const markRunning = (item: BatchManifestItem): void => {
+        const at = Date.now();
+        item.status = "running";
+        if (!item.startedAt) item.startedAt = at;
+        item.finishedAt = null; item.errorCategory = null; item.errorExcerpt = null;
+        manifest.status = "running"; manifest.finishedAt = null; manifest.updatedAt = at;
         persist();
+      };
+      const handleProgressStatus = (item: BatchManifestItem, status: TaskStatus): void => {
+        if (item.status === "planned") {
+          if (status === "running") markRunning(item);
+          return;
+        }
+        if (item.status === "running") return;
+        if (status === "queued" || status === "running") markRunning(item);
       };
       persist();
       for (const item of manifest.items) {
@@ -166,11 +180,17 @@ export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArra
             if (closed || id !== taskId) return;
             try {
               const snap = runner.getStatus(taskId, { includeResult: false });
-              if (!Array.isArray(snap) && (snap.status === "queued" || snap.status === "running")) reopenForActiveTurn(item);
+              if (!Array.isArray(snap)) handleProgressStatus(item, snap.status);
             } catch { /* best-effort observability */ }
           });
           if (closed) unsubscribeProgress();
           else unsubscribers.push(unsubscribeProgress);
+        }
+        if (!closed && typeof runner.getStatus === "function") {
+          try {
+            const snap = runner.getStatus(taskId, { includeResult: false });
+            if (!Array.isArray(snap)) handleProgressStatus(item, snap.status);
+          } catch { /* best-effort observability */ }
         }
       }
     },

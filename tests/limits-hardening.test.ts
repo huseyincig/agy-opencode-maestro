@@ -148,8 +148,9 @@ describe("Slice C2 knife-edge limits", () => {
       const base = runner as { runSync?: unknown };
       const fake = {
         ...(runner as Record<string, unknown>),
-        runSync: async (input: { timeoutMs?: number }) => {
-          seen = input.timeoutMs;
+        runSync: async (input: { timeoutMs?: number; hardCapMs?: number }) => {
+          expect(input.timeoutMs).toBeUndefined();
+          seen = input.hardCapMs;
           return { ...okResult };
         },
       };

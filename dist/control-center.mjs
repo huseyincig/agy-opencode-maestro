@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.6";
+var PLUGIN_VERSION = "0.5.7";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -488,7 +488,12 @@ function readLockSnapshot(lockPath) {
     const st = fs2.fstatSync(fd);
     if (!st.isFile()) return null;
     const raw = fs2.readFileSync(fd, "utf8");
-    const parsed = JSON.parse(raw);
+    let parsed;
+    try {
+      parsed = JSON.parse(raw) ?? {};
+    } catch {
+      parsed = { ts: st.mtimeMs };
+    }
     return {
       raw,
       token: typeof parsed.token === "string" ? parsed.token : "",
@@ -20604,10 +20609,11 @@ var WorkspaceAuthorizer = class {
   }
   workspaceIdForPath(candidate) {
     if (typeof candidate !== "string" || !candidate.trim()) return null;
+    let best = null;
     for (const entry of this.#entries) {
-      if (isPathInsideDir(candidate, entry.root)) return entry.workspaceId;
+      if (isPathInsideDir(candidate, entry.root) && (!best || entry.root.length > best.root.length)) best = entry;
     }
-    return null;
+    return best?.workspaceId ?? null;
   }
   workspaceIdForCwd(cwd) {
     return this.workspaceIdForPath(cwd);
@@ -21406,7 +21412,8 @@ function createControlCenterServer(opts = {}) {
             const address = server.address();
             const port = address && typeof address === "object" ? address.port : null;
             const bindHost = opts.host ?? "127.0.0.1";
-            resolve({ port, url: port !== null ? `http://${bindHost}:${port}/` : null, socketPath: null });
+            const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
+            resolve({ port, url: port !== null ? `http://${urlHost}:${port}/` : null, socketPath: null });
           }
         };
         if (opts.socketPath) {
@@ -23520,9 +23527,9 @@ function filterTasks(tasks, filter) {
       if (inst !== filter.instanceId) return false;
     }
     if (filter.rangeMs !== void 0 && filter.rangeMs !== null && Number.isFinite(filter.rangeMs)) {
-      const startedAt = finiteNum(t2.startedAt) ?? finiteNum(t2.executionStartedAt);
-      if (startedAt === null) return false;
-      if (startedAt < nowMs - filter.rangeMs) return false;
+      const at = finiteNum(t2.finishedAt) ?? finiteNum(t2.updatedAt) ?? finiteNum(t2.startedAt);
+      if (at === null) return false;
+      if (at < nowMs - filter.rangeMs) return false;
     }
     return true;
   });
@@ -24450,18 +24457,27 @@ function loadEffectiveConfig(opts) {
   const wsCfg = opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), warnings) : {};
   return resolveEffectiveConfigFromFiles(userCfg, wsCfg, warnings);
 }
+function wildmatchHidesConfig(pattern) {
+  if (/[?*+@!]\(/.test(pattern)) return true;
+  const map2 = (m3, cls) => cls !== void 0 ? `[${cls.startsWith("!") ? `^${cls.slice(1)}` : cls}]` : m3 === "**/" ? "(?:.*/)?" : m3 === "**" ? ".*" : m3 === "*" ? "[^/]*" : m3 === "?" ? "[^/]" : `\\${m3}`;
+  const src = pattern.replace(/\[([^\]]*)\]|\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, map2);
+  try {
+    return new RegExp(`^${src}$`).test(".agy-opencode.json");
+  } catch {
+    return true;
+  }
+}
 function isBlanketDiffExcludePattern(raw) {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!normalized || normalized === "." || normalized === "*") return true;
+  if (wildmatchHidesConfig(normalized)) return true;
   const parts = normalized.split("/").filter(Boolean);
   return parts.length > 0 && normalized.replace(/[*?./]/g, "") === "" && normalized !== "*/*";
 }
 function warnUserOnlyWorkspaceKeys(wsCfg, warnings) {
   for (const key of USER_ONLY_GLOBAL_KEYS) {
     if (wsCfg.global?.[key] !== void 0) {
-      warnings.push(
-        `Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`
-      );
+      warnings.push(`Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`);
     }
   }
 }
@@ -24470,9 +24486,7 @@ function resolveMaxConcurrency(userCfg, wsCfg, warnings) {
   if (typeof wsCfg.global?.maxConcurrency !== "number") return maxConcurrency;
   const wsConcurrency = clampConcurrency(wsCfg.global.maxConcurrency);
   if (wsConcurrency > maxConcurrency) {
-    warnings.push(
-      `Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`
-    );
+    warnings.push(`Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`);
     return maxConcurrency;
   }
   return wsConcurrency;
@@ -24529,9 +24543,7 @@ function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
   const wsDiffExcludePaths = [];
   for (const pattern of wsCfg.global?.diffExcludePaths ?? []) {
     if (isBlanketDiffExcludePattern(pattern)) {
-      warnings.push(
-        `Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`
-      );
+      warnings.push(`Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`);
       continue;
     }
     wsDiffExcludePaths.push(pattern);
@@ -24663,15 +24675,12 @@ function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorized
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    const filtered = [];
-    for (const fb of wsFallbacks) {
-      if (userAuthorizedPool.has(getModelBaseKey(fb))) {
-        filtered.push(fb);
-      } else {
-        warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
-      }
-    }
-    wsFallbacks = filtered;
+    const filtered = wsFallbacks.filter((fb) => {
+      const ok = userAuthorizedPool.has(getModelBaseKey(fb));
+      if (!ok) warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
+      return ok;
+    });
+    wsFallbacks = filtered.length > 0 ? filtered : void 0;
   }
   return { wsModel, wsFallbacks };
 }
@@ -24763,11 +24772,12 @@ function filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, wa
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    wsFallbacks = wsFallbacks.filter((fb) => {
+    const filtered = wsFallbacks.filter((fb) => {
       const ok = allowedPool.has(getModelBaseKey(fb));
       if (!ok) warnings.push(`Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`);
       return ok;
     });
+    wsFallbacks = filtered.length > 0 ? filtered : void 0;
   }
   return { wsModel, wsFallbacks };
 }
@@ -24780,6 +24790,7 @@ function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, 
   const userFallbacks = validateModelList(userCustom?.fallbacks, `user.customRoles.${name}.fallbacks`, warnings, strictModelPolicy);
   const baseUserModel = userModel ?? userParentModel;
   const baseUserFallbacks = userFallbacks ?? [...userParentFallbacks];
+  const userParentVariant = combineModelAndVariant(userParentModel, userParentRole?.variant).variant;
   const allowedPool = /* @__PURE__ */ new Set([
     ...userPoolByRole.get(baseRole) ?? [],
     ...buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks)
@@ -24789,15 +24800,15 @@ function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, 
   if (strictModelPolicy && !allowWorkspaceModelExpansion) {
     ({ wsModel, wsFallbacks } = filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings));
   }
-  return { userModel, baseUserModel, baseUserFallbacks, wsModel, wsFallbacks };
+  return { userModel, baseUserModel, baseUserFallbacks, userParentVariant, wsModel, wsFallbacks };
 }
-function resolveCustomRoleVariant(userCustom, wsCustom, models, parent) {
+function resolveCustomRoleVariant(userCustom, wsCustom, models) {
   let explicitVariant;
   if (wsCustom?.variant !== void 0) explicitVariant = wsCustom.variant;
   else if (models.wsModel !== void 0) explicitVariant = void 0;
   else if (userCustom?.variant !== void 0) explicitVariant = userCustom.variant;
   else if (models.userModel !== void 0) explicitVariant = void 0;
-  else explicitVariant = parent.variant;
+  else explicitVariant = models.userParentVariant;
   return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
 }
 function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase) {
@@ -24848,7 +24859,7 @@ function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictMo
     allowWorkspaceModelExpansion,
     warnings
   );
-  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
+  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models);
   return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase);
 }
 function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
@@ -26545,7 +26556,7 @@ function buildAttention(tasks, liveTasks, nowMs) {
     const [x3, y3] = [a3.at ?? 0, b2.at ?? 0];
     return (a3.kind === "needs_input" || a3.kind === "stale" ? x3 - y3 : y3 - x3) || a3.taskId.localeCompare(b2.taskId);
   });
-  return sorted.slice(0, 4).map((item, i3) => ({ ...item, rank: i3 + 1 }));
+  return sorted.map((item, i3) => ({ ...item, rank: i3 + 1 }));
 }
 function buildSnapshot(opts) {
   const nowMs = opts.nowMs ?? Date.now();
@@ -26739,7 +26750,7 @@ function stableStringify(value) {
     return String(value);
   }
 }
-function diffById(prev, next, keyOf) {
+function diffById(prev, next, keyOf, normalize) {
   const prevMap = /* @__PURE__ */ new Map();
   for (const item of prev) prevMap.set(keyOf(item), item);
   const nextKeys = /* @__PURE__ */ new Set();
@@ -26748,12 +26759,16 @@ function diffById(prev, next, keyOf) {
     const key = keyOf(item);
     nextKeys.add(key);
     const before = prevMap.get(key);
-    if (before === void 0 || stableStringify(before) !== stableStringify(item)) {
+    if (before === void 0 || stableStringify(normalize ? normalize(before) : before) !== stableStringify(normalize ? normalize(item) : item)) {
       upserts.push(item);
     }
   }
   const removals = [...prevMap.keys()].filter((k3) => !nextKeys.has(k3)).sort();
   return { upserts, removals };
+}
+function withoutInstanceAge(instance) {
+  const { ageMs: _ageMs, ...stable } = instance;
+  return stable;
 }
 function emptyDeltaLike(next) {
   const taskDelta = diffById([], next.tasks, (t2) => t2.taskId);
@@ -26814,7 +26829,7 @@ function computeSnapshotDelta(prev, next) {
   }
   const taskDelta = diffById(prev.tasks ?? [], next.tasks ?? [], (t2) => t2.taskId);
   const liveDelta = diffById(prev.liveTasks ?? [], next.liveTasks ?? [], (t2) => t2.taskId);
-  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i3) => i3.instanceId);
+  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i3) => i3.instanceId, withoutInstanceAge);
   const leaseDelta = diffById(prev.leases ?? [], next.leases ?? [], leaseKey);
   const wsDelta = diffById(prev.workspaces ?? [], next.workspaces ?? [], (w3) => w3.workspaceId);
   const batchDelta = diffById(prev.batches ?? [], next.batches ?? [], (b2) => b2.batchId);
@@ -28632,11 +28647,8 @@ function createRouterContext(deps) {
     if (via.found && isRecord2(via.value)) return filterSnapshot(via.value);
     const watcher = getWatcher();
     if (watcher) {
-      const current = findMethod(watcher, ["getSnapshot", "currentSnapshot"]);
-      if (current) {
-        const v3 = current();
-        if (isRecord2(v3)) return filterSnapshot(v3);
-      }
+      const viaWatcher = await callFirstDefinedFn([watcher], ["getFreshSnapshot", "getSnapshot", "currentSnapshot"], []);
+      if (isRecord2(viaWatcher.value)) return filterSnapshot(viaWatcher.value);
       const refreshed = await callFirstDefinedFn([watcher], ["refresh", "rebuild"], []);
       if (isRecord2(refreshed.value)) return filterSnapshot(refreshed.value);
     }
@@ -29060,6 +29072,7 @@ var T2_KEYS = /* @__PURE__ */ new Set([
   "filepath",
   "filepaths",
   "fileschanged",
+  "touchedfiles",
   "changedfiles",
   "configpaths",
   "configpath",
@@ -29133,8 +29146,9 @@ function processValue(value, parentNorm, includeT2, depth, seen) {
     const out = {};
     for (const [key, child] of Object.entries(record2)) {
       const norm = normalizeKey2(key);
+      const tokenOutput = parentNorm === "tokens" && norm === "output" && (child === null || typeof child === "number" && Number.isFinite(child));
       if (isT4Key(norm, parentNorm)) continue;
-      if (isT3Key(norm)) continue;
+      if (isT3Key(norm) && !tokenOutput) continue;
       if (!includeT2 && T2_KEYS.has(norm)) continue;
       const processed = processValue(child, norm, includeT2, depth + 1, seen);
       if (processed !== void 0) out[key] = processed;
@@ -29249,6 +29263,7 @@ function applyExportScopeFilter(snapshot, scope) {
       return true;
     },
     (item, m3) => {
+      if (batch && m3.batchId !== batch) return false;
       if (ws && (item.workspaceId ?? m3.workspaceId) !== ws) return false;
       if (instance && m3.instanceId !== instance) return false;
       if (role && item.role !== role) return false;
@@ -30457,18 +30472,14 @@ function parseLastEventId(value) {
   return null;
 }
 function stripVolatile(snapshot) {
-  const { seq: _seq, asOf: _asOf, resync: _resync, sources, ...rest } = snapshot;
-  if (!sources || typeof sources !== "object") return rest;
-  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a3, ...stable } = sources;
-  return Object.keys(stable).length > 0 ? { ...rest, sources: stable } : rest;
+  const { seq: _seq, asOf: _asOf, resync: _resync, sources, instances, ...rest } = snapshot;
+  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a3, ...stable } = sources && typeof sources === "object" ? sources : {};
+  const base = instances ? { ...rest, instances: instances.map(({ ageMs: _ageMs, ...inst }) => inst) } : rest;
+  return Object.keys(stable).length > 0 ? { ...base, sources: stable } : base;
 }
 function createSnapshotWatcher(opts) {
-  if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) {
-    throw new Error("dataDir is required");
-  }
-  if (typeof opts.buildFn !== "function") {
-    throw new Error("buildFn is required");
-  }
+  if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) throw new Error("dataDir is required");
+  if (typeof opts.buildFn !== "function") throw new Error("buildFn is required");
   const dataDir = opts.dataDir;
   const maxClients = Math.max(1, Math.trunc(opts.maxClients ?? WATCHER_MAX_CLIENTS));
   const debounceMs = Math.max(0, opts.debounceMs ?? WATCHER_DEBOUNCE_MS);
@@ -30492,6 +30503,8 @@ function createSnapshotWatcher(opts) {
   let heartbeatTimer = null;
   let refreshInFlight = null;
   let refreshQueued = false;
+  let dirty = false;
+  let lastRefreshAt = 0;
   const endResponse = (res) => {
     try {
       if (typeof res.destroy === "function") {
@@ -30651,6 +30664,8 @@ data: ${data}
   };
   async function refreshOnce() {
     if (closed) return current;
+    ensureWatches();
+    dirty = false;
     let built;
     try {
       built = await opts.buildFn();
@@ -30658,6 +30673,7 @@ data: ${data}
       return current;
     }
     if (!built || typeof built !== "object") return current;
+    lastRefreshAt = now();
     if (!current) {
       seqCounter = Math.max(seqCounter, built.seq && built.seq > 0 ? built.seq : seqCounter + 1);
       current = { ...built, seq: seqCounter };
@@ -30732,7 +30748,7 @@ data: ${data}
       if (typeof maxWaitTimer.unref === "function") maxWaitTimer.unref();
     }
   };
-  let batchesWatched = false;
+  const dirsWatched = { runs: false, locks: false, batches: false };
   const watchDir = (dir) => {
     try {
       const handle = fs21.watch(dir, { persistent: false }, onFsEvent);
@@ -30748,11 +30764,16 @@ data: ${data}
     if (closed) return;
     const name = filename ? String(filename) : "";
     if (name.endsWith(".tmp") || name.includes(".tmp.") || name.endsWith(".lock")) return;
-    if (name === "batches" && !batchesWatched) batchesWatched = watchDir(path20.join(dataDir, "runs", "batches"));
+    if (name === "batches" && !dirsWatched.batches) dirsWatched.batches = watchDir(path20.join(dataDir, "runs", "batches"));
+    dirty = true;
     scheduleRefresh();
   };
-  for (const dir of [path20.join(dataDir, "runs"), path20.join(dataDir, "locks")]) watchDir(dir);
-  batchesWatched = watchDir(path20.join(dataDir, "runs", "batches"));
+  const ensureWatches = () => {
+    if (!dirsWatched.runs) dirsWatched.runs = watchDir(path20.join(dataDir, "runs"));
+    if (!dirsWatched.locks) dirsWatched.locks = watchDir(path20.join(dataDir, "locks"));
+    if (!dirsWatched.batches) dirsWatched.batches = watchDir(path20.join(dataDir, "runs", "batches"));
+  };
+  ensureWatches();
   const setSseHeaders = (res) => {
     try {
       res.statusCode = 200;
@@ -30894,6 +30915,10 @@ data: ${JSON.stringify({ ...snapshot, resync: true })}
     listeners.clear();
     ring.clear();
   };
+  const getFreshSnapshot = async () => {
+    if (!closed && (!current || dirty || now() - lastRefreshAt >= sweepMs)) await refresh();
+    return current;
+  };
   const connect = async (a3, b2, opts2) => a3 && typeof a3 === "object" && "headers" in a3 ? handleSseRequest(a3, b2, opts2) : handleConnection(a3, { ...b2 ?? {}, ...opts2 ?? {} });
   return {
     handleSseRequest,
@@ -30906,6 +30931,7 @@ data: ${JSON.stringify({ ...snapshot, resync: true })}
     refresh,
     rebuild: refresh,
     getSnapshot: () => current,
+    getFreshSnapshot,
     currentSnapshot: () => current,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -30980,6 +31006,7 @@ function parseControlCenterArgs(argv) {
         break;
       case "--workspace":
         [v3, ni] = take(flag, inline, i3);
+        if (!v3.trim()) throw new Error("Flag --workspace requires a non-empty value");
         out.workspaces.push(v3);
         i3 = ni;
         break;
@@ -31084,19 +31111,39 @@ function readJsonFile(p3) {
     return null;
   }
 }
+var CC_BIN_RE = /^(?:control-center\.mjs|aom-control-center)$/i;
+var NODE_VAL_FLAGS = /* @__PURE__ */ new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--max-old-space-size", "--title", "--openssl-config", "--redirect-warnings", "--cpu-prof-dir", "--heap-prof-dir"]);
+function isControlCenterArgv(argv) {
+  const tokens = argv.map((t2) => t2.trim()).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const strip = (s3) => path21.basename(s3).replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
+  const exe = strip(tokens[0]);
+  if (CC_BIN_RE.test(exe)) return true;
+  if (exe !== "node" && exe !== "nodejs") return false;
+  for (let i3 = 1; i3 < tokens.length; i3++) {
+    const tok = tokens[i3];
+    if (/^(?:-[ep]|--eval(?:=|$)|--print(?:=|$))/.test(tok)) return false;
+    if (NODE_VAL_FLAGS.has(tok)) {
+      i3++;
+      continue;
+    }
+    if (!tok.startsWith("-")) return CC_BIN_RE.test(strip(tok));
+  }
+  return false;
+}
 function checkControlCenterCmdline(pid) {
   if (process.platform === "win32") return "unverifiable";
   if (process.platform === "linux") {
     try {
-      const raw = fs22.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
+      const raw = fs22.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      if (raw.trim()) return isControlCenterArgv(raw.split("\0")) ? "confirmed" : "different_process";
     } catch {
     }
   }
   try {
     const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1e3 });
     const out = res.stdout ?? "";
-    if (res.status === 0 && out.trim()) return out.includes("control-center.mjs") ? "confirmed" : "different_process";
+    if (res.status === 0 && out.trim()) return isControlCenterArgv(out.trim().split(/\s+/)) ? "confirmed" : "different_process";
   } catch {
   }
   return "unverifiable";
@@ -31140,8 +31187,9 @@ function createDerivedAuthorizer(getRecords) {
   const idForPath = (candidate) => {
     if (typeof candidate !== "string" || !candidate.trim()) return null;
     try {
-      for (const root of roots()) if (isPathInsideDir(candidate, root)) return buildWorkspaceId(resolveCanonicalPath(root));
-      return buildWorkspaceId(resolveCanonicalPath(candidate));
+      const matches = roots().filter((root) => isPathInsideDir(candidate, root)).map((root) => resolveCanonicalPath(root));
+      const best = matches.sort((a3, b2) => b2.length - a3.length)[0];
+      return buildWorkspaceId(best ?? resolveCanonicalPath(candidate));
     } catch {
       return null;
     }
@@ -31490,8 +31538,15 @@ async function main(argv = process.argv.slice(2), runtime = {}) {
     return 1;
   }
 }
-var entryPath = process.argv[1] ? path21.resolve(process.argv[1]) : "";
-var isMain = entryPath.length > 0 && path21.resolve(entryPath) === path21.resolve(fileURLToPath2(import.meta.url));
+function isMainEntry(entryPath, modulePath) {
+  if (!entryPath) return false;
+  try {
+    return fs22.realpathSync(entryPath) === fs22.realpathSync(modulePath);
+  } catch {
+    return path21.resolve(entryPath) === path21.resolve(modulePath);
+  }
+}
+var isMain = isMainEntry(process.argv[1], fileURLToPath2(import.meta.url));
 if (isMain) void (async () => {
   const code = await main();
   if (code !== 0) process.exit(code);
@@ -31504,11 +31559,13 @@ export {
   checkControlCenterCmdline,
   cmdlineConfirmsControlCenter,
   controlCenterHelp,
+  createDerivedAuthorizer,
   main_default as default,
   discoverDataDir,
   formatControlCenterHelp,
   formatStartupBanner,
   isMain,
+  isMainEntry,
   main,
   parseArgs2 as parseArgs,
   parseControlCenterArgs,

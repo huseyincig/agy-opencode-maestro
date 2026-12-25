@@ -68,6 +68,7 @@ export interface SnapshotWatcher {
   refresh(): Promise<ControlCenterSnapshot | null>;
   rebuild(): Promise<ControlCenterSnapshot | null>;
   getSnapshot(): ControlCenterSnapshot | null;
+  getFreshSnapshot(): Promise<ControlCenterSnapshot | null>;
   currentSnapshot(): ControlCenterSnapshot | null;
   subscribe(listener: SnapshotWatcherListener): () => void;
   close(): Promise<void>;
@@ -86,19 +87,15 @@ function parseLastEventId(value: unknown): number | null {
 }
 
 function stripVolatile(snapshot: ControlCenterSnapshot): unknown {
-  const { seq: _seq, asOf: _asOf, resync: _resync, sources, ...rest } = snapshot;
-  if (!sources || typeof sources !== "object") return rest;
-  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a, ...stable } = sources;
-  return Object.keys(stable).length > 0 ? { ...rest, sources: stable } : rest;
+  const { seq: _seq, asOf: _asOf, resync: _resync, sources, instances, ...rest } = snapshot;
+  const { indexAsOf: _i, liveAsOf: _l, leasesAsOf: _a, ...stable } = (sources && typeof sources === "object" ? sources : {}) as Partial<ControlCenterSnapshot["sources"]>;
+  const base = instances ? { ...rest, instances: instances.map(({ ageMs: _ageMs, ...inst }) => inst) } : rest;
+  return Object.keys(stable).length > 0 ? { ...base, sources: stable } : base;
 }
 
 export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWatcher {
-  if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) {
-    throw new Error("dataDir is required");
-  }
-  if (typeof opts.buildFn !== "function") {
-    throw new Error("buildFn is required");
-  }
+  if (!opts || typeof opts.dataDir !== "string" || !opts.dataDir.trim()) throw new Error("dataDir is required");
+  if (typeof opts.buildFn !== "function") throw new Error("buildFn is required");
   const dataDir = opts.dataDir;
   const maxClients = Math.max(1, Math.trunc(opts.maxClients ?? WATCHER_MAX_CLIENTS));
   const debounceMs = Math.max(0, opts.debounceMs ?? WATCHER_DEBOUNCE_MS);
@@ -122,7 +119,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let refreshInFlight: Promise<ControlCenterSnapshot | null> | null = null;
-  let refreshQueued = false;
+  let refreshQueued = false; let dirty = false; let lastRefreshAt = 0;
 
   const endResponse = (res: ServerResponse): void => {
     try {
@@ -260,14 +257,14 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
   };
 
   async function refreshOnce(): Promise<ControlCenterSnapshot | null> {
-    if (closed) return current;
+    if (closed) return current; ensureWatches(); dirty = false;
     let built: ControlCenterSnapshot;
     try {
       built = await opts.buildFn();
     } catch {
       return current;
     }
-    if (!built || typeof built !== "object") return current;
+    if (!built || typeof built !== "object") return current; lastRefreshAt = now();
     if (!current) {
       seqCounter = Math.max(seqCounter, built.seq && built.seq > 0 ? built.seq : seqCounter + 1);
       current = { ...built, seq: seqCounter };
@@ -336,24 +333,27 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     }
   };
 
-  let batchesWatched = false;
+  const dirsWatched = { runs: false, locks: false, batches: false };
   const watchDir = (dir: string): boolean => {
     try {
       const handle = fs.watch(dir, { persistent: false }, onFsEvent);
       handle.on("error", () => { /* sweep remains authoritative */ });
-      handles.push(handle);
-      return true;
+      handles.push(handle); return true;
     } catch { return false; }
   };
   const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
     if (closed) return;
     const name = filename ? String(filename) : "";
     if (name.endsWith(".tmp") || name.includes(".tmp.") || name.endsWith(".lock")) return;
-    if (name === "batches" && !batchesWatched) batchesWatched = watchDir(path.join(dataDir, "runs", "batches"));
-    scheduleRefresh();
+    if (name === "batches" && !dirsWatched.batches) dirsWatched.batches = watchDir(path.join(dataDir, "runs", "batches"));
+    dirty = true; scheduleRefresh();
   };
-  for (const dir of [path.join(dataDir, "runs"), path.join(dataDir, "locks")]) watchDir(dir);
-  batchesWatched = watchDir(path.join(dataDir, "runs", "batches"));
+  const ensureWatches = (): void => {
+    if (!dirsWatched.runs) dirsWatched.runs = watchDir(path.join(dataDir, "runs"));
+    if (!dirsWatched.locks) dirsWatched.locks = watchDir(path.join(dataDir, "locks"));
+    if (!dirsWatched.batches) dirsWatched.batches = watchDir(path.join(dataDir, "runs", "batches"));
+  };
+  ensureWatches();
 
   const setSseHeaders = (res: ServerResponse): void => {
     try { res.statusCode = 200; } catch { /* ignore */ }
@@ -467,6 +467,10 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     ring.clear();
   };
 
+  const getFreshSnapshot = async (): Promise<ControlCenterSnapshot | null> => {
+    if (!closed && (!current || dirty || now() - lastRefreshAt >= sweepMs)) await refresh();
+    return current;
+  };
   const connect = async (a: ServerResponse | IncomingMessage, b?: ServerResponse | SseConnectOptions, opts?: SseConnectOptions): Promise<boolean> =>
     a && typeof a === "object" && "headers" in a ? handleSseRequest(a as IncomingMessage, b as ServerResponse, opts)
       : handleConnection(a as ServerResponse, { ...((b as SseConnectOptions | undefined) ?? {}), ...(opts ?? {}) });
@@ -481,6 +485,7 @@ export function createSnapshotWatcher(opts: SnapshotWatcherOptions): SnapshotWat
     refresh,
     rebuild: refresh,
     getSnapshot: () => current,
+    getFreshSnapshot,
     currentSnapshot: () => current,
     subscribe: (listener) => {
       listeners.add(listener);

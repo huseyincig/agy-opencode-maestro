@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readonlyGitEnv } from "./git-env.js";
+import { globPatternsOverlap, hasConservativeGlobSyntax } from "./lock-glob-overlap.js";
 import { matchesGlobPattern } from "./roles.js";
 import { isPathInsideDir, resolveCanonicalPath } from "./security.js";
 
@@ -37,8 +38,10 @@ function validateScopePattern(raw: string): string | null {
   return clean;
 }
 
+const GLOB_WILDCARD_RE = /[*?{}\[\]()]/;
+
 function hasWildcard(pattern: string): boolean {
-  return pattern.includes("*") || pattern.includes("?");
+  return GLOB_WILDCARD_RE.test(pattern);
 }
 
 function canonicalizeWildcardPrefix(clean: string, baseDir: string, raw?: string): string {
@@ -97,7 +100,7 @@ function isWholeDirScope(scopes: string[]): boolean {
 }
 
 function literalPrefixDir(pattern: string): string {
-  const idx = pattern.search(/[*?]/);
+  const idx = pattern.search(GLOB_WILDCARD_RE);
   if (idx === -1) return pattern;
   const before = pattern.slice(0, idx);
   const slash = before.lastIndexOf("/");
@@ -114,31 +117,28 @@ function extractFixedExtension(pattern: string): string | null {
 }
 
 function literalVsGlobConflict(literal: string, glob: string): boolean {
-  if (matchesGlobPattern(literal, glob)) return true;
-  const prefix = literalPrefixDir(glob);
-  // Conflict only if literal is an ancestor directory containing the glob
-  return prefix !== "" && prefix.startsWith(`${literal}/`);
+  // Conflict if the literal matches the glob or is an ancestor directory containing a match.
+  return globPatternsOverlap(literal, glob) || globPatternsOverlap(`${literal}/**`, glob);
 }
 
 function bothGlobsConflict(a: string, b: string): boolean {
-  // A02: Disjoint fixed extensions (e.g. src/*.ts vs src/*.md) cannot match the same file
-  const extA = extractFixedExtension(a);
-  const extB = extractFixedExtension(b);
-  if (extA && extB && extA !== extB) {
-    return false;
+  if (!hasConservativeGlobSyntax(a) && !hasConservativeGlobSyntax(b)) {
+    // A02: Disjoint fixed extensions (e.g. src/*.ts vs src/*.md) cannot match the same file
+    const extA = extractFixedExtension(a);
+    const extB = extractFixedExtension(b);
+    if (extA && extB && extA !== extB) {
+      return false;
+    }
   }
-  const prefA = literalPrefixDir(a);
-  const prefB = literalPrefixDir(b);
-  if (!prefA || !prefB) return true;
-  return prefA.startsWith(prefB) || prefB.startsWith(prefA);
+  return globPatternsOverlap(a, b);
 }
 
 function singlePatternsConflict(rawA: string, rawB: string): boolean {
   const a = normalizeLockCompareKey(normalizeScopePattern(rawA));
   const b = normalizeLockCompareKey(normalizeScopePattern(rawB));
   if (a === b) return true;
-  const aHasWild = /[*?]/.test(a);
-  const bHasWild = /[*?]/.test(b);
+  const aHasWild = hasWildcard(a);
+  const bHasWild = hasWildcard(b);
 
   if (!aHasWild && !bHasWild) {
     return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
@@ -456,6 +456,7 @@ export class FileOwnershipLockManager {
       const onAbort = () => {
         this.removeWaiter(lockRoot, waiter);
         reject(signal?.reason ?? new Error("Aborted while waiting for file-ownership lock"));
+        this.drainAll();
       };
 
       signal?.addEventListener("abort", onAbort, { once: true });

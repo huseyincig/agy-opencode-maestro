@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-25
+
+Live-telemetry reliability fixes, blind cross-family audit and architect/sentinel review hardening, and top-of-page Installation onboarding (`1,114/1,114` tests across `123` suites).
+
+### Fixed
+
+- **Segment-wise glob overlap for file ownership locks (`src/lock-glob-overlap.ts`, `src/locks.ts`):** Replaced coarse substring/prefix checks with a bounded dynamic-programming segment matcher (`**` across path segments, character-level DP for `*`/`?`, conservative fallback for extglob/brace/character-class syntax), eliminating false lock contention on disjoint multi-segment globs (e.g. `mcps/*/skills/**/*.md` vs. `mcps/oc-krita/src/**`); queued waiters now drain downstream waiters when an earlier waiter aborts.
+- **Empty-value and `$VAR` env-prefixed verification canonicalization (`src/structured-verification.ts`):** Recognized empty assignments (`OPENCODE_PASSWORD= npx vitest ...`) and `$VAR`/`${VAR}` values (`FOO=$BAR npm test`), expanded `TEST_EXECUTION_OUTPUT_RE` (`FAILED`, `failing`, `# fail`/`# pass`, `not ok`), and preserved `isSuite` guards before Node exit-9 probe shortcuts.
+- **Verification repair and command symbol fidelity (`src/structured.ts`, `src/runner/verification-repair.ts`):** Hardened narrative-veto handling during repair and preserved unbounded command symbols across clone/merge paths.
+- **Trailing `Step interrupted` recovery & bounded `outputContract` tail scanning (`src/runner/output.ts`, `src/output-contract.ts`, `src/roles/instructions.ts`):** Recovered from trailing `Step interrupted` artifacts after clean `finish: "stop"` completions without masking empty or non-stop interrupted turns; scanned the last 64 KB for fenced JSON output contracts and added concise schema-skeleton guidance.
+- **Multi-owner OpenCode daemon state registry (`src/opencode/daemon-state.ts`, `src/opencode/daemon.ts`):** Replaced a single shared `daemon.json` with per-owner `daemons/daemon-<ownerPid>.json` records and a startup orphan sweep so one process cannot clobber another's daemon state.
+- **Batch, lock, cancellation, progress, and reviewer diff lifecycle:** Reconciled async batch manifests through `queued -> planned -> running` (`src/runner/async-batch-manifest.ts`); made batch `hardCapMs` preserve `stallThresholdMs` watchdogs when items omit `timeoutMs` (`src/batch.ts`, `src/runner/exec-context.ts`, `src/runner/types.ts`); reclaimed 0-byte/unparseable lock files as stale (`src/run-log-lock.ts`); emitted collaboration notifications on `needs_input` cancellation (`src/runner/session-control.ts`); made `aom_wait_tasks` progress ticks monotonic (`src/mcp/task-tools.ts`); and reported excluded untracked files in reviewer diff headers (`src/runner/reviewer-diff.ts`).
+- **Control Center freshness, scoping, and rendering:** Resolved `isMain` for symlinked `aom-control-center` via `realpathSync` fallback and rejected blank `--workspace` values (`src/control-center/main.ts`); suppressed `instances[].ageMs` delta noise, retried watches on missing directories, and added `lastRefreshAt` + `dirty` idle-cache freshness (`src/control-center/snapshot/watcher.ts`, `diff.ts`, `router-helpers.ts`); showed the full pre-scope ranked Attention list (`src/control-center/snapshot/build.ts`); resolved longest-matching workspace roots (`src/control-center/security/project.ts`); handled numeric/`null` `tokens.output`, redacted `T2` `touchedFiles`, and enforced strict `batchId` export filtering (`src/control-center/export/json.ts`); aligned metric dates with `finishedAt ?? updatedAt ?? startedAt` (`src/control-center/metrics/aggregate.ts`); and bracketed IPv6 URLs (`src/control-center/server.ts`).
+
+### Security
+
+- **Verification anti-gaming hardening (`src/structured-verification.ts`):** Rejected no-op flags (`--version`, `--help`, `--list`, `--collect-only`, `--show-config`/`--showconfig`, `go test -list`, tool-scoped `-v`) across test/typecheck/lint/build, applied full shell unquoting with fail-closed rejection of `$'...'` ANSI-C quoting and unquoted redirects/command substitutions, and tracked `test:<name>` scripts under separate non-suite keys.
+- **Hardened `SHELL_SAFETY_DENY_PATTERNS` (`src/roles/definitions.ts`):** Added env/path-resilient `*rg *--pre*`, `*rg *--hostname-bin*`, `*git *--output*`, and `*git * -o*` (preserving `git log --oneline`), plus bash process-substitution patterns `*<(*` / `*>(*`.
+- **Workspace config precedence & reviewer diff protection (`src/config/resolve.ts`):** Ensured rejected workspace fallbacks preserve user fallbacks and custom roles inherit user parent variants; `isBlanketDiffExcludePattern` now blocks wildmatch character-class (`[...]`) / extglob patterns that could hide `.agy-opencode.json`.
+- **Post-completion boundary audit & worktree retention (`src/runner/session-turn.ts`, `src/runner/turn-helpers.ts`, `src/runner/execution-finalize.ts`):** Never wipes a confirmed `boundaryViolation` on bare `postSignal.aborted`, audits known `currentTurnFiles` on timeout/catch fallbacks, and preserves `working-tree` worktrees on boundary/audit errors.
+- **Strict argv-token cmdline matching (`src/control-center/main.ts`, `src/control-center-launcher.ts`):** `checkControlCenterCmdline` now matches argv basenames strictly, rejecting unrelated `node -e` / `-p` argument mentions while handling separate-value Node flags accurately.
+
+### Changed
+
+- **Installation-first `README.md`:** Reordered the repository page so `📦 Installation` appears immediately after the intro ahead of highlights and verification evidence, with a matching top navigation bar and `Verification & Live Acceptance` placed directly before `Validation & Testing`.
+
 ## [0.5.6] - 2026-12-24
 
 Antigravity Marketplace manifest alignment (`1,028/1,028` tests across `117` suites).
@@ -471,7 +497,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.3...v0.5.4

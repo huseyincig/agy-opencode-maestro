@@ -231,7 +231,8 @@ function readLockSnapshot(lockPath: string): LockSnapshot | null {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return null;
     const raw = fs.readFileSync(fd, "utf8");
-    const parsed = JSON.parse(raw) as { token?: unknown; pid?: unknown; pidStartTime?: unknown; ts?: unknown };
+    let parsed: { token?: unknown; pid?: unknown; pidStartTime?: unknown; ts?: unknown };
+    try { parsed = (JSON.parse(raw) ?? {}) as typeof parsed; } catch { parsed = { ts: st.mtimeMs }; }
     return {
       raw,
       token: typeof parsed.token === "string" ? parsed.token : "",

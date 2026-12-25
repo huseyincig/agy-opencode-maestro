@@ -21,7 +21,8 @@ interface ExtractionAccumulator {
   tokens: TokenUsage; costUsd: number; lastAssistantText: string; toolCallsFromMessages: number;
   successfulToolCalls: number;
   seenToolCallIds: Set<string>; seenSuccessfulToolCallIds: Set<string>;
-  assistantError?: string; recoveredErrors: string[]; actualModelUsed?: string; lastFinishReason?: string;
+  assistantError?: string; recoveredErrors: string[]; cleanTextCompletion: boolean;
+  actualModelUsed?: string; lastFinishReason?: string;
   skillsUsed: Set<string>; touchedPaths: Set<string>; verifiedCommands: VerifiedCommandRecord[];
   tokenPresenceTracker: TokenPresenceTracker;
 }
@@ -87,10 +88,10 @@ function accumulateAssistantMeta(
   accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens, acc.tokenPresenceTracker);
   const cost = info.cost ?? msg.cost;
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
-  const assistantError = readAssistantError(info);
-  if (assistantError !== undefined) acc.assistantError = assistantError;
-  const finish = typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
-  if (finish) acc.lastFinishReason = finish;
+}
+
+function readFinishReason(info: Record<string, unknown>, msg: Record<string, unknown>): string {
+  return typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
 }
 
 function readToolStatus(state: Record<string, unknown>, part: Record<string, unknown>): string {
@@ -302,22 +303,48 @@ function extractTextChunks(msg: Record<string, unknown>, acc: ExtractionAccumula
   return chunks;
 }
 
+const STEP_INTERRUPTED_ERROR_RE = /step interrupted|"type"\s*:\s*"aborted"/i;
+
 function processAssistantMessage(msg: Record<string, unknown>, acc: ExtractionAccumulator): void {
   const info = getMessageInfo(msg);
   const role = String(info.role ?? msg.type ?? "").toLowerCase();
   if (role !== "assistant") return;
   const toolsBefore = acc.toolCallsFromMessages;
   const stepError = readAssistantError(info);
-  acc.lastFinishReason = undefined;
+  const finish = readFinishReason(info, msg);
+  const hadCleanTextCompletion = acc.cleanTextCompletion;
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
   const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
+  const cleanTextStop = joined.length > 0 && finish.toLowerCase() === "stop";
+  const isStepInterrupted = stepError !== undefined && STEP_INTERRUPTED_ERROR_RE.test(stepError);
+  // A Step interrupted artifact before/after a clean finish=stop response must not fail the turn;
+  // empty or non-stop aborted turns still keep their terminal error.
+  const recoverInterrupt = isStepInterrupted && (hadCleanTextCompletion || cleanTextStop);
+  const preserveCompletedText = hadCleanTextCompletion && isStepInterrupted && !cleanTextStop;
+  if (stepError !== undefined) {
+    if (recoverInterrupt) {
+      acc.recoveredErrors.push(stepError);
+      if (cleanTextStop && acc.assistantError !== undefined) {
+        acc.recoveredErrors.push(acc.assistantError);
+        acc.assistantError = undefined;
+      }
+    } else {
+      acc.assistantError = stepError;
+      acc.cleanTextCompletion = false;
+    }
+  }
   // AOM-01: Clear an earlier intermediate step error once a later assistant step succeeds with real progress.
   if (stepError === undefined && acc.assistantError !== undefined && producedProgress) {
     acc.recoveredErrors.push(acc.assistantError);
     acc.assistantError = undefined;
   }
-  if (joined) acc.lastAssistantText = joined;
+  if (!preserveCompletedText) {
+    acc.lastFinishReason = undefined;
+    if (finish) acc.lastFinishReason = finish;
+  }
+  if (joined && !preserveCompletedText) acc.lastAssistantText = joined;
+  if (!preserveCompletedText) acc.cleanTextCompletion = acc.assistantError === undefined && cleanTextStop;
 }
 
 function createExtractionAccumulator(): ExtractionAccumulator {
@@ -331,6 +358,7 @@ function createExtractionAccumulator(): ExtractionAccumulator {
     seenSuccessfulToolCallIds: new Set<string>(),
     assistantError: undefined,
     recoveredErrors: [],
+    cleanTextCompletion: false,
     actualModelUsed: undefined,
     skillsUsed: new Set<string>(),
     touchedPaths: new Set<string>(),

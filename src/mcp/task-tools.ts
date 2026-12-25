@@ -53,11 +53,11 @@ function createProgressNotifier(extra: ToolExtra) {
   const progressToken = extra._meta?.progressToken;
   if (progressToken === undefined || typeof extra.sendNotification !== "function") return undefined;
   const sendNotification = extra.sendNotification;
-  const token = progressToken;
+  let ticks = 0;
   return ({ completed, total, message }: { completed: number; total: number; message: string }) => {
     void sendNotification({
       method: "notifications/progress",
-      params: { progressToken: token, progress: completed, total, message },
+      params: { progressToken, progress: ++ticks, message: `[${completed}/${total}] ${message}` },
     }).catch(() => undefined);
   };
 }

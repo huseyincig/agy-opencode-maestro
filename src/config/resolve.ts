@@ -25,9 +25,18 @@ export function loadEffectiveConfig(opts: {
   return resolveEffectiveConfigFromFiles(userCfg, wsCfg, warnings);
 }
 
+function wildmatchHidesConfig(pattern: string): boolean {
+  if (/[?*+@!]\(/.test(pattern)) return true;
+  const map = (m: string, cls?: string): string => cls !== undefined ? `[${cls.startsWith("!") ? `^${cls.slice(1)}` : cls}]`
+    : m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : m === "?" ? "[^/]" : `\\${m}`;
+  const src = pattern.replace(/\[([^\]]*)\]|\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, map);
+  try { return new RegExp(`^${src}$`).test(".agy-opencode.json"); } catch { return true; }
+}
+
 export function isBlanketDiffExcludePattern(raw: string): boolean {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!normalized || normalized === "." || normalized === "*") return true;
+  if (wildmatchHidesConfig(normalized)) return true;
   const parts = normalized.split("/").filter(Boolean);
   return parts.length > 0 && normalized.replace(/[*?./]/g, "") === "" && normalized !== "*/*";
 }
@@ -35,9 +44,7 @@ export function isBlanketDiffExcludePattern(raw: string): boolean {
 function warnUserOnlyWorkspaceKeys(wsCfg: ConfigFile, warnings: string[]): void {
   for (const key of USER_ONLY_GLOBAL_KEYS) {
     if (wsCfg.global?.[key] !== undefined) {
-      warnings.push(
-        `Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`,
-      );
+      warnings.push(`Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`);
     }
   }
 }
@@ -47,9 +54,7 @@ function resolveMaxConcurrency(userCfg: ConfigFile, wsCfg: ConfigFile, warnings:
   if (typeof wsCfg.global?.maxConcurrency !== "number") return maxConcurrency;
   const wsConcurrency = clampConcurrency(wsCfg.global.maxConcurrency);
   if (wsConcurrency > maxConcurrency) {
-    warnings.push(
-      `Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`,
-    );
+    warnings.push(`Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`);
     return maxConcurrency;
   }
   return wsConcurrency;
@@ -110,9 +115,7 @@ function resolveDiffExcludePaths(userCfg: ConfigFile, wsCfg: ConfigFile, warning
   const wsDiffExcludePaths: string[] = [];
   for (const pattern of wsCfg.global?.diffExcludePaths ?? []) {
     if (isBlanketDiffExcludePattern(pattern)) {
-      warnings.push(
-        `Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`,
-      );
+      warnings.push(`Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`);
       continue;
     }
     wsDiffExcludePaths.push(pattern);
@@ -236,15 +239,12 @@ function filterWorkspaceBuiltinModels(
     wsModel = undefined;
   }
   if (wsFallbacks !== undefined && wsFallbacks.length > 0) {
-    const filtered: string[] = [];
-    for (const fb of wsFallbacks) {
-      if (userAuthorizedPool.has(getModelBaseKey(fb))) {
-        filtered.push(fb);
-      } else {
-        warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
-      }
-    }
-    wsFallbacks = filtered;
+    const filtered = wsFallbacks.filter((fb) => {
+      const ok = userAuthorizedPool.has(getModelBaseKey(fb));
+      if (!ok) warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
+      return ok;
+    });
+    wsFallbacks = filtered.length > 0 ? filtered : undefined;
   }
   return { wsModel, wsFallbacks };
 }
@@ -352,11 +352,12 @@ function filterWorkspaceCustomModels(
     wsModel = undefined;
   }
   if (wsFallbacks !== undefined && wsFallbacks.length > 0) {
-    wsFallbacks = wsFallbacks.filter((fb) => {
+    const filtered = wsFallbacks.filter((fb) => {
       const ok = allowedPool.has(getModelBaseKey(fb));
       if (!ok) warnings.push(`Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`);
       return ok;
     });
+    wsFallbacks = filtered.length > 0 ? filtered : undefined;
   }
   return { wsModel, wsFallbacks };
 }
@@ -378,6 +379,7 @@ function resolveCustomRoleModels(
   const userFallbacks = validateModelList(userCustom?.fallbacks, `user.customRoles.${name}.fallbacks`, warnings, strictModelPolicy);
   const baseUserModel = userModel ?? userParentModel;
   const baseUserFallbacks = userFallbacks ?? [...userParentFallbacks];
+  const userParentVariant = combineModelAndVariant(userParentModel, userParentRole?.variant).variant;
   const allowedPool = new Set([
     ...(userPoolByRole.get(baseRole) ?? []),
     ...buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks),
@@ -387,19 +389,19 @@ function resolveCustomRoleModels(
   if (strictModelPolicy && !allowWorkspaceModelExpansion) {
     ({ wsModel, wsFallbacks } = filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings));
   }
-  return { userModel, baseUserModel, baseUserFallbacks, wsModel, wsFallbacks };
+  return { userModel, baseUserModel, baseUserFallbacks, userParentVariant, wsModel, wsFallbacks };
 }
 
 function resolveCustomRoleVariant(
   userCustom: CustomRoleConfigOverride | undefined, wsCustom: CustomRoleConfigOverride | undefined,
-  models: ReturnType<typeof resolveCustomRoleModels>, parent: EffectiveRoleConfig,
+  models: ReturnType<typeof resolveCustomRoleModels>,
 ): { model: string; variant: string | null } {
   let explicitVariant: string | null | undefined;
   if (wsCustom?.variant !== undefined) explicitVariant = wsCustom.variant;
   else if (models.wsModel !== undefined) explicitVariant = undefined;
   else if (userCustom?.variant !== undefined) explicitVariant = userCustom.variant;
   else if (models.userModel !== undefined) explicitVariant = undefined;
-  else explicitVariant = parent.variant;
+  else explicitVariant = models.userParentVariant;
   return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
 }
 
@@ -451,7 +453,7 @@ function resolveCustomRole(
     name, baseRole, userCfg, userCustom, wsCustom, userPoolByRole,
     strictModelPolicy, allowWorkspaceModelExpansion, warnings,
   );
-  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
+  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models);
   return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase);
 }
 

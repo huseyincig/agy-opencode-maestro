@@ -31,6 +31,7 @@ function diffById<T>(
   prev: readonly T[],
   next: readonly T[],
   keyOf: (item: T) => string,
+  normalize?: (item: T) => unknown,
 ): { upserts: T[]; removals: string[] } {
   const prevMap = new Map<string, T>();
   for (const item of prev) prevMap.set(keyOf(item), item);
@@ -40,12 +41,17 @@ function diffById<T>(
     const key = keyOf(item);
     nextKeys.add(key);
     const before = prevMap.get(key);
-    if (before === undefined || stableStringify(before) !== stableStringify(item)) {
+    if (before === undefined || stableStringify(normalize ? normalize(before) : before) !== stableStringify(normalize ? normalize(item) : item)) {
       upserts.push(item);
     }
   }
   const removals = [...prevMap.keys()].filter((k) => !nextKeys.has(k)).sort();
   return { upserts, removals };
+}
+
+function withoutInstanceAge(instance: SnapshotInstance): unknown {
+  const { ageMs: _ageMs, ...stable } = instance;
+  return stable;
 }
 
 function emptyDeltaLike(next: ControlCenterSnapshot): Omit<SnapshotDelta, "seq" | "prevSeq" | "asOf"> {
@@ -121,7 +127,7 @@ export function computeSnapshotDelta(
   }
   const taskDelta = diffById(prev.tasks ?? [], next.tasks ?? [], (t) => t.taskId);
   const liveDelta = diffById(prev.liveTasks ?? [], next.liveTasks ?? [], (t) => t.taskId);
-  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i) => i.instanceId);
+  const instDelta = diffById(prev.instances ?? [], next.instances ?? [], (i) => i.instanceId, withoutInstanceAge);
   const leaseDelta = diffById(prev.leases ?? [], next.leases ?? [], leaseKey);
   const wsDelta = diffById(prev.workspaces ?? [], next.workspaces ?? [], (w) => w.workspaceId);
   const batchDelta = diffById(prev.batches ?? [], next.batches ?? [], (b) => b.batchId);

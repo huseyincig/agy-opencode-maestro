@@ -247,6 +247,7 @@ export async function preparePermissionsAndInstructions(ctx: ExecCtx): Promise<v
   ctx.roleInstructions = buildRoleInstructions(baseRole, {
     roleDisplayName: resolvedRole, customInstructions: roleCfg.instructions ?? undefined,
     outputFormat: input.outputFormat ?? roleCfg.outputFormat, contextFiles: ctx.validatedContextFiles,
+    ...(input.outputContract ? { outputContract: input.outputContract } : {}),
     writeScope: ctx.validatedWriteScope,
     allowedShellPatterns: isCodeWriteRole(baseRole) ? roleCfg.allowedShellPatterns : undefined,
     recommendedSkills: ctx.skillsRecommended,

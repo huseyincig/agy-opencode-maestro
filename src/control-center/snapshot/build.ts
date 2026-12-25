@@ -337,7 +337,7 @@ function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readon
     const [x, y] = [a.at ?? 0, b.at ?? 0];
     return (a.kind === "needs_input" || a.kind === "stale" ? x - y : y - x) || a.taskId.localeCompare(b.taskId);
   });
-  return sorted.slice(0, 4).map((item, i) => ({ ...item, rank: i + 1 }));
+  return sorted.map((item, i) => ({ ...item, rank: i + 1 }));
 }
 
 export function buildSnapshot(opts: BuildSnapshotOptions): ControlCenterSnapshot {

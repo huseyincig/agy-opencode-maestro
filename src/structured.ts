@@ -1,5 +1,6 @@
 import { redactText } from "./security.js";
 import {
+  attachFullVerifiedCommands,
   compactVerifiedCommand,
   isReadOnlyInspectionCommand,
   summarizeExitEvidence,
@@ -206,7 +207,11 @@ function collectFailingTests(text: string): string[] {
 }
 
 const HISTORICAL_RED_RE =
-  /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b/i;
+  /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\b(?:was|were)\s+(?:previously\s+|earlier\s+|initially\s+|originally\s+)?(?:failing|failed|broken|red)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
+const ACTIVE_FAILURE_RE =
+  /\b(?:still|remains?|remaining|unresolved|unfixed|persists?|continues?\s+to\s+fail|currently\s+failing|not\s+(?:yet\s+)?(?:fixed|resolved))\b/i;
+const RESOLVED_RECAP_RE =
+  /\b(?:fixed|resolved|repaired|corrected|addressed|now\s+(?:pass(?:es|ed|ing)?|green|ok))\b/i;
 
 function hasPassingSignal(text: string): boolean {
   return PASSED_PATTERNS.some((re) => re.test(text)) ||
@@ -224,20 +229,43 @@ function isFailureEvidenceLine(line: string): boolean {
     FAILED_PATTERNS.some((re) => re.test(line));
 }
 
+function isHistoricalRedLine(line: string): boolean {
+  return !ACTIVE_FAILURE_RE.test(line) && HISTORICAL_RED_RE.test(line);
+}
+
 function stripHistoricalRedEvidence(text: string): string {
   const lines = text.split(/\r?\n/);
+  const activeLines = new Set<number>();
+  for (let i = 0; i < lines.length; i++) {
+    if (ACTIVE_FAILURE_RE.test(lines[i] ?? "")) activeLines.add(i);
+  }
   const remove = new Set<number>();
   for (let i = 0; i < lines.length; i++) {
-    if (!HISTORICAL_RED_RE.test(lines[i] ?? "")) continue;
-    remove.add(i);
+    const markerLine = lines[i] ?? "";
+    if (!isHistoricalRedLine(markerLine)) continue;
+    const candidates = new Set<number>([i]);
     let green = -1;
     for (let j = i + 1; j < lines.length; j++) {
       if (isGreenEvidenceLine(lines[j] ?? "")) { green = j; break; }
     }
-    if (green === -1) continue;
-    for (let j = i + 1; j < green; j++) {
-      if (isFailureEvidenceLine(lines[j] ?? "")) remove.add(j);
+    if (green === -1) {
+      if (RESOLVED_RECAP_RE.test(markerLine)) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
+          candidates.add(j);
+        }
+      }
+    } else {
+      for (let j = i + 1; j < green; j++) {
+        if (isFailureEvidenceLine(lines[j] ?? "")) candidates.add(j);
+      }
+      for (let j = i - 1; j >= 0; j--) {
+        if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
+        candidates.add(j);
+      }
     }
+    if (Array.from(candidates).some((idx) => activeLines.has(idx))) continue;
+    for (const idx of candidates) remove.add(idx);
   }
   if (remove.size === 0) return text;
   return lines.filter((_, idx) => !remove.has(idx)).join("\n");
@@ -297,10 +325,15 @@ function resolveWorkerOk(
   textVerification: StructuredVerification | undefined,
   summary: ExitEvidenceSummary,
   historicalOnlyFailure = false,
+  fullyStrippedHistoricalText = false,
 ): boolean | undefined {
   if (summary.anyFailed) return false;
   const toolPass = summary.complete && summary.hasVerificationCommand;
-  if (toolPass && summary.intermediateFailures > 0 && textVerification?.ok === false && historicalOnlyFailure) return true;
+  if (toolPass && textVerification?.ok === false) {
+    const testFamilyCovered = summary.passingFamilies.includes("test");
+    if (historicalOnlyFailure && (summary.intermediateFailures > 0 || testFamilyCovered)) return true;
+    if (fullyStrippedHistoricalText && summary.intermediateFailures > 0 && testFamilyCovered) return true;
+  }
   if (toolPass && textVerification?.ok === undefined) return true;
   return textVerification?.ok;
 }
@@ -337,9 +370,10 @@ function buildVerification(
   summary: ExitEvidenceSummary,
   hasToolEvents: boolean,
   historicalOnlyFailure = false,
+  fullyStrippedHistoricalText = false,
 ): StructuredVerification {
-  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure);
-  return {
+  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure, fullyStrippedHistoricalText);
+  return attachFullVerifiedCommands({
     ...(ok !== undefined ? { ok } : {}),
     ...(textVerification?.passed !== undefined ? { passed: textVerification.passed } : {}),
     ...(textVerification?.failed !== undefined ? { failed: textVerification.failed } : {}),
@@ -349,7 +383,7 @@ function buildVerification(
     verificationEvidence: summary.evidence,
     ...(summary.intermediateFailures > 0 ? { intermediateFailures: summary.intermediateFailures } : {}),
     ...(hasToolEvents ? { verifiedCommands: selectBoundedVerifiedCommands(cmds, 30) } : {}),
-  };
+  }, cmds);
 }
 
 function buildReviewerOutput(text: string): StructuredTaskOutput | undefined {
@@ -371,8 +405,14 @@ function buildWorkerOutput(
   // verifiedByToolEvents=true only when EVERY recorded command has an observed numeric exitCode.
   const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
   const stripped = text.trim() ? stripHistoricalRedEvidence(text) : text;
-  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok !== false;
-  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure) };
+  const historicalOnlyFailure =
+    stripped !== text && parseVerifierSummaryText(stripped)?.ok === true;
+  const fullyStrippedHistoricalText = text.trim().length > 0 && stripped.trim().length === 0;
+  return {
+    verification: buildVerification(
+      textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure, fullyStrippedHistoricalText,
+    ),
+  };
 }
 
 export function extractStructuredOutput(

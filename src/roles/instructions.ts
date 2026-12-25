@@ -77,6 +77,7 @@ export function buildRoleInstructions(
   },
 ): string {
   const reviewRole = role === "architect" || role === "sentinel" || role === "vision";
+  const contractActive = Boolean(options.outputContract);
   const formatGuide: Record<OutputFormat, string> = {
     summary: "Respond with a concise executive summary followed by key evidence.",
     structured: reviewRole
@@ -94,12 +95,16 @@ export function buildRoleInstructions(
 
   const inputGuidance = isWriteRole(role)
     ? "Use `[NEEDS_INPUT]: <concise question>` on the final line ONLY when genuinely blocked from completing the assigned task by a missing requirement or material decision that only the orchestrator can resolve; never append `[NEEDS_INPUT]` to a completed report or to offer optional follow-up actions."
-    : "Report any missing access, unverified claims, ambiguities, or open questions under Gaps/Risks and finish your report rather than pausing for input.";
+    : contractActive
+      ? "Report any missing access, unverified claims, ambiguities, or open questions in the corresponding outputContract JSON fields and finish your report rather than pausing for input."
+      : "Report any missing access, unverified claims, ambiguities, or open questions under Gaps/Risks and finish your report rather than pausing for input.";
 
   const parts = [
     `[Antigravity OpenCode Maestro Worker — Role: ${roleLabel}]`,
     ROLE_PROMPTS[role],
-    `Output format: ${formatGuide[options.outputFormat]}`,
+    contractActive
+      ? "Output format: Follow the required outputContract JSON schema below. Return the requested JSON object with its declared keys only; do not substitute Markdown report sections or add extra keys."
+      : `Output format: ${formatGuide[options.outputFormat]}`,
     `Follow applicable project instructions and authorized task scope. You may load relevant native OpenCode skills via the \`skill\` tool if needed. ${inputGuidance} Keep the final response concise relative to the task, retaining decisive evidence, changed paths, verification outcomes and material limitations as applicable.`,
   ];
 
@@ -109,7 +114,9 @@ export function buildRoleInstructions(
 
   if (reviewRole) {
     parts.push(
-      "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review.",
+      contractActive
+        ? "Place actual findings inside the outputContract JSON fields permitted by the schema, using severity labels such as critical, important, minor or info where allowed. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
+        : "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review.",
     );
   }
 

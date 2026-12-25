@@ -1,5 +1,5 @@
 import { truncateSummary } from "../run-log.js";
-import { isCodeWriteRole } from "../roles.js";
+import { auditCoderDiff, auditWriterDiff, isCodeWriteRole, isWriteRole } from "../roles.js";
 import { redactText } from "../security.js";
 import { classifyErrorCategory, extractStructuredOutput } from "../structured.js";
 import type { RoleName, StructuredTaskOutput, TaskStatus, TokenUsage, VerifiedCommandRecord } from "../types.js";
@@ -9,12 +9,9 @@ import type { ManagedTask } from "./types.js";
 
 export type { PersistedTokenPresence, TokenField } from "../run-log-lock.js";
 export const TOKEN_FIELDS: readonly TokenField[] = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
-
 /** Mutable presence tracker: fields reported as numbers on at least one assistant message. */
 export type TokenPresenceTracker = Set<TokenField> | { reported: Set<TokenField> | TokenField[] };
-
 export function createTokenPresenceTracker(): TokenPresenceTracker { return new Set<TokenField>(); }
-
 export function buildTokenPresence(
   reported: ReadonlySet<TokenField> | readonly TokenField[] | TokenPresenceTracker,
 ): PersistedTokenPresence {
@@ -22,17 +19,14 @@ export function buildTokenPresence(
   const reportedSet = source instanceof Set ? source : new Set<TokenField>(source);
   return { reported: TOKEN_FIELDS.filter((f) => reportedSet.has(f)), omitted: TOKEN_FIELDS.filter((f) => !reportedSet.has(f)) };
 }
-
 export function mergeTokenPresence(a: PersistedTokenPresence | undefined, b: PersistedTokenPresence | undefined): PersistedTokenPresence | undefined {
   if (!a) return b;
   if (!b) return a;
   return buildTokenPresence(new Set<TokenField>([...a.reported, ...b.reported]));
 }
-
 // ---------------------------------------------------------------------------
 // Event payload helpers shared with the SSE turn tracker.
 // ---------------------------------------------------------------------------
-
 export function extractEventMessageId(payload: Record<string, unknown>): string | undefined {
   if (typeof payload.assistantMessageID === "string") return payload.assistantMessageID;
   if (typeof payload.messageID === "string") return payload.messageID;
@@ -491,6 +485,13 @@ export function normalizeToolErrorDetail(baseRole: RoleName, toolName: string, e
     return `Role policy: bash/shell tool disabled for ${baseRole} role (host alias: shell)`;
   }
   return errDetail;
+}
+
+export function auditTurnFilesForViolations(baseRole: RoleName, execDir: string, files: string[], allowedWriteGlobs: string[], writeScope: string[] | undefined, warnings: string[]): boolean {
+  if (files.length === 0 || !isWriteRole(baseRole)) return false;
+  const audit = baseRole === "writer" ? auditWriterDiff(execDir, files, allowedWriteGlobs, writeScope) : auditCoderDiff(execDir, files, writeScope, allowedWriteGlobs);
+  for (const v of audit.violations) warnings.push(`BOUNDARY VIOLATION: ${baseRole} modified disallowed path "${v.path}" (${v.reason})`);
+  return audit.violations.length > 0;
 }
 
 export const AUTO_CONTINUE_PROMPT =

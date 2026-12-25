@@ -207,10 +207,11 @@ export class WorkspaceAuthorizer {
 
   workspaceIdForPath(candidate: string): string | null {
     if (typeof candidate !== "string" || !candidate.trim()) return null;
+    let best: WorkspaceEntry | null = null;
     for (const entry of this.#entries) {
-      if (isPathInsideDir(candidate, entry.root)) return entry.workspaceId;
+      if (isPathInsideDir(candidate, entry.root) && (!best || entry.root.length > best.root.length)) best = entry;
     }
-    return null;
+    return best?.workspaceId ?? null;
   }
 
   workspaceIdForCwd(cwd: string): string | null {

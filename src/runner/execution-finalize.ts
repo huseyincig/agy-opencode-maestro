@@ -13,7 +13,9 @@ export function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): vo
   // F02/F66: A resumable task still needs its worktree; never clean it up on an intermediate/retry path.
   if (runOutcome.status === "needs_input") { attachTaskWorktreeStatus(managed, runOutcome); return; }
   if (input.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
+    const auditUncertain = runOutcome.boundaryViolation === true ||
+      runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
+    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
       removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
       managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
     } else {

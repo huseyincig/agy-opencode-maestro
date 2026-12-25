@@ -5,7 +5,7 @@ import { resolveSafeCwd } from "../security.js";
 import type { RoleName, TaskStatus } from "../types.js";
 import { buildPromptMessageId } from "./helpers.js";
 import { persistTask, registerUnreconciledSession } from "./recovery.js";
-import type { SteerTaskResult } from "./resume-helpers.js";
+import { isStateTaskActive, type SteerTaskResult } from "./resume-helpers.js";
 import { resumeTask } from "./session-resume.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { cleanupWorktree } from "./worktree.js";
@@ -315,6 +315,7 @@ async function cancelNeedsInputTask(state: RunnerState, t: ManagedTask): Promise
     state.runLogs.append(t.taskId, { ts: new Date().toISOString(), type: "cancelled", summary: "Cancelled task waiting in needs_input state" });
   } catch { /* diagnostic log failure must not break cancellation */ }
   persistTask(state, t, t.result);
+  try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 
 export async function cancelTask(

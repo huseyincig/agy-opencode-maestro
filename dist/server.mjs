@@ -29724,7 +29724,13 @@ var SHELL_SAFETY_DENY_PATTERNS = [
   "*$HOME/.ssh*",
   "*$HOME/.aws*",
   "*${HOME}/.ssh*",
-  "*${HOME}/.aws*"
+  "*${HOME}/.aws*",
+  "*rg *--pre*",
+  "*rg *--hostname-bin*",
+  "*git *--output*",
+  "*git * -o*",
+  "*<(*",
+  "*>(*"
 ];
 function isCodeWriteRole(role) {
   return role === "coder" || role === "designer";
@@ -29904,18 +29910,27 @@ function loadEffectiveConfig(opts) {
   const wsCfg = opts.cwd ? readConfigFile(getWorkspaceConfigPath(opts.cwd), warnings) : {};
   return resolveEffectiveConfigFromFiles(userCfg, wsCfg, warnings);
 }
+function wildmatchHidesConfig(pattern) {
+  if (/[?*+@!]\(/.test(pattern)) return true;
+  const map2 = (m, cls) => cls !== void 0 ? `[${cls.startsWith("!") ? `^${cls.slice(1)}` : cls}]` : m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : m === "?" ? "[^/]" : `\\${m}`;
+  const src = pattern.replace(/\[([^\]]*)\]|\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, map2);
+  try {
+    return new RegExp(`^${src}$`).test(".agy-opencode.json");
+  } catch {
+    return true;
+  }
+}
 function isBlanketDiffExcludePattern(raw) {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!normalized || normalized === "." || normalized === "*") return true;
+  if (wildmatchHidesConfig(normalized)) return true;
   const parts = normalized.split("/").filter(Boolean);
   return parts.length > 0 && normalized.replace(/[*?./]/g, "") === "" && normalized !== "*/*";
 }
 function warnUserOnlyWorkspaceKeys(wsCfg, warnings) {
   for (const key of USER_ONLY_GLOBAL_KEYS) {
     if (wsCfg.global?.[key] !== void 0) {
-      warnings.push(
-        `Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`
-      );
+      warnings.push(`Ignored user-only security key "global.${key}" in workspace .agy-opencode.json (only user config may alter security or model policy).`);
     }
   }
 }
@@ -29924,9 +29939,7 @@ function resolveMaxConcurrency(userCfg, wsCfg, warnings) {
   if (typeof wsCfg.global?.maxConcurrency !== "number") return maxConcurrency;
   const wsConcurrency = clampConcurrency(wsCfg.global.maxConcurrency);
   if (wsConcurrency > maxConcurrency) {
-    warnings.push(
-      `Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`
-    );
+    warnings.push(`Workspace .agy-opencode.json attempted to raise maxConcurrency (${wsCfg.global.maxConcurrency}) above user cap (${maxConcurrency}); clamped to ${maxConcurrency}.`);
     return maxConcurrency;
   }
   return wsConcurrency;
@@ -29983,9 +29996,7 @@ function resolveDiffExcludePaths(userCfg, wsCfg, warnings) {
   const wsDiffExcludePaths = [];
   for (const pattern of wsCfg.global?.diffExcludePaths ?? []) {
     if (isBlanketDiffExcludePattern(pattern)) {
-      warnings.push(
-        `Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`
-      );
+      warnings.push(`Ignored blanket diffExcludePaths pattern "${pattern}" in workspace .agy-opencode.json (would hide all files from architect/sentinel diff review).`);
       continue;
     }
     wsDiffExcludePaths.push(pattern);
@@ -30117,15 +30128,12 @@ function filterWorkspaceBuiltinModels(role, wsModel, wsFallbacks, userAuthorized
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    const filtered = [];
-    for (const fb of wsFallbacks) {
-      if (userAuthorizedPool.has(getModelBaseKey(fb))) {
-        filtered.push(fb);
-      } else {
-        warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
-      }
-    }
-    wsFallbacks = filtered;
+    const filtered = wsFallbacks.filter((fb) => {
+      const ok = userAuthorizedPool.has(getModelBaseKey(fb));
+      if (!ok) warnings.push(`Ignored workspace.roles.${role}.fallbacks entry "${fb}" because it is outside the user's authorized model pool for "${role}".`);
+      return ok;
+    });
+    wsFallbacks = filtered.length > 0 ? filtered : void 0;
   }
   return { wsModel, wsFallbacks };
 }
@@ -30217,11 +30225,12 @@ function filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, wa
     wsModel = void 0;
   }
   if (wsFallbacks !== void 0 && wsFallbacks.length > 0) {
-    wsFallbacks = wsFallbacks.filter((fb) => {
+    const filtered = wsFallbacks.filter((fb) => {
       const ok = allowedPool.has(getModelBaseKey(fb));
       if (!ok) warnings.push(`Ignored workspace.customRoles.${name}.fallbacks entry "${fb}" because it is outside the user's authorized model pool.`);
       return ok;
     });
+    wsFallbacks = filtered.length > 0 ? filtered : void 0;
   }
   return { wsModel, wsFallbacks };
 }
@@ -30234,6 +30243,7 @@ function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, 
   const userFallbacks = validateModelList(userCustom?.fallbacks, `user.customRoles.${name}.fallbacks`, warnings, strictModelPolicy);
   const baseUserModel = userModel ?? userParentModel;
   const baseUserFallbacks = userFallbacks ?? [...userParentFallbacks];
+  const userParentVariant = combineModelAndVariant(userParentModel, userParentRole?.variant).variant;
   const allowedPool = /* @__PURE__ */ new Set([
     ...userPoolByRole.get(baseRole) ?? [],
     ...buildAuthorizedPoolSet(baseUserModel, baseUserFallbacks)
@@ -30243,15 +30253,15 @@ function resolveCustomRoleModels(name, baseRole, userCfg, userCustom, wsCustom, 
   if (strictModelPolicy && !allowWorkspaceModelExpansion) {
     ({ wsModel, wsFallbacks } = filterWorkspaceCustomModels(name, wsModel, wsFallbacks, allowedPool, warnings));
   }
-  return { userModel, baseUserModel, baseUserFallbacks, wsModel, wsFallbacks };
+  return { userModel, baseUserModel, baseUserFallbacks, userParentVariant, wsModel, wsFallbacks };
 }
-function resolveCustomRoleVariant(userCustom, wsCustom, models, parent) {
+function resolveCustomRoleVariant(userCustom, wsCustom, models) {
   let explicitVariant;
   if (wsCustom?.variant !== void 0) explicitVariant = wsCustom.variant;
   else if (models.wsModel !== void 0) explicitVariant = void 0;
   else if (userCustom?.variant !== void 0) explicitVariant = userCustom.variant;
   else if (models.userModel !== void 0) explicitVariant = void 0;
-  else explicitVariant = parent.variant;
+  else explicitVariant = models.userParentVariant;
   return combineModelAndVariant(models.wsModel ?? models.baseUserModel, explicitVariant);
 }
 function buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase) {
@@ -30302,7 +30312,7 @@ function resolveCustomRole(name, userCfg, wsCfg, roles, userPoolByRole, strictMo
     allowWorkspaceModelExpansion,
     warnings
   );
-  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models, parent);
+  const { model, variant } = resolveCustomRoleVariant(userCustom, wsCustom, models);
   return buildCustomRoleConfig(name, baseRole, parent, userCustom, wsCustom, model, variant, models, writeBase);
 }
 function resolveCustomRoles(userCfg, wsCfg, roles, userPoolByRole, strictModelPolicy, allowWorkspaceModelExpansion, warnings) {
@@ -31594,7 +31604,12 @@ function readLockSnapshot(lockPath) {
     const st = fs4.fstatSync(fd);
     if (!st.isFile()) return null;
     const raw = fs4.readFileSync(fd, "utf8");
-    const parsed = JSON.parse(raw);
+    let parsed;
+    try {
+      parsed = JSON.parse(raw) ?? {};
+    } catch {
+      parsed = { ts: st.mtimeMs };
+    }
     return {
       raw,
       token: typeof parsed.token === "string" ? parsed.token : "",
@@ -31857,19 +31872,39 @@ function readJsonFile(filePath) {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+var CC_BIN_RE = /^(?:control-center\.mjs|aom-control-center)$/i;
+var NODE_VAL_FLAGS = /* @__PURE__ */ new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--max-old-space-size", "--title", "--openssl-config", "--redirect-warnings", "--cpu-prof-dir", "--heap-prof-dir"]);
+function isControlCenterArgv(argv) {
+  const tokens = argv.map((t) => t.trim()).filter(Boolean);
+  const strip = (s) => path3.basename(s).replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
+  if (tokens.length === 0) return false;
+  const exe = strip(tokens[0]);
+  if (CC_BIN_RE.test(exe)) return true;
+  if (exe !== "node" && exe !== "nodejs") return false;
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (/^(?:-[ep]|--eval(?:=|$)|--print(?:=|$))/.test(tok)) return false;
+    if (NODE_VAL_FLAGS.has(tok)) {
+      i++;
+      continue;
+    }
+    if (!tok.startsWith("-")) return CC_BIN_RE.test(strip(tok));
+  }
+  return false;
+}
 function checkControlCenterCmdline(pid) {
   if (process.platform === "win32") return "unverifiable";
   if (process.platform === "linux") {
     try {
-      const raw = fs5.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (raw.trim()) return raw.includes("control-center.mjs") ? "confirmed" : "different_process";
+      const raw = fs5.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      if (raw.trim()) return isControlCenterArgv(raw.split("\0")) ? "confirmed" : "different_process";
     } catch {
     }
   }
   try {
     const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1e3 });
     const out = res.stdout ?? "";
-    if (res.status === 0 && out.trim()) return out.includes("control-center.mjs") ? "confirmed" : "different_process";
+    if (res.status === 0 && out.trim()) return isControlCenterArgv(out.trim().split(/\s+/)) ? "confirmed" : "different_process";
   } catch {
   }
   return "unverifiable";
@@ -42091,9 +42126,7 @@ var OpenCodeClient = class {
 // src/opencode/daemon.ts
 import { spawn as spawn2, execFileSync as execFileSync3 } from "node:child_process";
 import crypto5 from "node:crypto";
-import fs9 from "node:fs";
 import net from "node:net";
-import path6 from "node:path";
 
 // src/opencode/process.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -42228,6 +42261,114 @@ async function terminateOwnedPid(pid, opts = {}) {
   return { exited: await waitForExitCheck(alive, killTimeoutMs) };
 }
 
+// src/opencode/daemon-state.ts
+import fs9 from "node:fs";
+import path6 from "node:path";
+function daemonStatePath(dataDir) {
+  return path6.join(dataDir, "daemon.json");
+}
+function daemonOwnerStatePath(dataDir, ownerPid) {
+  return path6.join(dataDir, "daemons", `daemon-${ownerPid}.json`);
+}
+function parseDaemonState(rawText) {
+  try {
+    const raw = JSON.parse(rawText);
+    if (typeof raw.pid !== "number" || typeof raw.ownerPid !== "number") return null;
+    return {
+      pid: raw.pid,
+      ownerPid: raw.ownerPid,
+      startId: raw.startId,
+      ownerStartId: raw.ownerStartId,
+      ...typeof raw.url === "string" ? { url: raw.url } : {},
+      ...typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}
+    };
+  } catch {
+    return null;
+  }
+}
+function readDaemonStateFile(filePath) {
+  try {
+    return parseDaemonState(fs9.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function listDaemonStateEntries(dataDir) {
+  const entries = [];
+  const legacyPath = daemonStatePath(dataDir);
+  const legacy = readDaemonStateFile(legacyPath);
+  if (legacy) entries.push({ filePath: legacyPath, state: legacy });
+  const ownersDir = path6.join(dataDir, "daemons");
+  let dirents;
+  try {
+    dirents = fs9.readdirSync(ownersDir, { withFileTypes: true });
+  } catch {
+    return entries;
+  }
+  const names = dirents.filter((entry) => entry.isFile() && entry.name.startsWith("daemon-") && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
+  for (const name of names) {
+    const filePath = path6.join(ownersDir, name);
+    const state = readDaemonStateFile(filePath);
+    if (state) entries.push({ filePath, state });
+  }
+  return entries;
+}
+function isDaemonOwnerProcessAlive(state, resolveStartId = getProcessStartIdentity) {
+  if (state.ownerPid === process.pid) {
+    if (!state.ownerStartId) return true;
+    const currentStartId = resolveStartId(state.ownerPid);
+    return currentStartId === null || currentStartId === state.ownerStartId;
+  }
+  if (!isPidRunning(state.ownerPid)) return false;
+  if (state.ownerStartId) {
+    const currentStartId = resolveStartId(state.ownerPid);
+    if (currentStartId !== null && currentStartId !== state.ownerStartId) return false;
+  }
+  return true;
+}
+function removeDaemonStateIfOwned(filePath, childPid, expectedStartId) {
+  if (!childPid || !fs9.existsSync(filePath)) return;
+  try {
+    const parsed = JSON.parse(fs9.readFileSync(filePath, "utf8"));
+    if (parsed.pid === childPid && parsed.startId === expectedStartId) fs9.unlinkSync(filePath);
+  } catch {
+  }
+}
+function writeDaemonStateFiles(dataDir, ownerPid, state) {
+  const serialized = JSON.stringify(state, null, 2);
+  writeFileAtomicPrivate(daemonStatePath(dataDir), serialized);
+  writeFileAtomicPrivate(daemonOwnerStatePath(dataDir, ownerPid), serialized);
+}
+function removeOwnedDaemonStates(dataDir, ownerPid, childPid, expectedStartId) {
+  if (!childPid) return;
+  removeDaemonStateIfOwned(daemonStatePath(dataDir), childPid, expectedStartId);
+  removeDaemonStateIfOwned(daemonOwnerStatePath(dataDir, ownerPid), childPid, expectedStartId);
+}
+async function reapOrphanDaemonStates(dataDir, warnings) {
+  const entries = listDaemonStateEntries(dataDir);
+  for (const { filePath, state } of entries) {
+    if (isDaemonOwnerProcessAlive(state)) continue;
+    if (!isPidRunning(state.pid)) {
+      removeDaemonStateIfOwned(filePath, state.pid, state.startId);
+      continue;
+    }
+    if (!state.startId) {
+      warnings.push(`Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`);
+      continue;
+    }
+    if (!verifyOpencodeServeProcess(state.pid, state.startId)) {
+      warnings.push(`Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`);
+      continue;
+    }
+    const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1e3 });
+    if (exited) {
+      removeDaemonStateIfOwned(filePath, state.pid, state.startId);
+      continue;
+    }
+    warnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
+  }
+}
+
 // src/opencode/daemon.ts
 var RESERVED_PORTS = /* @__PURE__ */ new Set([4096, 4097, 44098, 44099]);
 function isTimeoutError(err) {
@@ -42289,74 +42430,14 @@ var OpenCodeDaemonManager = class {
       this.orphanWarnings.push(`Orphan recovery failed: ${err.message ?? String(err)}`);
     });
   }
-  get daemonStatePath() {
-    return path6.join(this.dataDir, "daemon.json");
-  }
   assertNotShuttingDown() {
     if (this.shuttingDown) throw new Error("OpenCode daemon manager is shutting down.");
   }
-  readDaemonState() {
-    if (!fs9.existsSync(this.daemonStatePath)) return null;
-    try {
-      const raw = JSON.parse(fs9.readFileSync(this.daemonStatePath, "utf8"));
-      if (typeof raw.pid !== "number" || typeof raw.ownerPid !== "number") return null;
-      return {
-        pid: raw.pid,
-        ownerPid: raw.ownerPid,
-        startId: raw.startId,
-        ownerStartId: raw.ownerStartId,
-        ...typeof raw.url === "string" ? { url: raw.url } : {},
-        ...typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}
-      };
-    } catch {
-      return null;
-    }
-  }
-  isOwnerProcessAlive(state) {
-    if (state.ownerPid === process.pid) return true;
-    if (!isPidRunning(state.ownerPid)) return false;
-    if (state.ownerStartId) {
-      const currentStartId = getProcessStartIdentity(state.ownerPid);
-      if (currentStartId !== null && currentStartId !== state.ownerStartId) return false;
-    }
-    return true;
-  }
   removeOwnedDaemonState(childPid, expectedStartId) {
-    if (!childPid || !fs9.existsSync(this.daemonStatePath)) return;
-    try {
-      const parsed = JSON.parse(fs9.readFileSync(this.daemonStatePath, "utf8"));
-      if (parsed.pid === childPid && parsed.startId === expectedStartId) fs9.unlinkSync(this.daemonStatePath);
-    } catch {
-    }
+    removeOwnedDaemonStates(this.dataDir, process.pid, childPid, expectedStartId);
   }
-  /**
-   * F12 + F71: Only signal an orphan PID when the recorded start identity AND the exact
-   * `opencode serve` command line both match. Legacy records without a start identity are
-   * ambiguous and are never signalled. Ownership state is removed only after termination
-   * is confirmed; otherwise the record is retained with a warning.
-   */
   async reapOrphanDaemon() {
-    const state = this.readDaemonState();
-    if (!state) return;
-    if (this.isOwnerProcessAlive(state)) return;
-    if (!isPidRunning(state.pid)) {
-      this.removeOwnedDaemonState(state.pid, state.startId);
-      return;
-    }
-    if (!state.startId) {
-      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid}: legacy ownership record has no reliable start identity.`);
-      return;
-    }
-    if (!verifyOpencodeServeProcess(state.pid, state.startId)) {
-      this.orphanWarnings.push(`Skipped terminating stale daemon PID ${state.pid} because its command line and start identity no longer match an owned "opencode serve" process.`);
-      return;
-    }
-    const { exited } = await terminateOwnedPid(state.pid, { termTimeoutMs: 1500, killTimeoutMs: 1e3 });
-    if (exited) {
-      this.removeOwnedDaemonState(state.pid, state.startId);
-      return;
-    }
-    this.orphanWarnings.push(`Orphaned OpenCode daemon PID ${state.pid} could not be confirmed terminated; retaining ownership state.`);
+    await reapOrphanDaemonStates(this.dataDir, this.orphanWarnings);
   }
   isManagedChildRunning() {
     return Boolean(this.managedChild && this.managedChild.exitCode === null && this.managedChild.signalCode === null);
@@ -42620,7 +42701,7 @@ var OpenCodeDaemonManager = class {
       ...url2 ? { url: url2 } : {},
       startedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
-    writeFileAtomicPrivate(this.daemonStatePath, JSON.stringify(state, null, 2));
+    writeDaemonStateFiles(this.dataDir, process.pid, state);
   }
   getBinaryVersion(binary) {
     try {
@@ -43551,6 +43632,84 @@ function readonlyGitEnv(base = process.env) {
   return { ...base, GIT_OPTIONAL_LOCKS: "0" };
 }
 
+// src/lock-glob-overlap.ts
+var DOUBLE_STAR_SEGMENT = "**";
+var MAX_PATTERN_LENGTH = 1024;
+var MAX_SEGMENT_LENGTH = 512;
+var MAX_DP_CELLS = 65536;
+var CONSERVATIVE_GLOB_SYNTAX = /[{}\[\]()]/;
+function splitGlobSegments(pattern) {
+  if (!pattern) return [];
+  const normalized = pattern.replace(/\\/g, "/");
+  const absolute = normalized.startsWith("/");
+  const parts = normalized.split("/").filter((segment) => segment.length > 0 && segment !== ".");
+  return absolute ? ["", ...parts] : parts;
+}
+function hasEmbeddedDoubleStar(segments) {
+  return segments.some((segment) => segment !== DOUBLE_STAR_SEGMENT && segment.includes("**"));
+}
+function hasConservativeGlobSyntax(pattern) {
+  if (CONSERVATIVE_GLOB_SYNTAX.test(pattern)) return true;
+  return hasEmbeddedDoubleStar(splitGlobSegments(pattern));
+}
+function segmentPatternsOverlap(a, b) {
+  if (a.length > MAX_SEGMENT_LENGTH || b.length > MAX_SEGMENT_LENGTH || a.length * b.length > MAX_DP_CELLS) return true;
+  const width = b.length + 1;
+  let nextRow = new Uint8Array(width);
+  for (let i = a.length; i >= 0; i--) {
+    const row = new Uint8Array(width);
+    for (let j = b.length; j >= 0; j--) {
+      let ok = false;
+      if (i === a.length && j === b.length) {
+        ok = true;
+      } else if (i < a.length && a[i] === "*") {
+        ok = nextRow[j] === 1 || j < b.length && row[j + 1] === 1;
+      } else if (j < b.length && b[j] === "*") {
+        ok = row[j + 1] === 1 || i < a.length && nextRow[j] === 1;
+      } else if (i < a.length && j < b.length) {
+        const ca = a[i];
+        const cb = b[j];
+        ok = (ca === "?" || cb === "?" || ca === cb) && nextRow[j + 1] === 1;
+      }
+      row[j] = ok ? 1 : 0;
+    }
+    nextRow = row;
+  }
+  return nextRow[0] === 1;
+}
+function globPatternsOverlap(a, b) {
+  if (a.length > MAX_PATTERN_LENGTH || b.length > MAX_PATTERN_LENGTH) return true;
+  if (CONSERVATIVE_GLOB_SYNTAX.test(a) || CONSERVATIVE_GLOB_SYNTAX.test(b)) return true;
+  const segA = splitGlobSegments(a);
+  const segB = splitGlobSegments(b);
+  if (segA.length === 0 || segB.length === 0) return true;
+  if (hasEmbeddedDoubleStar(segA) || hasEmbeddedDoubleStar(segB)) return true;
+  if (segA.length * segB.length > MAX_DP_CELLS) return true;
+  if (segA.some((segment) => segment.length > MAX_SEGMENT_LENGTH) || segB.some((segment) => segment.length > MAX_SEGMENT_LENGTH)) {
+    return true;
+  }
+  const width = segB.length + 1;
+  let nextRow = new Uint8Array(width);
+  for (let i = segA.length; i >= 0; i--) {
+    const row = new Uint8Array(width);
+    for (let j = segB.length; j >= 0; j--) {
+      let ok = false;
+      if (i === segA.length && j === segB.length) {
+        ok = true;
+      } else if (i < segA.length && segA[i] === DOUBLE_STAR_SEGMENT) {
+        ok = nextRow[j] === 1 || j < segB.length && row[j + 1] === 1;
+      } else if (j < segB.length && segB[j] === DOUBLE_STAR_SEGMENT) {
+        ok = row[j + 1] === 1 || i < segA.length && nextRow[j] === 1;
+      } else if (i < segA.length && j < segB.length) {
+        ok = segmentPatternsOverlap(segA[i], segB[j]) && nextRow[j + 1] === 1;
+      }
+      row[j] = ok ? 1 : 0;
+    }
+    nextRow = row;
+  }
+  return nextRow[0] === 1;
+}
+
 // src/roles/write-audit.ts
 import fs12 from "node:fs";
 import path9 from "node:path";
@@ -43970,7 +44129,7 @@ function extractJsonObject(scan, truncated) {
     if (parsed.error?.includes("byte limit")) return parsed;
   }
   return {
-    error: lastError ?? (truncated ? `No JSON object found within the first ${MAX_INPUT_CHARS} characters (output may exceed the ${MAX_PAYLOAD_BYTES}-byte payload limit).` : "No JSON object found in worker output.")
+    error: lastError ?? (truncated ? `No JSON object found within the last ${MAX_INPUT_CHARS} characters (output may exceed the ${MAX_PAYLOAD_BYTES}-byte payload limit).` : "No JSON object found in worker output.")
   };
 }
 var makeError = (path26, message) => ({
@@ -44078,7 +44237,7 @@ function evaluateOutputContractCore(rawText, schema) {
     return contractFailure("$", `JSON payload exceeds the ${MAX_PAYLOAD_BYTES}-byte limit.`);
   }
   const truncated = rawText.length > MAX_INPUT_CHARS;
-  const extracted = extractJsonObject(truncated ? rawText.slice(0, MAX_INPUT_CHARS) : rawText, truncated);
+  const extracted = extractJsonObject(truncated ? rawText.slice(-MAX_INPUT_CHARS) : rawText, truncated);
   if (!extracted.value) return contractFailure("$", extracted.error ?? "No JSON object found in worker output.");
   const ctx = { errors: [] };
   collectDangerousKeys(extracted.value, "$", ctx);
@@ -44138,6 +44297,82 @@ function boundContractResult(input2) {
   }
   return out;
 }
+function boundedMinItems(schema) {
+  const raw = typeof schema.minItems === "number" && Number.isFinite(schema.minItems) ? Math.max(0, Math.trunc(schema.minItems)) : 0;
+  return Math.min(raw, 2);
+}
+function sampleStringValue(schema) {
+  const rawMin = typeof schema.minLength === "number" && Number.isFinite(schema.minLength) ? Math.max(0, Math.trunc(schema.minLength)) : 0;
+  const min = Math.min(rawMin, 32);
+  const max = typeof schema.maxLength === "number" && Number.isFinite(schema.maxLength) ? Math.max(0, Math.trunc(schema.maxLength)) : void 0;
+  let value = "...";
+  if (value.length < min) value = "x".repeat(min);
+  if (max !== void 0 && value.length > max) value = max <= 0 ? "" : "x".repeat(Math.min(max, Math.max(min, 1)));
+  return value;
+}
+function sampleNumberValue(schema) {
+  const integer2 = schema.type === "integer";
+  let value = 0;
+  if (typeof schema.minimum === "number") {
+    value = integer2 ? Math.ceil(schema.minimum) : schema.minimum;
+  }
+  if (typeof schema.maximum === "number") {
+    const max = integer2 ? Math.floor(schema.maximum) : schema.maximum;
+    if (value > max) value = max;
+  }
+  return value;
+}
+function sampleSchemaValue(schema, depth) {
+  if (!isPlainObject4(schema) || depth > 6) return "...";
+  if (hasOwn(schema, "const")) return schema.const;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+  if (schema.type === "string") return sampleStringValue(schema);
+  if (schema.type === "number" || schema.type === "integer") return sampleNumberValue(schema);
+  if (schema.type === "boolean") return true;
+  if (schema.type === "null") return null;
+  if (schema.type === "array") {
+    const count = boundedMinItems(schema);
+    return Array.from({ length: count }, () => sampleSchemaValue(schema.items, depth + 1));
+  }
+  if (schema.type === "object" || isPlainObject4(schema.properties)) {
+    return sampleObjectValue(schema, depth + 1, false);
+  }
+  return null;
+}
+function sampleObjectValue(schema, depth, includeOptional) {
+  const props = isPlainObject4(schema.properties) ? schema.properties : {};
+  const required2 = new Set(
+    Array.isArray(schema.required) ? schema.required.filter((key) => typeof key === "string") : []
+  );
+  const names = Object.keys(props);
+  const selected = includeOptional || required2.size === 0 ? names : names.filter((name) => required2.has(name));
+  const out = /* @__PURE__ */ Object.create(null);
+  for (const name of selected) {
+    const prop = props[name];
+    if (isPlainObject4(prop) && prop.type === "array" && !required2.has(name)) {
+      const minItems = boundedMinItems(prop);
+      out[name] = Array.from({ length: minItems }, () => sampleSchemaValue(prop.items, depth + 1));
+    } else if (isPlainObject4(prop) && prop.type === "array") {
+      out[name] = [sampleSchemaValue(prop.items, depth + 1)];
+    } else {
+      out[name] = sampleSchemaValue(prop, depth + 1);
+    }
+  }
+  return out;
+}
+function buildContractInstanceSkeleton(schema) {
+  let skeleton = "{}";
+  try {
+    if (isPlainObject4(schema)) {
+      const raw = JSON.stringify(sampleObjectValue(schema, 0, true));
+      if (typeof raw === "string" && raw) skeleton = raw;
+    }
+  } catch {
+    skeleton = "{}";
+  }
+  if (skeleton.length > 1600) skeleton = `${skeleton.slice(0, 1600)}\u2026`;
+  return redactText(skeleton).replace(/```/g, "\\u0060\\u0060\\u0060");
+}
 function buildOutputContractPromptGuidance(schema) {
   let serialized = "";
   try {
@@ -44148,11 +44383,14 @@ function buildOutputContractPromptGuidance(schema) {
   const redacted = redactText(serialized).replace(/```/g, "\\u0060\\u0060\\u0060");
   const acceptedSchema = byteLength(serialized) <= MAX_SCHEMA_BYTES;
   const bounded = acceptedSchema || redacted.length <= MAX_GUIDANCE_CHARS ? redacted : `${redacted.slice(0, MAX_GUIDANCE_CHARS)}\u2026`;
+  const skeleton = buildContractInstanceSkeleton(schema);
   return [
     "Output contract (required): End your final response with a single fenced ```json code block containing exactly one JSON object that conforms to this JSON Schema; do not include any other content inside the fence:",
     "```json",
     bounded,
-    "```"
+    "```",
+    `Instance skeleton \u2014 return an instance with these exact keys (no extra keys, do not echo the schema); replace placeholder values with actual content:
+${skeleton}`
   ].join("\n");
 }
 
@@ -44209,17 +44447,18 @@ function describeNonShellTools(role) {
 }
 function buildRoleInstructions(role, options) {
   const reviewRole = role === "architect" || role === "sentinel" || role === "vision";
+  const contractActive = Boolean(options.outputContract);
   const formatGuide = {
     summary: "Respond with a concise executive summary followed by key evidence.",
     structured: reviewRole ? "Use clear Markdown sections appropriate to the task: Summary, Findings or Recommendations, and Gaps/Risks. Cite exact source or visual evidence where available." : isWriteRole(role) ? "Use clear Markdown sections appropriate to the task: Outcome, Changed Files, Verification, and Remaining Issues. Report only actual changes and checks." : "Use clear Markdown sections appropriate to the task: Summary, Key Findings (with file:line or URLs), and Gaps/Risks.",
     bullets: "Respond with concise, high-signal bullet points."
   };
   const roleLabel = options.roleDisplayName && options.roleDisplayName !== role ? `${options.roleDisplayName} (extends ${role})` : role;
-  const inputGuidance = isWriteRole(role) ? "Use `[NEEDS_INPUT]: <concise question>` on the final line ONLY when genuinely blocked from completing the assigned task by a missing requirement or material decision that only the orchestrator can resolve; never append `[NEEDS_INPUT]` to a completed report or to offer optional follow-up actions." : "Report any missing access, unverified claims, ambiguities, or open questions under Gaps/Risks and finish your report rather than pausing for input.";
+  const inputGuidance = isWriteRole(role) ? "Use `[NEEDS_INPUT]: <concise question>` on the final line ONLY when genuinely blocked from completing the assigned task by a missing requirement or material decision that only the orchestrator can resolve; never append `[NEEDS_INPUT]` to a completed report or to offer optional follow-up actions." : contractActive ? "Report any missing access, unverified claims, ambiguities, or open questions in the corresponding outputContract JSON fields and finish your report rather than pausing for input." : "Report any missing access, unverified claims, ambiguities, or open questions under Gaps/Risks and finish your report rather than pausing for input.";
   const parts = [
     `[Antigravity OpenCode Maestro Worker \u2014 Role: ${roleLabel}]`,
     ROLE_PROMPTS[role],
-    `Output format: ${formatGuide[options.outputFormat]}`,
+    contractActive ? "Output format: Follow the required outputContract JSON schema below. Return the requested JSON object with its declared keys only; do not substitute Markdown report sections or add extra keys." : `Output format: ${formatGuide[options.outputFormat]}`,
     `Follow applicable project instructions and authorized task scope. You may load relevant native OpenCode skills via the \`skill\` tool if needed. ${inputGuidance} Keep the final response concise relative to the task, retaining decisive evidence, changed paths, verification outcomes and material limitations as applicable.`
   ];
   if (options.outputContract) {
@@ -44227,7 +44466,7 @@ function buildRoleInstructions(role, options) {
   }
   if (reviewRole) {
     parts.push(
-      "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
+      contractActive ? "Place actual findings inside the outputContract JSON fields permitted by the schema, using severity labels such as critical, important, minor or info where allowed. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review." : "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
     );
   }
   if (options.writeScope && options.writeScope.length > 0 && isWriteRole(role)) {
@@ -44329,8 +44568,9 @@ function validateScopePattern(raw) {
   }
   return clean;
 }
+var GLOB_WILDCARD_RE = /[*?{}\[\]()]/;
 function hasWildcard(pattern) {
-  return pattern.includes("*") || pattern.includes("?");
+  return GLOB_WILDCARD_RE.test(pattern);
 }
 function canonicalizeWildcardPrefix(clean, baseDir, raw) {
   const prefix = literalPrefixDir(clean);
@@ -44380,7 +44620,7 @@ function isWholeDirScope(scopes) {
   return scopes.some((s) => s === "." || s === "*" || s === "**" || s === "**/*");
 }
 function literalPrefixDir(pattern) {
-  const idx = pattern.search(/[*?]/);
+  const idx = pattern.search(GLOB_WILDCARD_RE);
   if (idx === -1) return pattern;
   const before = pattern.slice(0, idx);
   const slash = before.lastIndexOf("/");
@@ -44395,27 +44635,24 @@ function extractFixedExtension(pattern) {
   return ext.toLowerCase();
 }
 function literalVsGlobConflict(literal2, glob) {
-  if (matchesGlobPattern(literal2, glob)) return true;
-  const prefix = literalPrefixDir(glob);
-  return prefix !== "" && prefix.startsWith(`${literal2}/`);
+  return globPatternsOverlap(literal2, glob) || globPatternsOverlap(`${literal2}/**`, glob);
 }
 function bothGlobsConflict(a, b) {
-  const extA = extractFixedExtension(a);
-  const extB = extractFixedExtension(b);
-  if (extA && extB && extA !== extB) {
-    return false;
+  if (!hasConservativeGlobSyntax(a) && !hasConservativeGlobSyntax(b)) {
+    const extA = extractFixedExtension(a);
+    const extB = extractFixedExtension(b);
+    if (extA && extB && extA !== extB) {
+      return false;
+    }
   }
-  const prefA = literalPrefixDir(a);
-  const prefB = literalPrefixDir(b);
-  if (!prefA || !prefB) return true;
-  return prefA.startsWith(prefB) || prefB.startsWith(prefA);
+  return globPatternsOverlap(a, b);
 }
 function singlePatternsConflict(rawA, rawB) {
   const a = normalizeLockCompareKey(normalizeScopePattern(rawA));
   const b = normalizeLockCompareKey(normalizeScopePattern(rawB));
   if (a === b) return true;
-  const aHasWild = /[*?]/.test(a);
-  const bHasWild = /[*?]/.test(b);
+  const aHasWild = hasWildcard(a);
+  const bHasWild = hasWildcard(b);
   if (!aHasWild && !bHasWild) {
     return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
   }
@@ -44672,6 +44909,7 @@ var FileOwnershipLockManager = class {
       const onAbort = () => {
         this.removeWaiter(lockRoot, waiter);
         reject(signal?.reason ?? new Error("Aborted while waiting for file-ownership lock"));
+        this.drainAll();
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       waiters.push(waiter);
@@ -46255,9 +46493,10 @@ function ensureRequestedSkillsTracked(managed) {
 // src/structured-verification.ts
 var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
 function isReadOnlyInspectionCommand(command) {
-  return READ_ONLY_INSPECTION_CMD_RE.test(command.trim());
+  const trimmed = command.trim();
+  return !hasUnquotedShellControlOperators(trimmed) && READ_ONLY_INSPECTION_CMD_RE.test(trimmed);
 }
-var LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)+/;
+var LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
 var PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
 var NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
 var NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
@@ -46265,6 +46504,35 @@ var NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
 var TEST_FILE_TOKEN_RE = /(?:^|\/)[^\s"'`]+\.(?:test|spec)\.[a-z0-9]+$/i;
 var GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
 var CLI_USAGE_OUTPUT_RE = /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
+var TEST_EXECUTION_OUTPUT_RE = /\b(?:FAIL|FAILED|PASS|AssertionError|Tests\s+\d|Test Files\s+\d|passed|failed|failing|not ok)\b|#\s*(?:fail|pass)\s+\d+|[✓×❯]/;
+var NOOP_LONG_FLAGS = /* @__PURE__ */ new Set([
+  "--version",
+  "--help",
+  "--list",
+  "--list-tests",
+  "--listtests",
+  "--collect-only",
+  "--co",
+  "--show-config",
+  "--showconfig"
+]);
+var SHORT_VERSION_FLAG_TOOLS = /* @__PURE__ */ new Set([
+  "tsc",
+  "vue-tsc",
+  "eslint",
+  "jest",
+  "vitest",
+  "oxlint",
+  "biome",
+  "prettier",
+  "node",
+  "pkg:test",
+  "pkg:typecheck",
+  "pkg:lint",
+  "pkg:format:check",
+  "pkg:check",
+  "pkg:build"
+]);
 var PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
 var PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
 var PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
@@ -46305,8 +46573,68 @@ var PROJECT_FLAGS = /* @__PURE__ */ new Set(["-p", "--project", "--tsconfig", "-
 function stripEnvPrefix(cmd) {
   return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
 }
+function hasUnquotedShellControlOperators(command) {
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote) {
+      if (ch === "\\" && quote === '"') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
+    if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
+  }
+  return false;
+}
+function unquoteShellToken(token) {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    if (!quote && ch === "$" && token[i + 1] === "'") {
+      quote = "'";
+      i++;
+      continue;
+    }
+    if (!quote && (ch === "'" || ch === '"')) {
+      quote = ch;
+      continue;
+    }
+    if (quote && ch === quote) {
+      quote = "";
+      continue;
+    }
+    if (ch === "\\" && quote !== "'" && i + 1 < token.length) {
+      out += token[++i];
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+function isNoopFlagToken(token, tool = "") {
+  const unquoted = unquoteShellToken(token);
+  const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;
+  if (flag === "-V" || flag === "-h") return true;
+  if (flag.startsWith("--") && NOOP_LONG_FLAGS.has(flag.toLowerCase())) return true;
+  if (tool === "go-test" && flag === "-list") return true;
+  return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || tool.startsWith("pkg:test:"));
+}
 function hasTestFilterFlag(tokens) {
-  return tokens.some((tok) => {
+  return tokens.some((raw) => {
+    const tok = unquoteShellToken(raw);
     const flag = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
     return TEST_FILTER_FLAGS.has(flag);
   });
@@ -46355,7 +46683,8 @@ function extractTargetFiles(tokens) {
   }
   return Array.from(new Set(files)).sort();
 }
-function buildTestTarget(clean, tokens) {
+function buildTestTarget(clean, tokens, tool = "") {
+  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
   const files = extractTargetFiles(tokens);
   const filtered = hasTestFilterFlag(tokens);
   if (filtered) {
@@ -46368,7 +46697,8 @@ function buildTestTarget(clean, tokens) {
   }
   return files.length > 0 ? { key: `verify:test:files:${files.join(",")}`, family: "test", files } : { key: "verify:test:suite", family: "test", isSuite: true };
 }
-function buildScopedToolTarget(family, tool, tokens) {
+function buildScopedToolTarget(clean, family, tool, tokens) {
+  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
   const project = extractProjectScope(tokens);
   const files = extractTargetFiles(tokens);
   if (project) {
@@ -46382,45 +46712,59 @@ function buildScopedToolTarget(family, tool, tokens) {
 function canonicalVerificationTarget(rawCommand) {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
-  const tokens = clean.split(" ");
+  const tokens = clean.split(" ").map(unquoteShellToken);
+  if (hasUnquotedShellControlOperators(rawCommand)) return { key: clean, family: "other" };
   const pkg = lower.match(PKG_MGR_RUN_RE);
   if (pkg) {
     const script = pkg[1];
     const extraTokens = tokens.slice(tokens[1] === "run" ? 3 : 2);
-    if (script === "typecheck" || script === "check") return buildScopedToolTarget("typecheck", `pkg:${script}`, extraTokens);
-    if (script === "lint" || script === "format:check") return buildScopedToolTarget("lint", `pkg:${script}`, extraTokens);
-    if (script === "build") return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
-    if (script === "test" || script.startsWith("test:")) return buildTestTarget(clean, extraTokens);
+    if (script === "typecheck" || script === "check") return buildScopedToolTarget(clean, "typecheck", `pkg:${script}`, extraTokens);
+    if (script === "lint" || script === "format:check") return buildScopedToolTarget(clean, "lint", `pkg:${script}`, extraTokens);
+    if (script === "build") {
+      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
+      return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
+    }
+    if (script.startsWith("test:")) {
+      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
+      return { key: `verify:test:script:${script}`, family: "test", isSuite: false };
+    }
+    if (script === "test") return buildTestTarget(clean, extraTokens, `pkg:${script}`);
   }
-  if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1));
-  if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget("typecheck", "node-check", tokens.slice(1));
+  if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1), "node");
+  if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget(clean, "typecheck", "node-check", tokens.slice(1));
   const binMatch = lower.match(NPX_OR_LOCAL_BIN_RE);
   const bin = binMatch?.[1] ?? "";
   const argStart = lower.startsWith("npx ") ? 2 : 1;
   if (["tsc", "vue-tsc", "svelte-check", "mypy", "pyright"].includes(bin)) {
-    return buildScopedToolTarget("typecheck", bin, tokens.slice(argStart));
+    return buildScopedToolTarget(clean, "typecheck", bin, tokens.slice(argStart));
   }
   if (/^(?:cargo\s+check|go\s+vet)\b/.test(lower)) {
-    return buildScopedToolTarget("typecheck", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+    return buildScopedToolTarget(clean, "typecheck", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
   }
   if (["oxlint", "eslint", "biome", "prettier", "ruff", "flake8", "golangci-lint", "staticcheck", "shellcheck"].includes(bin)) {
-    return buildScopedToolTarget("lint", bin, tokens.slice(argStart));
+    return buildScopedToolTarget(clean, "lint", bin, tokens.slice(argStart));
   }
   if (/^cargo\s+(?:clippy|fmt)\b/.test(lower)) {
-    return buildScopedToolTarget("lint", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
+    return buildScopedToolTarget(clean, "lint", tokens.slice(0, 2).join("-").toLowerCase(), tokens.slice(2));
   }
   if (/^(?:cargo\s+build|go\s+build|dotnet\s+build|swift\s+build|make\s+build)\b/.test(lower)) {
+    const buildTool = tokens.slice(0, 2).join("-").toLowerCase();
+    if (tokens.slice(2).some((tok) => isNoopFlagToken(tok, buildTool))) return { key: clean, family: "other" };
     return { key: `verify:build:${clean}`, family: "build", isSuite: true };
   }
   if (["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) || /^(?:(?:npx\s+)?playwright\s+test|go\s+test|cargo\s+test|dotnet\s+test|swift\s+test|make\s+test|python3?\s+-m\s+(?:pytest|unittest)|uv\s+run\s+pytest)\b/.test(lower)) {
-    return buildTestTarget(clean, tokens.slice(argStart));
+    const testTool = ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) ? bin : /\bgo\s+test\b/.test(lower) ? "go-test" : "test";
+    return buildTestTarget(clean, tokens.slice(argStart), testTool);
   }
   return { key: clean, family: "other" };
 }
 function isCliUsageProbeFailure(cmd, target, passingFamilies) {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
   const excerpt = commandOutputExcerpt(cmd);
+  if (TEST_EXECUTION_OUTPUT_RE.test(excerpt)) return false;
   const clean = stripEnvPrefix(cmd.command);
+  if (cmd.exitCode === 9 && /either\s+--test\s+or\s+--eval/i.test(excerpt)) return true;
+  if (target?.family === "test" && target.isSuite) return false;
   if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
   if (cmd.exitCode === 5 && PYTHON_UNITTEST_CMD_RE.test(clean) && PYTHON_NO_TESTS_RAN_RE.test(excerpt)) {
     if (!target || !target.files || target.files.length === 0 || !passingFamilies?.has("test")) return false;
@@ -46461,6 +46805,21 @@ function supersedesPrevious(prev, next) {
     return isSubset(prev.files, next.files);
   }
   return false;
+}
+var FULL_VERIFIED_COMMANDS = /* @__PURE__ */ Symbol("aom.fullVerifiedCommands");
+function attachFullVerifiedCommands(verification, commands) {
+  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, {
+    value: commands,
+    enumerable: false,
+    configurable: true,
+    writable: true
+  });
+  return verification;
+}
+function getFullVerifiedCommands(verification) {
+  if (!verification) return [];
+  const hidden = verification[FULL_VERIFIED_COMMANDS];
+  return Array.isArray(hidden) ? hidden : verification.verifiedCommands ?? [];
 }
 function summarizeExitEvidence(cmds, allowRerunRecovery) {
   const exitCodes = cmds.map((c) => c.exitCode).filter((c) => typeof c === "number");
@@ -46521,7 +46880,8 @@ function summarizeExitEvidence(cmds, allowRerunRecovery) {
     evidence: complete ? "complete" : partial2 ? "partial" : "none",
     anyFailed,
     hasVerificationCommand: hasRecognizedVerification,
-    intermediateFailures
+    intermediateFailures,
+    passingFamilies: Array.from(passingFamilies)
   };
 }
 function compactVerifiedCommand(cmd) {
@@ -46703,7 +47063,9 @@ function collectFailingTests(text) {
   }
   return failingTests;
 }
-var HISTORICAL_RED_RE = /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b/i;
+var HISTORICAL_RED_RE = /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\b(?:was|were)\s+(?:previously\s+|earlier\s+|initially\s+|originally\s+)?(?:failing|failed|broken|red)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
+var ACTIVE_FAILURE_RE = /\b(?:still|remains?|remaining|unresolved|unfixed|persists?|continues?\s+to\s+fail|currently\s+failing|not\s+(?:yet\s+)?(?:fixed|resolved))\b/i;
+var RESOLVED_RECAP_RE = /\b(?:fixed|resolved|repaired|corrected|addressed|now\s+(?:pass(?:es|ed|ing)?|green|ok))\b/i;
 function hasPassingSignal(text) {
   return PASSED_PATTERNS.some((re) => re.test(text)) || /\bGREEN\b[^\r\n]*\b(?:pass(?:ed|ing)?|ok|clean)\b/i.test(text);
 }
@@ -46715,12 +47077,20 @@ function isFailureEvidenceLine(line) {
   const trimmed = line.trim();
   return FAIL_LINE_RE.test(trimmed) || hasFailedSuiteSummary(line) || FAILED_PATTERNS.some((re) => re.test(line));
 }
+function isHistoricalRedLine(line) {
+  return !ACTIVE_FAILURE_RE.test(line) && HISTORICAL_RED_RE.test(line);
+}
 function stripHistoricalRedEvidence(text) {
   const lines = text.split(/\r?\n/);
+  const activeLines = /* @__PURE__ */ new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (ACTIVE_FAILURE_RE.test(lines[i] ?? "")) activeLines.add(i);
+  }
   const remove = /* @__PURE__ */ new Set();
   for (let i = 0; i < lines.length; i++) {
-    if (!HISTORICAL_RED_RE.test(lines[i] ?? "")) continue;
-    remove.add(i);
+    const markerLine = lines[i] ?? "";
+    if (!isHistoricalRedLine(markerLine)) continue;
+    const candidates = /* @__PURE__ */ new Set([i]);
     let green = -1;
     for (let j = i + 1; j < lines.length; j++) {
       if (isGreenEvidenceLine(lines[j] ?? "")) {
@@ -46728,10 +47098,24 @@ function stripHistoricalRedEvidence(text) {
         break;
       }
     }
-    if (green === -1) continue;
-    for (let j = i + 1; j < green; j++) {
-      if (isFailureEvidenceLine(lines[j] ?? "")) remove.add(j);
+    if (green === -1) {
+      if (RESOLVED_RECAP_RE.test(markerLine)) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
+          candidates.add(j);
+        }
+      }
+    } else {
+      for (let j = i + 1; j < green; j++) {
+        if (isFailureEvidenceLine(lines[j] ?? "")) candidates.add(j);
+      }
+      for (let j = i - 1; j >= 0; j--) {
+        if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
+        candidates.add(j);
+      }
     }
+    if (Array.from(candidates).some((idx) => activeLines.has(idx))) continue;
+    for (const idx of candidates) remove.add(idx);
   }
   if (remove.size === 0) return text;
   return lines.filter((_, idx) => !remove.has(idx)).join("\n");
@@ -46772,10 +47156,14 @@ function parseVerifierSummary(text) {
   const source = stripped !== text && hasPassingSignal(stripped) ? stripped : text;
   return parseVerifierSummaryText(source);
 }
-function resolveWorkerOk(textVerification, summary, historicalOnlyFailure = false) {
+function resolveWorkerOk(textVerification, summary, historicalOnlyFailure = false, fullyStrippedHistoricalText = false) {
   if (summary.anyFailed) return false;
   const toolPass = summary.complete && summary.hasVerificationCommand;
-  if (toolPass && summary.intermediateFailures > 0 && textVerification?.ok === false && historicalOnlyFailure) return true;
+  if (toolPass && textVerification?.ok === false) {
+    const testFamilyCovered = summary.passingFamilies.includes("test");
+    if (historicalOnlyFailure && (summary.intermediateFailures > 0 || testFamilyCovered)) return true;
+    if (fullyStrippedHistoricalText && summary.intermediateFailures > 0 && testFamilyCovered) return true;
+  }
   if (toolPass && textVerification?.ok === void 0) return true;
   return textVerification?.ok;
 }
@@ -46804,9 +47192,9 @@ function selectBoundedVerifiedCommands(cmds, limit = 30) {
   }
   return selected.map(compactVerifiedCommand);
 }
-function buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure = false) {
-  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure);
-  return {
+function buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure = false, fullyStrippedHistoricalText = false) {
+  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure, fullyStrippedHistoricalText);
+  return attachFullVerifiedCommands({
     ...ok !== void 0 ? { ok } : {},
     ...textVerification?.passed !== void 0 ? { passed: textVerification.passed } : {},
     ...textVerification?.failed !== void 0 ? { failed: textVerification.failed } : {},
@@ -46816,7 +47204,7 @@ function buildVerification(textVerification, cmds, summary, hasToolEvents, histo
     verificationEvidence: summary.evidence,
     ...summary.intermediateFailures > 0 ? { intermediateFailures: summary.intermediateFailures } : {},
     ...hasToolEvents ? { verifiedCommands: selectBoundedVerifiedCommands(cmds, 30) } : {}
-  };
+  }, cmds);
 }
 function buildReviewerOutput(text) {
   if (!text.trim()) return void 0;
@@ -46830,8 +47218,18 @@ function buildWorkerOutput(text, verifiedCommands) {
   if (!textVerification && !hasToolEvents) return void 0;
   const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
   const stripped = text.trim() ? stripHistoricalRedEvidence(text) : text;
-  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok !== false;
-  return { verification: buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure) };
+  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok === true;
+  const fullyStrippedHistoricalText = text.trim().length > 0 && stripped.trim().length === 0;
+  return {
+    verification: buildVerification(
+      textVerification,
+      cmds,
+      summary,
+      hasToolEvents,
+      historicalOnlyFailure,
+      fullyStrippedHistoricalText
+    )
+  };
 }
 function extractStructuredOutput(baseRole, text, verifiedCommands) {
   if (REVIEW_ROLES.has(baseRole)) return buildReviewerOutput(text);
@@ -47038,6 +47436,7 @@ async function preparePermissionsAndInstructions(ctx) {
     customInstructions: roleCfg.instructions ?? void 0,
     outputFormat: input2.outputFormat ?? roleCfg.outputFormat,
     contextFiles: ctx.validatedContextFiles,
+    ...input2.outputContract ? { outputContract: input2.outputContract } : {},
     writeScope: ctx.validatedWriteScope,
     allowedShellPatterns: isCodeWriteRole(baseRole) ? roleCfg.allowedShellPatterns : void 0,
     recommendedSkills: ctx.skillsRecommended,
@@ -48194,8 +48593,353 @@ async function reconcileHydratedTasks(state) {
   return state.reconcilePromise;
 }
 
-// src/runner/session-resume.ts
-import fs21 from "node:fs";
+// src/runner/turn-telemetry.ts
+function appendTurnTelemetryWarnings(warnings, opts) {
+  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
+    warnings.push(
+      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`
+    );
+  }
+  if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
+    warnings.push(
+      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
+    );
+  }
+  const trimmed = opts.text?.trim() ?? "";
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
+  if (opts.finalStatus === "completed" && (opts.currentTurnFileCount ?? 0) === 0 && (incompleteFinish || isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated) || streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed))) {
+    const cause = incompleteFinish ? ` finish=${opts.finishReason}` : streamTruncated ? " following stream truncation" : "";
+    warnings.push(
+      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`
+    );
+  }
+}
+
+// src/runner/turn-helpers.ts
+var TOKEN_FIELDS2 = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
+function createTokenPresenceTracker() {
+  return /* @__PURE__ */ new Set();
+}
+function buildTokenPresence(reported) {
+  const source = reported instanceof Set || Array.isArray(reported) ? reported : reported.reported;
+  const reportedSet = source instanceof Set ? source : new Set(source);
+  return { reported: TOKEN_FIELDS2.filter((f) => reportedSet.has(f)), omitted: TOKEN_FIELDS2.filter((f) => !reportedSet.has(f)) };
+}
+function mergeTokenPresence(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return buildTokenPresence(/* @__PURE__ */ new Set([...a.reported, ...b.reported]));
+}
+function extractEventMessageId(payload) {
+  if (typeof payload.assistantMessageID === "string") return payload.assistantMessageID;
+  if (typeof payload.messageID === "string") return payload.messageID;
+  return typeof payload.messageId === "string" ? payload.messageId : void 0;
+}
+var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set([
+  "error",
+  "failed",
+  "rejected",
+  "denied",
+  "pending",
+  "running",
+  "aborted",
+  "cancelled",
+  "canceled"
+]);
+var SUCCEEDED_TOOL_STATUSES = /* @__PURE__ */ new Set(["completed", "succeeded", "success"]);
+function isToolEventFailed(type, payload, evStatus) {
+  if (type === "session.tool.failed") return true;
+  if (payload.error || payload.isError === true || FAILED_TOOL_STATUSES.has(evStatus)) return true;
+  if (payload.executed === false && type !== "session.tool.success" && !SUCCEEDED_TOOL_STATUSES.has(evStatus)) {
+    return true;
+  }
+  return false;
+}
+var TERMINAL_JOB_STATUSES = /* @__PURE__ */ new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "canceled",
+  "ended",
+  "stopped",
+  "error",
+  "success",
+  "succeeded",
+  "done",
+  "timed_out"
+]);
+function applyJobStatusUpdate(managed, activeJobIds, payload) {
+  const jobObj = payload.info && typeof payload.info === "object" ? payload.info : payload;
+  const jobId = String(jobObj.id ?? jobObj.jobID ?? "").trim();
+  const jobStatus = String(jobObj.status ?? jobObj.state ?? "").trim().toLowerCase();
+  if (!jobId || !jobStatus) return false;
+  if (TERMINAL_JOB_STATUSES.has(jobStatus)) activeJobIds.delete(jobId);
+  else activeJobIds.add(jobId);
+  managed.activeBackgroundJobs = activeJobIds.size;
+  return true;
+}
+var MAX_SHELL_OUTPUT_CHARS = 65536;
+function extractShellOutput(payload) {
+  if (typeof payload.output === "string") return payload.output.slice(0, MAX_SHELL_OUTPUT_CHARS);
+  if (!Array.isArray(payload.content)) return void 0;
+  let out = "";
+  let count = 0;
+  for (const part of payload.content) {
+    if (!part || typeof part !== "object") continue;
+    const text = part.text;
+    if (typeof text !== "string") continue;
+    if (out.length < MAX_SHELL_OUTPUT_CHARS && count > 0) out += "\n";
+    if (out.length < MAX_SHELL_OUTPUT_CHARS) {
+      out += text.slice(0, MAX_SHELL_OUTPUT_CHARS - out.length);
+    }
+    count++;
+  }
+  return count > 0 ? out : void 0;
+}
+var READ_TOOL_NAMES = /* @__PURE__ */ new Set([
+  "read",
+  "view_file",
+  "glob",
+  "grep",
+  "list",
+  "ls",
+  "lsp",
+  "webfetch",
+  "websearch",
+  "skill",
+  "find_by_name",
+  "grep_search",
+  "list_dir"
+]);
+function recordToolCount(t, toolName) {
+  t.toolCounts ??= { read: 0, write: 0, shell: 0, other: 0 };
+  const lower = toolName.trim().toLowerCase();
+  if (READ_TOOL_NAMES.has(lower)) t.toolCounts.read++;
+  else if (isWriteToolName(lower)) t.toolCounts.write++;
+  else if (isShellToolName(lower)) t.toolCounts.shell++;
+  else t.toolCounts.other++;
+}
+function shellExitCode(payload) {
+  const meta3 = payload.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
+  return parseExitCodeFromUnknown(meta3.exit) ?? parseExitCodeFromUnknown(meta3.exitCode) ?? parseExitCodeFromUnknown(payload.exitCode);
+}
+function toNumberOrZero(value) {
+  return typeof value === "number" ? value : 0;
+}
+function readCacheCounter(cache, tok, cacheKey, fallbackKey) {
+  const direct = cache[cacheKey];
+  if (typeof direct === "number") return direct;
+  return toNumberOrZero(tok[fallbackKey]);
+}
+function accumulateMessageTokens(tokens, rawTok, presence) {
+  if (!rawTok || typeof rawTok !== "object") return;
+  const tok = rawTok;
+  const cache = tok.cache && typeof tok.cache === "object" ? tok.cache : {};
+  if (presence) {
+    const reported = presence instanceof Set ? presence : presence.reported;
+    const add = (field) => {
+      if (reported instanceof Set) reported.add(field);
+      else if (!reported.includes(field)) reported.push(field);
+    };
+    if (typeof tok.input === "number") add("input");
+    if (typeof tok.output === "number") add("output");
+    if (typeof tok.reasoning === "number") add("reasoning");
+    if (typeof cache.read === "number" || typeof tok.cacheRead === "number") add("cacheRead");
+    if (typeof cache.write === "number" || typeof tok.cacheWrite === "number") add("cacheWrite");
+  }
+  tokens.input += toNumberOrZero(tok.input);
+  tokens.output += toNumberOrZero(tok.output);
+  tokens.reasoning += toNumberOrZero(tok.reasoning);
+  tokens.cacheRead += readCacheCounter(cache, tok, "read", "cacheRead");
+  tokens.cacheWrite += readCacheCounter(cache, tok, "write", "cacheWrite");
+}
+function readAssistantError(info) {
+  if (typeof info.error === "string") return info.error;
+  if (info.error && typeof info.error === "object") return JSON.stringify(info.error);
+  return void 0;
+}
+function commandIdentity(record2, ordinal) {
+  const callId = typeof record2.callID === "string" ? record2.callID.trim() : "";
+  if (callId) return `call:${callId}`;
+  return `cmd:${record2.command}#${record2.exitCode ?? ""}#${ordinal}`;
+}
+function mergeVerifiedCommands(restCmds, sseCmds) {
+  const merged = [];
+  const byKey = /* @__PURE__ */ new Map();
+  const addAll = (records) => {
+    (records ?? []).forEach((record2, ordinal) => {
+      const key = commandIdentity(record2, ordinal);
+      const existingIdx = byKey.get(key);
+      if (existingIdx === void 0) {
+        byKey.set(key, merged.length);
+        merged.push(record2);
+        return;
+      }
+      const existing = merged[existingIdx];
+      if (existing.exitCode === void 0 && record2.exitCode !== void 0) {
+        merged[existingIdx] = { ...existing, ...record2 };
+        return;
+      }
+      if (existing.exitCode !== void 0 && record2.exitCode !== void 0 && existing.exitCode !== record2.exitCode) {
+        const conflictKey = `${key}#exit:${record2.exitCode}`;
+        if (!byKey.has(conflictKey)) {
+          byKey.set(conflictKey, merged.length);
+          merged.push(record2);
+        }
+      }
+    });
+  };
+  addAll(restCmds);
+  addAll(sseCmds);
+  return merged;
+}
+function resolveTurnEvidence(input2) {
+  const skillsUsed = Array.from(
+    /* @__PURE__ */ new Set([...input2.priorSkills ?? [], ...input2.extractedSkills, ...input2.sseSkills])
+  );
+  const currentCommands = mergeVerifiedCommands(input2.extractedVerified, input2.sseVerified);
+  const priorCommands = input2.priorVerified ?? [];
+  let verifiedCommands = currentCommands;
+  if (priorCommands.length > 0) {
+    if (input2.currentTurnFileCount > 0) {
+      input2.warnings.push(
+        "Earlier-attempt verification commands were not credited because the final attempt made further file edits after they ran."
+      );
+    } else {
+      verifiedCommands = mergeVerifiedCommands(priorCommands, currentCommands);
+    }
+  }
+  return { verifiedCommands, skillsUsed };
+}
+var DANGLING_WORD_RE = /\b(?:a|an|the|is|are|was|were|to|of|in|on|for|with|and|or|but|by|from|as|at|that|which|this|these|those|not|be|has|have|had|can|will|should|would|could|ve|ile|için|bir|bu|şu)\s*$/i;
+var FILE_LOCATOR_TAIL_RE = /[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?$/;
+function isTruncatedPartialLine(line, hasPrecedingLines) {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if ((trimmed.match(/\*\*/g) ?? []).length % 2 === 1) return true;
+  if ((trimmed.match(/`/g) ?? []).length % 2 === 1) return true;
+  if ((trimmed.match(/\(/g) ?? []).length > (trimmed.match(/\)/g) ?? []).length) return true;
+  if ((trimmed.match(/\[/g) ?? []).length > (trimmed.match(/\]/g) ?? []).length) return true;
+  if (/[,/\\=+&|\-–—]$/.test(trimmed) || DANGLING_WORD_RE.test(trimmed)) return true;
+  if (!hasPrecedingLines) return false;
+  return !/[.!?`)\]'"…:;]$/.test(trimmed) && !FILE_LOCATOR_TAIL_RE.test(trimmed);
+}
+function stripIncompleteTrailingLine(text) {
+  if (!text || /\r?\n$/.test(text)) return text;
+  const lastNl = text.lastIndexOf("\n");
+  const lastLine = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+  if (!isTruncatedPartialLine(lastLine, lastNl >= 0)) return text;
+  return lastNl >= 0 ? text.slice(0, lastNl) : "";
+}
+function buildPartialStructured(baseRole, partialSummary, verifiedCommands) {
+  if (!partialSummary.trim() && verifiedCommands.length === 0) return void 0;
+  return extractStructuredOutput(
+    baseRole,
+    stripIncompleteTrailingLine(redactText(partialSummary)),
+    verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))
+  );
+}
+function buildPartialSummaryEvidence(opts) {
+  const skillsUsed = Array.from(
+    /* @__PURE__ */ new Set([...opts.priorSkills ?? [], ...opts.partialExt?.skillsUsed ?? [], ...opts.sseSkills])
+  );
+  const verifiedCommands = mergeVerifiedCommands(opts.partialExt?.verifiedCommands, opts.sseVerified);
+  const redacted = redactText(opts.partialExt?.text ?? "");
+  const { summary, truncated } = truncateSummary(redacted, opts.maxOutputChars, opts.logPath);
+  const structured = buildPartialStructured(opts.baseRole, redacted, verifiedCommands);
+  return { summary, truncated, structured, skillsUsed, verifiedCommands };
+}
+function isSilentTurn(input2) {
+  return !input2.text.trim() && input2.executedToolCalls === 0 && input2.currentTurnFileCount === 0 && !input2.pendingQuestion;
+}
+function classifyTurnStatus(input2, boundaryViolation, pendingQuestion, isSilentNoop) {
+  let finalStatus;
+  let finalError = input2.error ? redactText(input2.error) : void 0;
+  if (boundaryViolation) {
+    finalStatus = "failed";
+    if (!finalError) {
+      finalError = "Boundary violation: worker modified files outside allowed write scope (see warnings and filesChanged).";
+    }
+  } else if (input2.error) {
+    finalStatus = "failed";
+  } else if (pendingQuestion) {
+    finalStatus = "needs_input";
+  } else if (isSilentNoop) {
+    finalStatus = "empty";
+  } else {
+    finalStatus = "completed";
+  }
+  const errorCategory = finalStatus === "failed" ? classifyErrorCategory({ status: finalStatus, error: finalError, boundaryViolation }) : void 0;
+  return { finalStatus, finalError, errorCategory };
+}
+function turnSummaryText(input2, pendingQuestion, isSilentNoop) {
+  if (input2.text) return redactText(input2.text);
+  if (pendingQuestion) return `[NEEDS_INPUT]: ${pendingQuestion}`;
+  return isSilentNoop ? "(empty response)" : "";
+}
+function combineTurnUsage(prior, current) {
+  const tokens = prior.priorTokens ? {
+    input: prior.priorTokens.input + current.tokens.input,
+    output: prior.priorTokens.output + current.tokens.output,
+    reasoning: prior.priorTokens.reasoning + current.tokens.reasoning,
+    cacheRead: prior.priorTokens.cacheRead + current.tokens.cacheRead,
+    cacheWrite: prior.priorTokens.cacheWrite + current.tokens.cacheWrite,
+    total: prior.priorTokens.total + current.tokens.input + current.tokens.output + current.tokens.reasoning + current.tokens.cacheRead + current.tokens.cacheWrite
+  } : current.tokens;
+  const tokenPresence = prior.priorTokenPresence || current.tokenPresence ? mergeTokenPresence(prior.priorTokenPresence, current.tokenPresence) : void 0;
+  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd, ...tokenPresence ? { tokenPresence } : {} };
+}
+var INCOMPLETE_FINISH_REASONS = /* @__PURE__ */ new Set([
+  "length",
+  "tool-calls",
+  "unknown"
+]);
+var INTERMEDIATE_NARRATION_RE = /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to)\s+(?:\w+\s+)?(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
+var DANGLING_SUFFIX_RE = /(?::|\.{3}|…)\s*$/;
+var FILE_LOCATOR_RE = /\b[A-Za-z0-9_./-]+\.[a-z]{1,6}:\d+\b/;
+var STREAM_TRUNCATION_ERR_RE = /(?:provider\.invalid-output|without\s+finish_reason|stream\s+ended|unexpected\s+eof)/i;
+var DISABLED_SHELL_ERR_RE = /no\s+tool\s+named\s+["']?(?:shell|bash)["']?/i;
+function isIncompleteFinishReason(finishReason) {
+  return Boolean(finishReason && INCOMPLETE_FINISH_REASONS.has(finishReason.trim().toLowerCase()));
+}
+function hasStructuredSections(text) {
+  return /^#{1,4}\s/m.test(text) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(text) || /```/.test(text) || FILE_LOCATOR_RE.test(text);
+}
+function isSuspectedIncompleteNarration(text) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (hasStructuredSections(trimmed)) return false;
+  return INTERMEDIATE_NARRATION_RE.test(trimmed) || DANGLING_SUFFIX_RE.test(trimmed);
+}
+function hasStreamTruncationError(recoveredErrors) {
+  return Boolean(recoveredErrors?.some((err) => STREAM_TRUNCATION_ERR_RE.test(err)));
+}
+function shouldAutoContinueIncompleteTurn(opts) {
+  if (opts.finalStatus !== "completed" || opts.boundaryViolation || opts.pendingQuestion || opts.currentTurnFileCount > 0) {
+    return false;
+  }
+  if (isIncompleteFinishReason(opts.finishReason)) return true;
+  const trimmed = opts.text.trim();
+  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
+  if (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)) return true;
+  if (isSuspectedIncompleteNarration(trimmed) && (opts.toolCalls >= 3 || streamTruncated)) return true;
+  return false;
+}
+function normalizeToolErrorDetail(baseRole, toolName, errDetail) {
+  const lowerTool = toolName.toLowerCase();
+  if (!isCodeWriteRole(baseRole) && (lowerTool === "bash" || lowerTool === "shell") && DISABLED_SHELL_ERR_RE.test(errDetail)) {
+    return `Role policy: bash/shell tool disabled for ${baseRole} role (host alias: shell)`;
+  }
+  return errDetail;
+}
+function auditTurnFilesForViolations(baseRole, execDir, files, allowedWriteGlobs, writeScope, warnings) {
+  if (files.length === 0 || !isWriteRole(baseRole)) return false;
+  const audit = baseRole === "writer" ? auditWriterDiff(execDir, files, allowedWriteGlobs, writeScope) : auditCoderDiff(execDir, files, writeScope, allowedWriteGlobs);
+  for (const v of audit.violations) warnings.push(`BOUNDARY VIOLATION: ${baseRole} modified disallowed path "${v.path}" (${v.reason})`);
+  return audit.violations.length > 0;
+}
+var AUTO_CONTINUE_PROMPT = "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
 
 // src/runner/handoff.ts
 import crypto10 from "node:crypto";
@@ -48710,348 +49454,6 @@ function buildHandoffContext(state, handoffFromTaskIds, warnings, consumer, upst
   return renderStructuredHandoff(annotateSourcesFreshness(sources, consumer?.cwd)).fenced;
 }
 
-// src/runner/turn-telemetry.ts
-function appendTurnTelemetryWarnings(warnings, opts) {
-  if (opts.recoveredErrors && opts.recoveredErrors.length > 0) {
-    warnings.push(
-      `Recovered from ${opts.recoveredErrors.length} intermediate OpenCode step error(s) before completion (last: ${redactText(opts.recoveredErrors.at(-1) ?? "").slice(0, 140)}).`
-    );
-  }
-  if ((opts.reasoningChars ?? 0) >= 1e3 && opts.reasoningTokens === 0) {
-    warnings.push(
-      `Provider reported tokens.reasoning=0 while ${opts.reasoningChars} reasoning chars streamed (reasoning tokens may be folded into tokens.output).`
-    );
-  }
-  const trimmed = opts.text?.trim() ?? "";
-  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
-  const incompleteFinish = isIncompleteFinishReason(opts.finishReason);
-  if (opts.finalStatus === "completed" && (opts.currentTurnFileCount ?? 0) === 0 && (incompleteFinish || isSuspectedIncompleteNarration(trimmed) && ((opts.toolCalls ?? 0) >= 3 || streamTruncated) || streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed))) {
-    const cause = incompleteFinish ? ` finish=${opts.finishReason}` : streamTruncated ? " following stream truncation" : "";
-    warnings.push(
-      `Suspected incomplete output: worker stopped with a short/truncated response (${trimmed.length} chars after ${opts.toolCalls ?? 0} tool calls${cause}); continue the session with aom_steer_task if a full report was expected.`
-    );
-  }
-}
-
-// src/runner/turn-helpers.ts
-var TOKEN_FIELDS2 = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
-function createTokenPresenceTracker() {
-  return /* @__PURE__ */ new Set();
-}
-function buildTokenPresence(reported) {
-  const source = reported instanceof Set || Array.isArray(reported) ? reported : reported.reported;
-  const reportedSet = source instanceof Set ? source : new Set(source);
-  return { reported: TOKEN_FIELDS2.filter((f) => reportedSet.has(f)), omitted: TOKEN_FIELDS2.filter((f) => !reportedSet.has(f)) };
-}
-function mergeTokenPresence(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return buildTokenPresence(/* @__PURE__ */ new Set([...a.reported, ...b.reported]));
-}
-function extractEventMessageId(payload) {
-  if (typeof payload.assistantMessageID === "string") return payload.assistantMessageID;
-  if (typeof payload.messageID === "string") return payload.messageID;
-  return typeof payload.messageId === "string" ? payload.messageId : void 0;
-}
-var FAILED_TOOL_STATUSES = /* @__PURE__ */ new Set([
-  "error",
-  "failed",
-  "rejected",
-  "denied",
-  "pending",
-  "running",
-  "aborted",
-  "cancelled",
-  "canceled"
-]);
-var SUCCEEDED_TOOL_STATUSES = /* @__PURE__ */ new Set(["completed", "succeeded", "success"]);
-function isToolEventFailed(type, payload, evStatus) {
-  if (type === "session.tool.failed") return true;
-  if (payload.error || payload.isError === true || FAILED_TOOL_STATUSES.has(evStatus)) return true;
-  if (payload.executed === false && type !== "session.tool.success" && !SUCCEEDED_TOOL_STATUSES.has(evStatus)) {
-    return true;
-  }
-  return false;
-}
-var TERMINAL_JOB_STATUSES = /* @__PURE__ */ new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "canceled",
-  "ended",
-  "stopped",
-  "error",
-  "success",
-  "succeeded",
-  "done",
-  "timed_out"
-]);
-function applyJobStatusUpdate(managed, activeJobIds, payload) {
-  const jobObj = payload.info && typeof payload.info === "object" ? payload.info : payload;
-  const jobId = String(jobObj.id ?? jobObj.jobID ?? "").trim();
-  const jobStatus = String(jobObj.status ?? jobObj.state ?? "").trim().toLowerCase();
-  if (!jobId || !jobStatus) return false;
-  if (TERMINAL_JOB_STATUSES.has(jobStatus)) activeJobIds.delete(jobId);
-  else activeJobIds.add(jobId);
-  managed.activeBackgroundJobs = activeJobIds.size;
-  return true;
-}
-var MAX_SHELL_OUTPUT_CHARS = 65536;
-function extractShellOutput(payload) {
-  if (typeof payload.output === "string") return payload.output.slice(0, MAX_SHELL_OUTPUT_CHARS);
-  if (!Array.isArray(payload.content)) return void 0;
-  let out = "";
-  let count = 0;
-  for (const part of payload.content) {
-    if (!part || typeof part !== "object") continue;
-    const text = part.text;
-    if (typeof text !== "string") continue;
-    if (out.length < MAX_SHELL_OUTPUT_CHARS && count > 0) out += "\n";
-    if (out.length < MAX_SHELL_OUTPUT_CHARS) {
-      out += text.slice(0, MAX_SHELL_OUTPUT_CHARS - out.length);
-    }
-    count++;
-  }
-  return count > 0 ? out : void 0;
-}
-var READ_TOOL_NAMES = /* @__PURE__ */ new Set([
-  "read",
-  "view_file",
-  "glob",
-  "grep",
-  "list",
-  "ls",
-  "lsp",
-  "webfetch",
-  "websearch",
-  "skill",
-  "find_by_name",
-  "grep_search",
-  "list_dir"
-]);
-function recordToolCount(t, toolName) {
-  t.toolCounts ??= { read: 0, write: 0, shell: 0, other: 0 };
-  const lower = toolName.trim().toLowerCase();
-  if (READ_TOOL_NAMES.has(lower)) t.toolCounts.read++;
-  else if (isWriteToolName(lower)) t.toolCounts.write++;
-  else if (isShellToolName(lower)) t.toolCounts.shell++;
-  else t.toolCounts.other++;
-}
-function shellExitCode(payload) {
-  const meta3 = payload.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
-  return parseExitCodeFromUnknown(meta3.exit) ?? parseExitCodeFromUnknown(meta3.exitCode) ?? parseExitCodeFromUnknown(payload.exitCode);
-}
-function toNumberOrZero(value) {
-  return typeof value === "number" ? value : 0;
-}
-function readCacheCounter(cache, tok, cacheKey, fallbackKey) {
-  const direct = cache[cacheKey];
-  if (typeof direct === "number") return direct;
-  return toNumberOrZero(tok[fallbackKey]);
-}
-function accumulateMessageTokens(tokens, rawTok, presence) {
-  if (!rawTok || typeof rawTok !== "object") return;
-  const tok = rawTok;
-  const cache = tok.cache && typeof tok.cache === "object" ? tok.cache : {};
-  if (presence) {
-    const reported = presence instanceof Set ? presence : presence.reported;
-    const add = (field) => {
-      if (reported instanceof Set) reported.add(field);
-      else if (!reported.includes(field)) reported.push(field);
-    };
-    if (typeof tok.input === "number") add("input");
-    if (typeof tok.output === "number") add("output");
-    if (typeof tok.reasoning === "number") add("reasoning");
-    if (typeof cache.read === "number" || typeof tok.cacheRead === "number") add("cacheRead");
-    if (typeof cache.write === "number" || typeof tok.cacheWrite === "number") add("cacheWrite");
-  }
-  tokens.input += toNumberOrZero(tok.input);
-  tokens.output += toNumberOrZero(tok.output);
-  tokens.reasoning += toNumberOrZero(tok.reasoning);
-  tokens.cacheRead += readCacheCounter(cache, tok, "read", "cacheRead");
-  tokens.cacheWrite += readCacheCounter(cache, tok, "write", "cacheWrite");
-}
-function readAssistantError(info) {
-  if (typeof info.error === "string") return info.error;
-  if (info.error && typeof info.error === "object") return JSON.stringify(info.error);
-  return void 0;
-}
-function commandIdentity(record2, ordinal) {
-  const callId = typeof record2.callID === "string" ? record2.callID.trim() : "";
-  if (callId) return `call:${callId}`;
-  return `cmd:${record2.command}#${record2.exitCode ?? ""}#${ordinal}`;
-}
-function mergeVerifiedCommands(restCmds, sseCmds) {
-  const merged = [];
-  const byKey = /* @__PURE__ */ new Map();
-  const addAll = (records) => {
-    (records ?? []).forEach((record2, ordinal) => {
-      const key = commandIdentity(record2, ordinal);
-      const existingIdx = byKey.get(key);
-      if (existingIdx === void 0) {
-        byKey.set(key, merged.length);
-        merged.push(record2);
-        return;
-      }
-      const existing = merged[existingIdx];
-      if (existing.exitCode === void 0 && record2.exitCode !== void 0) {
-        merged[existingIdx] = { ...existing, ...record2 };
-        return;
-      }
-      if (existing.exitCode !== void 0 && record2.exitCode !== void 0 && existing.exitCode !== record2.exitCode) {
-        const conflictKey = `${key}#exit:${record2.exitCode}`;
-        if (!byKey.has(conflictKey)) {
-          byKey.set(conflictKey, merged.length);
-          merged.push(record2);
-        }
-      }
-    });
-  };
-  addAll(restCmds);
-  addAll(sseCmds);
-  return merged;
-}
-function resolveTurnEvidence(input2) {
-  const skillsUsed = Array.from(
-    /* @__PURE__ */ new Set([...input2.priorSkills ?? [], ...input2.extractedSkills, ...input2.sseSkills])
-  );
-  const currentCommands = mergeVerifiedCommands(input2.extractedVerified, input2.sseVerified);
-  const priorCommands = input2.priorVerified ?? [];
-  let verifiedCommands = currentCommands;
-  if (priorCommands.length > 0) {
-    if (input2.currentTurnFileCount > 0) {
-      input2.warnings.push(
-        "Earlier-attempt verification commands were not credited because the final attempt made further file edits after they ran."
-      );
-    } else {
-      verifiedCommands = mergeVerifiedCommands(priorCommands, currentCommands);
-    }
-  }
-  return { verifiedCommands, skillsUsed };
-}
-var DANGLING_WORD_RE = /\b(?:a|an|the|is|are|was|were|to|of|in|on|for|with|and|or|but|by|from|as|at|that|which|this|these|those|not|be|has|have|had|can|will|should|would|could|ve|ile|için|bir|bu|şu)\s*$/i;
-var FILE_LOCATOR_TAIL_RE = /[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?$/;
-function isTruncatedPartialLine(line, hasPrecedingLines) {
-  const trimmed = line.trim();
-  if (!trimmed) return false;
-  if ((trimmed.match(/\*\*/g) ?? []).length % 2 === 1) return true;
-  if ((trimmed.match(/`/g) ?? []).length % 2 === 1) return true;
-  if ((trimmed.match(/\(/g) ?? []).length > (trimmed.match(/\)/g) ?? []).length) return true;
-  if ((trimmed.match(/\[/g) ?? []).length > (trimmed.match(/\]/g) ?? []).length) return true;
-  if (/[,/\\=+&|\-–—]$/.test(trimmed) || DANGLING_WORD_RE.test(trimmed)) return true;
-  if (!hasPrecedingLines) return false;
-  return !/[.!?`)\]'"…:;]$/.test(trimmed) && !FILE_LOCATOR_TAIL_RE.test(trimmed);
-}
-function stripIncompleteTrailingLine(text) {
-  if (!text || /\r?\n$/.test(text)) return text;
-  const lastNl = text.lastIndexOf("\n");
-  const lastLine = lastNl >= 0 ? text.slice(lastNl + 1) : text;
-  if (!isTruncatedPartialLine(lastLine, lastNl >= 0)) return text;
-  return lastNl >= 0 ? text.slice(0, lastNl) : "";
-}
-function buildPartialStructured(baseRole, partialSummary, verifiedCommands) {
-  if (!partialSummary.trim() && verifiedCommands.length === 0) return void 0;
-  return extractStructuredOutput(
-    baseRole,
-    stripIncompleteTrailingLine(redactText(partialSummary)),
-    verifiedCommands.map((c) => ({ ...c, command: redactText(c.command) }))
-  );
-}
-function buildPartialSummaryEvidence(opts) {
-  const skillsUsed = Array.from(
-    /* @__PURE__ */ new Set([...opts.priorSkills ?? [], ...opts.partialExt?.skillsUsed ?? [], ...opts.sseSkills])
-  );
-  const verifiedCommands = mergeVerifiedCommands(opts.partialExt?.verifiedCommands, opts.sseVerified);
-  const redacted = redactText(opts.partialExt?.text ?? "");
-  const { summary, truncated } = truncateSummary(redacted, opts.maxOutputChars, opts.logPath);
-  const structured = buildPartialStructured(opts.baseRole, redacted, verifiedCommands);
-  return { summary, truncated, structured, skillsUsed, verifiedCommands };
-}
-function isSilentTurn(input2) {
-  return !input2.text.trim() && input2.executedToolCalls === 0 && input2.currentTurnFileCount === 0 && !input2.pendingQuestion;
-}
-function classifyTurnStatus(input2, boundaryViolation, pendingQuestion, isSilentNoop) {
-  let finalStatus;
-  let finalError = input2.error ? redactText(input2.error) : void 0;
-  if (boundaryViolation) {
-    finalStatus = "failed";
-    if (!finalError) {
-      finalError = "Boundary violation: worker modified files outside allowed write scope (see warnings and filesChanged).";
-    }
-  } else if (input2.error) {
-    finalStatus = "failed";
-  } else if (pendingQuestion) {
-    finalStatus = "needs_input";
-  } else if (isSilentNoop) {
-    finalStatus = "empty";
-  } else {
-    finalStatus = "completed";
-  }
-  const errorCategory = finalStatus === "failed" ? classifyErrorCategory({ status: finalStatus, error: finalError, boundaryViolation }) : void 0;
-  return { finalStatus, finalError, errorCategory };
-}
-function turnSummaryText(input2, pendingQuestion, isSilentNoop) {
-  if (input2.text) return redactText(input2.text);
-  if (pendingQuestion) return `[NEEDS_INPUT]: ${pendingQuestion}`;
-  return isSilentNoop ? "(empty response)" : "";
-}
-function combineTurnUsage(prior, current) {
-  const tokens = prior.priorTokens ? {
-    input: prior.priorTokens.input + current.tokens.input,
-    output: prior.priorTokens.output + current.tokens.output,
-    reasoning: prior.priorTokens.reasoning + current.tokens.reasoning,
-    cacheRead: prior.priorTokens.cacheRead + current.tokens.cacheRead,
-    cacheWrite: prior.priorTokens.cacheWrite + current.tokens.cacheWrite,
-    total: prior.priorTokens.total + current.tokens.input + current.tokens.output + current.tokens.reasoning + current.tokens.cacheRead + current.tokens.cacheWrite
-  } : current.tokens;
-  const tokenPresence = prior.priorTokenPresence || current.tokenPresence ? mergeTokenPresence(prior.priorTokenPresence, current.tokenPresence) : void 0;
-  return { tokens, costUsd: (prior.priorCostUsd ?? 0) + current.costUsd, ...tokenPresence ? { tokenPresence } : {} };
-}
-var INCOMPLETE_FINISH_REASONS = /* @__PURE__ */ new Set([
-  "length",
-  "tool-calls",
-  "unknown"
-]);
-var INTERMEDIATE_NARRATION_RE = /\b(?:let me|i(?:'ll| will)|need(?:\s+to)?|going to)\s+(?:\w+\s+)?(?:read|check|grep|glob|inspect|search|look|open|examine|run|verify|review|scan|find|use)\b/i;
-var DANGLING_SUFFIX_RE = /(?::|\.{3}|…)\s*$/;
-var FILE_LOCATOR_RE = /\b[A-Za-z0-9_./-]+\.[a-z]{1,6}:\d+\b/;
-var STREAM_TRUNCATION_ERR_RE = /(?:provider\.invalid-output|without\s+finish_reason|stream\s+ended|unexpected\s+eof)/i;
-var DISABLED_SHELL_ERR_RE = /no\s+tool\s+named\s+["']?(?:shell|bash)["']?/i;
-function isIncompleteFinishReason(finishReason) {
-  return Boolean(finishReason && INCOMPLETE_FINISH_REASONS.has(finishReason.trim().toLowerCase()));
-}
-function hasStructuredSections(text) {
-  return /^#{1,4}\s/m.test(text) || /(?:^|\n)\s*(?:[-*]|\d+[.)])\s+/.test(text) || /```/.test(text) || FILE_LOCATOR_RE.test(text);
-}
-function isSuspectedIncompleteNarration(text) {
-  const trimmed = text.trim();
-  if (!trimmed || trimmed.length > 240) return false;
-  if (hasStructuredSections(trimmed)) return false;
-  return INTERMEDIATE_NARRATION_RE.test(trimmed) || DANGLING_SUFFIX_RE.test(trimmed);
-}
-function hasStreamTruncationError(recoveredErrors) {
-  return Boolean(recoveredErrors?.some((err) => STREAM_TRUNCATION_ERR_RE.test(err)));
-}
-function shouldAutoContinueIncompleteTurn(opts) {
-  if (opts.finalStatus !== "completed" || opts.boundaryViolation || opts.pendingQuestion || opts.currentTurnFileCount > 0) {
-    return false;
-  }
-  if (isIncompleteFinishReason(opts.finishReason)) return true;
-  const trimmed = opts.text.trim();
-  const streamTruncated = hasStreamTruncationError(opts.recoveredErrors);
-  if (streamTruncated && trimmed.length < 240 && !hasStructuredSections(trimmed)) return true;
-  if (isSuspectedIncompleteNarration(trimmed) && (opts.toolCalls >= 3 || streamTruncated)) return true;
-  return false;
-}
-function normalizeToolErrorDetail(baseRole, toolName, errDetail) {
-  const lowerTool = toolName.toLowerCase();
-  if (!isCodeWriteRole(baseRole) && (lowerTool === "bash" || lowerTool === "shell") && DISABLED_SHELL_ERR_RE.test(errDetail)) {
-    return `Role policy: bash/shell tool disabled for ${baseRole} role (host alias: shell)`;
-  }
-  return errDetail;
-}
-var AUTO_CONTINUE_PROMPT = "Your previous step stopped mid-task before producing the final report. Finish any remaining checks using your authorized tools and return the complete requested response now.";
-
 // src/runner/write-audit.ts
 import { execFileSync as execFileSync6 } from "node:child_process";
 import crypto11 from "node:crypto";
@@ -49509,10 +49911,9 @@ function accumulateAssistantMeta(info, msg, acc) {
   accumulateMessageTokens(acc.tokens, info.tokens ?? msg.tokens, acc.tokenPresenceTracker);
   const cost = info.cost ?? msg.cost;
   if (typeof cost === "number" && Number.isFinite(cost)) acc.costUsd += cost;
-  const assistantError = readAssistantError(info);
-  if (assistantError !== void 0) acc.assistantError = assistantError;
-  const finish = typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
-  if (finish) acc.lastFinishReason = finish;
+}
+function readFinishReason(info, msg) {
+  return typeof info.finish === "string" ? info.finish.trim() : typeof msg.finish === "string" ? msg.finish.trim() : "";
 }
 function readToolStatus(state, part) {
   const fromState = state.status;
@@ -49653,21 +50054,44 @@ function extractTextChunks(msg, acc) {
   }
   return chunks;
 }
+var STEP_INTERRUPTED_ERROR_RE = /step interrupted|"type"\s*:\s*"aborted"/i;
 function processAssistantMessage(msg, acc) {
   const info = getMessageInfo(msg);
   const role = String(info.role ?? msg.type ?? "").toLowerCase();
   if (role !== "assistant") return;
   const toolsBefore = acc.toolCallsFromMessages;
   const stepError = readAssistantError(info);
-  acc.lastFinishReason = void 0;
+  const finish = readFinishReason(info, msg);
+  const hadCleanTextCompletion = acc.cleanTextCompletion;
   accumulateAssistantMeta(info, msg, acc);
   const joined = extractTextChunks(msg, acc).join("\n").trim();
   const producedProgress = Boolean(joined) || acc.toolCallsFromMessages > toolsBefore;
+  const cleanTextStop = joined.length > 0 && finish.toLowerCase() === "stop";
+  const isStepInterrupted = stepError !== void 0 && STEP_INTERRUPTED_ERROR_RE.test(stepError);
+  const recoverInterrupt = isStepInterrupted && (hadCleanTextCompletion || cleanTextStop);
+  const preserveCompletedText = hadCleanTextCompletion && isStepInterrupted && !cleanTextStop;
+  if (stepError !== void 0) {
+    if (recoverInterrupt) {
+      acc.recoveredErrors.push(stepError);
+      if (cleanTextStop && acc.assistantError !== void 0) {
+        acc.recoveredErrors.push(acc.assistantError);
+        acc.assistantError = void 0;
+      }
+    } else {
+      acc.assistantError = stepError;
+      acc.cleanTextCompletion = false;
+    }
+  }
   if (stepError === void 0 && acc.assistantError !== void 0 && producedProgress) {
     acc.recoveredErrors.push(acc.assistantError);
     acc.assistantError = void 0;
   }
-  if (joined) acc.lastAssistantText = joined;
+  if (!preserveCompletedText) {
+    acc.lastFinishReason = void 0;
+    if (finish) acc.lastFinishReason = finish;
+  }
+  if (joined && !preserveCompletedText) acc.lastAssistantText = joined;
+  if (!preserveCompletedText) acc.cleanTextCompletion = acc.assistantError === void 0 && cleanTextStop;
 }
 function createExtractionAccumulator() {
   return {
@@ -49680,6 +50104,7 @@ function createExtractionAccumulator() {
     seenSuccessfulToolCallIds: /* @__PURE__ */ new Set(),
     assistantError: void 0,
     recoveredErrors: [],
+    cleanTextCompletion: false,
     actualModelUsed: void 0,
     skillsUsed: /* @__PURE__ */ new Set(),
     touchedPaths: /* @__PURE__ */ new Set(),
@@ -50643,6 +51068,9 @@ function reserveRotatedTurnGeneration(state, t) {
   }
 }
 
+// src/runner/session-resume.ts
+import fs21 from "node:fs";
+
 // src/runner/resume-failure.ts
 function captureResumePriorEvidence(t) {
   const r = t.result;
@@ -51593,24 +52021,22 @@ async function handleSuccessfulTurn(ctx) {
   try {
     const audit = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
     const auditWarning = params.warnings.slice(warningsBeforeAudit).find((w) => /BOUNDARY AUDIT ERROR/i.test(w));
-    const timedOutAudit = audit.boundaryViolation && (postSignal.aborted || /timeout|timed out|abort/i.test(auditWarning ?? ""));
+    const timedOutAudit = audit.boundaryViolation && Boolean(auditWarning) && (postSignal.aborted || /timeout|timed out|abort/i.test(auditWarning ?? ""));
     if (timedOutAudit) {
       params.warnings.push("Post-completion file audit timed out; preserving available SSE/partial file evidence without failing the succeeded turn.");
       currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
       filesChanged = Array.from(/* @__PURE__ */ new Set([...params.priorModifiedFiles ?? [], ...currentTurnFiles]));
-      boundaryViolation = params.priorBoundaryViolation === true;
+      boundaryViolation = params.priorBoundaryViolation === true || auditTurnFilesForViolations(ctx.baseRole, ctx.execDir, currentTurnFiles, params.allowedWriteGlobs, params.writeScope, params.warnings);
     } else {
       filesChanged = audit.filesChanged;
       currentTurnFiles = audit.currentTurnFiles;
       boundaryViolation = audit.boundaryViolation;
     }
   } catch (err) {
-    params.warnings.push(
-      `Post-completion file audit failed (${redactText(err?.message ?? String(err))}); preserving available SSE/partial file evidence.`
-    );
+    params.warnings.push(`Post-completion file audit failed (${redactText(err?.message ?? String(err))}); preserving available SSE/partial file evidence.`);
     currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
     filesChanged = Array.from(/* @__PURE__ */ new Set([...params.priorModifiedFiles ?? [], ...currentTurnFiles]));
-    boundaryViolation = params.priorBoundaryViolation === true;
+    boundaryViolation = params.priorBoundaryViolation === true || auditTurnFilesForViolations(ctx.baseRole, ctx.execDir, currentTurnFiles, params.allowedWriteGlobs, params.writeScope, params.warnings);
   }
   const pendingQuestion = extractNeedsInputQuestion(extracted.text);
   const redactedQuestion = redactOptional(pendingQuestion);
@@ -52739,6 +53165,10 @@ async function cancelNeedsInputTask(state, t) {
   } catch {
   }
   persistTask(state, t, t.result);
+  try {
+    state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id));
+  } catch {
+  }
 }
 async function cancelTask(state, taskId, opts = {}) {
   const t = state.tasks.get(taskId);
@@ -54228,12 +54658,14 @@ function createExecContext(state, managed, input2, batchLimiter) {
   const maxOutputChars = input2.maxOutputChars ?? config2.maxOutputChars;
   const explicitTimeout = input2.timeoutMs !== void 0;
   const timeoutMs = Math.max(50, Math.min(18e5, Math.trunc(input2.timeoutMs ?? 12e4)));
+  const hardCapMs = typeof input2.hardCapMs === "number" && Number.isFinite(input2.hardCapMs) ? input2.hardCapMs : void 0;
   const warnings = [...config2.warnings];
   const logPath = state.runLogs.getLogPath(managed.taskId);
   const deadline = createExecutionDeadline({
     managed,
     baseTimeoutMs: timeoutMs,
     explicitTimeout,
+    hardCapMs,
     onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
       const logMsg = `Granted +${Math.round(extendedByMs / 1e3)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1e3)}s total, cap ${Math.round(totalBudgetMs / 1e3)}s) while worker actively streamed final output.`;
       safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: "progress", summary: logMsg }, warnings);
@@ -54315,7 +54747,8 @@ function finalizeAttemptSuccess(ctx, runOutcome) {
     return;
   }
   if (input2.worktreeBase === "working-tree") {
-    if (runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
+    const auditUncertain = runOutcome.boundaryViolation === true || runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
+    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
       removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
       managed.worktreePath = void 0;
       managed.worktreeExecDir = void 0;
@@ -55160,7 +55593,10 @@ function mergeUpstreamSources(item, upstreamSources) {
 }
 function computeEffectiveTimeout(item, deadline) {
   const remainingMs = Math.max(50, deadline - Date.now());
-  return item.timeoutMs ? Math.min(item.timeoutMs, remainingMs) : remainingMs;
+  return {
+    ...item.timeoutMs !== void 0 ? { timeoutMs: Math.min(item.timeoutMs, remainingMs) } : {},
+    hardCapMs: remainingMs
+  };
 }
 async function runBatchItem(ctx, item) {
   let launchedTaskId;
@@ -55169,7 +55605,7 @@ async function runBatchItem(ctx, item) {
     const waveNum = ctx.waveDepthById.get(item.batchItemId);
     if (waveNum !== void 0) ctx.executedWaves.add(waveNum);
     const upstreamSources = mergeUpstreamSources(item, buildUpstreamSources(ctx, item));
-    const effectiveTimeout = computeEffectiveTimeout(item, ctx.deadline);
+    const { timeoutMs: effectiveTimeout, hardCapMs } = computeEffectiveTimeout(item, ctx.deadline);
     const itemGroupId = item.collaborationGroupId ?? ctx.collaborationGroupId;
     const onTaskLaunched = (taskId) => {
       launchedTaskId = taskId;
@@ -55184,7 +55620,8 @@ async function runBatchItem(ctx, item) {
         batchId: ctx.batchId,
         batchItemId: item.batchItemId,
         ...waveNum !== void 0 ? { batchWave: waveNum } : {},
-        timeoutMs: effectiveTimeout,
+        hardCapMs,
+        ...effectiveTimeout !== void 0 ? { timeoutMs: effectiveTimeout } : {},
         ...itemGroupId ? { collaborationGroupId: itemGroupId } : {},
         ...upstreamSources ? { upstreamSources } : {}
       }, {
@@ -55819,7 +56256,7 @@ function isNotSecretFloorPath(rel) {
   const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
   return !FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(norm, pat));
 }
-function collectUntrackedFiles(scope, gitOpts, excludeSpecs) {
+function collectUntrackedFiles(scope, gitOpts, excludeSpecs = []) {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
   return execFileSync9("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
@@ -55835,7 +56272,13 @@ function collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allCh
   if (excludeSpecs.length === 0 || !fullStat) return new Set(allChangedFiles);
   return new Set(collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs));
 }
-function buildDiffHeader(fullStat, untrackedFiles, excludedFiles) {
+function formatExcludedNotice(label, files) {
+  const listed = files.slice(0, 25);
+  const more = files.length > listed.length ? `, ... (+${files.length - listed.length} more)` : "";
+  return `
+[${label} (${files.length}): ${listed.join(", ")}${more}]`;
+}
+function buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrackedFiles = []) {
   const headerLines2 = [];
   if (fullStat) {
     headerLines2.push("### Diff Summary (--stat)", fullStat);
@@ -55846,14 +56289,8 @@ function buildDiffHeader(fullStat, untrackedFiles, excludedFiles) {
       ...untrackedFiles.slice(0, 50).map((f) => `- ${f}`)
     );
   }
-  if (excludedFiles.length > 0) {
-    const listed = excludedFiles.slice(0, 25);
-    const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
-    headerLines2.push(
-      `
-[Excluded from patch body by lockfile/path filters (${excludedFiles.length}): ${listed.join(", ")}${more}]`
-    );
-  }
+  if (excludedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded from patch body by lockfile/path filters", excludedFiles));
+  if (excludedUntrackedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded untracked files by lockfile/path filters", excludedUntrackedFiles));
   return `${headerLines2.join("\n")}
 
 `;
@@ -56012,7 +56449,9 @@ function captureReviewerGitDiff(cwd, scope) {
     const gitOpts = createGitOpts(cwd);
     const fullStat = execFileSync9("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
-    if (!fullStat && untrackedFiles.length === 0) {
+    const includedUntracked = new Set(untrackedFiles);
+    const excludedUntrackedFiles = collectUntrackedFiles(scope, gitOpts).filter((f) => !includedUntracked.has(f));
+    if (!fullStat && untrackedFiles.length === 0 && excludedUntrackedFiles.length === 0) {
       return {
         fenced: fenceUntrustedContent("GIT DIFF", "(no changes detected)").fenced,
         warning: "Requested gitDiffScope produced an empty diff."
@@ -56031,18 +56470,19 @@ function captureReviewerGitDiff(cwd, scope) {
     const patchBody = patchCapture.body;
     const untrackedSections = buildUntrackedSections(untrackedFiles, realCwd);
     const coverageNotice = buildLocalCoverageNotice(untrackedFiles, untrackedSections);
-    const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles)}${coverageNotice ? `${coverageNotice}
+    const header = `${buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrackedFiles)}${coverageNotice ? `${coverageNotice}
 
 ` : ""}`;
     const untrackedBody = untrackedSections.body;
     if (!patchBody.trim() && !untrackedBody.trim()) {
       const onlyExcludedNotice = "(no non-excluded diff hunks; all changed files were excluded by lockfile/path filters \u2014 inspect via read tool if needed)";
       const { combined: combined2 } = assembleDiffBody(onlyExcludedNotice, "", header, maxChars);
-      const listed = excludedFiles.slice(0, 20);
-      const more = excludedFiles.length > listed.length ? `, ... (+${excludedFiles.length - listed.length} more)` : "";
+      const allExcluded = [...excludedFiles, ...excludedUntrackedFiles];
+      const listed = allExcluded.slice(0, 20);
+      const more = allExcluded.length > listed.length ? `, ... (+${allExcluded.length - listed.length} more)` : "";
       return {
         fenced: fenceUntrustedContent("GIT DIFF", redactText(combined2)).fenced,
-        warning: excludedFiles.length > 0 ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).` : "Requested gitDiffScope produced an empty diff."
+        warning: allExcluded.length > 0 ? `All changed files were excluded by diff filters (${listed.join(", ")}${more}).` : "Requested gitDiffScope produced an empty diff."
       };
     }
     const candidateFiles = [...allChangedFiles.filter((f) => includedFiles.has(f)), ...untrackedFiles];
@@ -56079,11 +56519,15 @@ function remainingDeadlineMs(ctx, now = Date.now()) {
   return Math.max(0, ctx.deadline.getEffectiveBudgetMs() - elapsed);
 }
 function cloneVerification(verification) {
-  return {
+  const cloned = {
     ...verification,
     failingTests: [...verification.failingTests ?? []],
     ...verification.verifiedCommands ? { verifiedCommands: verification.verifiedCommands.map((cmd) => ({ ...cmd })) } : {}
   };
+  return attachFullVerifiedCommands(
+    cloned,
+    getFullVerifiedCommands(verification).map((cmd) => ({ ...cmd }))
+  );
 }
 function isFailingVerification(outcome) {
   return outcome.structured?.verification?.ok === false;
@@ -56115,26 +56559,57 @@ function latestTargetStatuses(commands) {
   return Array.from(latest.values());
 }
 function hasObservedFailingCommands(verification) {
-  return (verification?.verifiedCommands ?? []).some(
+  return getFullVerifiedCommands(verification).some(
     (command) => typeof command.exitCode === "number" && command.exitCode !== 0
   );
 }
 function failingTargetsFor(verification) {
-  return latestTargetStatuses(verification?.verifiedCommands).filter((entry) => entry.target.family !== "other" && typeof entry.exitCode === "number" && entry.exitCode !== 0).map((entry) => entry.target);
+  return latestTargetStatuses(getFullVerifiedCommands(verification)).filter((entry) => entry.target.family !== "other" && typeof entry.exitCode === "number" && entry.exitCode !== 0).map((entry) => entry.target);
 }
-function repairVerificationAccepted(previous, next) {
+function passingCommandsOf(verification) {
+  return getFullVerifiedCommands(verification).filter((command) => command.exitCode === 0);
+}
+function targetCoveredBy(previousTarget, passingCommands) {
+  return passingCommands.some((command) => {
+    const nextTarget = canonicalVerificationTarget(command.command);
+    return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
+  });
+}
+function repairVerificationAccepted(next, failingTargets, hadObservedFailure) {
   if (next.ok !== true) return false;
-  if (!hasObservedFailingCommands(previous)) return true;
+  if (!hadObservedFailure) return true;
   if (next.verifiedByToolEvents !== true) return false;
-  const failingTargets = failingTargetsFor(previous);
   if (failingTargets.length === 0) return true;
-  const passingCommands = (next.verifiedCommands ?? []).filter((command) => command.exitCode === 0);
-  return failingTargets.every(
-    (previousTarget) => passingCommands.some((command) => {
-      const nextTarget = canonicalVerificationTarget(command.command);
-      return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
-    })
-  );
+  const passingCommands = passingCommandsOf(next);
+  return failingTargets.every((previousTarget) => targetCoveredBy(previousTarget, passingCommands));
+}
+function mergePreservedVerification(preserved, current) {
+  const base = cloneVerification(preserved);
+  const merged = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (command) => {
+    const key = `${command.command}\0${command.exitCode ?? ""}\0${command.status ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(command);
+  };
+  const preservedCommands = getFullVerifiedCommands(preserved);
+  const currentCommands = getFullVerifiedCommands(current);
+  for (const command of preservedCommands) {
+    if (typeof command.exitCode === "number" && command.exitCode !== 0) push(command);
+  }
+  for (const command of currentCommands) {
+    if (command.exitCode === 0) push(command);
+  }
+  for (const command of currentCommands) {
+    if (typeof command.exitCode === "number" && command.exitCode !== 0) push(command);
+  }
+  for (const command of preservedCommands) push(command);
+  const out = { ...base, ok: false };
+  if (merged.length > 0 || base.verifiedCommands !== void 0) {
+    out.verifiedCommands = merged.slice(0, 30).map(compactVerifiedCommand);
+  }
+  return attachFullVerifiedCommands(out, merged.map((command) => ({ ...command })));
 }
 function preserveCompletedOutcome(prior, repairOutcome) {
   if (!repairOutcome) return prior;
@@ -56226,8 +56701,22 @@ async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
   let repairTurns = 0;
   const initialVerificationFailing = isVerificationRepairRole(ctx) && isFailingVerification(initialOutcome);
   let verificationTriggered = initialVerificationFailing;
-  let lastFailingVerification = initialVerificationFailing ? cloneVerification(initialOutcome.structured.verification) : void 0;
+  const pinnedTargets = /* @__PURE__ */ new Map();
+  let pinnedHadObservedFailure = false;
+  const pinFailingVerification = (verification) => {
+    if (!verification) return;
+    if (hasObservedFailingCommands(verification)) pinnedHadObservedFailure = true;
+    for (const target of failingTargetsFor(verification)) {
+      if (!pinnedTargets.has(target.key)) pinnedTargets.set(target.key, target);
+    }
+  };
+  let lastFailingVerification;
+  if (initialVerificationFailing) {
+    pinFailingVerification(initialOutcome.structured?.verification);
+    lastFailingVerification = cloneVerification(initialOutcome.structured.verification);
+  }
   const accumulatedFiles = new Set(initialOutcome.filesChanged);
+  let lastRepairCoverageRejected = false;
   while (repairTurns < maxTurns) {
     if (!isRepairEligible(ctx, current)) break;
     const verificationFailing = isVerificationRepairRole(ctx) && isFailingVerification(current);
@@ -56235,8 +56724,10 @@ async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
     if (!verificationFailing && !contractFailing) break;
     if (verificationFailing) {
       verificationTriggered = true;
+      pinFailingVerification(current.structured?.verification);
       lastFailingVerification = cloneVerification(current.structured.verification);
     }
+    lastRepairCoverageRejected = false;
     const remainingMs = remainingDeadlineMs(ctx);
     if (remainingMs < MIN_REPAIR_BUDGET_MS) {
       ctx.warnings.push(
@@ -56319,8 +56810,11 @@ async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
     let nextOutcome = repairedOutcome;
     const nextVerification = nextOutcome.structured?.verification;
     if (verificationFailing && lastFailingVerification && nextVerification?.ok === true) {
-      if (!repairVerificationAccepted(lastFailingVerification, nextVerification)) {
-        const unresolvedTargets = failingTargetsFor(lastFailingVerification).map((target) => target.key);
+      const failingTargets = Array.from(pinnedTargets.values());
+      if (!repairVerificationAccepted(nextVerification, failingTargets, pinnedHadObservedFailure)) {
+        const passingCommands = passingCommandsOf(nextVerification);
+        const unresolvedTargets = failingTargets.filter((target) => !targetCoveredBy(target, passingCommands)).map((target) => target.key);
+        lastRepairCoverageRejected = true;
         ctx.warnings.push(
           `Automatic verification repair turn ${turnNumber}/${maxTurns} claimed verification.ok=true without passing tool coverage for original failing target(s)${unresolvedTargets.length > 0 ? `: ${unresolvedTargets.join(", ")}` : ""}; rejecting false pass and preserving verification.ok=false.`
         );
@@ -56328,7 +56822,7 @@ async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
           ...nextOutcome,
           structured: {
             ...nextOutcome.structured ?? {},
-            verification: { ...cloneVerification(lastFailingVerification), ok: false }
+            verification: mergePreservedVerification(lastFailingVerification, nextVerification)
           }
         };
       } else {
@@ -56339,20 +56833,28 @@ async function applyVerificationRepair(ctx, baseParams, initialOutcome) {
     current = nextOutcome;
     if (isVerificationRepairRole(ctx) && isFailingVerification(current)) {
       verificationTriggered = true;
+      pinFailingVerification(current.structured?.verification);
       lastFailingVerification = cloneVerification(current.structured.verification);
     }
     if (current.status !== "completed" || current.boundaryViolation || current.pendingQuestion) break;
   }
   if (repairTurns > 0) {
     if (verificationTriggered && current.structured?.verification?.ok !== true && lastFailingVerification) {
-      const preserved = { ...cloneVerification(lastFailingVerification), ok: false };
       current = {
         ...current,
-        structured: { ...current.structured ?? {}, verification: preserved }
+        structured: {
+          ...current.structured ?? {},
+          verification: mergePreservedVerification(
+            lastFailingVerification,
+            current.structured?.verification
+          )
+        }
       };
-      ctx.warnings.push(
-        `Verification remained unresolved after automatic repair turn ${repairTurns}: the repair turn did not produce verification.ok === true; preserving prior failing verification evidence.`
-      );
+      if (!lastRepairCoverageRejected) {
+        ctx.warnings.push(
+          `Verification remained unresolved after automatic repair turn ${repairTurns}: the repair turn did not produce verification.ok === true; preserving prior failing verification evidence.`
+        );
+      }
     }
     const verificationStillFailing = isVerificationRepairRole(ctx) && current.structured?.verification?.ok === false;
     const contractStillFailing = Boolean(ctx.input.outputContract) && current.structured?.contract?.ok === false;
@@ -56845,11 +57347,6 @@ async function executeManaged(state, managed, input2, batchLimiter) {
     prepareInputContexts(ctx);
     await prepareModelsAndSkills(ctx);
     await preparePermissionsAndInstructions(ctx);
-    if (ctx.input.outputContract) {
-      ctx.roleInstructions = `${ctx.roleInstructions}
-
-${buildOutputContractPromptGuidance(ctx.input.outputContract)}`;
-    }
     return await runAttempts(ctx);
   } catch (err) {
     return await finalizeTaskError(ctx, err);
@@ -57265,7 +57762,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.6";
+var PLUGIN_VERSION = "0.5.7";
 
 // src/mcp/config-tools.ts
 import fs27 from "node:fs";
@@ -58473,16 +58970,17 @@ function createAsyncBatchLauncher(runner, tasks, opts = {}) {
         const wave = waves.get(itemId) ?? 1;
         const workspaceId = normalizeWorkspaceRoot(opts.cwds?.[idx] ?? task.cwd) ?? null;
         const waiting = Boolean(info?.waitingForTaskIds?.length || task.dependsOnTaskIds?.length || wave > 1);
+        const status = waiting || !info || !info.status || info.status === "queued" ? "planned" : mapTaskStatus(info.status);
         return {
           itemId,
           role: String(info?.role ?? task.role ?? "auto"),
           dependsOn: [...dependsOn[idx] ?? []],
           wave,
           taskId: info?.taskId ?? null,
-          status: waiting ? "planned" : "running",
+          status,
           workspaceId,
           modelUsed: info?.model ?? task.model ?? null,
-          startedAt: now
+          ...status === "running" ? { startedAt: now } : {}
         };
       });
       const manifest = {
@@ -58513,16 +59011,25 @@ function createAsyncBatchLauncher(runner, tasks, opts = {}) {
         closed = true;
         for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       };
-      const reopenForActiveTurn = (item) => {
-        if (item.status === "running" || item.status === "planned") return;
+      const markRunning = (item) => {
+        const at = Date.now();
         item.status = "running";
+        if (!item.startedAt) item.startedAt = at;
         item.finishedAt = null;
         item.errorCategory = null;
         item.errorExcerpt = null;
         manifest.status = "running";
         manifest.finishedAt = null;
-        manifest.updatedAt = Date.now();
+        manifest.updatedAt = at;
         persist();
+      };
+      const handleProgressStatus = (item, status) => {
+        if (item.status === "planned") {
+          if (status === "running") markRunning(item);
+          return;
+        }
+        if (item.status === "running") return;
+        if (status === "queued" || status === "running") markRunning(item);
       };
       persist();
       for (const item of manifest.items) {
@@ -58554,12 +59061,19 @@ function createAsyncBatchLauncher(runner, tasks, opts = {}) {
             if (closed || id !== taskId) return;
             try {
               const snap = runner.getStatus(taskId, { includeResult: false });
-              if (!Array.isArray(snap) && (snap.status === "queued" || snap.status === "running")) reopenForActiveTurn(item);
+              if (!Array.isArray(snap)) handleProgressStatus(item, snap.status);
             } catch {
             }
           });
           if (closed) unsubscribeProgress();
           else unsubscribers.push(unsubscribeProgress);
+        }
+        if (!closed && typeof runner.getStatus === "function") {
+          try {
+            const snap = runner.getStatus(taskId, { includeResult: false });
+            if (!Array.isArray(snap)) handleProgressStatus(item, snap.status);
+          } catch {
+          }
         }
       }
     }
@@ -58572,11 +59086,11 @@ function createProgressNotifier(extra) {
   const progressToken = extra._meta?.progressToken;
   if (progressToken === void 0 || typeof extra.sendNotification !== "function") return void 0;
   const sendNotification = extra.sendNotification;
-  const token = progressToken;
+  let ticks = 0;
   return ({ completed, total, message }) => {
     void sendNotification({
       method: "notifications/progress",
-      params: { progressToken: token, progress: completed, total, message }
+      params: { progressToken, progress: ++ticks, message: `[${completed}/${total}] ${message}` }
     }).catch(() => void 0);
   };
 }

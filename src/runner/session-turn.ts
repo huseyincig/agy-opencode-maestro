@@ -19,7 +19,7 @@ declare module "./session-turn-context.js" {
   }
 }
 import {
-  appendTurnTelemetryWarnings, AUTO_CONTINUE_PROMPT, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
+  appendTurnTelemetryWarnings, auditTurnFilesForViolations, AUTO_CONTINUE_PROMPT, buildPartialSummaryEvidence, classifyTurnStatus, combineTurnUsage,
   hasStreamTruncationError, isSilentTurn, mergeTokenPresence, resolveTurnEvidence, shouldAutoContinueIncompleteTurn, turnSummaryText,
 } from "./turn-helpers.js";
 import type { RunnerState } from "./types.js";
@@ -375,24 +375,24 @@ async function handleSuccessfulTurn(ctx: TurnCtx): Promise<TaskResult> {
   try {
     const audit = await auditAndMergeFiles(ctx, extracted.touchedPaths, postSignal);
     const auditWarning = params.warnings.slice(warningsBeforeAudit).find((w) => /BOUNDARY AUDIT ERROR/i.test(w));
-    const timedOutAudit = audit.boundaryViolation && (postSignal.aborted || /timeout|timed out|abort/i.test(auditWarning ?? ""));
+    const timedOutAudit = audit.boundaryViolation && Boolean(auditWarning) && (postSignal.aborted || /timeout|timed out|abort/i.test(auditWarning ?? ""));
     if (timedOutAudit) {
       params.warnings.push("Post-completion file audit timed out; preserving available SSE/partial file evidence without failing the succeeded turn.");
       currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
       filesChanged = Array.from(new Set([...(params.priorModifiedFiles ?? []), ...currentTurnFiles]));
-      boundaryViolation = params.priorBoundaryViolation === true;
+      boundaryViolation = params.priorBoundaryViolation === true ||
+        auditTurnFilesForViolations(ctx.baseRole, ctx.execDir, currentTurnFiles, params.allowedWriteGlobs, params.writeScope, params.warnings);
     } else {
       filesChanged = audit.filesChanged;
       currentTurnFiles = audit.currentTurnFiles;
       boundaryViolation = audit.boundaryViolation;
     }
   } catch (err) {
-    params.warnings.push(
-      `Post-completion file audit failed (${redactText((err as Error)?.message ?? String(err))}); preserving available SSE/partial file evidence.`,
-    );
+    params.warnings.push(`Post-completion file audit failed (${redactText((err as Error)?.message ?? String(err))}); preserving available SSE/partial file evidence.`);
     currentTurnFiles = collectAvailableTurnFiles(ctx, extracted.touchedPaths);
     filesChanged = Array.from(new Set([...(params.priorModifiedFiles ?? []), ...currentTurnFiles]));
-    boundaryViolation = params.priorBoundaryViolation === true;
+    boundaryViolation = params.priorBoundaryViolation === true ||
+      auditTurnFilesForViolations(ctx.baseRole, ctx.execDir, currentTurnFiles, params.allowedWriteGlobs, params.writeScope, params.warnings);
   }
   const pendingQuestion = extractNeedsInputQuestion(extracted.text);
   const redactedQuestion = redactOptional(pendingQuestion);

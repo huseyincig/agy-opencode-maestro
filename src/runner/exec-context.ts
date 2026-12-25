@@ -17,10 +17,11 @@ export function createExecContext(
   const maxOutputChars = input.maxOutputChars ?? config.maxOutputChars;
   const explicitTimeout = input.timeoutMs !== undefined;
   const timeoutMs = Math.max(50, Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 120_000)));
+  const hardCapMs = typeof input.hardCapMs === "number" && Number.isFinite(input.hardCapMs) ? input.hardCapMs : undefined;
   const warnings: string[] = [...config.warnings];
   const logPath = state.runLogs.getLogPath(managed.taskId);
   const deadline = createExecutionDeadline({
-    managed, baseTimeoutMs: timeoutMs, explicitTimeout,
+    managed, baseTimeoutMs: timeoutMs, explicitTimeout, hardCapMs,
     onExtend: ({ extendedByMs, totalExtendedMs, totalBudgetMs, count }) => {
       const logMsg = `Granted +${Math.round(extendedByMs / 1000)}s streaming finish grace (#${count}, +${Math.round(totalExtendedMs / 1000)}s total, cap ${Math.round(totalBudgetMs / 1000)}s) while worker actively streamed final output.`;
       safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: "progress", summary: logMsg }, warnings);

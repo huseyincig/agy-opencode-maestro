@@ -284,8 +284,8 @@ export function createRouterContext(deps: AnyRecord): RouterContext {
     if (via.found && isRecord(via.value)) return filterSnapshot(via.value);
     const watcher = getWatcher();
     if (watcher) {
-      const current = findMethod(watcher, ["getSnapshot", "currentSnapshot"]);
-      if (current) { const v = current(); if (isRecord(v)) return filterSnapshot(v); }
+      const viaWatcher = await callFirstDefinedFn([watcher], ["getFreshSnapshot", "getSnapshot", "currentSnapshot"], []);
+      if (isRecord(viaWatcher.value)) return filterSnapshot(viaWatcher.value);
       const refreshed = await callFirstDefinedFn([watcher], ["refresh", "rebuild"], []);
       if (isRecord(refreshed.value)) return filterSnapshot(refreshed.value); }
     const built = await callFirstDefinedFn([deps.buildSnapshot], [], [{ dataDir, authorizer: effectiveAuthorizer, leases: leasesForSnapshot(), explicitWorkspace: isExplicitAuth }]);
