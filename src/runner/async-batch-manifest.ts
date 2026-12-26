@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { isBatchTaskSuccess } from "../batch-result.js";
-import { CURRENT_PROCESS_START_TIME } from "../run-log-lock.js";
+import { CURRENT_PROCESS_START_TIME, isOwnerProcessAlive } from "../run-log-lock.js";
 import type { TaskResult, TaskStatus } from "../types.js";
-import { BATCH_ID_RE, writeBatchManifest, type BatchManifest, type BatchManifestItem, type BatchManifestItemStatus, type BatchManifestStatus } from "./batch-manifest.js";
+import { BATCH_ID_RE, refreshBatchState, updateBatchManifest, writeBatchManifest, type BatchManifest, type BatchManifestItem, type BatchManifestItemStatus } from "./batch-manifest.js";
 import { normalizeWorkspaceRoot } from "./handoff.js";
 import type { TaskRunner } from "./index.js";
 import type { TaskInput } from "./types.js";
@@ -11,8 +11,6 @@ export interface AsyncBatchTaskMeta { batchId: string; batchItemId: string; batc
 export interface AsyncBatchLauncherOptions { cwds?: ReadonlyArray<string | undefined>; collaborationGroupId?: string; }
 export interface AsyncBatchStartedLike { taskId: string; role?: string; model?: string; status?: TaskStatus; waitingForTaskIds?: string[]; }
 export interface AsyncBatchLauncher { readonly batchId: string; metaAt(index: number): AsyncBatchTaskMeta; commit(started: ReadonlyArray<AsyncBatchStartedLike>): void; }
-
-const TERMINAL_ITEM_STATUSES = new Set<BatchManifestItemStatus>(["completed", "failed", "timed_out", "cancelled", "skipped"]);
 
 export function createAsyncBatchId(startedAt: number = Date.now()): string {
   const candidate = `bat_${Math.trunc(startedAt).toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
@@ -30,11 +28,46 @@ function mapTaskStatus(status: TaskStatus): BatchManifestItemStatus {
   return "planned";
 }
 
-function resolveBatchStatus(items: ReadonlyArray<BatchManifestItem>): BatchManifestStatus {
-  if (items.every((item) => item.status === "cancelled")) return "cancelled";
-  const completed = items.filter((item) => item.status === "completed").length;
-  if (completed === items.length) return "completed";
-  return completed > 0 ? "partial_failure" : "failed";
+function applyRunning(item: BatchManifestItem, at: number): void {
+  item.status = "running";
+  if (!item.startedAt) item.startedAt = at;
+  item.finishedAt = null; item.errorCategory = null; item.errorExcerpt = null;
+}
+
+function applyResult(item: BatchManifestItem, result: TaskResult, settledAt: number): void {
+  const failedCompletion = result.status === "completed" && !isBatchTaskSuccess(result);
+  item.status = failedCompletion ? "failed" : mapTaskStatus(result.status);
+  item.modelUsed = result.actualModelUsed || result.modelUsed || item.modelUsed || null;
+  item.durationMs = typeof result.durationMs === "number" && Number.isFinite(result.durationMs) ? Math.trunc(result.durationMs) : null;
+  item.errorCategory = failedCompletion
+    ? (result.structured?.contract?.ok === false ? "contract_failed" : "verification_failed")
+    : (result.errorCategory ?? null);
+  item.errorExcerpt = result.error ?? result.pendingQuestion ?? (failedCompletion ? "Structured verification or output contract failed" : null);
+  item.finishedAt = item.status === "running" || item.status === "planned" ? null : settledAt;
+  if (!item.startedAt) item.startedAt = item.durationMs !== null ? Math.max(0, settledAt - item.durationMs) : settledAt;
+}
+
+export type BatchTaskReconcileUpdate = { status: "running" } | { result: TaskResult };
+
+/** Re-syncs one item of a persisted manifest after its task was resumed or cancelled. Never throws. */
+export function reconcileBatchManifestTask(dataDir: string, batchId: string, taskId: string, update: BatchTaskReconcileUpdate, instanceId?: string): void {
+  try {
+    updateBatchManifest(dataDir, batchId, (manifest, now) => {
+      const item = manifest.items.find((entry) => entry.taskId === taskId);
+      if (!item) return false;
+      if ("result" in update) applyResult(item, update.result, now);
+      else applyRunning(item, now);
+      item.reconciledAt = now;
+      // A reopened batch with a dead owner would be pruned as abandoned by the next batch write.
+      if (!refreshBatchState(manifest, now) && manifest.ownerPid !== undefined &&
+        !isOwnerProcessAlive(manifest.ownerPid, { expectedStartTime: manifest.ownerPidStartTime })) {
+        manifest.ownerPid = process.pid;
+        manifest.ownerPidStartTime = CURRENT_PROCESS_START_TIME;
+        if (instanceId) manifest.instanceId = instanceId;
+      }
+      return true;
+    });
+  } catch { /* best-effort observability */ }
 }
 
 function computeDependencies(tasks: ReadonlyArray<TaskInput>, itemIds: ReadonlyArray<string>): string[][] {
@@ -128,17 +161,28 @@ export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArra
         createdAt: now, updatedAt: now, finishedAt: null, status: "running", plannedWaves, items,
       };
       if (typeof runner.onTaskSettled !== "function") return;
-      const persist = (): void => { try { writeBatchManifest(dataDir, manifest); } catch { /* best-effort observability */ } };
+      // Writes only the changed item so sibling reconciliations on disk survive; returns true once all are terminal.
+      const persist = (item: BatchManifestItem, at: number): boolean => {
+        let settled = refreshBatchState(manifest, at);
+        try {
+          const found = updateBatchManifest(dataDir, batchId, (disk) => {
+            const index = disk.items.findIndex((entry) => entry.itemId === item.itemId);
+            if (index < 0) return false;
+            disk.items[index] = { ...item };
+            settled = refreshBatchState(disk, at);
+            return true;
+          }, {});
+          if (!found) writeBatchManifest(dataDir, manifest);
+        } catch { /* best-effort observability */ }
+        return settled;
+      };
       let closed = false;
       const unsubscribers: Array<() => void> = [];
       const cleanup = (): void => { closed = true; for (const unsubscribe of unsubscribers.splice(0)) unsubscribe(); };
       const markRunning = (item: BatchManifestItem): void => {
         const at = Date.now();
-        item.status = "running";
-        if (!item.startedAt) item.startedAt = at;
-        item.finishedAt = null; item.errorCategory = null; item.errorExcerpt = null;
-        manifest.status = "running"; manifest.finishedAt = null; manifest.updatedAt = at;
-        persist();
+        applyRunning(item, at);
+        persist(item, at);
       };
       const handleProgressStatus = (item: BatchManifestItem, status: TaskStatus): void => {
         if (item.status === "planned") {
@@ -148,30 +192,15 @@ export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArra
         if (item.status === "running") return;
         if (status === "queued" || status === "running") markRunning(item);
       };
-      persist();
+      try { writeBatchManifest(dataDir, manifest); } catch { /* best-effort observability */ }
       for (const item of manifest.items) {
         const taskId = item.taskId;
         if (!taskId) continue;
         const unsubscribe = runner.onTaskSettled(taskId, (result) => {
           if (closed || (result.taskId && result.taskId !== taskId)) return;
           const settledAt = Date.now();
-          const failedCompletion = result.status === "completed" && !isBatchTaskSuccess(result);
-          item.status = failedCompletion ? "failed" : mapTaskStatus(result.status);
-          item.modelUsed = result.actualModelUsed || result.modelUsed || item.modelUsed || null;
-          item.durationMs = typeof result.durationMs === "number" && Number.isFinite(result.durationMs) ? Math.trunc(result.durationMs) : null;
-          item.errorCategory = failedCompletion
-            ? (result.structured?.contract?.ok === false ? "contract_failed" : "verification_failed")
-            : (result.errorCategory ?? null);
-          item.errorExcerpt = result.error ?? result.pendingQuestion ?? (failedCompletion ? "Structured verification or output contract failed" : null);
-          item.finishedAt = item.status === "running" || item.status === "planned" ? null : settledAt;
-          if (!item.startedAt) item.startedAt = item.durationMs !== null ? Math.max(0, settledAt - item.durationMs) : settledAt;
-          manifest.updatedAt = settledAt;
-          if (manifest.items.every((entry) => TERMINAL_ITEM_STATUSES.has(entry.status))) {
-            manifest.status = resolveBatchStatus(manifest.items);
-            manifest.finishedAt = settledAt;
-            persist();
-            cleanup();
-          } else persist();
+          applyResult(item, result, settledAt);
+          if (persist(item, settledAt)) cleanup();
         });
         if (closed) unsubscribe();
         else unsubscribers.push(unsubscribe);

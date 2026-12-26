@@ -8,6 +8,7 @@ import { appendPreviousSession } from "./lineage.js";
 import { extractStructuredOutput } from "../structured.js";
 import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
+import { reconcileBatchManifestTask } from "./async-batch-manifest.js";
 import {
   buildSessionIdempotencyId, computePermissionHash, createExecutionDeadline,
   extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
@@ -342,6 +343,7 @@ async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnSta
   t.phase = "running";
   t.lastEventAt = execStartMs;
   persistTask(state, t, undefined, { strict: true });
+  if (t.batchId) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { status: "running" }, state.instanceId);
   run.turnDispatched = true;
   return runResumedSessionTurn(prep, run);
 }
@@ -421,6 +423,7 @@ function finalizeResumedBookkeeping(
     pruneTaskMap(state);
   } catch { /* In-memory terminal state remains authoritative if local persistence fails. */ }
   finally { clearPendingTaskEvidence(t); }
+  if (t.batchId) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { result: finalResult }, state.instanceId);
   try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 

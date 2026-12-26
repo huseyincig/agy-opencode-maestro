@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-26
+
+Realistic bounded output-contract limits, workspace-scoped verification, lock-safe batch reconciliation, and capped boundary diagnostics (`1,154/1,154` tests across `125` suites).
+
+### Fixed
+
+- **Realistic bounded `outputContractPreset` string limits (`src/output-contract-presets.ts`, `src/output-contract.ts`):** Raised tight string `maxLength` caps (`review_findings`: `summary: 4000`, `evidence: 3000`, `fix: 1500`, `title: 300`, `file: 400`; `investigation_report`: `answer: 6000`, `detail: 2000`, `gaps: 800`, `file: 400`; `verification_summary`: `detail: 1500`, `risks: 800`, `command: 500`) that triggered avoidable contract repair turns on valid JSON reports, and added concise length-constraint guidance.
+- **Verification repair `needs_input` avoidance & accurate pause warnings (`src/runner/verification-repair.ts`):** Instructed repair turns to report out-of-scope/parallel-sibling blockers cleanly without emitting `[NEEDS_INPUT]` solely due to `writeScope` boundaries, and replaced misleading `"exhausted"` warnings with an accurate paused-for-input warning whenever a repair turn returns `needs_input`.
+- **Lock-safe batch manifest reconciliation across resume/steer/cancel (`src/runner/async-batch-manifest.ts`, `src/runner/batch-manifest.ts`, `src/runner/session-resume.ts`, `src/runner/session-control.ts`):** Added atomic `updateBatchManifest` and `reconcileBatchManifestTask` so steered, resumed, or cancelled batch items update `runs/batches/<batchId>.json` even after initial batch settlement or process restart; adopted dead-owner PID/start-time atomically when reopening a dead owner's batch (preventing mid-resume pruning); and merged per-item changes in both async launchers and sync trackers (preserving `reconciledAt` items instead of overwriting with stale snapshots).
+- **Workspace-scoped verification targets & named workspace scripts (`src/structured-verification.ts`):** Recognized `typecheck:*`, `lint:*`, and `build:*` workspace scripts (with short `-v` no-op detection), scoped `-w`/`--workspace` selectors strictly to package-manager commands before `--`, embedded normalized workspace identity into target keys/supersession rules, and preserved boolean `-w`/`--workspaces` targets for tools like `prettier -w <dir>`.
+- **Floor-prioritized `BOUNDARY VIOLATION` warning cap (`src/runner/write-audit.ts`):** Capped verbose per-path violation warnings to 10 detailed entries plus a summary count while keeping `boundaryViolation: true` and the full `filesChanged` list intact.
+
+### Security
+
+- **Workspace verification isolation (`src/structured-verification.ts`):** Prevented a passing check in one workspace (e.g. `npm test -w packages/b`) from clearing or superseding a failing check in another workspace or root.
+- **Post-mutation manifest sanitization & floor-violation priority (`src/runner/batch-manifest.ts`, `src/runner/write-audit.ts`):** Re-ran `sanitizeManifest` after every locked `updateBatchManifest` mutation so reconciled error/model fields stay redacted and length-clipped, and sorted `.git`/secret floor, workspace-escape, and blocked-extension violations ahead of ordinary scope violations before the 10-line warning cap.
+
+### Changed
+
+- **Worker edit & parallel-test guidance (`src/roles/instructions.ts`):** Added concise reminders for code-write roles to use native `edit`/`write` tools instead of inline `python3`/`node` shell heredocs and to prefer scoped tests covering assigned `writeScope` files in shared-tree parallel waves.
+
 ## [0.5.7] - 2026-12-25
 
 Live-telemetry reliability fixes, blind cross-family audit and architect/sentinel review hardening, and top-of-page Installation onboarding (`1,114/1,114` tests across `123` suites).
@@ -497,7 +518,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...HEAD
+[0.5.8]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.4...v0.5.5

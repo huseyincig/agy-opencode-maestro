@@ -129,6 +129,10 @@ export function buildRoleInstructions(
   if (isCodeWriteRole(role)) {
     parts.push(
       "Prefer `--noEmit` typechecks or ensure any emitted build outputs (e.g., `dist/`) are inside your assigned writeScope so build artifacts do not trigger `boundary_violation`. In a monorepo, run package-scoped builds (e.g., `--workspace=<pkg>`) or `--noEmit` checks and never run unscoped root builds that emit tracked `dist/` outside your `writeScope`.",
+      "Always use the native `edit`/`write` tools for file modifications — never use inline `python3`/`node` heredoc shell scripts to edit files (they are denied by shell policy and can abort sibling tool calls in the same turn).",
+      ...(options.writeScope && options.writeScope.length > 0
+        ? ["When a writeScope is assigned in a shared tree, prefer targeted test commands covering your assigned files rather than unscoped repo-wide test runs that may collide with parallel sibling edits."]
+        : []),
     );
   }
 

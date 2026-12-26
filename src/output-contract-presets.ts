@@ -14,7 +14,7 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
     additionalProperties: false,
     required: ["summary", "clean", "findings"],
     properties: {
-      summary: { type: "string", maxLength: 1000 },
+      summary: { type: "string", maxLength: 4000 },
       clean: { type: "boolean" },
       findings: {
         type: "array",
@@ -25,11 +25,11 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
           required: ["severity", "title", "evidence"],
           properties: {
             severity: { type: "string", enum: ["critical", "high", "medium", "low", "info"] },
-            file: { type: "string", maxLength: 300 },
+            file: { type: "string", maxLength: 400 },
             line: { type: "integer", minimum: 1 },
-            title: { type: "string", maxLength: 200 },
-            evidence: { type: "string", maxLength: 1000 },
-            fix: { type: "string", maxLength: 500 },
+            title: { type: "string", maxLength: 300 },
+            evidence: { type: "string", maxLength: 3000 },
+            fix: { type: "string", maxLength: 1500 },
           },
         },
       },
@@ -40,7 +40,7 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
     additionalProperties: false,
     required: ["answer", "confidence", "evidence"],
     properties: {
-      answer: { type: "string", maxLength: 2000 },
+      answer: { type: "string", maxLength: 6000 },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
       evidence: {
         type: "array",
@@ -50,16 +50,16 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
           additionalProperties: false,
           required: ["file", "detail"],
           properties: {
-            file: { type: "string", maxLength: 300 },
+            file: { type: "string", maxLength: 400 },
             line: { type: "integer", minimum: 1 },
-            detail: { type: "string", maxLength: 600 },
+            detail: { type: "string", maxLength: 2000 },
           },
         },
       },
       gaps: {
         type: "array",
         maxItems: 20,
-        items: { type: "string", maxLength: 300 },
+        items: { type: "string", maxLength: 800 },
       },
     },
   },
@@ -77,16 +77,16 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
           additionalProperties: false,
           required: ["command", "outcome"],
           properties: {
-            command: { type: "string", maxLength: 300 },
+            command: { type: "string", maxLength: 500 },
             outcome: { type: "string", enum: ["pass", "fail", "not_run"] },
-            detail: { type: "string", maxLength: 400 },
+            detail: { type: "string", maxLength: 1500 },
           },
         },
       },
       risks: {
         type: "array",
         maxItems: 20,
-        items: { type: "string", maxLength: 300 },
+        items: { type: "string", maxLength: 800 },
       },
     },
   },

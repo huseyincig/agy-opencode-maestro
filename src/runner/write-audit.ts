@@ -413,14 +413,14 @@ function normalizeDiffPaths(
 }
 
 function collectOwnTouchedNorm(opts: AuditSessionOptions, execDir: string): Set<string> {
-  return new Set(
-    (opts.sessionTouchedPaths ?? []).map((p) => normalizeRelRepoPath(execDir, p)).filter(Boolean),
-  );
+  return new Set((opts.sessionTouchedPaths ?? []).map((p) => normalizeRelRepoPath(execDir, p)).filter(Boolean));
 }
 
 const EPHEMERAL_TOOL_CACHE_RE =
   /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.vitest)(?:\/|$)|\.(?:pyc|pyo|tsbuildinfo)$/i;
 const BUILD_ARTIFACT_SEGMENT_RE = /(?:^|\/)(?:dist|build)(?:\/|$)/i;
+const MAX_BOUNDARY_VIOLATION_WARNINGS = 10;
+const FLOOR_REASON_RE = /^(?:Path hits non-overridable|Path escapes workspace|Failed to canonicalize|Source code extension is blocked)/;
 
 async function collectAuditedPaths(
   opts: AuditSessionOptions,
@@ -466,13 +466,14 @@ function applyBoundaryAudit(
     ? auditWriterDiff(execDir, rawPaths, allowedWriteGlobs, writeScope)
     : auditCoderDiff(execDir, rawPaths, writeScope, allowedWriteGlobs);
   if (audit.violations.length === 0) return { filesChanged: rawPaths, boundaryViolation: false };
-  for (const v of audit.violations) {
+  const floorFirst = [...audit.violations].sort((a, b) => Number(FLOOR_REASON_RE.test(b.reason)) - Number(FLOOR_REASON_RE.test(a.reason)));
+  for (const v of floorFirst.slice(0, MAX_BOUNDARY_VIOLATION_WARNINGS)) {
     warnings.push(`BOUNDARY VIOLATION: ${baseRole} modified disallowed path "${v.path}" (${v.reason})`);
   }
+  const hidden = audit.violations.length - MAX_BOUNDARY_VIOLATION_WARNINGS;
+  if (hidden > 0) warnings.push(`BOUNDARY VIOLATION: ... and ${hidden} additional disallowed path(s) (see filesChanged for full list).`);
   if (hasOverlappingSiblings && audit.violations.some((v) => BUILD_ARTIFACT_SEGMENT_RE.test(v.path))) {
-    warnings.push(
-      "Hint: overlapping shared-tree write sibling(s) were active during this turn; for parallel monorepo builds emitting tracked dist/ artifacts, use useWorktree: true or --noEmit checks.",
-    );
+    warnings.push("Hint: overlapping shared-tree write sibling(s) were active during this turn; for parallel monorepo builds emitting tracked dist/ artifacts, use useWorktree: true or --noEmit checks.");
   }
   return { filesChanged: rawPaths, boundaryViolation: true };
 }

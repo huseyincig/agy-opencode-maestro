@@ -13,6 +13,7 @@ export interface VerificationTarget {
   tool?: string;
   isSuite?: boolean;
   files?: string[];
+  workspace?: string;
 }
 
 const LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
@@ -97,7 +98,7 @@ function isNoopFlagToken(token: string, tool = ""): boolean {
   if (flag === "-V" || flag === "-h") return true;
   if (flag.startsWith("--") && NOOP_LONG_FLAGS.has(flag.toLowerCase())) return true;
   if (tool === "go-test" && flag === "-list") return true;
-  return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || tool.startsWith("pkg:test:"));
+  return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || /^pkg:(?:test|typecheck|lint|build):/.test(tool));
 }
 
 function hasTestFilterFlag(tokens: string[]): boolean {
@@ -193,6 +194,41 @@ function buildScopedToolTarget(
   return { key: `verify:${family}:${tool}:suite`, family, tool, isSuite: true };
 }
 
+/** Package-manager workspace selectors; tokens after `--` belong to the script. */
+function splitWorkspaceSelectors(tokens: string[]): { rest: string[]; workspace?: string } {
+  const rest: string[] = [];
+  const selected = new Set<string>();
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok === "--") { rest.push(...tokens.slice(i)); break; }
+    if (tok === "--workspaces") { selected.add("*"); continue; }
+    const match = tok.match(/^(?:-w|--workspace)(?:=(.*))?$/);
+    const next = tokens[i + 1];
+    const value = match && (match[1] ?? (next && !next.startsWith("-") ? tokens[++i] : undefined));
+    if (value) selected.add(normalizeFileToken(value).replace(/\/+$/, ""));
+    else rest.push(tok);
+  }
+  return { rest, ...(selected.size > 0 ? { workspace: Array.from(selected).sort().join(",") } : {}) };
+}
+
+function buildPackageScriptTarget(clean: string, script: string, extraTokens: string[]): VerificationTarget | undefined {
+  const tool = `pkg:${script}`;
+  if (script === "typecheck" || script.startsWith("typecheck:") || script === "check") {
+    return buildScopedToolTarget(clean, "typecheck", tool, extraTokens);
+  }
+  if (script === "lint" || script.startsWith("lint:") || script === "format:check") {
+    return buildScopedToolTarget(clean, "lint", tool, extraTokens);
+  }
+  const isBuild = script === "build" || script.startsWith("build:");
+  if (isBuild || script.startsWith("test:")) {
+    if (extraTokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
+    return isBuild
+      ? { key: `verify:build:${tool}`, family: "build", tool, isSuite: true }
+      : { key: `verify:test:script:${script}`, family: "test", isSuite: false };
+  }
+  return script === "test" ? buildTestTarget(clean, extraTokens, tool) : undefined;
+}
+
 export function canonicalVerificationTarget(rawCommand: string): VerificationTarget {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
@@ -201,19 +237,13 @@ export function canonicalVerificationTarget(rawCommand: string): VerificationTar
 
   const pkg = lower.match(PKG_MGR_RUN_RE);
   if (pkg) {
-    const script = pkg[1];
-    const extraTokens = tokens.slice(tokens[1] === "run" ? 3 : 2);
-    if (script === "typecheck" || script === "check") return buildScopedToolTarget(clean, "typecheck", `pkg:${script}`, extraTokens);
-    if (script === "lint" || script === "format:check") return buildScopedToolTarget(clean, "lint", `pkg:${script}`, extraTokens);
-    if (script === "build") {
-      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
-      return { key: `verify:build:pkg:${script}`, family: "build", tool: `pkg:${script}`, isSuite: true };
+    const { rest, workspace } = splitWorkspaceSelectors(tokens.slice(tokens[1] === "run" ? 3 : 2));
+    const target = buildPackageScriptTarget(clean, pkg[1]!, rest);
+    if (target) {
+      return workspace && target.family !== "other"
+        ? { ...target, key: `${target.key}:ws:${workspace}`, workspace }
+        : target;
     }
-    if (script.startsWith("test:")) {
-      if (extraTokens.some((tok) => isNoopFlagToken(tok, `pkg:${script}`))) return { key: clean, family: "other" };
-      return { key: `verify:test:script:${script}`, family: "test", isSuite: false };
-    }
-    if (script === "test") return buildTestTarget(clean, extraTokens, `pkg:${script}`);
   }
 
   if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1), "node");
@@ -302,7 +332,7 @@ function unsupportedLintProbeCovered(
   next: VerificationTarget,
   excerpt: string,
 ): boolean {
-  if (next.family !== "lint" || prev.tool !== next.tool) return false;
+  if (next.family !== "lint" || prev.tool !== next.tool || prev.workspace !== next.workspace) return false;
   const prevFiles = prev.files ?? [];
   if (prevFiles.length === 0) return false;
   const unsupported = new Set(prevFiles.filter((file) => outputMentionsFile(file, excerpt)));
@@ -314,7 +344,7 @@ function unsupportedLintProbeCovered(
 }
 
 export function supersedesPrevious(prev: VerificationTarget, next: VerificationTarget): boolean {
-  if (prev.family !== next.family) return false;
+  if (prev.family !== next.family || prev.workspace !== next.workspace) return false;
   if (next.family === "test") {
     if (next.isSuite) return true;
     return isSubset(prev.files, next.files) && !next.key.startsWith("verify:test:filtered:");

@@ -492,6 +492,7 @@ export function buildOutputContractPromptGuidance(schema: Record<string, unknown
     "```json",
     bounded,
     "```",
+    "Obey every maxLength and maxItems limit in the schema; shorten or merge content rather than exceed one.",
     `Instance skeleton — return an instance with these exact keys (no extra keys, do not echo the schema); replace placeholder values with actual content:\n${skeleton}`,
   ].join("\n");
 }

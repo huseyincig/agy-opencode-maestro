@@ -252,7 +252,8 @@ function buildRepairPrompt(ctx: ExecCtx, outcome: TaskResult, turnNumber: number
     `- Apply the fix only within your assigned writeScope${scope}.`,
     "- Re-run the failing verification check(s) and confirm each exits 0; report the command and observed exit code.",
     ...contractLine,
-    "- If the failure is caused by out-of-scope code or an environment blocker, report it explicitly with evidence.",
+    "- If a failing check is caused by out-of-scope files, concurrent sibling edits, or an environment blocker outside your assigned writeScope, you MUST report the failure clearly with evidence in a normal completed response.",
+    "- You MUST NOT emit [NEEDS_INPUT] merely because another file is outside your writeScope; reserve [NEEDS_INPUT] only for genuine ambiguity blocking your own in-scope work.",
     "- Never fabricate results, weaken or skip checks, or claim success without observed exit 0.",
   ].join("\n");
 }
@@ -449,7 +450,11 @@ export async function applyVerificationRepair(
     }
     const verificationStillFailing = isVerificationRepairRole(ctx) && current.structured?.verification?.ok === false;
     const contractStillFailing = Boolean(ctx.input.outputContract) && current.structured?.contract?.ok === false;
-    if (verificationStillFailing || contractStillFailing) {
+    if (current.status === "needs_input") {
+      ctx.warnings.push(
+        `Automatic verification repair turn ${repairTurns}/${maxTurns} paused for input (needs_input); answer via aom_steer_task or close via aom_cancel_task.`,
+      );
+    } else if (verificationStillFailing || contractStillFailing) {
       const failing: string[] = [];
       if (verificationStillFailing) failing.push("verification.ok=false");
       if (contractStillFailing) failing.push("outputContract failed");

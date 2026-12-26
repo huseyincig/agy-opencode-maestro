@@ -34,6 +34,8 @@ export interface BatchManifestItem {
   durationMs?: number | null;
   errorCategory?: string | null;
   errorExcerpt?: string | null;
+  /** Set after a resume/cancel; such an item is newer than any original batch snapshot. */
+  reconciledAt?: number | null;
 }
 
 export interface BatchManifest {
@@ -66,10 +68,7 @@ function finiteOrNull(value: unknown): number | null {
 }
 
 function redactExcerpt(value: string): string {
-  return redactText(value).replace(
-    /(\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi,
-    "$1[REDACTED]",
-  );
+  return redactText(value).replace(/(\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]");
 }
 
 function clipText(value: unknown, max = MAX_ERROR_EXCERPT): string | null {
@@ -125,7 +124,7 @@ function sanitizeItem(raw: unknown, index: number, fallbackWave: number): BatchM
   if (item.modelUsed !== undefined) {
     out.modelUsed = clipText(item.modelUsed, 200);
   }
-  for (const key of ["startedAt", "finishedAt", "durationMs"] as const) {
+  for (const key of ["startedAt", "finishedAt", "durationMs", "reconciledAt"] as const) {
     if (item[key] !== undefined) out[key] = finiteOrNull(item[key]);
   }
   if (item.errorCategory !== undefined) {
@@ -187,7 +186,6 @@ function encodeManifest(manifest: BatchManifest): string {
   if (Buffer.byteLength(text, "utf8") <= BATCH_MANIFEST_MAX_BYTES) return text;
   const minimal = {
     ...manifest,
-    ...(manifest.collaborationGroupId !== undefined ? { collaborationGroupId: undefined } : {}),
     items: manifest.items.map((item) => ({
       ...item,
       errorExcerpt: null,
@@ -252,6 +250,44 @@ export function writeBatchManifest(
     return filePath;
   } finally {
     if (handle) releaseIndexLock(handle);
+  }
+}
+
+const TERMINAL_ITEM_STATUSES = new Set<BatchManifestItemStatus>(["completed", "failed", "timed_out", "cancelled", "skipped"]);
+
+/** Derives batch status and timestamps from item states; true when every item is terminal. */
+export function refreshBatchState(manifest: BatchManifest, nowMs: number): boolean {
+  const { items } = manifest;
+  const settled = items.every((item) => TERMINAL_ITEM_STATUSES.has(item.status));
+  const completed = items.filter((item) => item.status === "completed").length;
+  manifest.status = !settled ? "running"
+    : items.every((item) => item.status === "cancelled") ? "cancelled"
+      : completed === items.length ? "completed" : completed > 0 ? "partial_failure" : "failed";
+  manifest.finishedAt = settled ? nowMs : null;
+  manifest.updatedAt = nowMs;
+  return settled;
+}
+
+/** Lock-protected read-modify-write; false when no manifest exists. `mutate` returns false to skip the write. */
+export function updateBatchManifest(
+  dataDir: string, batchId: string, mutate: (manifest: BatchManifest, nowMs: number) => boolean,
+  prune?: WriteBatchManifestOptions,
+): boolean {
+  if (!dataDir || !isValidBatchId(batchId)) return false;
+  const filePath = getBatchManifestPath(dataDir, batchId);
+  if (!fs.existsSync(filePath)) return false;
+  const batchesDir = path.dirname(filePath);
+  const handle = acquireIndexLock(path.join(batchesDir, BATCH_LOCK_NAME), { timeoutMs: 2_000 });
+  try {
+    const nowMs = Date.now();
+    const manifest = sanitizeManifest(JSON.parse(fs.readFileSync(filePath, "utf8")), nowMs);
+    if (manifest.batchId === batchId && mutate(manifest, nowMs)) {
+      writeFileAtomicPrivate(filePath, `${encodeManifest(sanitizeManifest(manifest, nowMs))}\n`);
+      if (prune) pruneBatchDirUnlocked(batchesDir, resolveMaxRetainedRuns(dataDir, prune.maxRetainedRuns));
+    }
+    return true;
+  } finally {
+    releaseIndexLock(handle);
   }
 }
 
@@ -350,16 +386,18 @@ export function createBatchManifestTracker(opts: {
   };
   let maxRetainedRuns: number | undefined;
   try {
-    const maybe = opts.runner as { getConfig?: () => { maxRetainedRuns?: number } | undefined };
-    const cfg = maybe?.getConfig?.();
-    if (typeof cfg?.maxRetainedRuns === "number") maxRetainedRuns = cfg.maxRetainedRuns;
-  } catch {
-    maxRetainedRuns = undefined;
-  }
+    maxRetainedRuns = (opts.runner as { getConfig?: () => { maxRetainedRuns?: number } | undefined }).getConfig?.()?.maxRetainedRuns;
+  } catch { /* fall back to the configured default */ }
   let closed = false;
   const persist = (): boolean => {
     try {
-      writeBatchManifest(dataDir, manifest, maxRetainedRuns !== undefined ? { maxRetainedRuns } : {});
+      const merged = updateBatchManifest(dataDir, opts.batchId, (disk, nowMs) => {
+        const reconciled = new Map(disk.items.filter((i) => i.reconciledAt).map((i) => [i.itemId, i]));
+        Object.assign(disk, manifest, { items: manifest.items.map((i) => reconciled.get(i.itemId) ?? i) });
+        if (reconciled.size > 0 && disk.status !== "running") refreshBatchState(disk, nowMs);
+        return true;
+      }, { maxRetainedRuns });
+      if (!merged) writeBatchManifest(dataDir, manifest, { maxRetainedRuns });
       return true;
     } catch { return false; /* best-effort observability must never throw into a batch */ }
   };
@@ -445,14 +483,8 @@ export function createBatchManifestTracker(opts: {
           const outcome = manifest.status === "cancelled" ? "cancelled" : manifest.status === "failed" ? "failed" : "skipped";
           item.status = outcome;
           item.finishedAt = item.finishedAt ?? nowMs;
-          if (!item.errorExcerpt) {
-            item.errorExcerpt = clipText(
-              outcome === "cancelled" ? "Batch cancelled before item finished"
-                : outcome === "failed" ? "Batch failed before item finished"
-                  : "Batch finished before item produced a result",
-              MAX_ERROR_EXCERPT,
-            );
-          }
+          item.errorExcerpt ||= outcome === "cancelled" ? "Batch cancelled before item finished"
+            : outcome === "failed" ? "Batch failed before item finished" : "Batch finished before item produced a result";
         }
         manifest.updatedAt = nowMs;
         manifest.finishedAt = nowMs;
