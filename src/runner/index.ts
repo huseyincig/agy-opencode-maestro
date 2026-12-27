@@ -18,6 +18,7 @@ import {
   type CollaborationPublishResult,
   type CollaborationReadResult,
 } from "./collaboration.js";
+import { autoPublishCollaborationOutcome } from "./collaboration-auto.js";
 import {
   closeTeamGroup,
   getTeamGroupStatus,
@@ -283,10 +284,7 @@ export class TaskRunner {
       else opts.externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
 
-    const workspaceRoots = [
-      ...(opts.mcpRoots ?? []),
-      ...userPolicy.allowedExternalRoots,
-    ];
+    const workspaceRoots = [...(opts.mcpRoots ?? []), ...userPolicy.allowedExternalRoots];
 
     if (input.dependsOnTaskIds && input.dependsOnTaskIds.length > 0) {
       try {
@@ -421,6 +419,7 @@ export class TaskRunner {
 
   private stampCollaborationTerminal(managed: ManagedTask, result: TaskResult): void {
     if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
+    autoPublishCollaborationOutcome(this.state, managed, result);
     try { this.collaboration.onTaskTerminal(managed.taskId, (id) => this.isTaskActive(id)); } catch { /* non-fatal */ }
   }
 

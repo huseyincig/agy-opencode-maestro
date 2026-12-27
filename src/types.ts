@@ -156,6 +156,8 @@ export interface StructuredContractError {
 export interface StructuredContractResult {
   ok: boolean;
   data?: Record<string, unknown>;
+  /** The contract passed, but its data was too large or unserializable to retain. */
+  dataOmitted?: boolean;
   errors?: StructuredContractError[];
 }
 
@@ -227,5 +229,7 @@ declare module "./runner/types.js" {
   interface TaskInput {
     outputContract?: Record<string, unknown>;
     outputContractPreset?: OutputContractPresetName;
+    /** Internal budget for waiting on dependencies, separate from the execution timeoutMs; not in public MCP schemas. */
+    dependencyWaitTimeoutMs?: number;
   }
 }

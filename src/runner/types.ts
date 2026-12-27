@@ -134,6 +134,9 @@ export interface ManagedTask extends PersistedLineageFields {
   worktreeExecDir?: string;
   worktreeBase?: "head" | "working-tree";
   worktreeBaseRevision?: string;
+  worktreeBaselineTree?: string;
+  /** Set when a worktree is removed so a subsequent steer rotates out of the deleted directory. */
+  sessionDirectoryChanged?: boolean;
   allowedWriteGlobs?: string[];
   writeScope?: string[];
   writeScopeRecorded: boolean;
@@ -228,6 +231,7 @@ export interface RunnerState {
   fileLocks: FileOwnershipLockManager;
   inflightInterrupts: Map<string, Promise<boolean>>;
   resumingTasks: Set<string>;
+  integratingTasks?: Set<string>;
   resumeSignals?: Map<string, Set<() => void>>;
   progressListeners?: Set<(taskId: string) => void>;
   tasks: Map<string, ManagedTask>;

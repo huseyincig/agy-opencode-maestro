@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { readonlyGitEnv } from "../git-env.js";
 import { FLOOR_SECRET_AND_GIT_PATTERNS } from "../roles/definitions.js";
@@ -8,11 +9,12 @@ import { isOwnerProcessAlive, type PersistedTaskRecord } from "../run-log.js";
 import { isPathInsideDir, resolveCanonicalPath } from "../security.js";
 import { persistTask } from "./recovery.js";
 import type { ManagedTask, RunnerState, WorktreeInfo } from "./types.js";
+import { detachWorktreeFromTask } from "./worktree-integrate-helpers.js";
 import { deriveParentRepoFromWorktree, describeWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
 
 const SAFE_WORKTREE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-function isSafeWorktreeTaskId(taskId: string): boolean {
+export function isSafeWorktreeTaskId(taskId: string): boolean {
   return SAFE_WORKTREE_TASK_ID_RE.test(taskId) && taskId !== "." && taskId !== "..";
 }
 
@@ -112,6 +114,30 @@ function applyWorkingTreeToWorktree(
   }
 }
 
+/** Runs git against a throwaway index copy, leaving the real index and `git status` untouched. */
+export function withTempIndex<T>(dir: string, fn: (env: NodeJS.ProcessEnv) => T): T {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aom-index-"));
+  try {
+    const index = path.resolve(dir, execFileSync("git", ["rev-parse", "--git-path", "index"], { cwd: dir, encoding: "utf8", env: readonlyGitEnv() }).trim());
+    const copy = path.join(tmp, "index");
+    if (fs.existsSync(index)) {
+      const { atime, mtime } = fs.statSync(index);
+      fs.copyFileSync(index, copy);
+      fs.utimesSync(copy, atime, mtime); // keeps git's racy-entry detection intact
+    }
+    return fn({ ...process.env, GIT_INDEX_FILE: copy });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function captureWorktreeTree(dir: string): string {
+  return withTempIndex(dir, (env) => {
+    execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe", timeout: 15_000, env });
+    return execFileSync("git", ["write-tree"], { cwd: dir, encoding: "utf8", stdio: "pipe", timeout: 10_000, env }).trim();
+  });
+}
+
 export function createCoderWorktree(
   cwd: string,
   dataDir: string,
@@ -124,9 +150,11 @@ export function createCoderWorktree(
   relSubdir: string;
   worktreeBase: "head" | "working-tree";
   baseRevision?: string;
+  baselineTree?: string;
   warnings: string[];
 } {
   const warnings: string[] = [];
+  let baselineTree: string | undefined;
   const base = options.base ?? "head";
   if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
   const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -151,6 +179,7 @@ export function createCoderWorktree(
   if (base === "working-tree") {
     try {
       applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
+      baselineTree = captureWorktreeTree(realWorktreeRoot);
     } catch (err) {
       removeGitWorktree(repoRoot, worktreePath);
       throw new Error(`Failed to snapshot working tree into worktree: ${(err as Error).message}`);
@@ -195,7 +224,7 @@ export function createCoderWorktree(
       cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 2000, env: readonlyGitEnv(),
     }).trim() || undefined;
   } catch { /* ignore */ }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, warnings };
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, baselineTree, warnings };
 }
 
 export function removeGitWorktree(repoRoot: string | undefined, worktreePath: string): boolean {
@@ -203,10 +232,7 @@ export function removeGitWorktree(repoRoot: string | undefined, worktreePath: st
   if (repoRoot) {
     try {
       execFileSync("git", ["worktree", "remove", "--force", worktreePath], {
-        cwd: repoRoot,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 10_000,
+        cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000,
       });
       return true;
     } catch {
@@ -217,10 +243,7 @@ export function removeGitWorktree(repoRoot: string | undefined, worktreePath: st
     fs.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
       execFileSync("git", ["worktree", "prune"], {
-        cwd: repoRoot,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5_000,
+        cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5_000,
       });
     }
     return true;
@@ -252,15 +275,11 @@ export function cleanupEmptyWorktree(repoRoot: string, worktreePath: string): { 
     // F62: Force all untracked files and NUL-delimited output so a repo config such as
     // status.showUntrackedFiles=no can never hide a dirty worktree and get it deleted.
     const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
-      cwd: worktreePath,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5000,
-      env: readonlyGitEnv(),
+      cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, env: readonlyGitEnv(),
     });
     if (!statusOut) {
       // N31: Preserve clean worktrees holding detached/unintegrated commits not reachable from any ref.
-      if (hasUnintegratedCommits(worktreePath)) {
+      if (hasUnintegratedWorktreeCommits(worktreePath)) {
         return { kept: true, changedPaths: [] };
       }
       // B12: Only report worktree removed if git/fs removal actually succeeded.
@@ -344,6 +363,7 @@ function assertWorktreeCleanupAllowed(
   allowFinalizing = false,
   force = false,
 ): void {
+  if (state.integratingTasks?.has(taskId)) throw new Error(`Cannot clean up worktree for task "${taskId}" while it is being integrated.`);
   const finalizingConfirmed =
     allowFinalizing && t?.confirmedSessionTerminal === true && !t.needsReconciliation && !state.resumingTasks.has(taskId);
   const active = t && (t.status === "queued" || t.status === "running" || state.resumingTasks.has(taskId));
@@ -368,11 +388,7 @@ function readDirtyFilesOrThrow(worktreePath: string, taskId: string): string[] {
   try {
     // F62: Never let status.showUntrackedFiles=no make a dirty worktree look clean.
     const statusOut = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
-      cwd: worktreePath,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 3000,
-      env: readonlyGitEnv(),
+      cwd: worktreePath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000, env: readonlyGitEnv(),
     });
     return parseNulSeparatedPorcelain(statusOut);
   } catch {
@@ -405,22 +421,12 @@ function findForeignLiveOwner(state: RunnerState, taskId: string): PersistedTask
   }
 }
 
-// F66 + AOM-R05: A clean working tree can still hold commits not integrated into parent HEAD
-// (even if reachable from another branch/ref). Preserve any worktree with unintegrated commits.
-function hasUnintegratedCommits(worktreePath: string): boolean {
-  return hasUnintegratedWorktreeCommits(worktreePath);
-}
-
 function resolveCleanupRepoRoot(cwd: string | undefined, worktreePath: string): string | undefined {
   let repoRoot: string | undefined;
   if (cwd) {
     try {
       repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5000,
-        env: readonlyGitEnv(),
+        cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, env: readonlyGitEnv(),
       }).trim();
     } catch {
       repoRoot = undefined;
@@ -454,15 +460,8 @@ export function cleanupWorktree(
   const worktreePath = t?.worktreePath ?? path.join(worktreesRoot, taskId);
   assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
   if (!fs.existsSync(worktreePath)) {
-    if (t) {
-      t.worktreePath = undefined;
-      t.worktreeExecDir = undefined;
-      if (t.result) {
-        delete t.result.worktreePath;
-        delete t.result.worktreeStatus;
-      }
-      persistTask(state, t, t.result);
-    }
+    if (t?.worktreePath) detachWorktreeFromTask(state, t);
+    else if (t) persistTask(state, t, t.result);
     return { taskId, removed: false };
   }
   if (!opts.force) {
@@ -473,7 +472,7 @@ export function cleanupWorktree(
       );
     }
     // F66 + AOM-R05: Preserve clean worktrees that still hold commits not integrated into parent HEAD.
-    if (hasUnintegratedCommits(worktreePath)) {
+    if (hasUnintegratedWorktreeCommits(worktreePath)) {
       throw new Error(
         `Worktree for task "${taskId}" has commits not yet integrated into parent repository HEAD (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`,
       );
@@ -481,14 +480,6 @@ export function cleanupWorktree(
   }
   const repoRoot = resolveCleanupRepoRoot(t?.cwd, worktreePath);
   const removed = removeGitWorktree(repoRoot, worktreePath);
-  if (removed && t) {
-    t.worktreePath = undefined;
-    t.worktreeExecDir = undefined;
-    if (t.result) {
-      delete t.result.worktreePath;
-      delete t.result.worktreeStatus;
-    }
-    persistTask(state, t, t.result);
-  }
+  if (removed) detachWorktreeFromTask(state, t, t ? undefined : state.runLogs.getTaskRecord(taskId));
   return { taskId, removed, worktreePath };
 }

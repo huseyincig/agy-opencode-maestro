@@ -30,6 +30,7 @@ import { runSessionTurn } from "./session-turn.js";
 import { applyVerificationRepair } from "./verification-repair.js";
 import type { ManagedTask, RunnerState, TaskInput } from "./types.js";
 import { cleanupEmptyWorktree, createCoderWorktree, removeGitWorktree } from "./worktree.js";
+import { markWorktreeDetachedInMemory } from "./worktree-integrate-helpers.js";
 import { attachTaskWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
 
 async function prepareRouting(ctx: ExecCtx): Promise<void> {
@@ -210,6 +211,7 @@ async function dispatchAttempt(
     ctx.execDir = wt.worktreeExecDir; ctx.worktreeRepoRoot = wt.repoRoot;
     managed.worktreePath = wt.worktreePath; managed.worktreeExecDir = wt.worktreeExecDir;
     managed.worktreeBase = wt.worktreeBase; managed.worktreeBaseRevision = wt.baseRevision;
+    managed.worktreeBaselineTree = wt.baselineTree;
     ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running"; managed.phase = "running"; managed.lastEventAt = execStartMs;
@@ -360,10 +362,7 @@ async function finalizeTaskError(ctx: ExecCtx, err: unknown): Promise<TaskResult
   const { state, managed, baseRole, resolvedRole, deadline } = ctx;
   if (ctx.worktreeRepoRoot && managed.worktreePath && !managed.needsReconciliation) {
     const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-    if (!wtCleanup.kept) {
-      managed.worktreePath = undefined;
-      managed.worktreeExecDir = undefined;
-    }
+    if (!wtCleanup.kept) markWorktreeDetachedInMemory(managed);
   }
   const now = Date.now();
   const progressSnap = snapshotTaskProgress(managed, now);
@@ -422,7 +421,11 @@ async function resolveDependencyInput(
   state: RunnerState, managed: ManagedTask, input: TaskInput,
 ): Promise<{ input: TaskInput; failure?: Extract<AwaitDependenciesResult, { ok: false }> }> {
   if (!input.dependsOnTaskIds || input.dependsOnTaskIds.length === 0) return { input };
-  const budgetMs = Math.max(50, Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 1_800_000)));
+  // A separate wait budget leaves timeoutMs entirely to execution.
+  const waitMs = input.dependencyWaitTimeoutMs;
+  const budgetMs = Math.max(50, waitMs !== undefined
+    ? Math.min(10_800_000, Math.trunc(waitMs))
+    : Math.min(1_800_000, Math.trunc(input.timeoutMs ?? 1_800_000)));
   const outcome = await awaitDependencies(state, managed, input.dependsOnTaskIds, {
     budgetMs,
     signal: managed.abortController.signal,
@@ -432,7 +435,7 @@ async function resolveDependencyInput(
     input: {
       ...input,
       upstreamSources: [...outcome.sources, ...(input.upstreamSources ?? [])],
-      ...(input.timeoutMs !== undefined ? { timeoutMs: outcome.remainingBudgetMs } : {}),
+      ...(waitMs === undefined && input.timeoutMs !== undefined ? { timeoutMs: outcome.remainingBudgetMs } : {}),
     },
   };
 }

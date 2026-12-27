@@ -112,11 +112,13 @@ export interface DescribeWorktreeOptions {
   worktreeBase?: "head" | "working-tree";
   baseRevision?: string;
   isActiveTask?: boolean;
+  /** Checkout to compare against; defaults to the primary checkout. */
+  parentRepoRoot?: string;
 }
 
 export function describeWorktreeStatus(opts: DescribeWorktreeOptions): WorktreeInfo {
   const status = readDirtyStatus(opts.worktreePath);
-  const parentRepo = deriveParentRepoFromWorktree(opts.worktreePath);
+  const parentRepo = opts.parentRepoRoot ?? deriveParentRepoFromWorktree(opts.worktreePath);
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : undefined;
   const parentHeadFull = parentRepo ? readFullHead(parentRepo) : undefined;
   const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : undefined;

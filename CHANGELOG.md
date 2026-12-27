@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-28
+
+Zero-friction activation of Maestro's isolated worktree integration, single-call async multi-wave DAGs, automatic collaboration group memory, and expanded `investigation_report` retention (`1,256/1,256` tests across `128` suites, `18` `aom_*` MCP tools).
+
+### Added
+
+- **Single-step safe worktree integration (`aom_integrate_worktree`, `src/mcp/worktree-tools.ts`, `src/runner/worktree-integrate.ts`, `src/runner/worktree-integrate-helpers.ts`, `src/runner/worktree.ts`, `src/runner/worktree-status.ts`):** Added the 18th MCP tool to preview (`dryRun: true`) or 3-way merge a settled `useWorktree: true` task's isolated edits back into its target checkout (including nested and external linked worktrees) using temporary `GIT_INDEX_FILE` staging so the real Git index is never dirtied. Captures and persists `worktreeBaselineTree` for `worktreeBase: "working-tree"` tasks (surviving restarts), enforces repository write locks via dedicated `integratingTasks` claims (blocking concurrent steer/cleanup without hanging `aom_wait_tasks` or dependents), re-validates idle/outcome/HEAD-drift/containment/scope after lock acquisition, detects and warns on omitted gitignored task outputs (preserving the worktree by default), refuses non-completed or contract-failed tasks unless `allowPartial: true`, and supports automatic worktree cleanup with forced session rotation (`rotationReason: "worktree_removed"`).
+- **Single-call local multi-wave DAGs in `aom_start_task` (`src/mcp/start-task-dag.ts`, `src/mcp/task-tools.ts`, `src/runner/execution.ts`, `src/runner/async-batch-manifest.ts`):** Enabled local `id` + `dependsOn` edges directly inside `aom_start_task({ tasks: [...] })` with atomic preflight validation (duplicate IDs, unknown dependencies, cycles, fan-in/size limits, workspace boundaries), topological launch order, newest-first rollback on mid-launch failure, multi-wave `plannedWaves` persistence in `runs/batches/<batchId>.json`, and critical-path `dependencyWaitTimeoutMs` scaling (including upstream external `dependsOnTaskIds` wait allowance) separated from each dependent's own execution `timeoutMs`.
+- **Automatic collaboration group memory (`src/runner/collaboration-auto.ts`, `src/runner/collaboration-helpers.ts`, `src/runner/index.ts`, `src/runner/session-resume.ts`, `src/runner/session-control.ts`):** Settled tasks in an active `collaborationGroupId` now automatically publish bounded, redacted `evidence`/`question`/`blocker` entries with per-settlement `replayId`s, superseding prior auto-outcomes on recovery (`failed → completed`, `needs_input → completed`) and retiring open auto-questions on cancellation (`needs_input → cancelled`). Subsequent and steered peers automatically receive newly delivered peer entries (tracked by exact rendered entry IDs, committed only after prompt dispatch, with truncation omission notices and full visible group context on rotated sessions).
+
+### Fixed
+
+- **Inherited worktree boundary-violation enforcement & crash durability (`src/runner/resume-helpers.ts`, `src/runner/session-resume.ts`, `src/runner/persisted-record.ts`, `src/runner/worktree-integrate-helpers.ts`):** Preserved `boundaryViolation` across resumed turns and in-flight resume crashes (`PendingTaskEvidence`), failed closed on unknown/empty/escaping prior paths and still-existing gitignored files (e.g. `.env`) during worktree re-audit, enforced `writeScope` and explicit empty `allowedWriteGlobs: []` (deny-all) on every integrated path, and detached session directory bindings (`markWorktreeDetachedInMemory`) across all automatic empty-worktree cleanup sites (`src/runner/execution-finalize.ts`, `src/runner/execution.ts`).
+- **Expanded `investigation_report.answer` ceiling & explicit `dataOmitted` signal (`src/output-contract-presets.ts`, `src/output-contract.ts`, `src/types.ts`):** Raised `investigation_report.answer.maxLength` from `6,000` to `16,000` chars and `MAX_DATA_BYTES` from `16,384` to `32,768` bytes so large valid investigation reports retain `contract.data`, while emitting `dataOmitted: true` whenever an oversized valid payload exceeds the retention cap.
+
+### Security
+
+- **Multi-line collaboration entry forgery prevention (`src/runner/collaboration-helpers.ts`):** Prefixed multi-line continuation lines inside fenced shared context with `\n  | ` and flattened line breaks in topics and references so untrusted worker output cannot forge peer or manager entries.
+- **Built-bundle tool parity validation (`scripts/validate-plugin.mjs`):** Verified that every tool in `REGISTERED_AOM_TOOLS` (18 `aom_*` tools) is present in the built `dist/server.mjs` bundle.
+
+### Changed
+
+- **Coordinator playbook alignment (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `README.md`):** Documented deliberate activation workflows for `aom_steer_task`, `outputContractPreset`, `useWorktree: true` + `aom_integrate_worktree`, `aom_start_task` local multi-wave DAGs, and automatic collaboration group memory while keeping `SKILL.md` under the 24,000-byte budget (`23,884` bytes).
+
 ## [0.5.8] - 2026-12-26
 
 Realistic bounded output-contract limits, workspace-scoped verification, lock-safe batch reconciliation, and capped boundary diagnostics (`1,154/1,154` tests across `125` suites).
@@ -518,7 +542,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.9...HEAD
+[0.5.9]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.5...v0.5.6

@@ -17,6 +17,7 @@ const EXPECTED_TOOLS = [
   "aom_task_logs",
   "aom_steer_task",
   "aom_cancel_task",
+  "aom_integrate_worktree",
   "aom_doctor",
   "aom_list_roles",
   "aom_list_models",
@@ -44,7 +45,7 @@ function assert32BitSchemaBounds(obj: unknown): void {
   for (const v of Object.values(rec)) assert32BitSchemaBounds(v);
 }
 
-describe("MCP server (all 16 aom_* tools)", () => {
+describe("MCP server (all 18 aom_* tools)", () => {
   let httpServer: http.Server;
   let baseUrl: string;
   let tmpDir: string;

@@ -98,7 +98,7 @@ if (!fs.existsSync(pluginJsonPath)) {
 // 2. Validate mcp_config.json
 const REGISTERED_AOM_TOOLS = new Set([
   "aom_delegate_task", "aom_delegate_batch", "aom_start_task", "aom_wait_tasks",
-  "aom_task_status", "aom_task_logs", "aom_steer_task", "aom_cancel_task",
+  "aom_task_status", "aom_task_logs", "aom_steer_task", "aom_cancel_task", "aom_integrate_worktree",
   "aom_feedback", "aom_collab_publish", "aom_collab_read", "aom_team",
   "aom_doctor", "aom_list_roles", "aom_list_models", "aom_find_skills", "aom_configure_role",
 ]);
@@ -196,6 +196,14 @@ if (!fs.existsSync(bundlePath)) {
     const newestSrc = srcFiles.reduce((max, f) => Math.max(max, fs.statSync(f).mtimeMs), 0);
     if (newestSrc > bundleMtime + 1000) {
       fail("dist/server.mjs is older than src/ files (re-run npm run build)");
+    }
+    if (fs.existsSync(path.join(root, "src", "mcp", "server.ts"))) {
+      const bundleText = fs.readFileSync(bundlePath, "utf8");
+      for (const toolName of REGISTERED_AOM_TOOLS) {
+        if (!bundleText.includes(`"${toolName}"`)) {
+          fail(`dist/server.mjs does not contain registered tool "${toolName}" (re-run npm run build)`);
+        }
+      }
     }
   }
 }

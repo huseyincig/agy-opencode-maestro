@@ -6,7 +6,7 @@ import type {
 } from "./run-log-lock.js";
 
 export const TOKEN_FIELDS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"] as const;
-const ROTATION_REASONS = new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+const ROTATION_REASONS = new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable", "worktree_removed"]);
 const ATTEMPT_STATUSES = new Set(["completed", "failed", "timed_out", "cancelled", "needs_input", "empty", "skipped"]);
 const ERROR_CATEGORIES = new Set<ErrorCategory>(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 const SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -106,7 +106,7 @@ export function isPersistedAttemptRecord(value: unknown): value is PersistedAtte
 }
 
 const OPTIONAL_STRING_RECORD_KEYS = [
-  "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision",
+  "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision", "worktreeBaselineTree",
   "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "ownerPidStartTime", "writeLeaseId", "actualModelUsed", "permissionHash",
   "costProvenance", "pendingQuestion", "error", "errorCategory", "fallbackReason", "sourceRevision",
   "batchId", "batchItemId", "rotationReason",

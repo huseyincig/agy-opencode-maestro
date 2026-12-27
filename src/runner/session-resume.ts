@@ -9,6 +9,7 @@ import { extractStructuredOutput } from "../structured.js";
 import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
 import { reconcileBatchManifestTask } from "./async-batch-manifest.js";
+import { autoPublishCollaborationOutcome, prepareResumedCollaborationContext } from "./collaboration-auto.js";
 import {
   buildSessionIdempotencyId, computePermissionHash, createExecutionDeadline,
   extractModelBaseKey, signalResumeChange, snapshotTaskProgress, type ExecutionDeadlineController,
@@ -20,7 +21,7 @@ import {
   absorbResumePartialEvidence, appendResumeRunLogSafely, archiveOrphanedFreshSession, assertResumedModelNotCoolingDown,
   boundedSkillsUsed, cleanupResumeWorktreeIfComplete, collectResumeFileAudit, injectResumedSkillInstructions,
   isPrevModelCoolingDown, isResumeModelAuthorized, isStateTaskActive, planResumedSkills, raceResumePrepWithAbort,
-  reserveRotatedTurnGeneration, resolveResumePreferredVariant, resumePrepTimeout, verifySessionReusable,
+  reauditInheritedWorktreeViolation, reserveRotatedTurnGeneration, resolveResumePreferredVariant, resumePrepTimeout, verifySessionReusable,
   type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
 import { handleResumeFailure, buildResumePriorFailureResult, captureResumePriorEvidence, type ResumePriorEvidence } from "./resume-failure.js";
@@ -149,17 +150,14 @@ async function prepareResumedSession(prep: PrepState): Promise<void> {
   const modelStillAuthorized = isResumeModelAuthorized(effectiveConfig, effectiveRoleCfg, t.modelUsed);
   const prevModelCoolingDown = isPrevModelCoolingDown(state, t.modelUsed);
   const agentDrifted = (t.agent ?? undefined) !== prep.effectiveAgent;
-  // F64: A legacy record without a permission hash can never be proven compatible; always rotate.
   const policyDrifted = !t.permissionHash || t.permissionHash !== prep.currentHash ||
     !modelStillAuthorized || prevModelCoolingDown || agentDrifted;
-  prep.resumedSessionId = t.sessionId!;
-  prep.resumedModelUsed = t.modelUsed;
-  prep.skillsInjected = [...(t.result?.skillsInjected ?? [])];
-  prep.skillsRecommended = [...(t.result?.skillsRecommended ?? [])];
-  const priorSummary = t.result?.summary ?? "";
-  prep.prepWarnings = [...effectiveConfig.warnings];
-  if (policyDrifted) {
-    prep.rotationReason = "policy_or_model_drift";
+  prep.resumedSessionId = t.sessionId!; prep.resumedModelUsed = t.modelUsed;
+  prep.skillsInjected = [...(t.result?.skillsInjected ?? [])]; prep.skillsRecommended = [...(t.result?.skillsRecommended ?? [])];
+  const priorSummary = t.result?.summary ?? ""; prep.prepWarnings = [...effectiveConfig.warnings];
+  // An integrated/removed worktree leaves the old session bound to a directory that is gone.
+  if (t.sessionDirectoryChanged === true || policyDrifted) {
+    prep.rotationReason = t.sessionDirectoryChanged === true ? "worktree_removed" : "policy_or_model_drift";
     await rotateResumeSession(prep, currentPermissions, priorSummary);
     return;
   }
@@ -235,6 +233,7 @@ function commitResumeState(prep: PrepState): void {
     sourceRevision: t.sourceRevision, fileFingerprints: t.fileFingerprints,
     execStartedAt: t.execStartedAt, turnStartedAt: t.turnStartedAt, hydratedFromDisk: t.hydratedFromDisk,
     previousSessionIds: t.previousSessionIds, rotationReason: t.rotationReason, sessionReused: t.sessionReused,
+    sessionDirectoryChanged: t.sessionDirectoryChanged,
   };
   prep.priorEvidence = prep.priorEvidence ?? captureResumePriorEvidence(t);
   if (prep.priorEvidence) setPendingTaskEvidence(t, prep.priorEvidence);
@@ -250,6 +249,7 @@ function commitResumeState(prep: PrepState): void {
     t.sessionReused = true;
   }
   t.sessionId = resumedSessionId;
+  t.sessionDirectoryChanged = false;
   t.modelUsed = resumedModelUsed!;
   t.permissionHash = currentHash;
   t.status = "queued";
@@ -286,8 +286,11 @@ function checkResumeDispatchGates(prep: PrepState, needsWriteLock: boolean): voi
 
 async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promise<TaskResult> {
   const { state, t, client, config, roleCfg, baseRole, resumedSessionId, resumedModelUsed, execDir, message, delivery } = prep;
-  return runSessionTurn(state, {
-    client: client!, managed: t, sessionId: resumedSessionId!, execDir: execDir!, promptText: message,
+  const collab = prepareResumedCollaborationContext(state, t, { fullHistory: prep.rotatedSession });
+  const promptText = [collab.block, message].filter(Boolean).join("\n\n");
+  const inherited = prep.priorEvidence?.boundaryViolation === true;
+  const result = await runSessionTurn(state, {
+    client: client!, managed: t, sessionId: resumedSessionId!, execDir: execDir!, promptText,
     delivery, sendPrompt: true, isReusedSession: !prep.rotatedSession, resolvedRole: t.role, baseRole: baseRole!,
     modelStr: resumedModelUsed!, fallbackUsed: false,
     skillsInjected: prep.skillsInjected, skillsRecommended: prep.skillsRecommended,
@@ -300,7 +303,13 @@ async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promis
     priorModifiedFiles: prep.priorEvidence ? new Set(prep.priorEvidence.filesChanged) : undefined,
     priorSkillsUsed: prep.priorEvidence?.skillsUsed,
     priorVerifiedCommands: prep.priorEvidence?.verifiedCommands,
+    // A worktree can be remediated, so its inherited violation is re-checked against the live diff below.
+    priorBoundaryViolation: inherited && !t.worktreePath,
   });
+  collab.commit();
+  return inherited && t.worktreePath
+    ? reauditInheritedWorktreeViolation(t, result, execDir!, roleCfg!.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? [])
+    : result;
 }
 
 async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnStartMs: number): Promise<TaskResult> {
@@ -424,6 +433,7 @@ function finalizeResumedBookkeeping(
   } catch { /* In-memory terminal state remains authoritative if local persistence fails. */ }
   finally { clearPendingTaskEvidence(t); }
   if (t.batchId) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { result: finalResult }, state.instanceId);
+  autoPublishCollaborationOutcome(state, t, finalResult);
   try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 

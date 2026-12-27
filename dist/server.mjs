@@ -3264,8 +3264,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path26) {
-      let input2 = path26;
+    function removeDotSegments(path29) {
+      let input2 = path29;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3339,11 +3339,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path26) {
-      if (path26 === "" || path26[0] === "/") {
-        return removeDotSegments(path26);
+    function removeDotSegmentsRelative(path29) {
+      if (path29 === "" || path29[0] === "/") {
+        return removeDotSegments(path29);
       }
-      const segments = path26.split("/");
+      const segments = path29.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3706,8 +3706,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path26 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path26 && path26 !== "/" ? path26 : void 0;
+        const path29 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path29 && path29 !== "/" ? path29 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7244,12 +7244,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs29, exportName) {
+    function addFormats(ajv, list, fs32, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs29[f]);
+        ajv.addFormat(f, fs32[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -8077,10 +8077,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path26) {
-  if (!path26)
+function getElementAtPath(obj, path29) {
+  if (!path29)
     return obj;
-  return path26.reduce((acc, key) => acc?.[key], obj);
+  return path29.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8420,11 +8420,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path26, issues) {
+function prefixIssues(path29, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path26);
+    iss.path.unshift(path29);
     return iss;
   });
 }
@@ -8886,16 +8886,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path26 = []) => {
+  const processError = (error63, path29 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path29, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else {
-        const fullpath = [...path26, ...issue2.path];
+        const fullpath = [...path29, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -8934,17 +8934,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path26 = []) => {
+  const processError = (error63, path29 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path29, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else {
-        const fullpath = [...path26, ...issue2.path];
+        const fullpath = [...path29, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -8983,8 +8983,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path26 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path26) {
+  const path29 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path29) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -26122,13 +26122,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path26 = ref.slice(1).split("/").filter(Boolean);
-  if (path26.length === 0) {
+  const path29 = ref.slice(1).split("/").filter(Boolean);
+  if (path29.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path26[0] === defsKey) {
-    const key = path26[1] === void 0 ? void 0 : decodeJSONPointerSegment(path26[1]);
+  if (path29[0] === defsKey) {
+    const key = path29[1] === void 0 ? void 0 : decodeJSONPointerSegment(path29[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -28613,9 +28613,9 @@ var StdioServerTransport = class {
 };
 
 // src/index.ts
-import os3 from "node:os";
-import path25 from "node:path";
-import { fileURLToPath as fileURLToPath8 } from "node:url";
+import os4 from "node:os";
+import path28 from "node:path";
+import { fileURLToPath as fileURLToPath9 } from "node:url";
 
 // src/config/schema.ts
 import fs2 from "node:fs";
@@ -31337,7 +31337,7 @@ import fs4 from "node:fs";
 
 // src/run-log-validation.ts
 var TOKEN_FIELDS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
-var ROTATION_REASONS = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+var ROTATION_REASONS = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable", "worktree_removed"]);
 var ATTEMPT_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_out", "cancelled", "needs_input", "empty", "skipped"]);
 var ERROR_CATEGORIES = /* @__PURE__ */ new Set(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -31431,6 +31431,7 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "worktreeExecDir",
   "worktreeBase",
   "worktreeBaseRevision",
+  "worktreeBaselineTree",
   "collaborationGroupId",
   "agent",
   "explicitAgent",
@@ -32697,8 +32698,8 @@ function getErrorMap2() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path26, errorMaps, issueData } = params;
-  const fullPath = [...path26, ...issueData.path || []];
+  const { data, path: path29, errorMaps, issueData } = params;
+  const fullPath = [...path29, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -32813,11 +32814,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path26, key) {
+  constructor(parent, value, path29, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path26;
+    this._path = path29;
     this._key = key;
   }
   get path() {
@@ -36368,11 +36369,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path26) {
-  if (path26.length === 0) {
+function getDotPath(path29) {
+  if (path29.length === 0) {
     return "object root";
   }
-  return path26.reduce((acc, seg, index) => {
+  return path29.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -43567,7 +43568,7 @@ import crypto16 from "node:crypto";
 import crypto6 from "node:crypto";
 var MAX_LINEAGE_IDS = 20;
 var MAX_PREVIOUS_SESSION_IDS = 10;
-var ROTATION_REASONS2 = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+var ROTATION_REASONS2 = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable", "worktree_removed"]);
 function generateBatchId(startedAt = Date.now()) {
   return `bat_${Math.trunc(startedAt).toString(36)}_${crypto6.randomBytes(3).toString("hex")}`;
 }
@@ -43858,7 +43859,7 @@ var MAX_ENUM_ITEMS = 64;
 var MAX_INPUT_CHARS = 64e3;
 var MAX_PAYLOAD_BYTES = 65536;
 var MAX_ERRORS = 12;
-var MAX_DATA_BYTES = 16384;
+var MAX_DATA_BYTES = 32768;
 var MAX_ERROR_PATH = 256;
 var MAX_ERROR_MESSAGE = 300;
 var MAX_GUIDANCE_CHARS = MAX_SCHEMA_BYTES;
@@ -43920,38 +43921,38 @@ function jsonEqual(a, b, depth = 0) {
   const left = a, right = b, keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every((k) => hasOwn(right, k) && jsonEqual(left[k], right[k], depth + 1));
 }
-function validateLiteralValue(value, path26, errors, depth = 0) {
+function validateLiteralValue(value, path29, errors, depth = 0) {
   if (depth > MAX_VALUE_DEPTH) {
-    errors.push(`${path26}: value nesting depth exceeds ${MAX_VALUE_DEPTH}.`);
+    errors.push(`${path29}: value nesting depth exceeds ${MAX_VALUE_DEPTH}.`);
     return;
   }
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) validateLiteralValue(value[i], `${path26}[${i}]`, errors, depth + 1);
+    for (let i = 0; i < value.length; i++) validateLiteralValue(value[i], `${path29}[${i}]`, errors, depth + 1);
     return;
   }
   if (!isPlainObject4(value)) return;
   for (const key of Object.keys(value)) {
     if (DANGEROUS_KEYS.has(key)) {
-      errors.push(`${path26}: dangerous prototype key "${key}" is not allowed.`);
+      errors.push(`${path29}: dangerous prototype key "${key}" is not allowed.`);
       continue;
     }
-    validateLiteralValue(value[key], childPath(path26, key), errors, depth + 1);
+    validateLiteralValue(value[key], childPath(path29, key), errors, depth + 1);
   }
 }
-function checkPair(node2, minKey, maxKey, path26, errors) {
+function checkPair(node2, minKey, maxKey, path29, errors) {
   const min = node2[minKey], max = node2[maxKey];
   if (typeof min === "number" && typeof max === "number" && Number.isFinite(min) && Number.isFinite(max) && min > max) {
-    errors.push(`${path26}: ${minKey} (${min}) must be <= ${maxKey} (${max}).`);
+    errors.push(`${path29}: ${minKey} (${min}) must be <= ${maxKey} (${max}).`);
   }
 }
-function validateSchemaNode(node2, path26, depth, ctx) {
+function validateSchemaNode(node2, path29, depth, ctx) {
   const errors = ctx.errors;
   if (!isPlainObject4(node2)) {
-    errors.push(`${path26}: schema node must be a plain object.`);
+    errors.push(`${path29}: schema node must be a plain object.`);
     return;
   }
   if (depth > MAX_SCHEMA_DEPTH) {
-    errors.push(`${path26}: schema nesting depth exceeds ${MAX_SCHEMA_DEPTH}.`);
+    errors.push(`${path29}: schema nesting depth exceeds ${MAX_SCHEMA_DEPTH}.`);
     return;
   }
   if (++ctx.nodes > MAX_SCHEMA_NODES) {
@@ -43960,80 +43961,80 @@ function validateSchemaNode(node2, path26, depth, ctx) {
   }
   for (const key of Object.keys(node2)) {
     if (FORBIDDEN_KEYWORDS.has(key)) {
-      errors.push(`${path26}: keyword "${key}" is forbidden in outputContract schemas.`);
+      errors.push(`${path29}: keyword "${key}" is forbidden in outputContract schemas.`);
       continue;
     }
     if (!ALLOWED_KEYWORDS.has(key)) {
-      errors.push(`${path26}: keyword "${key}" is not supported in outputContract schemas.`);
+      errors.push(`${path29}: keyword "${key}" is not supported in outputContract schemas.`);
       continue;
     }
     const value = node2[key];
     if (key === "type") {
-      if (typeof value !== "string" || !ALLOWED_TYPES.has(value)) errors.push(`${path26}.type: must be one of ${Array.from(ALLOWED_TYPES).join(", ")}.`);
+      if (typeof value !== "string" || !ALLOWED_TYPES.has(value)) errors.push(`${path29}.type: must be one of ${Array.from(ALLOWED_TYPES).join(", ")}.`);
     } else if (key === "properties") {
       if (!isPlainObject4(value)) {
-        errors.push(`${path26}.properties: must be a plain object.`);
+        errors.push(`${path29}.properties: must be a plain object.`);
         continue;
       }
       const names = Object.keys(value);
-      if (names.length > MAX_PROPERTIES) errors.push(`${path26}.properties: has ${names.length} properties (max ${MAX_PROPERTIES}).`);
+      if (names.length > MAX_PROPERTIES) errors.push(`${path29}.properties: has ${names.length} properties (max ${MAX_PROPERTIES}).`);
       for (const name of names) {
-        if (DANGEROUS_KEYS.has(name)) errors.push(`${path26}.properties: dangerous prototype key "${name}" is not allowed.`);
-        else validateSchemaNode(value[name], `${path26}.properties.${name}`, depth + 1, ctx);
+        if (DANGEROUS_KEYS.has(name)) errors.push(`${path29}.properties: dangerous prototype key "${name}" is not allowed.`);
+        else validateSchemaNode(value[name], `${path29}.properties.${name}`, depth + 1, ctx);
       }
     } else if (key === "required") {
       if (!Array.isArray(value)) {
-        errors.push(`${path26}.required: must be an array of strings.`);
+        errors.push(`${path29}.required: must be an array of strings.`);
         continue;
       }
       for (const item of value) {
-        if (typeof item !== "string" || item.length === 0) errors.push(`${path26}.required: entries must be non-empty strings.`);
-        else if (DANGEROUS_KEYS.has(item)) errors.push(`${path26}.required: dangerous prototype key "${item}" is not allowed.`);
+        if (typeof item !== "string" || item.length === 0) errors.push(`${path29}.required: entries must be non-empty strings.`);
+        else if (DANGEROUS_KEYS.has(item)) errors.push(`${path29}.required: dangerous prototype key "${item}" is not allowed.`);
       }
     } else if (key === "enum") {
-      if (!Array.isArray(value)) errors.push(`${path26}.enum: must be an array.`);
-      else if (value.length === 0) errors.push(`${path26}.enum: must not be empty.`);
-      else if (value.length > MAX_ENUM_ITEMS) errors.push(`${path26}.enum: has ${value.length} items (max ${MAX_ENUM_ITEMS}).`);
-      else value.forEach((item, i) => validateLiteralValue(item, `${path26}.enum[${i}]`, errors));
+      if (!Array.isArray(value)) errors.push(`${path29}.enum: must be an array.`);
+      else if (value.length === 0) errors.push(`${path29}.enum: must not be empty.`);
+      else if (value.length > MAX_ENUM_ITEMS) errors.push(`${path29}.enum: has ${value.length} items (max ${MAX_ENUM_ITEMS}).`);
+      else value.forEach((item, i) => validateLiteralValue(item, `${path29}.enum[${i}]`, errors));
     } else if (key === "const") {
-      validateLiteralValue(value, `${path26}.const`, errors);
+      validateLiteralValue(value, `${path29}.const`, errors);
     } else if (key === "items") {
-      validateSchemaNode(value, `${path26}.items`, depth + 1, ctx);
+      validateSchemaNode(value, `${path29}.items`, depth + 1, ctx);
     } else if (key === "additionalProperties") {
-      if (typeof value !== "boolean") errors.push(`${path26}.additionalProperties: must be a boolean.`);
+      if (typeof value !== "boolean") errors.push(`${path29}.additionalProperties: must be a boolean.`);
     } else if (key === "minLength" || key === "maxLength" || key === "minItems" || key === "maxItems") {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) errors.push(`${path26}.${key}: must be a non-negative integer.`);
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) errors.push(`${path29}.${key}: must be a non-negative integer.`);
     } else if (key === "minimum" || key === "maximum") {
-      if (typeof value !== "number" || !Number.isFinite(value)) errors.push(`${path26}.${key}: must be a finite number.`);
+      if (typeof value !== "number" || !Number.isFinite(value)) errors.push(`${path29}.${key}: must be a finite number.`);
     } else if (key === "description" || key === "title") {
-      if (typeof value !== "string") errors.push(`${path26}.${key}: must be a string.`);
+      if (typeof value !== "string") errors.push(`${path29}.${key}: must be a string.`);
     }
   }
   const declaredType = typeof node2.type === "string" && ALLOWED_TYPES.has(node2.type) ? node2.type : void 0;
   if (declaredType) {
     if (hasOwn(node2, "const") && !matchesType(node2.const, declaredType)) {
-      errors.push(`${path26}.const: value does not match declared type "${declaredType}".`);
+      errors.push(`${path29}.const: value does not match declared type "${declaredType}".`);
     }
     if (Array.isArray(node2.enum) && node2.enum.length > 0 && !node2.enum.some((item) => matchesType(item, declaredType))) {
-      errors.push(`${path26}.enum: no enum value matches declared type "${declaredType}".`);
+      errors.push(`${path29}.enum: no enum value matches declared type "${declaredType}".`);
     }
   }
   if (hasOwn(node2, "const") && Array.isArray(node2.enum) && node2.enum.length > 0 && !node2.enum.some((item) => jsonEqual(item, node2.const))) {
-    errors.push(`${path26}.enum: enum does not include the required const value.`);
+    errors.push(`${path29}.enum: enum does not include the required const value.`);
   }
   if (node2.additionalProperties === false) {
     const props = isPlainObject4(node2.properties) ? node2.properties : {};
     for (const name of Array.isArray(node2.required) ? node2.required : []) {
       if (typeof name === "string" && !DANGEROUS_KEYS.has(name) && !hasOwn(props, name)) {
-        errors.push(`${path26}.required: requires "${name}" but properties does not declare it while additionalProperties is false.`);
+        errors.push(`${path29}.required: requires "${name}" but properties does not declare it while additionalProperties is false.`);
       }
     }
   }
-  checkPair(node2, "minLength", "maxLength", path26, errors);
-  checkPair(node2, "minItems", "maxItems", path26, errors);
+  checkPair(node2, "minLength", "maxLength", path29, errors);
+  checkPair(node2, "minItems", "maxItems", path29, errors);
   const min = node2.minimum, max = node2.maximum;
   if (typeof min === "number" && typeof max === "number" && Number.isFinite(min) && Number.isFinite(max) && min > max) {
-    errors.push(`${path26}: minimum (${min}) must be <= maximum (${max}).`);
+    errors.push(`${path29}: minimum (${min}) must be <= maximum (${max}).`);
   }
 }
 function validateOutputContractSchema(schema) {
@@ -44132,32 +44133,32 @@ function extractJsonObject(scan, truncated) {
     error: lastError ?? (truncated ? `No JSON object found within the last ${MAX_INPUT_CHARS} characters (output may exceed the ${MAX_PAYLOAD_BYTES}-byte payload limit).` : "No JSON object found in worker output.")
   };
 }
-var makeError = (path26, message) => ({
-  path: clip(redactText(path26), MAX_ERROR_PATH),
+var makeError = (path29, message) => ({
+  path: clip(redactText(path29), MAX_ERROR_PATH),
   message: clip(redactText(message), MAX_ERROR_MESSAGE)
 });
-function contractFailure(path26, message) {
-  return { ok: false, errors: [makeError(path26, message)] };
+function contractFailure(path29, message) {
+  return { ok: false, errors: [makeError(path29, message)] };
 }
-function pushError(ctx, path26, message) {
-  if (ctx.errors.length < MAX_ERRORS) ctx.errors.push(makeError(path26, message));
+function pushError(ctx, path29, message) {
+  if (ctx.errors.length < MAX_ERRORS) ctx.errors.push(makeError(path29, message));
 }
-function collectDangerousKeys(value, path26, ctx, depth = 0) {
+function collectDangerousKeys(value, path29, ctx, depth = 0) {
   if (ctx.errors.length >= MAX_ERRORS) return;
   if (depth > MAX_VALUE_DEPTH) {
-    pushError(ctx, path26, `JSON nesting depth exceeds ${MAX_VALUE_DEPTH}.`);
+    pushError(ctx, path29, `JSON nesting depth exceeds ${MAX_VALUE_DEPTH}.`);
     return;
   }
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length && ctx.errors.length < MAX_ERRORS; i++) {
-      collectDangerousKeys(value[i], `${path26}[${i}]`, ctx, depth + 1);
+      collectDangerousKeys(value[i], `${path29}[${i}]`, ctx, depth + 1);
     }
     return;
   }
   if (!isPlainObject4(value)) return;
   for (const key of Object.keys(value)) {
     if (ctx.errors.length >= MAX_ERRORS) return;
-    const nextPath = childPath(path26, key);
+    const nextPath = childPath(path29, key);
     if (DANGEROUS_KEYS.has(key)) pushError(ctx, nextPath, `Dangerous prototype key "${key}" is not allowed in JSON payload.`);
     else collectDangerousKeys(value[key], nextPath, ctx, depth + 1);
   }
@@ -44177,54 +44178,54 @@ function actualType(value) {
   if (Array.isArray(value)) return "array";
   return typeof value === "number" ? "number" : typeof value;
 }
-function validateValue(value, schema, path26, ctx) {
+function validateValue(value, schema, path29, ctx) {
   if (ctx.errors.length >= MAX_ERRORS) return;
   if (typeof schema.type === "string" && !matchesType(value, schema.type)) {
-    pushError(ctx, path26, `Expected type "${schema.type}", got "${actualType(value)}".`);
+    pushError(ctx, path29, `Expected type "${schema.type}", got "${actualType(value)}".`);
     return;
   }
   if (Array.isArray(schema.enum) && !schema.enum.some((item) => jsonEqual(item, value))) {
-    pushError(ctx, path26, "Value must be one of the allowed enum values.");
+    pushError(ctx, path29, "Value must be one of the allowed enum values.");
   }
-  if (hasOwn(schema, "const") && !jsonEqual(schema.const, value)) pushError(ctx, path26, "Value must equal the required const value.");
+  if (hasOwn(schema, "const") && !jsonEqual(schema.const, value)) pushError(ctx, path29, "Value must equal the required const value.");
   if (typeof value === "string") {
     const length = [...value].length;
     if (typeof schema.minLength === "number" && length < schema.minLength) {
-      pushError(ctx, path26, `String length ${length} is less than minLength ${schema.minLength}.`);
+      pushError(ctx, path29, `String length ${length} is less than minLength ${schema.minLength}.`);
     }
     if (typeof schema.maxLength === "number" && length > schema.maxLength) {
-      pushError(ctx, path26, `String length ${length} exceeds maxLength ${schema.maxLength}.`);
+      pushError(ctx, path29, `String length ${length} exceeds maxLength ${schema.maxLength}.`);
     }
   }
   if (typeof value === "number") {
-    if (typeof schema.minimum === "number" && value < schema.minimum) pushError(ctx, path26, `Value ${value} is less than minimum ${schema.minimum}.`);
-    if (typeof schema.maximum === "number" && value > schema.maximum) pushError(ctx, path26, `Value ${value} exceeds maximum ${schema.maximum}.`);
+    if (typeof schema.minimum === "number" && value < schema.minimum) pushError(ctx, path29, `Value ${value} is less than minimum ${schema.minimum}.`);
+    if (typeof schema.maximum === "number" && value > schema.maximum) pushError(ctx, path29, `Value ${value} exceeds maximum ${schema.maximum}.`);
   }
   if (Array.isArray(value)) {
     if (typeof schema.minItems === "number" && value.length < schema.minItems) {
-      pushError(ctx, path26, `Array length ${value.length} is less than minItems ${schema.minItems}.`);
+      pushError(ctx, path29, `Array length ${value.length} is less than minItems ${schema.minItems}.`);
     }
     if (typeof schema.maxItems === "number" && value.length > schema.maxItems) {
-      pushError(ctx, path26, `Array length ${value.length} exceeds maxItems ${schema.maxItems}.`);
+      pushError(ctx, path29, `Array length ${value.length} exceeds maxItems ${schema.maxItems}.`);
     }
     if (isPlainObject4(schema.items)) {
-      for (let i = 0; i < value.length && ctx.errors.length < MAX_ERRORS; i++) validateValue(value[i], schema.items, `${path26}[${i}]`, ctx);
+      for (let i = 0; i < value.length && ctx.errors.length < MAX_ERRORS; i++) validateValue(value[i], schema.items, `${path29}[${i}]`, ctx);
     }
   }
   if (!isPlainObject4(value)) return;
   const props = isPlainObject4(schema.properties) ? schema.properties : void 0;
   for (const name of Array.isArray(schema.required) ? schema.required : []) {
-    if (typeof name === "string" && !hasOwn(value, name)) pushError(ctx, childPath(path26, name), "Required property is missing.");
+    if (typeof name === "string" && !hasOwn(value, name)) pushError(ctx, childPath(path29, name), "Required property is missing.");
   }
   if (props) {
     for (const key of Object.keys(props)) {
-      if (hasOwn(value, key) && isPlainObject4(props[key])) validateValue(value[key], props[key], childPath(path26, key), ctx);
+      if (hasOwn(value, key) && isPlainObject4(props[key])) validateValue(value[key], props[key], childPath(path29, key), ctx);
     }
   }
   if (schema.additionalProperties === false) {
     const allowed = new Set(props ? Object.keys(props) : []);
     for (const key of Object.keys(value)) {
-      if (!allowed.has(key)) pushError(ctx, childPath(path26, key), "Additional property is not allowed.");
+      if (!allowed.has(key)) pushError(ctx, childPath(path29, key), "Additional property is not allowed.");
     }
   }
 }
@@ -44243,12 +44244,14 @@ function evaluateOutputContractCore(rawText, schema) {
   collectDangerousKeys(extracted.value, "$", ctx);
   if (ctx.errors.length === 0) validateValue(extracted.value, schema, "$", ctx);
   if (ctx.errors.length > 0) return { ok: false, errors: ctx.errors };
-  const safe = cloneSafe(extracted.value);
+  return retainedData(cloneSafe(extracted.value));
+}
+function retainedData(safe) {
   try {
-    return isPlainObject4(safe) && byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES ? { ok: true, data: safe } : { ok: true };
+    if (isPlainObject4(safe) && byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) return { ok: true, data: safe };
   } catch {
-    return { ok: true };
   }
+  return { ok: true, dataOmitted: true };
 }
 function evaluateOutputContract(rawText, schema) {
   try {
@@ -44286,15 +44289,8 @@ function boundContractResult(input2) {
       return [makeError(rawPath, rawMessage)];
     });
   }
-  if (ok && isPlainObject4(input2.data)) {
-    const safe = cloneSafe(input2.data);
-    if (isPlainObject4(safe)) {
-      try {
-        if (byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) out.data = safe;
-      } catch {
-      }
-    }
-  }
+  if (ok && isPlainObject4(input2.data)) Object.assign(out, retainedData(cloneSafe(input2.data)));
+  else if (ok && input2.dataOmitted === true) out.dataOmitted = true;
   return out;
 }
 function boundedMinItems(schema) {
@@ -45279,8 +45275,8 @@ var OpenCodeGoQuotaRotator = class {
 
 // src/lock-leases.ts
 import crypto13 from "node:crypto";
-import fs24 from "node:fs";
-import path20 from "node:path";
+import fs27 from "node:fs";
+import path23 from "node:path";
 
 // src/runner/async-batch-manifest.ts
 import crypto9 from "node:crypto";
@@ -47417,9 +47413,23 @@ function plannedWavesFrom(itemIds, waves) {
   for (const id of itemIds) planned[(waves.get(id) ?? 1) - 1].push(id);
   return planned;
 }
+function assignBatchItemIds(tasks) {
+  const used = /* @__PURE__ */ new Set();
+  const claim2 = (base) => {
+    let candidate = base;
+    for (let n = 2; used.has(candidate); n++) candidate = `${base.slice(0, 60)}_${n}`;
+    used.add(candidate);
+    return candidate;
+  };
+  const declared = tasks.map((task) => {
+    const id = typeof task.id === "string" ? task.id.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) : "";
+    return id ? claim2(id) : void 0;
+  });
+  return declared.map((id, idx) => id ?? claim2(`task_${idx + 1}`));
+}
 function createAsyncBatchLauncher(runner, tasks, opts = {}) {
   const batchId = createAsyncBatchId();
-  const itemIds = tasks.map((_, idx) => `task_${idx + 1}`);
+  const itemIds = assignBatchItemIds(tasks);
   const dependsOn = computeDependencies(tasks, itemIds);
   const waves = computeWaves(itemIds, dependsOn);
   const plannedWaves = plannedWavesFrom(itemIds, waves);
@@ -47542,19 +47552,348 @@ function createAsyncBatchLauncher(runner, tasks, opts = {}) {
   };
 }
 
+// src/runner/collaboration-helpers.ts
+import fs18 from "node:fs";
+import path15 from "node:path";
+var MAX_COLLAB_ENTRY_TEXT_CHARS = 2e3;
+var MAX_COLLAB_ENTRY_REFS = 8;
+var MAX_COLLAB_READ_ENTRIES = 20;
+var MAX_COLLAB_READ_CHARS = 8e3;
+var MAX_COLLAB_ENTRY_SERIALIZED_CHARS = MAX_COLLAB_READ_CHARS;
+var MAX_COLLAB_GROUP_ENTRIES = 100;
+var MAX_COLLAB_GROUP_BYTES = 128 * 1024;
+var MAX_ACTIVE_COLLAB_GROUPS = 20;
+var MAX_RETAINED_COLLAB_GROUPS = 50;
+var SAFE_GROUP_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
+var MAX_HISTORICAL_LOG_BYTES = 256 * 1024;
+function bytesOf(value) {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+function redactReferences(refs) {
+  return refs.map((ref) => ({
+    ...ref,
+    path: redactText(ref.path),
+    ...ref.symbol !== void 0 ? { symbol: redactText(ref.symbol) } : {},
+    ...ref.revision !== void 0 ? { revision: redactText(ref.revision) } : {}
+  }));
+}
+function payloadSignature(req) {
+  const callerKey = req.caller.kind === "worker" ? `worker:${req.caller.taskId}` : "manager";
+  const refs = (req.references ?? []).map((r) => [
+    r.path,
+    r.line ?? null,
+    r.endLine ?? null,
+    r.symbol ?? null,
+    r.revision ?? null,
+    r.artifactScope ?? null
+  ]);
+  return JSON.stringify([
+    callerKey,
+    req.kind,
+    req.toTaskId ?? null,
+    req.topic ?? null,
+    req.text,
+    req.replyTo ?? null,
+    req.supersedes ?? null,
+    refs
+  ]);
+}
+function countUnresolvedQuestions(entries) {
+  const answered = new Set(
+    entries.filter((entry) => entry.kind === "answer" && !entry.supersededBy && Boolean(entry.replyTo)).map((entry) => entry.replyTo)
+  );
+  return entries.filter(
+    (entry) => entry.kind === "question" && !entry.supersededBy && !answered.has(entry.id)
+  ).length;
+}
+function countReportedBlockers(entries) {
+  return entries.filter((entry) => entry.kind === "blocker" && !entry.supersededBy).length;
+}
+function formatReference(ref) {
+  let loc = ref.path;
+  if (ref.line !== void 0) loc += `:${ref.line}${ref.endLine !== void 0 ? `-${ref.endLine}` : ""}`;
+  if (ref.symbol) loc += `#${ref.symbol}`;
+  if (ref.revision) loc += `@${ref.revision}`;
+  return loc;
+}
+function buildBoundedEntryForRead(entry, maxChars) {
+  if (JSON.stringify(entry).length <= maxChars) return entry;
+  const minimal = {
+    id: entry.id,
+    groupId: entry.groupId,
+    from: entry.from,
+    ...entry.to ? { to: entry.to } : {},
+    kind: entry.kind,
+    ...entry.topic ? { topic: entry.topic.slice(0, 120) } : {},
+    text: `${entry.text.slice(0, 500)}\u2026 [entry omitted excess metadata to honor ${maxChars}-char read cap]`,
+    ...entry.replyTo ? { replyTo: entry.replyTo } : {},
+    ...entry.supersedes ? { supersedes: entry.supersedes } : {},
+    ...entry.supersededBy ? { supersededBy: entry.supersededBy } : {},
+    createdAt: entry.createdAt
+  };
+  return minimal;
+}
+var LINE_BREAK_RE = /\r\n|\r|\n|\u2028|\u2029/g;
+function formatInitialContextLine(entry) {
+  const target = entry.to ? ` -> ${entry.to}` : "";
+  const topic = entry.topic ? ` [${entry.topic.replace(LINE_BREAK_RE, " ")}]` : "";
+  const statusTag = entry.supersededBy ? ` [superseded by ${entry.supersededBy}; obsolete]` : entry.supersedes ? ` [corrects ${entry.supersedes}]` : entry.replyTo ? ` [replyTo ${entry.replyTo}]` : "";
+  const refs = entry.references && entry.references.length > 0 ? ` (refs: ${entry.references.map((ref) => formatReference(ref).replace(LINE_BREAK_RE, " ")).join(", ")})` : "";
+  const text = entry.text.replace(LINE_BREAK_RE, "\n  | ");
+  return `- [${entry.id}] (${entry.kind}) ${entry.from.taskId ?? entry.from.role}${target}${topic}${statusTag}: ${text}${refs}`;
+}
+function omissionMarker(count) {
+  return `... (${count} earlier peer entries omitted; call aom_collab_read for full board)`;
+}
+function renderInitialGroupContextWithMeta(groupId, visible) {
+  if (visible.length === 0) return { includedIds: [], omittedCount: 0 };
+  const header = `Collaboration group "${groupId}" shared technical context (untrusted peer claims; verify before acting):`;
+  const all = visible.map(formatInitialContextLine);
+  const fitsAll = all.length <= MAX_COLLAB_READ_ENTRIES && all.reduce((sum, line) => sum + line.length + 1, header.length) <= MAX_COLLAB_READ_CHARS;
+  const budget = MAX_COLLAB_READ_CHARS - (fitsAll ? 0 : omissionMarker(all.length).length + 1);
+  const lines = [];
+  let chars = header.length;
+  for (let i = all.length - 1; i >= 0 && lines.length < MAX_COLLAB_READ_ENTRIES; i--) {
+    const line = all[i];
+    if (chars + line.length + 1 > budget) {
+      if (lines.length === 0) lines.unshift(`${line.slice(0, Math.max(80, budget - header.length - 16))}\u2026`);
+      break;
+    }
+    lines.unshift(line);
+    chars += line.length + 1;
+  }
+  const omittedCount = visible.length - lines.length;
+  const marker = omittedCount > 0 ? [omissionMarker(omittedCount)] : [];
+  return {
+    text: fenceHandoffContent([header, ...marker, ...lines].join("\n")),
+    includedIds: visible.slice(omittedCount).map((entry) => entry.id),
+    omittedCount
+  };
+}
+function renderInitialGroupContext(groupId, visible) {
+  return renderInitialGroupContextWithMeta(groupId, visible).text;
+}
+var VALID_KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
+function readHistoricalCollabEntries(dataDir, groupId) {
+  if (!SAFE_GROUP_ID_RE.test(groupId)) return [];
+  const filePath = path15.join(dataDir, "runs", `collab-${groupId}.jsonl`);
+  if (!fs18.existsSync(filePath)) return [];
+  try {
+    const stat = fs18.statSync(filePath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_HISTORICAL_LOG_BYTES) return [];
+    const raw = fs18.readFileSync(filePath, "utf8");
+    const entries = [];
+    const byId = /* @__PURE__ */ new Map();
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed.id !== "string" || typeof parsed.groupId !== "string" || parsed.groupId !== groupId || !parsed.from || typeof parsed.from.role !== "string" || typeof parsed.kind !== "string" || !VALID_KINDS.has(parsed.kind) || typeof parsed.text !== "string" || typeof parsed.createdAt !== "number") continue;
+        const entry = parsed;
+        entries.push(entry);
+        byId.set(entry.id, entry);
+      } catch {
+      }
+    }
+    for (const entry of entries) {
+      if (entry.supersedes) {
+        const prev = byId.get(entry.supersedes);
+        if (prev) prev.supersededBy = entry.id;
+      }
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+function paginateEntries(allEntries, req, isVisible) {
+  const matches = (entry) => {
+    if (!isVisible(entry)) return false;
+    if (req.entryId && entry.id !== req.entryId) return false;
+    if (req.fromTaskId && entry.from.taskId !== req.fromTaskId) return false;
+    if (req.topic && (!entry.topic || !entry.topic.toLowerCase().includes(req.topic.toLowerCase()))) return false;
+    return true;
+  };
+  let start = 0;
+  if (req.afterCursor !== void 0) {
+    if (typeof req.afterCursor === "number") start = Math.max(0, Math.min(allEntries.length, Math.trunc(req.afterCursor)));
+    else if (/^\d+$/.test(req.afterCursor)) start = Math.max(0, Math.min(allEntries.length, Number(req.afterCursor)));
+    else {
+      const idx = allEntries.findIndex((entry) => entry.id === req.afterCursor);
+      start = idx >= 0 ? idx + 1 : allEntries.length;
+    }
+  }
+  const limit = Math.max(1, Math.min(MAX_COLLAB_READ_ENTRIES, Math.trunc(req.limit ?? MAX_COLLAB_READ_ENTRIES)));
+  const entries = [];
+  let chars = 0;
+  let index = start;
+  while (index < allEntries.length && entries.length < limit) {
+    const rawCandidate = allEntries[index];
+    if (!matches(rawCandidate)) {
+      index++;
+      continue;
+    }
+    const candidate = buildBoundedEntryForRead(rawCandidate, MAX_COLLAB_READ_CHARS);
+    const size = JSON.stringify(candidate).length;
+    if (entries.length > 0 && chars + size > MAX_COLLAB_READ_CHARS) break;
+    entries.push(candidate);
+    chars += size;
+    index++;
+  }
+  let nextMatch = index;
+  while (nextMatch < allEntries.length && !matches(allEntries[nextMatch])) nextMatch++;
+  const hasMore = nextMatch < allEntries.length;
+  return { entries, nextCursor: hasMore ? nextMatch : null, hasMore };
+}
+
+// src/runner/collaboration-auto.ts
+var MAX_AUTO_TEXT_CHARS = 1200;
+var MAX_AUTO_REF_PATH_CHARS = 300;
+var AUTO_TOPIC = "auto-outcome";
+var AUTO_KINDS = {
+  completed: "evidence",
+  needs_input: "question",
+  failed: "blocker",
+  timed_out: "blocker"
+};
+var lastAutoEntryId = /* @__PURE__ */ new WeakMap();
+var deliveredEntryIds = /* @__PURE__ */ new WeakMap();
+var pendingFullHistory = /* @__PURE__ */ new WeakSet();
+var fullHistorySynced = /* @__PURE__ */ new WeakSet();
+function buildOutcomeText(managed, result) {
+  const verification = result.structured?.verification?.ok;
+  const contract = result.structured?.contract?.ok;
+  const header = [
+    `${managed.role} task ${managed.taskId}: ${result.status}`,
+    ...verification === void 0 ? [] : [`verification: ${verification ? "passed" : "failed"}`],
+    ...contract === void 0 ? [] : [`contract: ${contract ? "ok" : "failed"}`],
+    `files changed: ${result.filesChanged.length}`
+  ].join(" | ");
+  const detail = result.status === "needs_input" ? result.pendingQuestion : result.status === "completed" ? result.summary : result.error;
+  const text = redactText(`${header}
+${detail || result.summary}`.trim());
+  return text.length > MAX_AUTO_TEXT_CHARS ? `${text.slice(0, MAX_AUTO_TEXT_CHARS - 1)}\u2026` : text;
+}
+function liveGroupId(state, managed) {
+  const groupId = managed.collaborationGroupId;
+  return groupId && state.collaboration?.hasLiveGroup(groupId) ? groupId : void 0;
+}
+function readActiveEntries(state, managed, groupId) {
+  const entries = [];
+  let cursor;
+  do {
+    const page = state.collaboration.read({
+      groupId,
+      caller: { kind: "worker", taskId: managed.taskId },
+      workspaceRoots: managed.workspaceRoots,
+      afterCursor: cursor
+    });
+    if (page.group.status !== "active") return void 0;
+    entries.push(...page.entries);
+    cursor = page.nextCursor ?? void 0;
+  } while (cursor !== void 0);
+  return entries;
+}
+function findAutoEntry(state, managed, groupId) {
+  const entries = readActiveEntries(state, managed, groupId) ?? [];
+  const cachedId = lastAutoEntryId.get(managed);
+  return entries.find((e) => e.id === cachedId && !e.supersededBy) ?? entries.filter((e) => e.from.taskId === managed.taskId && e.topic === AUTO_TOPIC && !e.supersededBy).at(-1);
+}
+function publishAutoEntry(state, managed, req) {
+  const { entry } = state.collaboration.publish({
+    ...req,
+    caller: { kind: "worker", taskId: managed.taskId, role: managed.role, turn: managed.turnGeneration },
+    workspaceRoots: managed.workspaceRoots,
+    topic: AUTO_TOPIC
+  });
+  lastAutoEntryId.set(managed, entry.id);
+}
+function autoPublishCollaborationOutcome(state, managed, result) {
+  if (result.status === "cancelled") {
+    retireCollaborationQuestionOnCancel(state, managed);
+    return;
+  }
+  const kind = AUTO_KINDS[result.status];
+  if (!kind) return;
+  try {
+    const groupId = liveGroupId(state, managed);
+    if (!groupId) return;
+    const replayId = `auto_settle:${managed.taskId}:g${managed.turnGeneration}:a${managed.attempts?.length ?? 0}:t${managed.turnStartedAt ?? managed.startedAt}`;
+    const previous = findAutoEntry(state, managed, groupId);
+    if (previous?.replayId === replayId) return;
+    const artifactScope = result.worktreePath ? "isolated-worktree" : "shared-workspace";
+    const references = result.filesChanged.filter((file2) => file2.length <= MAX_AUTO_REF_PATH_CHARS).slice(0, MAX_COLLAB_ENTRY_REFS).map((file2) => ({ path: file2, artifactScope }));
+    publishAutoEntry(state, managed, {
+      groupId,
+      kind,
+      text: buildOutcomeText(managed, result),
+      references,
+      supersedes: previous?.id,
+      replayId
+    });
+  } catch {
+  }
+}
+function retireCollaborationQuestionOnCancel(state, managed) {
+  try {
+    const groupId = liveGroupId(state, managed);
+    if (!groupId) return;
+    const previous = findAutoEntry(state, managed, groupId);
+    if (previous?.kind !== "question") return;
+    publishAutoEntry(state, managed, {
+      groupId,
+      kind: "inform",
+      supersedes: previous.id,
+      replayId: `auto_retire:${managed.taskId}:${previous.id}`,
+      text: `${managed.role} task ${managed.taskId}: cancelled (open question retired)`
+    });
+  } catch {
+  }
+}
+function prepareResumedCollaborationContext(state, managed, opts = {}) {
+  const nothing = { commit: () => void 0 };
+  try {
+    const groupId = liveGroupId(state, managed);
+    if (!groupId) return nothing;
+    if (opts.fullHistory) pendingFullHistory.add(managed);
+    const full = pendingFullHistory.has(managed);
+    const entries = readActiveEntries(state, managed, groupId);
+    if (!entries) return nothing;
+    const delivered = deliveredEntryIds.get(managed);
+    const anyAge = fullHistorySynced.has(managed);
+    const selected = full ? entries : entries.filter((e) => e.from.taskId !== managed.taskId && !delivered?.has(e.id) && (anyAge || e.createdAt >= managed.startedAt));
+    const { text, includedIds } = renderInitialGroupContextWithMeta(groupId, selected);
+    return {
+      block: text,
+      commit: () => {
+        const seen = full ? /* @__PURE__ */ new Set() : deliveredEntryIds.get(managed) ?? /* @__PURE__ */ new Set();
+        for (const id of includedIds) seen.add(id);
+        deliveredEntryIds.set(managed, seen);
+        if (full) {
+          pendingFullHistory.delete(managed);
+          fullHistorySynced.add(managed);
+        }
+      }
+    };
+  } catch {
+    return nothing;
+  }
+}
+
 // src/runner/helpers.ts
 import crypto11 from "node:crypto";
 
 // src/runner/execution-helpers.ts
 import { execFile } from "node:child_process";
 import crypto10 from "node:crypto";
-import fs19 from "node:fs";
-import path16 from "node:path";
+import fs20 from "node:fs";
+import path17 from "node:path";
 import { promisify } from "node:util";
 
 // src/attachments.ts
-import fs18 from "node:fs";
-import path15 from "node:path";
+import fs19 from "node:fs";
+import path16 from "node:path";
 import { fileURLToPath as fileURLToPath5, pathToFileURL } from "node:url";
 var MAX_ATTACHMENTS = 8;
 var MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -47579,36 +47918,36 @@ function isContainedInAnyRoot(candidate, roots) {
   return roots.some((root) => isPathInsideDir(candidate, root));
 }
 function statRegularAttachment(canonicalPath, rawPath) {
-  const nonBlock = typeof fs18.constants.O_NONBLOCK === "number" ? fs18.constants.O_NONBLOCK : 0;
-  const noFollow = typeof fs18.constants.O_NOFOLLOW === "number" ? fs18.constants.O_NOFOLLOW : 0;
+  const nonBlock = typeof fs19.constants.O_NONBLOCK === "number" ? fs19.constants.O_NONBLOCK : 0;
+  const noFollow = typeof fs19.constants.O_NOFOLLOW === "number" ? fs19.constants.O_NOFOLLOW : 0;
   let fd;
   try {
-    fd = fs18.openSync(canonicalPath, fs18.constants.O_RDONLY | nonBlock | noFollow);
+    fd = fs19.openSync(canonicalPath, fs19.constants.O_RDONLY | nonBlock | noFollow);
   } catch (err) {
     throw new Error(`Attachment "${rawPath}" could not be opened: ${err.message}`);
   }
   try {
-    const st = fs18.fstatSync(fd);
+    const st = fs19.fstatSync(fd);
     if (!st.isFile()) {
       throw new Error(`Attachment "${rawPath}" must be a regular file (directories, FIFOs, and device nodes are rejected).`);
     }
     return st;
   } finally {
-    fs18.closeSync(fd);
+    fs19.closeSync(fd);
   }
 }
 function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
   if (rawPaths.length > MAX_ATTACHMENTS) {
     throw new Error(`Too many attachments (${rawPaths.length}); maximum is ${MAX_ATTACHMENTS}.`);
   }
-  const realCwd = fs18.existsSync(cwd) ? fs18.realpathSync(path15.resolve(cwd)) : path15.resolve(cwd);
+  const realCwd = fs19.existsSync(cwd) ? fs19.realpathSync(path16.resolve(cwd)) : path16.resolve(cwd);
   const normalizedRoots = (authorizedRoots ?? []).map((r) => {
     try {
       return r.startsWith("file://") ? fileURLToPath5(r) : r;
     } catch {
       return "";
     }
-  }).filter((r) => r.length > 0).map((r) => path15.resolve(r));
+  }).filter((r) => r.length > 0).map((r) => path16.resolve(r));
   const roots = Array.from(/* @__PURE__ */ new Set([realCwd, ...normalizedRoots]));
   const seenCanonical = /* @__PURE__ */ new Set();
   const validated = [];
@@ -47621,20 +47960,20 @@ function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
     if (URL_SCHEME_RE.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("media:")) {
       throw new Error(`Attachment "${raw}" must be a local file path inside an authorized workspace root (URLs/data URIs are not allowed).`);
     }
-    const candidate = path15.isAbsolute(trimmed) ? path15.resolve(trimmed) : path15.resolve(realCwd, trimmed);
-    if (!fs18.existsSync(candidate)) {
+    const candidate = path16.isAbsolute(trimmed) ? path16.resolve(trimmed) : path16.resolve(realCwd, trimmed);
+    if (!fs19.existsSync(candidate)) {
       throw new Error(`Attachment file does not exist: "${raw}".`);
     }
-    const canonicalPath = fs18.realpathSync(candidate);
+    const canonicalPath = fs19.realpathSync(candidate);
     if (!isContainedInAnyRoot(candidate, roots) || !isContainedInAnyRoot(canonicalPath, roots)) {
       throw new Error(`Attachment "${raw}" resolves outside authorized workspace roots.`);
     }
-    const relFromCwd = toPosixRel(path15.relative(realCwd, canonicalPath));
-    const displayRel = toPosixRel(path15.relative(realCwd, candidate));
-    if (isFloorBlockedRelative(relFromCwd) || isFloorBlockedRelative(displayRel) || isFloorBlockedRelative(path15.basename(canonicalPath))) {
+    const relFromCwd = toPosixRel(path16.relative(realCwd, canonicalPath));
+    const displayRel = toPosixRel(path16.relative(realCwd, candidate));
+    if (isFloorBlockedRelative(relFromCwd) || isFloorBlockedRelative(displayRel) || isFloorBlockedRelative(path16.basename(canonicalPath))) {
       throw new Error(`Attachment "${raw}" is blocked by secret/git floor rules.`);
     }
-    const ext = path15.extname(canonicalPath).toLowerCase();
+    const ext = path16.extname(canonicalPath).toLowerCase();
     const modality = ATTACHMENT_MODALITY_BY_EXT[ext];
     if (!modality) {
       throw new Error(
@@ -47654,7 +47993,7 @@ function validateTaskAttachments(cwd, rawPaths, authorizedRoots) {
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       throw new Error(`Total attachment size (${totalBytes} bytes) exceeds ${MAX_TOTAL_ATTACHMENT_BYTES} bytes limit.`);
     }
-    const relName = !relFromCwd.startsWith("..") && !path15.isAbsolute(relFromCwd) ? relFromCwd : path15.basename(canonicalPath);
+    const relName = !relFromCwd.startsWith("..") && !path16.isAbsolute(relFromCwd) ? relFromCwd : path16.basename(canonicalPath);
     validated.push({
       rawPath: raw,
       canonicalPath,
@@ -48719,10 +49058,10 @@ function cacheGitHead(cwd, value, ts) {
   return value;
 }
 function hasGitAncestor(startDir) {
-  let cur = path16.resolve(startDir);
+  let cur = path17.resolve(startDir);
   for (let depth = 0; depth < 32; depth++) {
-    if (fs19.existsSync(path16.join(cur, ".git"))) return true;
-    const parent = path16.dirname(cur);
+    if (fs20.existsSync(path17.join(cur, ".git"))) return true;
+    const parent = path17.dirname(cur);
     if (parent === cur) return false;
     cur = parent;
   }
@@ -48744,7 +49083,7 @@ async function readGitHeadSummary(cwd) {
     if (!sha) return cacheGitHead(cwd, void 0, now);
     let branch = "";
     try {
-      const headRaw = await fs19.promises.readFile(path16.resolve(cwd, gitDir, "HEAD"), "utf8");
+      const headRaw = await fs20.promises.readFile(path17.resolve(cwd, gitDir, "HEAD"), "utf8");
       const m = headRaw.trim().match(/^ref:\s*refs\/heads\/(.+)$/);
       if (m?.[1]) branch = m[1].trim();
     } catch {
@@ -49399,7 +49738,8 @@ function setPendingTaskEvidence(managed, evidence) {
     tokens: { ...evidence.tokens },
     costUsd: evidence.costUsd,
     filesChanged: [...evidence.filesChanged],
-    summary: evidence.summary
+    summary: evidence.summary,
+    ...evidence.boundaryViolation === true ? { boundaryViolation: true } : {}
   });
 }
 function clearPendingTaskEvidence(managed) {
@@ -49425,6 +49765,7 @@ function buildPersistedWorkspace(managed) {
     ...managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {},
     ...managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {},
     ...managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {},
+    ...managed.worktreeBaselineTree ? { worktreeBaselineTree: managed.worktreeBaselineTree } : {},
     ...managed.writeScope ? { writeScope: managed.writeScope } : {},
     writeScopeRecorded: managed.writeScopeRecorded,
     ...managed.agent ? { agent: managed.agent } : {},
@@ -49498,7 +49839,9 @@ function buildPersistedOutcome(managed, result) {
   const verification = buildPersistedVerification(result);
   const ext = resultExtensions(result);
   const attempts = ext?.attempts ?? managed.attempts;
+  const pendingViolation = !result && pendingTaskEvidenceByTask.get(managed)?.boundaryViolation === true;
   return {
+    ...pendingViolation ? { boundaryViolation: true, errorCategory: "boundary_violation" } : {},
     ...result?.routing ? { routing: result.routing } : {},
     ...managed.collaborationGroupId ?? result?.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId } : {},
     ...result?.pendingQuestion ? { pendingQuestion: result.pendingQuestion } : {},
@@ -49618,6 +49961,7 @@ function buildManagedTask(rec, baseRole, status, recoveryRoots, pendingReconcile
     worktreeExecDir: rec.worktreeExecDir,
     worktreeBase: rec.worktreeBase,
     worktreeBaseRevision: rec.worktreeBaseRevision,
+    worktreeBaselineTree: rec.worktreeBaselineTree,
     writeScope: rec.writeScope,
     writeScopeRecorded: rec.writeScopeRecorded === true,
     ...rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {},
@@ -49864,6 +50208,11 @@ async function reconcileHydratedTasks(state) {
   });
   return state.reconcilePromise;
 }
+
+// src/runner/resume-helpers.ts
+import { execFileSync as execFileSync10 } from "node:child_process";
+import fs25 from "node:fs";
+import path22 from "node:path";
 
 // src/runner/turn-telemetry.ts
 function appendTurnTelemetryWarnings(warnings, opts) {
@@ -50216,51 +50565,51 @@ var AUTO_CONTINUE_PROMPT = "Your previous step stopped mid-task before producing
 // src/runner/write-audit.ts
 import { execFileSync as execFileSync6 } from "node:child_process";
 import crypto12 from "node:crypto";
-import fs20 from "node:fs";
-import path17 from "node:path";
+import fs21 from "node:fs";
+import path18 from "node:path";
 var MAX_SNAPSHOT_HASH_BYTES = 2 * 1024 * 1024;
 function toPlatformSlashes(p) {
   return process.platform === "win32" ? p.replace(/\\/g, "/") : p;
 }
 function resolveParentPreservingLeaf(absPath) {
-  const normalized = path17.resolve(absPath);
-  const parent = path17.dirname(normalized);
-  const leaf = path17.basename(normalized);
+  const normalized = path18.resolve(absPath);
+  const parent = path18.dirname(normalized);
+  const leaf = path18.basename(normalized);
   if (!leaf || parent === normalized) return resolveCanonicalPath(normalized);
-  return path17.join(resolveCanonicalPath(parent), leaf);
+  return path18.join(resolveCanonicalPath(parent), leaf);
 }
 function normalizeRelRepoPath(execDir, rawPath) {
   if (!rawPath) return "";
   const realExecDir = resolveCanonicalPath(execDir);
-  const abs = path17.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path17.resolve(realExecDir, rawPath);
-  const rel = isPathInsideDir(abs, realExecDir) ? path17.relative(realExecDir, abs) : path17.isAbsolute(rawPath) ? path17.relative(realExecDir, rawPath) : rawPath;
+  const abs = path18.isAbsolute(rawPath) ? resolveParentPreservingLeaf(rawPath) : path18.resolve(realExecDir, rawPath);
+  const rel = isPathInsideDir(abs, realExecDir) ? path18.relative(realExecDir, abs) : path18.isAbsolute(rawPath) ? path18.relative(realExecDir, rawPath) : rawPath;
   return toPlatformSlashes(rel).replace(/^\.\//, "");
 }
 function hashLargeFileStreaming(fullPath) {
   const hash2 = crypto12.createHash("sha256");
   const buffer = Buffer.allocUnsafe(64 * 1024);
-  const fd = fs20.openSync(fullPath, "r");
+  const fd = fs21.openSync(fullPath, "r");
   try {
     let position = 0;
     for (; ; ) {
-      const bytesRead = fs20.readSync(fd, buffer, 0, buffer.length, position);
+      const bytesRead = fs21.readSync(fd, buffer, 0, buffer.length, position);
       if (bytesRead <= 0) break;
       hash2.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
   } finally {
-    fs20.closeSync(fd);
+    fs21.closeSync(fd);
   }
   return hash2.digest("hex").slice(0, 16);
 }
 function fingerprintFile(fullPath) {
   try {
-    const lst = fs20.lstatSync(fullPath);
+    const lst = fs21.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
-      return `symlink:${fs20.readlinkSync(fullPath)}`;
+      return `symlink:${fs21.readlinkSync(fullPath)}`;
     }
     if (!lst.isFile()) return `other:${lst.mtimeMs}:${lst.size}`;
-    const hash2 = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto12.createHash("sha256").update(fs20.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
+    const hash2 = lst.size <= MAX_SNAPSHOT_HASH_BYTES ? crypto12.createHash("sha256").update(fs21.readFileSync(fullPath)).digest("hex").slice(0, 16) : hashLargeFileStreaming(fullPath);
     return `sha256:${lst.mode & 4095}:${lst.size}:${hash2}`;
   } catch {
     return "deleted";
@@ -50284,21 +50633,21 @@ function normalizeGitRootPath(execDir, gitRoot, rawPath, rootRelative = false) {
   const candidate = toPlatformSlashes(rawPath).replace(/^\.\//, "");
   const realExecDir = resolveCanonicalPath(execDir);
   if (!candidate) return { norm: "", full: realExecDir };
-  if (path17.isAbsolute(candidate)) {
+  if (path18.isAbsolute(candidate)) {
     const abs = resolveParentPreservingLeaf(candidate);
-    const rel2 = toPlatformSlashes(path17.relative(realExecDir, abs)).replace(/^\.\//, "");
+    const rel2 = toPlatformSlashes(path18.relative(realExecDir, abs)).replace(/^\.\//, "");
     return { norm: rel2, full: abs };
   }
   const repoRoot = gitRoot ?? realExecDir;
   let full;
   if (rootRelative) {
-    full = path17.resolve(repoRoot, candidate);
+    full = path18.resolve(repoRoot, candidate);
   } else {
-    const relSub = gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot) ? toPlatformSlashes(path17.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "") : "";
+    const relSub = gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot) ? toPlatformSlashes(path18.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "") : "";
     const repoPrefixed = Boolean(relSub && (candidate === relSub || candidate.startsWith(`${relSub}/`)));
-    full = path17.resolve(repoPrefixed ? repoRoot : realExecDir, candidate);
+    full = path18.resolve(repoPrefixed ? repoRoot : realExecDir, candidate);
   }
-  const rel = toPlatformSlashes(path17.relative(realExecDir, full)).replace(/^\.\//, "");
+  const rel = toPlatformSlashes(path18.relative(realExecDir, full)).replace(/^\.\//, "");
   return { norm: rel, full };
 }
 function readPorcelainTokens(execDir) {
@@ -50340,7 +50689,7 @@ function capturePreDirtySnapshot(execDir) {
 function isUnchangedFromSnapshot(execDir, relPath, snapshot) {
   if (!snapshot || !snapshot.has(relPath)) return false;
   const expected = snapshot.get(relPath);
-  const full = path17.resolve(resolveCanonicalPath(execDir), relPath);
+  const full = path18.resolve(resolveCanonicalPath(execDir), relPath);
   return fingerprintFile(full) === expected;
 }
 function getOverlappingSiblings(state, managed, now) {
@@ -50364,7 +50713,7 @@ function getOverlappingSiblings(state, managed, now) {
 }
 function toCanonicalAbs(baseDir, relOrAbs) {
   const realBase = resolveCanonicalPath(baseDir);
-  return path17.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path17.resolve(realBase, relOrAbs));
+  return path18.isAbsolute(relOrAbs) ? resolveCanonicalPath(relOrAbs) : resolveCanonicalPath(path18.resolve(realBase, relOrAbs));
 }
 function resolveSiblingExecDir(other, targetAbs) {
   const otherScope = other.writeScope && other.writeScope.length > 0 ? other.writeScope : void 0;
@@ -50372,7 +50721,7 @@ function resolveSiblingExecDir(other, targetAbs) {
   if (!otherScope && !otherAllowed) return null;
   const otherExecDir = resolveCanonicalPath(other.worktreeExecDir ?? other.worktreePath ?? other.cwd);
   if (!isPathInsideDir(targetAbs, otherExecDir)) return null;
-  const relInOther = path17.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
+  const relInOther = path18.relative(otherExecDir, targetAbs).replace(/\\/g, "/");
   const audit = other.baseRole === "writer" ? auditWriterDiff(otherExecDir, [relInOther], otherAllowed ?? otherScope ?? [], otherScope) : auditCoderDiff(otherExecDir, [relInOther], otherScope, otherAllowed);
   if (audit.violations.length > 0) return null;
   return otherExecDir;
@@ -50486,7 +50835,7 @@ function normalizeDiffPaths(diffEntries, execDir, gitRoot) {
   const realExecDir = resolveCanonicalPath(execDir);
   let repoMode = false;
   if (gitRoot && gitRoot !== realExecDir && isPathInsideDir(realExecDir, gitRoot)) {
-    const relSub = toPlatformSlashes(path17.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "");
+    const relSub = toPlatformSlashes(path18.relative(gitRoot, realExecDir)).replace(/^\.\//, "").replace(/\/+$/, "");
     repoMode = Boolean(relSub && rawPaths.some((p) => {
       const c = toPlatformSlashes(p).replace(/^\.\//, "");
       return c === relSub || c.startsWith(`${relSub}/`);
@@ -50913,14 +51262,169 @@ function extractAssistantOutput(messages, opts = {}) {
 }
 
 // src/runner/worktree.ts
-import { execFileSync as execFileSync8 } from "node:child_process";
+import { execFileSync as execFileSync9 } from "node:child_process";
+import fs24 from "node:fs";
+import os3 from "node:os";
+import path21 from "node:path";
+
+// src/runner/worktree-integrate-helpers.ts
+import { execFileSync as execFileSync7 } from "node:child_process";
 import fs22 from "node:fs";
 import path19 from "node:path";
+import { fileURLToPath as fileURLToPath6 } from "node:url";
+var MAX_PATCH_BYTES = 64 * 1024 * 1024;
+function git(cwd, args, env = readonlyGitEnv(), input2) {
+  return execFileSync7("git", args, { cwd, env, input: input2, stdio: "pipe", timeout: 3e4, maxBuffer: MAX_PATCH_BYTES });
+}
+function isActiveStatus(status) {
+  return status === "queued" || status === "running" || status === "needs_input";
+}
+function assertIdle(state, taskId, managed, record2) {
+  const foreign = record2 && record2.ownerInstanceId !== state.instanceId ? record2 : void 0;
+  for (const task of [managed ?? record2, foreign]) {
+    if (!task) continue;
+    if (isActiveStatus(task.status)) {
+      throw new Error(`Cannot integrate active task "${taskId}" (status=${task.status}). Wait for it to finish or cancel it first.`);
+    }
+    if (task.needsReconciliation) {
+      throw new Error(`Cannot integrate task "${taskId}" while session reconciliation is pending.`);
+    }
+  }
+}
+function assertTrustedOutcome(taskId, managed, record2, opts) {
+  const result = managed?.result;
+  const boundary = result?.boundaryViolation === true || record2?.boundaryViolation === true || (result?.errorCategory ?? record2?.errorCategory) === "boundary_violation";
+  if (boundary) throw new Error(`Refusing to integrate task "${taskId}": it has a boundary violation. Review the worktree manually.`);
+  const status = result?.status ?? (managed ?? record2)?.status;
+  const structured = result ? result.structured : record2?.structured;
+  const problems = [
+    ...status !== "completed" ? [`status=${status}`] : [],
+    ...structured?.contract?.ok === false ? ["output contract failed"] : []
+  ].join(", ");
+  if (problems && opts.allowPartial !== true) {
+    throw new Error(`Refusing to integrate task "${taskId}": unsuccessful outcome (${problems}). Pass allowPartial=true to salvage it.`);
+  }
+  const verified = result ? result.structured?.verification?.ok : record2?.verification?.ok;
+  if (verified === false && opts.allowUnverified !== true) {
+    throw new Error(`Refusing to integrate task "${taskId}": verification failed. Pass allowUnverified=true to override.`);
+  }
+  return problems ? `Salvaging partial work from task "${taskId}" (${problems}); review it before relying on it.` : void 0;
+}
+function toRootPath(root) {
+  try {
+    return fs22.realpathSync(root.startsWith("file://") ? fileURLToPath6(root) : root);
+  } catch {
+    return void 0;
+  }
+}
+function assertAuthorized(paths, mcpRoots) {
+  if (!mcpRoots || mcpRoots.length === 0) return;
+  const roots = mcpRoots.map(toRootPath).filter((r) => Boolean(r));
+  const denied = paths.find((p) => !roots.some((root) => isPathInsideDir(p, root)));
+  if (denied !== void 0) throw new Error(`Workspace path "${denied}" is not inside an authorized MCP workspace root.`);
+}
+var commonGitDir = (dir) => resolveCanonicalPath(path19.resolve(dir, git(dir, ["rev-parse", "--git-common-dir"]).toString("utf8").trim()));
+function resolveRepoRoot(taskId, worktreePath, cwd) {
+  const invalid = `"${worktreePath}" is not a valid git worktree of the repository containing task "${taskId}".`;
+  try {
+    const repoRoot = fs22.realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]).toString("utf8").trim());
+    const wanted = resolveCanonicalPath(worktreePath);
+    const listed = git(repoRoot, ["worktree", "list", "--porcelain"]).toString("utf8").split("\n").some((l) => l.startsWith("worktree ") && resolveCanonicalPath(l.slice(9)) === wanted);
+    if (listed && resolveCanonicalPath(repoRoot) !== wanted && commonGitDir(repoRoot) === commonGitDir(worktreePath)) return repoRoot;
+  } catch (err) {
+    throw new Error(invalid, { cause: err });
+  }
+  throw new Error(invalid);
+}
+var isProtectedPath = (rel) => FLOOR_SECRET_AND_GIT_PATTERNS.some((pat) => matchesGlobPattern(rel, pat));
+function assertSafeSymlink(worktreePath, rel) {
+  const link = path19.join(worktreePath, rel);
+  const target = resolveCanonicalPath(link);
+  if (path19.isAbsolute(fs22.readlinkSync(link)) || !isPathInsideDir(target, worktreePath) || isProtectedPath(path19.relative(resolveCanonicalPath(worktreePath), target).replace(/\\/g, "/"))) {
+    throw new Error(`Refusing to integrate symlink "${rel}": its target is absolute, protected or outside the worktree.`);
+  }
+}
+function assertWithinTaskScope(state, target, changes) {
+  const task = target.managed ?? target.record;
+  const writeScope = task.writeScope?.length ? task.writeScope : void 0;
+  const globs = target.managed?.allowedWriteGlobs ?? getEffectiveRoleConfig(
+    loadEffectiveConfig({ dataDir: state.dataDir, cwd: target.cwd, strictUserPolicy: true }),
+    task.role
+  ).allowedWriteGlobs;
+  if (!writeScope && globs === void 0) return;
+  const paths = changes.map((c) => path19.join(target.repoRoot, c.path));
+  const audit = task.baseRole === "writer" ? auditWriterDiff(target.cwd, paths, globs, writeScope) : auditCoderDiff(target.cwd, paths, writeScope, globs);
+  if (audit.violations.length === 0) return;
+  const details = audit.violations.slice(0, 5).map((v) => `"${v.path}" (${v.reason})`).join("; ");
+  throw new Error(`Refusing to integrate task "${task.taskId}": boundary violation, changes outside its write scope: ${details}.`);
+}
+function assertSafeChanges(state, target, changes, mcpRoots) {
+  for (const { path: rel, mode } of changes) {
+    if (!rel || path19.isAbsolute(rel) || rel.split("/").includes("..")) throw new Error(`Unsafe changed path "${rel}".`);
+    if (isProtectedPath(rel)) throw new Error(`Refusing to integrate protected (secret/git floor) path "${rel}".`);
+    if (mode === "160000") throw new Error(`Refusing to integrate nested repository/submodule "${rel}".`);
+    if (mode === "120000") assertSafeSymlink(target.worktreePath, rel);
+    if (!isPathInsideDir(path19.join(target.repoRoot, rel), target.repoRoot)) {
+      throw new Error(`Changed path "${rel}" resolves outside the repository.`);
+    }
+  }
+  assertAuthorized(changes.map((c) => path19.join(target.repoRoot, c.path)), mcpRoots);
+  assertWithinTaskScope(state, target, changes);
+}
+function existsInTree(worktreePath, ref, rel) {
+  try {
+    git(worktreePath, ["cat-file", "-e", `${ref}:${rel}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function findOmittedOutputs(target, changes) {
+  const { managed, record: record2, worktreePath, baseRef } = target;
+  const root = resolveCanonicalPath(worktreePath);
+  const execDir = (managed ?? record2)?.worktreeExecDir ?? worktreePath;
+  const inDiff = new Set(changes.map((c) => c.path));
+  const omitted = /* @__PURE__ */ new Set();
+  for (const file2 of managed?.result?.filesChanged ?? record2?.filesChanged ?? []) {
+    const abs = [execDir, worktreePath].map((dir) => path19.resolve(dir, file2)).find((p) => fs22.existsSync(p));
+    if (!abs || fs22.statSync(abs).isDirectory()) continue;
+    const rel = path19.relative(root, path19.join(resolveCanonicalPath(path19.dirname(abs)), path19.basename(abs))).replace(/\\/g, "/");
+    if (rel.startsWith("../") || inDiff.has(rel) || existsInTree(worktreePath, baseRef, rel)) continue;
+    omitted.add(rel);
+  }
+  const ignored = git(worktreePath, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]);
+  for (const entry of ignored.toString("utf8").split("\0").filter(Boolean)) {
+    const rel = entry.replace(/\/$/, "");
+    if (path19.basename(rel) === "node_modules" && fs22.lstatSync(path19.join(worktreePath, rel)).isSymbolicLink()) continue;
+    omitted.add(entry);
+  }
+  return [...omitted];
+}
+function markWorktreeDetachedInMemory(managed) {
+  managed.worktreePath = void 0;
+  managed.worktreeExecDir = void 0;
+  managed.worktreeBaselineTree = void 0;
+  managed.permissionHash = void 0;
+  managed.sessionDirectoryChanged = true;
+  if (managed.result) {
+    delete managed.result.worktreePath;
+    delete managed.result.worktreeStatus;
+  }
+}
+function detachWorktreeFromTask(state, managed, record2) {
+  if (managed) {
+    markWorktreeDetachedInMemory(managed);
+    persistTask(state, managed, managed.result);
+  } else if (record2) {
+    const { worktreePath: _path, worktreeExecDir: _dir, worktreeBaselineTree: _tree, permissionHash: _hash, ...rest } = record2;
+    state.runLogs.saveTaskRecord(rest);
+  }
+}
 
 // src/runner/worktree-status.ts
-import { execFileSync as execFileSync7 } from "node:child_process";
-import fs21 from "node:fs";
-import path18 from "node:path";
+import { execFileSync as execFileSync8 } from "node:child_process";
+import fs23 from "node:fs";
+import path20 from "node:path";
 function parsePorcelainZ(statusOut) {
   const changed = [];
   const tokens = statusOut.split("\0");
@@ -50936,7 +51440,7 @@ function parsePorcelainZ(statusOut) {
 }
 function readShortHead(dir) {
   try {
-    const out = execFileSync7("git", ["rev-parse", "--short", "HEAD"], {
+    const out = execFileSync8("git", ["rev-parse", "--short", "HEAD"], {
       cwd: dir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -50950,23 +51454,23 @@ function readShortHead(dir) {
 }
 function deriveParentRepoFromWorktree(worktreePath) {
   try {
-    const gitFile = path18.join(worktreePath, ".git");
-    if (!fs21.existsSync(gitFile) || !fs21.statSync(gitFile).isFile()) return void 0;
-    const match = /^gitdir:\s*(.+)$/m.exec(fs21.readFileSync(gitFile, "utf8"));
+    const gitFile = path20.join(worktreePath, ".git");
+    if (!fs23.existsSync(gitFile) || !fs23.statSync(gitFile).isFile()) return void 0;
+    const match = /^gitdir:\s*(.+)$/m.exec(fs23.readFileSync(gitFile, "utf8"));
     if (!match) return void 0;
     const rawGitDir = match[1].trim();
-    const gitDir = path18.isAbsolute(rawGitDir) ? rawGitDir : path18.resolve(worktreePath, rawGitDir);
-    const dotGitDir = path18.dirname(path18.dirname(gitDir));
-    if (path18.basename(dotGitDir) !== ".git") return void 0;
-    const repoRoot = path18.dirname(dotGitDir);
-    return fs21.existsSync(repoRoot) ? repoRoot : void 0;
+    const gitDir = path20.isAbsolute(rawGitDir) ? rawGitDir : path20.resolve(worktreePath, rawGitDir);
+    const dotGitDir = path20.dirname(path20.dirname(gitDir));
+    if (path20.basename(dotGitDir) !== ".git") return void 0;
+    const repoRoot = path20.dirname(dotGitDir);
+    return fs23.existsSync(repoRoot) ? repoRoot : void 0;
   } catch {
     return void 0;
   }
 }
 function readFullHead(dir) {
   try {
-    const out = execFileSync7("git", ["rev-parse", "--verify", "HEAD"], {
+    const out = execFileSync8("git", ["rev-parse", "--verify", "HEAD"], {
       cwd: dir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -50981,7 +51485,7 @@ function readFullHead(dir) {
 function countUnintegratedCommits(worktreePath, targetHeadFull) {
   if (!targetHeadFull) return void 0;
   try {
-    const out = execFileSync7("git", ["rev-list", "--count", "HEAD", "--not", targetHeadFull], {
+    const out = execFileSync8("git", ["rev-list", "--count", "HEAD", "--not", targetHeadFull], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51003,7 +51507,7 @@ function hasUnintegratedWorktreeCommits(worktreePath) {
 }
 function readDirtyStatus(worktreePath) {
   try {
-    const statusOut = execFileSync7("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync8("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51017,7 +51521,7 @@ function readDirtyStatus(worktreePath) {
 }
 function describeWorktreeStatus(opts) {
   const status = readDirtyStatus(opts.worktreePath);
-  const parentRepo = deriveParentRepoFromWorktree(opts.worktreePath);
+  const parentRepo = opts.parentRepoRoot ?? deriveParentRepoFromWorktree(opts.worktreePath);
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : void 0;
   const parentHeadFull = parentRepo ? readFullHead(parentRepo) : void 0;
   const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : void 0;
@@ -51078,13 +51582,13 @@ function isSafeWorktreeTaskId(taskId) {
 }
 function isNonTraversingRelativePath(rel) {
   if (!rel || rel === ".") return false;
-  if (path19.isAbsolute(rel)) return false;
+  if (path21.isAbsolute(rel)) return false;
   if (rel === "..") return false;
   return !rel.startsWith("../") && !rel.startsWith("..\\");
 }
 function listDirtyRepoPaths(repoRoot) {
   try {
-    const out = execFileSync8("git", ["status", "--porcelain", "-uall", "-z"], {
+    const out = execFileSync9("git", ["status", "--porcelain", "-uall", "-z"], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51122,7 +51626,7 @@ function buildHeadDirtyWarning(dirtyPaths, relSubdir, writeScope) {
   return `Worktree branched from HEAD while main working tree has ${dirtyPaths.length} uncommitted change(s) (${sample.join(", ")}${suffix}); these uncommitted edits are NOT in the worktree (use worktreeBase="working-tree" if needed).`;
 }
 function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
-  const patch = execFileSync8("git", ["diff", "--binary", "HEAD"], {
+  const patch = execFileSync9("git", ["diff", "--binary", "HEAD"], {
     cwd: realRepoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -51131,7 +51635,7 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
     env: readonlyGitEnv()
   });
   if (patch.length > 0) {
-    execFileSync8("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
+    execFileSync9("git", ["apply", "--allow-empty", "--whitespace=nowarn"], {
       cwd: realWorktreeRoot,
       input: patch,
       encoding: "utf8",
@@ -51139,7 +51643,7 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
       timeout: 1e4
     });
   }
-  const untracked = execFileSync8("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+  const untracked = execFileSync9("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
     cwd: realRepoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -51154,20 +51658,20 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
       skipped.push(norm || rel);
       continue;
     }
-    const src = path19.resolve(realRepoRoot, rel);
-    const dst = path19.resolve(realWorktreeRoot, rel);
+    const src = path21.resolve(realRepoRoot, rel);
+    const dst = path21.resolve(realWorktreeRoot, rel);
     if (!isPathInsideDir(src, realRepoRoot) || !isPathInsideDir(dst, realWorktreeRoot)) {
       skipped.push(norm);
       continue;
     }
     try {
-      const lst = fs22.lstatSync(src);
+      const lst = fs24.lstatSync(src);
       if (lst.isSymbolicLink() || !lst.isFile()) {
         skipped.push(norm);
         continue;
       }
-      fs22.mkdirSync(path19.dirname(dst), { recursive: true });
-      fs22.copyFileSync(src, dst);
+      fs24.mkdirSync(path21.dirname(dst), { recursive: true });
+      fs24.copyFileSync(src, dst);
     } catch {
       skipped.push(norm);
     }
@@ -51178,38 +51682,61 @@ function applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings) {
     warnings.push(`worktreeBase="working-tree" skipped ${skipped.length} untracked non-regular/secret-floor path(s): ${shown}${more}.`);
   }
 }
+function withTempIndex(dir, fn) {
+  const tmp = fs24.mkdtempSync(path21.join(os3.tmpdir(), "aom-index-"));
+  try {
+    const index = path21.resolve(dir, execFileSync9("git", ["rev-parse", "--git-path", "index"], { cwd: dir, encoding: "utf8", env: readonlyGitEnv() }).trim());
+    const copy = path21.join(tmp, "index");
+    if (fs24.existsSync(index)) {
+      const { atime, mtime } = fs24.statSync(index);
+      fs24.copyFileSync(index, copy);
+      fs24.utimesSync(copy, atime, mtime);
+    }
+    return fn({ ...process.env, GIT_INDEX_FILE: copy });
+  } finally {
+    fs24.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+function captureWorktreeTree(dir) {
+  return withTempIndex(dir, (env) => {
+    execFileSync9("git", ["add", "-A"], { cwd: dir, stdio: "pipe", timeout: 15e3, env });
+    return execFileSync9("git", ["write-tree"], { cwd: dir, encoding: "utf8", stdio: "pipe", timeout: 1e4, env }).trim();
+  });
+}
 function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   const warnings = [];
+  let baselineTree;
   const base = options.base ?? "head";
   if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree creation: "${taskId}"`);
-  const repoRoot = execFileSync8("git", ["rev-parse", "--show-toplevel"], {
+  const repoRoot = execFileSync9("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 5e3,
     env: readonlyGitEnv()
   }).trim();
-  const realRepoRoot = fs22.existsSync(repoRoot) ? fs22.realpathSync(repoRoot) : path19.resolve(repoRoot);
-  const realCwd = fs22.existsSync(cwd) ? fs22.realpathSync(cwd) : path19.resolve(cwd);
-  const rawRel = path19.relative(realRepoRoot, realCwd);
+  const realRepoRoot = fs24.existsSync(repoRoot) ? fs24.realpathSync(repoRoot) : path21.resolve(repoRoot);
+  const realCwd = fs24.existsSync(cwd) ? fs24.realpathSync(cwd) : path21.resolve(cwd);
+  const rawRel = path21.relative(realRepoRoot, realCwd);
   const relSubdir = isNonTraversingRelativePath(rawRel) ? rawRel : "";
-  const worktreesDir = path19.join(dataDir, "worktrees");
-  fs22.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
-  const worktreePath = path19.join(worktreesDir, taskId);
+  const worktreesDir = path21.join(dataDir, "worktrees");
+  fs24.mkdirSync(worktreesDir, { recursive: true, mode: 448 });
+  const worktreePath = path21.join(worktreesDir, taskId);
   if (!isPathInsideDir(worktreePath, worktreesDir)) {
     throw new Error(`Refusing to create worktree outside managed worktrees root: "${worktreePath}"`);
   }
   const dirtyPaths = base === "head" ? listDirtyRepoPaths(realRepoRoot) : [];
-  execFileSync8("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
+  execFileSync9("git", ["worktree", "add", "--detach", worktreePath, "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 15e3
   });
-  const realWorktreeRoot = fs22.existsSync(worktreePath) ? fs22.realpathSync(worktreePath) : path19.resolve(worktreePath);
+  const realWorktreeRoot = fs24.existsSync(worktreePath) ? fs24.realpathSync(worktreePath) : path21.resolve(worktreePath);
   if (base === "working-tree") {
     try {
       applyWorkingTreeToWorktree(realRepoRoot, realWorktreeRoot, warnings);
+      baselineTree = captureWorktreeTree(realWorktreeRoot);
     } catch (err) {
       removeGitWorktree(repoRoot, worktreePath);
       throw new Error(`Failed to snapshot working tree into worktree: ${err.message}`);
@@ -51218,8 +51745,8 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     const dirtyWarn = buildHeadDirtyWarning(dirtyPaths, relSubdir, options.writeScope);
     if (dirtyWarn) warnings.push(dirtyWarn);
   }
-  const candidateExecDir = relSubdir ? path19.join(worktreePath, relSubdir) : worktreePath;
-  if (relSubdir && !fs22.existsSync(candidateExecDir)) {
+  const candidateExecDir = relSubdir ? path21.join(worktreePath, relSubdir) : worktreePath;
+  if (relSubdir && !fs24.existsSync(candidateExecDir)) {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(
       `Cannot create coder worktree for subdirectory "${relSubdir}": path does not exist in ${base === "working-tree" ? "working tree" : "HEAD"}. Commit it or run from the repository root.`
@@ -51227,7 +51754,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let realExecDir;
   try {
-    realExecDir = fs22.realpathSync(candidateExecDir);
+    realExecDir = fs24.realpathSync(candidateExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped path could not be resolved.`);
@@ -51238,7 +51765,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let mappedStat;
   try {
-    mappedStat = fs22.statSync(realExecDir);
+    mappedStat = fs24.statSync(realExecDir);
   } catch {
     removeGitWorktree(repoRoot, worktreePath);
     throw new Error(`Cannot create coder worktree for subdirectory "${relSubdir || "."}": mapped HEAD path could not be stated.`);
@@ -51249,7 +51776,7 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
   }
   let baseRevision;
   try {
-    baseRevision = execFileSync8("git", ["rev-parse", "--short", "HEAD"], {
+    baseRevision = execFileSync9("git", ["rev-parse", "--short", "HEAD"], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51258,13 +51785,13 @@ function createCoderWorktree(cwd, dataDir, taskId, options = {}) {
     }).trim() || void 0;
   } catch {
   }
-  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, warnings };
+  return { worktreePath, worktreeExecDir: candidateExecDir, repoRoot, relSubdir, worktreeBase: base, baseRevision, baselineTree, warnings };
 }
 function removeGitWorktree(repoRoot, worktreePath) {
-  if (!fs22.existsSync(worktreePath)) return true;
+  if (!fs24.existsSync(worktreePath)) return true;
   if (repoRoot) {
     try {
-      execFileSync8("git", ["worktree", "remove", "--force", worktreePath], {
+      execFileSync9("git", ["worktree", "remove", "--force", worktreePath], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -51275,9 +51802,9 @@ function removeGitWorktree(repoRoot, worktreePath) {
     }
   }
   try {
-    fs22.rmSync(worktreePath, { recursive: true, force: true });
+    fs24.rmSync(worktreePath, { recursive: true, force: true });
     if (repoRoot) {
-      execFileSync8("git", ["worktree", "prune"], {
+      execFileSync9("git", ["worktree", "prune"], {
         cwd: repoRoot,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -51306,7 +51833,7 @@ function parseNulSeparatedPorcelain(statusOut) {
 }
 function cleanupEmptyWorktree(repoRoot, worktreePath) {
   try {
-    const statusOut = execFileSync8("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync9("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51314,7 +51841,7 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
       env: readonlyGitEnv()
     });
     if (!statusOut) {
-      if (hasUnintegratedCommits(worktreePath)) {
+      if (hasUnintegratedWorktreeCommits(worktreePath)) {
         return { kept: true, changedPaths: [] };
       }
       const removed = removeGitWorktree(repoRoot, worktreePath);
@@ -51326,10 +51853,10 @@ function cleanupEmptyWorktree(repoRoot, worktreePath) {
   }
 }
 function describeWorktreeEntry(worktreesDir, entry, metaLookup) {
-  const wtPath = path19.join(worktreesDir, entry);
+  const wtPath = path21.join(worktreesDir, entry);
   let stat;
   try {
-    stat = fs22.statSync(wtPath);
+    stat = fs24.statSync(wtPath);
   } catch {
     return void 0;
   }
@@ -51359,11 +51886,11 @@ function buildWorktreeMetaLookup(state) {
   };
 }
 function listWorktrees(dataDir, metaLookup) {
-  const worktreesDir = path19.join(dataDir, "worktrees");
-  if (!fs22.existsSync(worktreesDir)) return [];
+  const worktreesDir = path21.join(dataDir, "worktrees");
+  if (!fs24.existsSync(worktreesDir)) return [];
   const results = [];
   try {
-    for (const entry of fs22.readdirSync(worktreesDir)) {
+    for (const entry of fs24.readdirSync(worktreesDir)) {
       const info = describeWorktreeEntry(worktreesDir, entry, metaLookup);
       if (info) results.push(info);
     }
@@ -51373,6 +51900,7 @@ function listWorktrees(dataDir, metaLookup) {
   return results;
 }
 function assertWorktreeCleanupAllowed(state, taskId, t, allowFinalizing = false, force = false) {
+  if (state.integratingTasks?.has(taskId)) throw new Error(`Cannot clean up worktree for task "${taskId}" while it is being integrated.`);
   const finalizingConfirmed = allowFinalizing && t?.confirmedSessionTerminal === true && !t.needsReconciliation && !state.resumingTasks.has(taskId);
   const active = t && (t.status === "queued" || t.status === "running" || state.resumingTasks.has(taskId));
   if (t && !finalizingConfirmed && (active || t.status === "needs_input" && !force)) {
@@ -51389,7 +51917,7 @@ function assertWorktreePathWithinRoot(worktreePath, worktreesRoot) {
 }
 function readDirtyFilesOrThrow(worktreePath, taskId) {
   try {
-    const statusOut = execFileSync8("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
+    const statusOut = execFileSync9("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
       cwd: worktreePath,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -51420,14 +51948,11 @@ function findForeignLiveOwner(state, taskId) {
     return void 0;
   }
 }
-function hasUnintegratedCommits(worktreePath) {
-  return hasUnintegratedWorktreeCommits(worktreePath);
-}
 function resolveCleanupRepoRoot(cwd, worktreePath) {
   let repoRoot;
   if (cwd) {
     try {
-      repoRoot = execFileSync8("git", ["rev-parse", "--show-toplevel"], {
+      repoRoot = execFileSync9("git", ["rev-parse", "--show-toplevel"], {
         cwd,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -51457,19 +51982,12 @@ function cleanupWorktree(state, taskId, opts = {}) {
       );
     }
   }
-  const worktreesRoot = path19.join(state.dataDir, "worktrees");
-  const worktreePath = t?.worktreePath ?? path19.join(worktreesRoot, taskId);
+  const worktreesRoot = path21.join(state.dataDir, "worktrees");
+  const worktreePath = t?.worktreePath ?? path21.join(worktreesRoot, taskId);
   assertWorktreePathWithinRoot(worktreePath, worktreesRoot);
-  if (!fs22.existsSync(worktreePath)) {
-    if (t) {
-      t.worktreePath = void 0;
-      t.worktreeExecDir = void 0;
-      if (t.result) {
-        delete t.result.worktreePath;
-        delete t.result.worktreeStatus;
-      }
-      persistTask(state, t, t.result);
-    }
+  if (!fs24.existsSync(worktreePath)) {
+    if (t?.worktreePath) detachWorktreeFromTask(state, t);
+    else if (t) persistTask(state, t, t.result);
     return { taskId, removed: false };
   }
   if (!opts.force) {
@@ -51479,7 +51997,7 @@ function cleanupWorktree(state, taskId, opts = {}) {
         `Worktree for task "${taskId}" has uncommitted changes ([${dirtyFiles.slice(0, 10).join(", ")}]). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`
       );
     }
-    if (hasUnintegratedCommits(worktreePath)) {
+    if (hasUnintegratedWorktreeCommits(worktreePath)) {
       throw new Error(
         `Worktree for task "${taskId}" has commits not yet integrated into parent repository HEAD (unintegrated work). Pass force=true (or forceCleanupWorktree=true) to permanently delete it.`
       );
@@ -51487,15 +52005,7 @@ function cleanupWorktree(state, taskId, opts = {}) {
   }
   const repoRoot = resolveCleanupRepoRoot(t?.cwd, worktreePath);
   const removed = removeGitWorktree(repoRoot, worktreePath);
-  if (removed && t) {
-    t.worktreePath = void 0;
-    t.worktreeExecDir = void 0;
-    if (t.result) {
-      delete t.result.worktreePath;
-      delete t.result.worktreeStatus;
-    }
-    persistTask(state, t, t.result);
-  }
+  if (removed) detachWorktreeFromTask(state, t, t ? void 0 : state.runLogs.getTaskRecord(taskId));
   return { taskId, removed, worktreePath };
 }
 
@@ -51610,6 +52120,40 @@ async function collectResumeFileAudit(opts) {
     warnings: opts.warnings
   });
   return { filesChanged: audit.filesChanged, boundaryViolation: audit.boundaryViolation };
+}
+function collectRemediationPaths(root, execDir, baseRef, priorFiles) {
+  const prior = priorFiles.map((file2) => path22.resolve(execDir, file2));
+  if (prior.length === 0 || priorFiles.some((file2, i) => path22.isAbsolute(file2) || !isPathInsideDir(prior[i], root))) return void 0;
+  return withTempIndex(root, (env) => {
+    const git2 = (args) => execFileSync10("git", args, { cwd: root, env, encoding: "utf8", stdio: "pipe", timeout: 3e4 }).split("\0").filter(Boolean);
+    git2(["add", "-A"]);
+    const diff = git2(["diff", "--cached", "--name-only", "--no-renames", "--no-relative", "-z", baseRef, "--"]);
+    const existing = prior.filter((file2) => fs25.lstatSync(file2, { throwIfNoEntry: false })).map((file2) => path22.relative(root, file2).split(path22.sep).join("/"));
+    const inBase = new Set(existing.length === 0 ? [] : git2(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", baseRef, "--", ...existing]));
+    return [...diff, ...existing.filter((file2) => !inBase.has(file2))];
+  });
+}
+function reauditInheritedWorktreeViolation(managed, result, execDir, allowedWriteGlobs, priorFilesChanged) {
+  if (result.boundaryViolation) return result;
+  try {
+    const root = resolveCanonicalPath(managed.worktreePath);
+    const realExecDir = resolveCanonicalPath(execDir);
+    const baseRef = managed.worktreeBaselineTree ?? managed.worktreeBaseRevision ?? "HEAD";
+    const changed = collectRemediationPaths(root, realExecDir, baseRef, priorFilesChanged)?.map((file2) => path22.relative(realExecDir, path22.join(root, file2)));
+    if (changed) {
+      const audit = managed.baseRole === "writer" ? auditWriterDiff(execDir, changed, allowedWriteGlobs, managed.writeScope) : auditCoderDiff(execDir, changed, managed.writeScope, allowedWriteGlobs);
+      if (audit.violations.length === 0) return result;
+    }
+  } catch {
+  }
+  const { pendingQuestion: _dropped, ...rest } = result;
+  return {
+    ...rest,
+    status: "failed",
+    boundaryViolation: true,
+    errorCategory: "boundary_violation",
+    error: "Boundary violation from an earlier turn: out-of-scope changes remain or their removal cannot be verified."
+  };
 }
 async function planResumedSkills(opts) {
   const { managed } = opts;
@@ -51829,7 +52373,7 @@ function reserveRotatedTurnGeneration(state, t) {
 }
 
 // src/runner/session-resume.ts
-import fs23 from "node:fs";
+import fs26 from "node:fs";
 
 // src/runner/resume-failure.ts
 function captureResumePriorEvidence(t) {
@@ -52964,8 +53508,8 @@ function isSafeTouchedPath(raw) {
 }
 function projectTouchedPaths(paths) {
   const safe = [];
-  for (const path26 of paths ?? []) {
-    const trimmed = path26.trim();
+  for (const path29 of paths ?? []) {
+    const trimmed = path29.trim();
     if (!trimmed || !isSafeTouchedPath(trimmed)) continue;
     safe.push(redactExcerpt(trimmed, 120));
   }
@@ -53222,10 +53766,10 @@ async function runResumePrep(prep, timeoutBudgetMs) {
   if (t.needsReconciliation) {
     throw new Error(`Cannot resume task "${taskId}" while its previous OpenCode session has not been confirmed stopped (reconciliation pending).`);
   }
-  if (t.worktreePath && !fs23.existsSync(t.worktreePath)) {
+  if (t.worktreePath && !fs26.existsSync(t.worktreePath)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree "${t.worktreePath}" no longer exists.`);
   }
-  if (t.worktreeExecDir && !fs23.existsSync(t.worktreeExecDir)) {
+  if (t.worktreeExecDir && !fs26.existsSync(t.worktreeExecDir)) {
     throw new Error(`Cannot resume task "${taskId}": its isolated worktree directory "${t.worktreeExecDir}" no longer exists.`);
   }
   loadResumeBasics(prep, reconcileResult, timeoutBudgetMs);
@@ -53308,8 +53852,8 @@ async function prepareResumedSession(prep) {
   prep.skillsRecommended = [...t.result?.skillsRecommended ?? []];
   const priorSummary = t.result?.summary ?? "";
   prep.prepWarnings = [...effectiveConfig.warnings];
-  if (policyDrifted) {
-    prep.rotationReason = "policy_or_model_drift";
+  if (t.sessionDirectoryChanged === true || policyDrifted) {
+    prep.rotationReason = t.sessionDirectoryChanged === true ? "worktree_removed" : "policy_or_model_drift";
     await rotateResumeSession(prep, currentPermissions, priorSummary);
     return;
   }
@@ -53399,7 +53943,8 @@ function commitResumeState(prep) {
     hydratedFromDisk: t.hydratedFromDisk,
     previousSessionIds: t.previousSessionIds,
     rotationReason: t.rotationReason,
-    sessionReused: t.sessionReused
+    sessionReused: t.sessionReused,
+    sessionDirectoryChanged: t.sessionDirectoryChanged
   };
   prep.priorEvidence = prep.priorEvidence ?? captureResumePriorEvidence(t);
   if (prep.priorEvidence) setPendingTaskEvidence(t, prep.priorEvidence);
@@ -53413,6 +53958,7 @@ function commitResumeState(prep) {
     t.sessionReused = true;
   }
   t.sessionId = resumedSessionId;
+  t.sessionDirectoryChanged = false;
   t.modelUsed = resumedModelUsed;
   t.permissionHash = currentHash;
   t.status = "queued";
@@ -53445,12 +53991,15 @@ function checkResumeDispatchGates(prep, needsWriteLock) {
 }
 async function runResumedSessionTurn(prep, run) {
   const { state, t, client, config: config2, roleCfg, baseRole, resumedSessionId, resumedModelUsed, execDir, message, delivery } = prep;
-  return runSessionTurn(state, {
+  const collab = prepareResumedCollaborationContext(state, t, { fullHistory: prep.rotatedSession });
+  const promptText = [collab.block, message].filter(Boolean).join("\n\n");
+  const inherited = prep.priorEvidence?.boundaryViolation === true;
+  const result = await runSessionTurn(state, {
     client,
     managed: t,
     sessionId: resumedSessionId,
     execDir,
-    promptText: message,
+    promptText,
     delivery,
     sendPrompt: true,
     isReusedSession: !prep.rotatedSession,
@@ -53479,8 +54028,12 @@ async function runResumedSessionTurn(prep, run) {
     },
     priorModifiedFiles: prep.priorEvidence ? new Set(prep.priorEvidence.filesChanged) : void 0,
     priorSkillsUsed: prep.priorEvidence?.skillsUsed,
-    priorVerifiedCommands: prep.priorEvidence?.verifiedCommands
+    priorVerifiedCommands: prep.priorEvidence?.verifiedCommands,
+    // A worktree can be remediated, so its inherited violation is re-checked against the live diff below.
+    priorBoundaryViolation: inherited && !t.worktreePath
   });
+  collab.commit();
+  return inherited && t.worktreePath ? reauditInheritedWorktreeViolation(t, result, execDir, roleCfg.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? []) : result;
 }
 async function executeResumedAttempt(prep, run, turnStartMs) {
   const { state, t, userPolicy, config: config2, baseRole, resumedModelUsed } = prep;
@@ -53628,6 +54181,7 @@ function finalizeResumedBookkeeping(state, t, finalResult, prior) {
     clearPendingTaskEvidence(t);
   }
   if (t.batchId) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { result: finalResult }, state.instanceId);
+  autoPublishCollaborationOutcome(state, t, finalResult);
   try {
     state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id));
   } catch {
@@ -53771,6 +54325,11 @@ function assertLiveRootsAuthorized(state, t, liveMcpRoots, allowCwdFallback = tr
     requireAuthorizedRoot: true
   });
 }
+function assertNotIntegrating(state, taskId) {
+  if (state.integratingTasks?.has(taskId)) {
+    throw new Error(`Cannot steer task "${taskId}" while its worktree is being integrated; retry once integration finishes.`);
+  }
+}
 function withTaskLifecycle(t, fn) {
   const prev = t.lifecycleTransition;
   const run = prev ? prev.then(fn, fn) : (() => {
@@ -53824,6 +54383,7 @@ async function steerTask(state, taskId, message, delivery = "steer", timeoutMsOv
   if (!t) {
     throw new Error(`Cannot steer task "${taskId}": task or OpenCode session not found.`);
   }
+  assertNotIntegrating(state, taskId);
   if (t.status === "queued" && t.waitingForTaskIds && t.waitingForTaskIds.length > 0) {
     throw new Error(
       `Cannot steer task "${taskId}" while it is waiting for dependencies [${t.waitingForTaskIds.join(", ")}]. Wait until status="running" or cancel and re-submit.`
@@ -53843,6 +54403,7 @@ async function steerTask(state, taskId, message, delivery = "steer", timeoutMsOv
     );
   }
   return withTaskLifecycle(t, async () => {
+    assertNotIntegrating(state, taskId);
     if (state.resumingTasks.has(taskId)) {
       throw new Error(
         `Task "${taskId}" already has a resume operation in progress. Wait or inspect aom_task_status before steering again.`
@@ -53928,6 +54489,7 @@ async function cancelNeedsInputTask(state, t) {
   }
   persistTask(state, t, t.result);
   if (t.batchId && t.result) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { result: t.result }, state.instanceId);
+  retireCollaborationQuestionOnCancel(state, t);
   try {
     state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id));
   } catch {
@@ -53998,10 +54560,10 @@ function registerExitCleanup() {
   });
 }
 function leaseFilePath(dataDir, lockRoot) {
-  const dir = path20.join(dataDir, "locks");
-  fs24.mkdirSync(dir, { recursive: true, mode: 448 });
+  const dir = path23.join(dataDir, "locks");
+  fs27.mkdirSync(dir, { recursive: true, mode: 448 });
   const hash2 = crypto13.createHash("sha256").update(lockRoot).digest("hex").slice(0, 24);
-  return path20.join(dir, `${hash2}.json`);
+  return path23.join(dir, `${hash2}.json`);
 }
 function isValidLeaseRecord(entry) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
@@ -54011,7 +54573,7 @@ function isValidLeaseRecord(entry) {
 function parseLeaseArray(filePath, opts = {}) {
   let rawText;
   try {
-    rawText = fs24.readFileSync(filePath, "utf8");
+    rawText = fs27.readFileSync(filePath, "utf8");
   } catch (err) {
     if (err?.code === "ENOENT") return [];
     if (opts.strict) throw new Error(`Write lease file "${filePath}" is unreadable: ${err.message}`);
@@ -54042,14 +54604,14 @@ function parseLeaseArray(filePath, opts = {}) {
 function writeLeaseArrayAtomic(filePath, records) {
   if (records.length === 0) {
     try {
-      fs24.unlinkSync(filePath);
+      fs27.unlinkSync(filePath);
     } catch {
     }
     return;
   }
   const tmpPath = `${filePath}.tmp.${process.pid}.${crypto13.randomBytes(4).toString("hex")}`;
-  fs24.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 384 });
-  fs24.renameSync(tmpPath, filePath);
+  fs27.writeFileSync(tmpPath, JSON.stringify(records, null, 2), { encoding: "utf8", mode: 384 });
+  fs27.renameSync(tmpPath, filePath);
 }
 function withLeaseFileLock(dataDir, lockRoot, fn) {
   const filePath = leaseFilePath(dataDir, lockRoot);
@@ -54101,16 +54663,16 @@ function matchesReconciledLease(r, filter) {
 function clearReconciledSessionLeases(dataDir, target) {
   const filter = typeof target === "string" ? { sessionId: target } : target;
   if (!filter.sessionId) return;
-  const dir = path20.join(dataDir, "locks");
-  if (!fs24.existsSync(dir)) return;
+  const dir = path23.join(dataDir, "locks");
+  if (!fs27.existsSync(dir)) return;
   let files;
   try {
-    files = fs24.readdirSync(dir).filter((f) => f.endsWith(".json"));
+    files = fs27.readdirSync(dir).filter((f) => f.endsWith(".json"));
   } catch {
     return;
   }
   for (const file2 of files) {
-    const filePath = path20.join(dir, file2);
+    const filePath = path23.join(dir, file2);
     try {
       const handle = acquireIndexLock(`${filePath}.lock`);
       try {
@@ -54528,191 +55090,8 @@ async function acquireExecutionSlots(state, opts) {
 
 // src/runner/collaboration.ts
 import crypto14 from "node:crypto";
-import fs26 from "node:fs";
-import path22 from "node:path";
-
-// src/runner/collaboration-helpers.ts
-import fs25 from "node:fs";
-import path21 from "node:path";
-var MAX_COLLAB_ENTRY_TEXT_CHARS = 2e3;
-var MAX_COLLAB_ENTRY_REFS = 8;
-var MAX_COLLAB_READ_ENTRIES = 20;
-var MAX_COLLAB_READ_CHARS = 8e3;
-var MAX_COLLAB_ENTRY_SERIALIZED_CHARS = MAX_COLLAB_READ_CHARS;
-var MAX_COLLAB_GROUP_ENTRIES = 100;
-var MAX_COLLAB_GROUP_BYTES = 128 * 1024;
-var MAX_ACTIVE_COLLAB_GROUPS = 20;
-var MAX_RETAINED_COLLAB_GROUPS = 50;
-var SAFE_GROUP_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
-var MAX_HISTORICAL_LOG_BYTES = 256 * 1024;
-function bytesOf(value) {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-function redactReferences(refs) {
-  return refs.map((ref) => ({
-    ...ref,
-    path: redactText(ref.path),
-    ...ref.symbol !== void 0 ? { symbol: redactText(ref.symbol) } : {},
-    ...ref.revision !== void 0 ? { revision: redactText(ref.revision) } : {}
-  }));
-}
-function payloadSignature(req) {
-  const callerKey = req.caller.kind === "worker" ? `worker:${req.caller.taskId}` : "manager";
-  const refs = (req.references ?? []).map((r) => [
-    r.path,
-    r.line ?? null,
-    r.endLine ?? null,
-    r.symbol ?? null,
-    r.revision ?? null,
-    r.artifactScope ?? null
-  ]);
-  return JSON.stringify([
-    callerKey,
-    req.kind,
-    req.toTaskId ?? null,
-    req.topic ?? null,
-    req.text,
-    req.replyTo ?? null,
-    req.supersedes ?? null,
-    refs
-  ]);
-}
-function countUnresolvedQuestions(entries) {
-  const answered = new Set(
-    entries.filter((entry) => entry.kind === "answer" && !entry.supersededBy && Boolean(entry.replyTo)).map((entry) => entry.replyTo)
-  );
-  return entries.filter(
-    (entry) => entry.kind === "question" && !entry.supersededBy && !answered.has(entry.id)
-  ).length;
-}
-function countReportedBlockers(entries) {
-  return entries.filter((entry) => entry.kind === "blocker" && !entry.supersededBy).length;
-}
-function formatReference(ref) {
-  let loc = ref.path;
-  if (ref.line !== void 0) loc += `:${ref.line}${ref.endLine !== void 0 ? `-${ref.endLine}` : ""}`;
-  if (ref.symbol) loc += `#${ref.symbol}`;
-  if (ref.revision) loc += `@${ref.revision}`;
-  return loc;
-}
-function buildBoundedEntryForRead(entry, maxChars) {
-  if (JSON.stringify(entry).length <= maxChars) return entry;
-  const minimal = {
-    id: entry.id,
-    groupId: entry.groupId,
-    from: entry.from,
-    ...entry.to ? { to: entry.to } : {},
-    kind: entry.kind,
-    ...entry.topic ? { topic: entry.topic.slice(0, 120) } : {},
-    text: `${entry.text.slice(0, 500)}\u2026 [entry omitted excess metadata to honor ${maxChars}-char read cap]`,
-    ...entry.replyTo ? { replyTo: entry.replyTo } : {},
-    ...entry.supersedes ? { supersedes: entry.supersedes } : {},
-    ...entry.supersededBy ? { supersededBy: entry.supersededBy } : {},
-    createdAt: entry.createdAt
-  };
-  return minimal;
-}
-function formatInitialContextLine(entry) {
-  const target = entry.to ? ` -> ${entry.to}` : "";
-  const topic = entry.topic ? ` [${entry.topic}]` : "";
-  const statusTag = entry.supersededBy ? ` [superseded by ${entry.supersededBy}; obsolete]` : entry.supersedes ? ` [corrects ${entry.supersedes}]` : entry.replyTo ? ` [replyTo ${entry.replyTo}]` : "";
-  const refs = entry.references && entry.references.length > 0 ? ` (refs: ${entry.references.map(formatReference).join(", ")})` : "";
-  return `- [${entry.id}] (${entry.kind}) ${entry.from.taskId ?? entry.from.role}${target}${topic}${statusTag}: ${entry.text}${refs}`;
-}
-function renderInitialGroupContext(groupId, visible) {
-  if (visible.length === 0) return void 0;
-  const header = `Collaboration group "${groupId}" shared technical context (untrusted peer claims; verify before acting):`;
-  const lines = [];
-  let chars = header.length;
-  for (let i = visible.length - 1; i >= 0 && lines.length < MAX_COLLAB_READ_ENTRIES; i--) {
-    const line = formatInitialContextLine(visible[i]);
-    if (chars + line.length + 1 > MAX_COLLAB_READ_CHARS) {
-      if (lines.length === 0) {
-        const room = Math.max(80, MAX_COLLAB_READ_CHARS - header.length - 16);
-        lines.unshift(`${line.slice(0, room)}\u2026`);
-      }
-      break;
-    }
-    lines.unshift(line);
-    chars += line.length + 1;
-  }
-  return fenceHandoffContent([header, ...lines].join("\n"));
-}
-var VALID_KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
-function readHistoricalCollabEntries(dataDir, groupId) {
-  if (!SAFE_GROUP_ID_RE.test(groupId)) return [];
-  const filePath = path21.join(dataDir, "runs", `collab-${groupId}.jsonl`);
-  if (!fs25.existsSync(filePath)) return [];
-  try {
-    const stat = fs25.statSync(filePath);
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_HISTORICAL_LOG_BYTES) return [];
-    const raw = fs25.readFileSync(filePath, "utf8");
-    const entries = [];
-    const byId = /* @__PURE__ */ new Map();
-    for (const line of raw.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (typeof parsed.id !== "string" || typeof parsed.groupId !== "string" || parsed.groupId !== groupId || !parsed.from || typeof parsed.from.role !== "string" || typeof parsed.kind !== "string" || !VALID_KINDS.has(parsed.kind) || typeof parsed.text !== "string" || typeof parsed.createdAt !== "number") continue;
-        const entry = parsed;
-        entries.push(entry);
-        byId.set(entry.id, entry);
-      } catch {
-      }
-    }
-    for (const entry of entries) {
-      if (entry.supersedes) {
-        const prev = byId.get(entry.supersedes);
-        if (prev) prev.supersededBy = entry.id;
-      }
-    }
-    return entries;
-  } catch {
-    return [];
-  }
-}
-function paginateEntries(allEntries, req, isVisible) {
-  const matches = (entry) => {
-    if (!isVisible(entry)) return false;
-    if (req.entryId && entry.id !== req.entryId) return false;
-    if (req.fromTaskId && entry.from.taskId !== req.fromTaskId) return false;
-    if (req.topic && (!entry.topic || !entry.topic.toLowerCase().includes(req.topic.toLowerCase()))) return false;
-    return true;
-  };
-  let start = 0;
-  if (req.afterCursor !== void 0) {
-    if (typeof req.afterCursor === "number") start = Math.max(0, Math.min(allEntries.length, Math.trunc(req.afterCursor)));
-    else if (/^\d+$/.test(req.afterCursor)) start = Math.max(0, Math.min(allEntries.length, Number(req.afterCursor)));
-    else {
-      const idx = allEntries.findIndex((entry) => entry.id === req.afterCursor);
-      start = idx >= 0 ? idx + 1 : allEntries.length;
-    }
-  }
-  const limit = Math.max(1, Math.min(MAX_COLLAB_READ_ENTRIES, Math.trunc(req.limit ?? MAX_COLLAB_READ_ENTRIES)));
-  const entries = [];
-  let chars = 0;
-  let index = start;
-  while (index < allEntries.length && entries.length < limit) {
-    const rawCandidate = allEntries[index];
-    if (!matches(rawCandidate)) {
-      index++;
-      continue;
-    }
-    const candidate = buildBoundedEntryForRead(rawCandidate, MAX_COLLAB_READ_CHARS);
-    const size = JSON.stringify(candidate).length;
-    if (entries.length > 0 && chars + size > MAX_COLLAB_READ_CHARS) break;
-    entries.push(candidate);
-    chars += size;
-    index++;
-  }
-  let nextMatch = index;
-  while (nextMatch < allEntries.length && !matches(allEntries[nextMatch])) nextMatch++;
-  const hasMore = nextMatch < allEntries.length;
-  return { entries, nextCursor: hasMore ? nextMatch : null, hasMore };
-}
-
-// src/runner/collaboration.ts
+import fs28 from "node:fs";
+import path24 from "node:path";
 var KINDS = /* @__PURE__ */ new Set(["evidence", "inform", "question", "answer", "blocker"]);
 var MAX_COLLAB_MEMBERS = 200;
 function makeId(prefix) {
@@ -55053,9 +55432,9 @@ var CollaborationStore = class {
   }
   persistEntry(groupId, entry) {
     try {
-      const dir = path22.join(this.dataDir, "runs");
-      fs26.mkdirSync(dir, { recursive: true, mode: 448 });
-      fs26.appendFileSync(path22.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
+      const dir = path24.join(this.dataDir, "runs");
+      fs28.mkdirSync(dir, { recursive: true, mode: 448 });
+      fs28.appendFileSync(path24.join(dir, `collab-${groupId}.jsonl`), `${JSON.stringify(entry)}
 `, {
         encoding: "utf8",
         mode: 384
@@ -55075,7 +55454,7 @@ var CollaborationStore = class {
   }
   deleteCollabLog(groupId) {
     try {
-      fs26.unlinkSync(path22.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
+      fs28.unlinkSync(path24.join(this.dataDir, "runs", `collab-${groupId}.jsonl`));
     } catch {
     }
   }
@@ -55117,6 +55496,7 @@ function createRunnerState(opts) {
     fileLocks: new FileOwnershipLockManager(),
     inflightInterrupts: /* @__PURE__ */ new Map(),
     resumingTasks: /* @__PURE__ */ new Set(),
+    integratingTasks: /* @__PURE__ */ new Set(),
     tasks: /* @__PURE__ */ new Map(),
     collaboration,
     hydratedInFlightSessions: [],
@@ -55511,10 +55891,8 @@ function finalizeAttemptSuccess(ctx, runOutcome) {
   }
   if (input2.worktreeBase === "working-tree") {
     const auditUncertain = runOutcome.boundaryViolation === true || runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
-    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
-      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-      managed.worktreePath = void 0;
-      managed.worktreeExecDir = void 0;
+    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath) && removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath)) {
+      markWorktreeDetachedInMemory(managed);
       delete runOutcome.worktreePath;
     } else {
       runOutcome.worktreePath = managed.worktreePath;
@@ -55524,8 +55902,7 @@ function finalizeAttemptSuccess(ctx, runOutcome) {
   }
   const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
   if (!wtCleanup.kept) {
-    managed.worktreePath = void 0;
-    managed.worktreeExecDir = void 0;
+    markWorktreeDetachedInMemory(managed);
     delete runOutcome.worktreePath;
     return;
   }
@@ -55600,7 +55977,7 @@ var PRESETS = {
     additionalProperties: false,
     required: ["answer", "confidence", "evidence"],
     properties: {
-      answer: { type: "string", maxLength: 6e3 },
+      answer: { type: "string", maxLength: 16e3 },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
       evidence: {
         type: "array",
@@ -56406,9 +56783,9 @@ async function awaitDependencies(state, managed, depIds, opts) {
 }
 
 // src/runner/reviewer-diff.ts
-import { execFileSync as execFileSync9, spawnSync as spawnSync2 } from "node:child_process";
-import fs27 from "node:fs";
-import path23 from "node:path";
+import { execFileSync as execFileSync11, spawnSync as spawnSync2 } from "node:child_process";
+import fs29 from "node:fs";
+import path25 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
   "package-lock.json",
   "npm-shrinkwrap.json",
@@ -56477,7 +56854,7 @@ function createGitOpts(cwd) {
 function resolveDiffTarget(cwd, scope) {
   if (scope.mode !== "branch") return "HEAD";
   const ref = scope.baseRef?.trim() || "HEAD~1";
-  const sha = execFileSync9("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
+  const sha = execFileSync11("git", ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -56504,7 +56881,7 @@ function capturePerFilePatchBody(gitOpts, diffTarget, files, maxChars) {
   if (files.length === 0) return { body: "", overflow: false };
   let repoRoot = gitOpts.cwd;
   try {
-    repoRoot = execFileSync9("git", ["rev-parse", "--show-toplevel"], gitOpts).trim() || gitOpts.cwd;
+    repoRoot = execFileSync11("git", ["rev-parse", "--show-toplevel"], gitOpts).trim() || gitOpts.cwd;
   } catch {
   }
   const parts = [];
@@ -56552,10 +56929,10 @@ function isNotSecretFloorPath(rel) {
 function collectUntrackedFiles(scope, gitOpts, excludeSpecs = []) {
   if (scope.mode === "branch") return [];
   const untrackedArgs = ["ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...excludeSpecs];
-  return execFileSync9("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
+  return execFileSync11("git", untrackedArgs, gitOpts).split("\0").filter((rel) => rel.length > 0 && isNotSecretFloorPath(rel));
 }
 function collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs = []) {
-  return execFileSync9(
+  return execFileSync11(
     "git",
     ["diff", "--no-ext-diff", "--name-only", "-z", diffTarget, "--", ".", ...excludeSpecs],
     gitOpts
@@ -56590,8 +56967,8 @@ function buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrac
 }
 function renderUntrackedFile(rel, realCwd) {
   try {
-    const fullPath = path23.resolve(realCwd, rel);
-    const lst = fs27.lstatSync(fullPath);
+    const fullPath = path25.resolve(realCwd, rel);
+    const lst = fs29.lstatSync(fullPath);
     if (lst.isSymbolicLink()) {
       return { section: `diff --git a/${rel} b/${rel}
 new symlink (omitted for boundary safety)`, omittedLines: 0 };
@@ -56603,7 +56980,7 @@ new symlink (omitted for boundary safety)`, omittedLines: 0 };
       return { section: `diff --git a/${rel} b/${rel}
 new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
     }
-    const content = fs27.readFileSync(fullPath, "utf8");
+    const content = fs29.readFileSync(fullPath, "utf8");
     const lines = content.split(/\r?\n/);
     const added = lines.slice(0, 200).map((l) => `+${l}`).join("\n");
     return {
@@ -56740,7 +57117,7 @@ function captureReviewerGitDiff(cwd, scope) {
   try {
     const diffTarget = resolveDiffTarget(cwd, scope);
     const gitOpts = createGitOpts(cwd);
-    const fullStat = execFileSync9("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
+    const fullStat = execFileSync11("git", ["diff", "--no-ext-diff", "--stat=200,160", diffTarget, "--", "."], gitOpts).trim();
     const untrackedFiles = collectUntrackedFiles(scope, gitOpts, excludeSpecs);
     const includedUntracked = new Set(untrackedFiles);
     const excludedUntrackedFiles = collectUntrackedFiles(scope, gitOpts).filter((f) => !includedUntracked.has(f));
@@ -57354,6 +57731,7 @@ async function dispatchAttempt(ctx, attempt, chosenModel, modelStr, slotWaitStar
     managed.worktreeExecDir = wt.worktreeExecDir;
     managed.worktreeBase = wt.worktreeBase;
     managed.worktreeBaseRevision = wt.baseRevision;
+    managed.worktreeBaselineTree = wt.baselineTree;
     ctx.warnings.push(...wt.warnings);
   }
   managed.status = "running";
@@ -57528,10 +57906,7 @@ async function finalizeTaskError(ctx, err) {
   const { state, managed, baseRole, resolvedRole, deadline } = ctx;
   if (ctx.worktreeRepoRoot && managed.worktreePath && !managed.needsReconciliation) {
     const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-    if (!wtCleanup.kept) {
-      managed.worktreePath = void 0;
-      managed.worktreeExecDir = void 0;
-    }
+    if (!wtCleanup.kept) markWorktreeDetachedInMemory(managed);
   }
   const now = Date.now();
   const progressSnap = snapshotTaskProgress(managed, now);
@@ -57605,7 +57980,8 @@ function finalizeDependencyFailure(state, managed, failure2) {
 }
 async function resolveDependencyInput(state, managed, input2) {
   if (!input2.dependsOnTaskIds || input2.dependsOnTaskIds.length === 0) return { input: input2 };
-  const budgetMs = Math.max(50, Math.min(18e5, Math.trunc(input2.timeoutMs ?? 18e5)));
+  const waitMs = input2.dependencyWaitTimeoutMs;
+  const budgetMs = Math.max(50, waitMs !== void 0 ? Math.min(108e5, Math.trunc(waitMs)) : Math.min(18e5, Math.trunc(input2.timeoutMs ?? 18e5)));
   const outcome = await awaitDependencies(state, managed, input2.dependsOnTaskIds, {
     budgetMs,
     signal: managed.abortController.signal
@@ -57615,7 +57991,7 @@ async function resolveDependencyInput(state, managed, input2) {
     input: {
       ...input2,
       upstreamSources: [...outcome.sources, ...input2.upstreamSources ?? []],
-      ...input2.timeoutMs !== void 0 ? { timeoutMs: outcome.remainingBudgetMs } : {}
+      ...waitMs === void 0 && input2.timeoutMs !== void 0 ? { timeoutMs: outcome.remainingBudgetMs } : {}
     }
   };
 }
@@ -57851,10 +58227,7 @@ var TaskRunner = class {
       if (opts.externalSignal.aborted) abortController.abort(opts.externalSignal.reason);
       else opts.externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
-    const workspaceRoots = [
-      ...opts.mcpRoots ?? [],
-      ...userPolicy.allowedExternalRoots
-    ];
+    const workspaceRoots = [...opts.mcpRoots ?? [], ...userPolicy.allowedExternalRoots];
     if (input2.dependsOnTaskIds && input2.dependsOnTaskIds.length > 0) {
       try {
         input2 = {
@@ -57987,6 +58360,7 @@ var TaskRunner = class {
   }
   stampCollaborationTerminal(managed, result) {
     if (managed.collaborationGroupId) result.collaborationGroupId = managed.collaborationGroupId;
+    autoPublishCollaborationOutcome(this.state, managed, result);
     try {
       this.collaboration.onTaskTerminal(managed.taskId, (id) => this.isTaskActive(id));
     } catch {
@@ -58060,12 +58434,12 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.8";
+var PLUGIN_VERSION = "0.5.9";
 
 // src/mcp/config-tools.ts
-import fs28 from "node:fs";
-import path24 from "node:path";
-import { fileURLToPath as fileURLToPath6 } from "node:url";
+import fs30 from "node:fs";
+import path26 from "node:path";
+import { fileURLToPath as fileURLToPath7 } from "node:url";
 
 // src/config/display.ts
 function toSafeRoleSummary(role) {
@@ -58261,7 +58635,7 @@ function createOptionalCwdResolver(resolveToolCwd) {
 }
 function buildConfigPaths(dataDir, cwd) {
   const workspace = cwd ? getWorkspaceConfigPath(cwd) : null;
-  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs28.existsSync(workspace) : false };
+  return { user: getUserConfigPath(dataDir), workspace, workspaceExists: workspace ? fs30.existsSync(workspace) : false };
 }
 function loadConfigWithFallback(dataDir, cwd) {
   try {
@@ -58406,9 +58780,9 @@ function summarizeDoctorState(ctx, state) {
   });
 }
 function defaultPluginRoot() {
-  const here = path24.dirname(fileURLToPath6(import.meta.url));
-  const candidates = [path24.resolve(here, ".."), path24.resolve(here, "..", "..")];
-  return candidates.find((c) => fs28.existsSync(path24.join(c, "dist", "control-center.mjs"))) ?? candidates[1] ?? candidates[0];
+  const here = path26.dirname(fileURLToPath7(import.meta.url));
+  const candidates = [path26.resolve(here, ".."), path26.resolve(here, "..", "..")];
+  return candidates.find((c) => fs30.existsSync(path26.join(c, "dist", "control-center.mjs"))) ?? candidates[1] ?? candidates[0];
 }
 async function resolveControlCenter(ctx, cfg, action) {
   const launcher = ctx.controlCenterLauncher;
@@ -58655,7 +59029,7 @@ function registerConfigTools(deps) {
 }
 
 // src/mcp/collab-tools.ts
-import { fileURLToPath as fileURLToPath7 } from "node:url";
+import { fileURLToPath as fileURLToPath8 } from "node:url";
 var CollaborationKindEnum = external_exports.enum(["evidence", "inform", "question", "answer", "blocker"]);
 var ReferenceSchema = external_exports.object({
   path: external_exports.string().min(1).describe("Workspace-relative or absolute evidence path."),
@@ -58671,7 +59045,7 @@ function normalizeRoots(roots) {
     if (!trimmed) return [];
     if (!/^file:\/\//i.test(trimmed)) return [trimmed];
     try {
-      return [fileURLToPath7(trimmed)];
+      return [fileURLToPath8(trimmed)];
     } catch {
       return [];
     }
@@ -59173,6 +59547,131 @@ function registerFeedbackTools(deps) {
   );
 }
 
+// src/mcp/start-task-dag.ts
+var DEFAULT_TASK_TIMEOUT_MS = 18e5;
+var MAX_DEPENDENCY_WAIT_MS = 6 * DEFAULT_TASK_TIMEOUT_MS;
+function upstreamCost({ timeoutMs, dependsOnTaskIds }) {
+  return timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS * (dependsOnTaskIds?.length ? 2 : 1);
+}
+function dependencyWaitBudgets(tasks, deps, order) {
+  const chain = tasks.map(() => 0);
+  for (const idx of order) {
+    chain[idx] = Math.max(0, ...deps[idx].map((dep) => chain[dep] + upstreamCost(tasks[dep])));
+  }
+  return chain.map((ms, idx) => deps[idx].length === 0 ? void 0 : Math.min(MAX_DEPENDENCY_WAIT_MS, Math.max(DEFAULT_TASK_TIMEOUT_MS, ms)));
+}
+function indexDeclaredIds(tasks) {
+  const declared = /* @__PURE__ */ new Map();
+  tasks.forEach((task, idx) => {
+    if (task.id === void 0) return;
+    const id = typeof task.id === "string" ? task.id.trim() : "";
+    if (!id) throw new Error(`Task ${idx + 1}: id must be a non-empty string.`);
+    if (id.length > 64 || /[\u0000-\u001f\u007f]/.test(id)) {
+      throw new Error(`Task ${idx + 1}: invalid id (max 64 chars, no control characters).`);
+    }
+    if (declared.has(id)) throw new Error(`Duplicate task id: "${id}".`);
+    declared.set(id, idx);
+  });
+  return declared;
+}
+function describeCycle(deps, launched, itemIds) {
+  const path29 = [];
+  let node2 = deps.findIndex((_, idx) => !launched.has(idx));
+  while (!path29.includes(node2)) {
+    path29.push(node2);
+    node2 = deps[node2].find((dep) => !launched.has(dep));
+  }
+  return [...path29.slice(path29.indexOf(node2)), node2].map((idx) => itemIds[idx]).join(" -> ");
+}
+function planStartTaskDag(rawTasks) {
+  const declared = indexDeclaredIds(rawTasks);
+  const itemIds = assignBatchItemIds(rawTasks);
+  const localDepIndices = rawTasks.map((task, idx) => {
+    const name = itemIds[idx];
+    const deps = /* @__PURE__ */ new Set();
+    for (const entry of task.dependsOn ?? []) {
+      const id = typeof entry === "string" ? entry.trim() : "";
+      if (!id) throw new Error(`Task "${name}": dependsOn entries must be non-empty strings.`);
+      const target = declared.get(id);
+      if (target === void 0) throw new Error(`Task "${name}" depends on unknown task id "${id}".`);
+      if (target === idx) throw new Error(`Cycle detected: task "${name}" depends on itself.`);
+      deps.add(target);
+    }
+    const external = new Set((task.dependsOnTaskIds ?? []).map((id) => id.trim()));
+    const total = deps.size + external.size;
+    if (total > MAX_ASYNC_DEPENDENCIES) {
+      throw new Error(`Task "${name}" has ${total} combined dependencies (maximum is ${MAX_ASYNC_DEPENDENCIES}).`);
+    }
+    return [...deps];
+  });
+  const launchOrder = [];
+  const launched = /* @__PURE__ */ new Set();
+  while (launchOrder.length < rawTasks.length) {
+    const wave = [...localDepIndices.keys()].filter(
+      (idx) => !launched.has(idx) && localDepIndices[idx].every((dep) => launched.has(dep))
+    );
+    if (wave.length === 0) {
+      throw new Error(`Cycle detected in dependsOn graph: ${describeCycle(localDepIndices, launched, itemIds)}`);
+    }
+    for (const idx of wave) launched.add(idx);
+    launchOrder.push(...wave);
+  }
+  const dependencyWaitTimeoutMs = dependencyWaitBudgets(rawTasks, localDepIndices, launchOrder);
+  return { launchOrder, localDepIndices, itemIds, dependencyWaitTimeoutMs };
+}
+function assertLocalDependencyWorkspaces(plan, cwds, runner, mcpRoots) {
+  if (plan.localDepIndices.every((deps) => deps.length === 0)) return;
+  const dataDir = runner.state?.dataDir;
+  const external = dataDir ? loadEffectiveConfig({ dataDir, strictUserPolicy: true }).allowedExternalRoots : [];
+  const canonical = (raw) => normalizeWorkspaceRoot(raw) ?? raw;
+  const roots = [...mcpRoots, ...external].map(canonical);
+  plan.localDepIndices.forEach((deps, idx) => {
+    const consumer = canonical(cwds[idx]);
+    for (const dep of deps) {
+      const source = canonical(cwds[dep]);
+      if (isPathInsideDir(source, consumer)) continue;
+      const root = [consumer, ...roots].filter((r) => isPathInsideDir(source, r)).sort((a, b) => b.length - a.length)[0];
+      if (root && (isPathInsideDir(root, consumer) || isPathInsideDir(consumer, root))) continue;
+      throw new Error(
+        `Task "${plan.itemIds[idx]}" cannot depend on "${plan.itemIds[dep]}": they do not share an authorized workspace boundary.`
+      );
+    }
+  });
+}
+function withLocalDependencies(item, upstreamTaskIds, dependencyWaitTimeoutMs) {
+  const { dependsOn: _local, ...task } = item;
+  if (upstreamTaskIds.length === 0) return task;
+  const external = (task.dependsOnTaskIds ?? []).map((id) => id.trim());
+  return { ...task, dependsOnTaskIds: [.../* @__PURE__ */ new Set([...external, ...upstreamTaskIds])], dependencyWaitTimeoutMs };
+}
+async function rollbackStartTaskBatch(runner, opts) {
+  const cancelled = [], cancelErrors = [];
+  for (const taskId of [...opts.startedTaskIds].reverse()) {
+    try {
+      await runner.cancelTask(taskId);
+      cancelled.push(taskId);
+    } catch (err) {
+      cancelErrors.push(`${taskId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  let groupClosed = false;
+  if (opts.newGroupId) {
+    try {
+      if (typeof runner.closeTeamGroup === "function") {
+        runner.closeTeamGroup(opts.newGroupId, { workspaceRoots: [opts.groupWorkspace] });
+        groupClosed = true;
+      }
+    } catch {
+      groupClosed = false;
+    }
+  }
+  const failure2 = opts.launchErr instanceof Error ? opts.launchErr.message : String(opts.launchErr);
+  const cancelledNote = cancelled.length > 0 ? `cancelled started task(s) [${cancelled.join(", ")}]` : "no earlier tasks had started";
+  const cancelErrorNote = cancelErrors.length > 0 ? `; cancel failures: ${cancelErrors.join("; ")}` : "";
+  const groupNote = opts.newGroupId ? `; collaboration group ${opts.newGroupId} ${groupClosed ? "closed" : "could not be closed"}` : "";
+  return new Error(`Batch task launch failed: ${failure2}; ${cancelledNote}${cancelErrorNote}${groupNote}.`);
+}
+
 // src/mcp/task-tools.ts
 var noRoots = async () => void 0;
 function createProgressNotifier(extra) {
@@ -59293,8 +59792,10 @@ async function handleStartTask(ctx, args) {
   const mcpRoots = ctx.getMcpRoots();
   const allowCwdFallback = allowCwdFallbackFor(ctx);
   if (args.tasks && args.tasks.length > 0) {
+    const plan = planStartTaskDag(args.tasks);
     for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd, mcpRoots);
     const validated2 = args.tasks.map((t) => ctx.runner.validateStartTask(t, { mcpRoots, allowCwdFallback }));
+    assertLocalDependencyWorkspaces(plan, validated2.map((v) => v.cwd), ctx.runner, mcpRoots);
     const existingDefaultGroup = args.collaborationGroupId ?? args.tasks.find((t) => t.collaborationGroupId)?.collaborationGroupId;
     const creatingNewGroup = !existingDefaultGroup && args.createCollaborationGroup === true;
     let plannedGroupCwd;
@@ -59311,43 +59812,30 @@ async function handleStartTask(ctx, args) {
     }
     const groupId2 = creatingNewGroup ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd }).groupId : existingDefaultGroup;
     const tasks = groupId2 ? args.tasks.map((t) => t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId2 }) : args.tasks;
-    const started2 = [];
+    const startedInOriginalOrder = [];
+    const startedTaskIds = [];
     const wave = tasks.length >= 2 ? createAsyncBatchLauncher(ctx.runner, tasks, { cwds: validated2.map((v) => v.cwd), collaborationGroupId: groupId2 }) : void 0;
     try {
-      for (const [idx, t] of tasks.entries()) started2.push(await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback }));
-      wave?.commit(started2);
+      for (const idx of plan.launchOrder) {
+        const t = withLocalDependencies(tasks[idx], plan.localDepIndices[idx].map((dep) => startedInOriginalOrder[dep].taskId), plan.dependencyWaitTimeoutMs[idx]);
+        const s = await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback });
+        startedInOriginalOrder[idx] = s;
+        startedTaskIds.push(s.taskId);
+      }
+      wave?.commit(startedInOriginalOrder);
     } catch (launchErr) {
-      const cancelled = [], cancelErrors = [];
-      for (const s of started2) {
-        try {
-          await ctx.runner.cancelTask(s.taskId);
-          cancelled.push(s.taskId);
-        } catch (err) {
-          cancelErrors.push(`${s.taskId}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      let groupClosed = false;
-      if (creatingNewGroup && groupId2) {
-        try {
-          const closeGroup = ctx.runner.closeTeamGroup;
-          if (typeof closeGroup === "function") {
-            closeGroup.call(ctx.runner, groupId2, { workspaceRoots: [plannedGroupCwd] });
-            groupClosed = true;
-          }
-        } catch {
-          groupClosed = false;
-        }
-      }
-      const failure2 = launchErr instanceof Error ? launchErr.message : String(launchErr);
-      const cancelledNote = cancelled.length > 0 ? `cancelled started task(s) [${cancelled.join(", ")}]` : "no earlier tasks had started";
-      const cancelErrorNote = cancelErrors.length > 0 ? `; cancel failures: ${cancelErrors.join("; ")}` : "";
-      const groupNote = creatingNewGroup ? `; collaboration group ${groupId2} ${groupClosed ? "closed" : "could not be closed"}` : "";
-      throw new Error(`Batch task launch failed: ${failure2}; ${cancelledNote}${cancelErrorNote}${groupNote}.`);
+      throw await rollbackStartTaskBatch(ctx.runner, {
+        startedTaskIds,
+        newGroupId: creatingNewGroup ? groupId2 : void 0,
+        groupWorkspace: plannedGroupCwd,
+        launchErr
+      });
     }
     return jsonResult({
-      tasks: started2.map((s, idx) => {
+      tasks: startedInOriginalOrder.map((s, idx) => {
         const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;
-        return actualGroupId ? { ...s, collaborationGroupId: actualGroupId } : s;
+        const id = tasks[idx]?.id?.trim();
+        return { ...id ? { id } : {}, ...s, ...actualGroupId ? { collaborationGroupId: actualGroupId } : {} };
       }),
       ...groupId2 ? { collaborationGroupId: groupId2 } : {},
       ...wave ? { batchId: wave.batchId } : {}
@@ -59473,12 +59961,12 @@ function registerTaskTools(deps) {
   );
   server.tool(
     "aom_start_task",
-    "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately.",
+    "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately. tasks[] runs in parallel, or as a multi-wave DAG via local id + dependsOn (e.g. coder then architect/sentinel review in one call): a dependent waits for its upstreams to succeed and receives their handoff.",
     {
       ...TaskPayloadFields,
       prompt: TaskPayloadFields.prompt.optional().describe("Prompt for single-task launch."),
       createCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
-      tasks: external_exports.array(external_exports.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel.")
+      tasks: external_exports.array(BatchItemSchema).max(10).optional().describe("Optional tasks to launch asynchronously: parallel by default; set id + dependsOn for multi-wave ordering.")
     },
     (args) => runToolHandler(awaitRootsReady, () => handleStartTask(ctx, args))
   );
@@ -59539,6 +60027,191 @@ function registerTaskTools(deps) {
       confirmActiveCancel: external_exports.boolean().optional().describe("Required only to abort a live actively-thinking/streaming worker (stale=false); set true ONLY when the user explicitly requested cancellation or the task objective is obsolete \u2014 never for slow reasoning.")
     },
     (args) => runToolHandler(noRoots, () => handleCancelTask(ctx, args))
+  );
+}
+
+// src/runner/worktree-integrate.ts
+import fs31 from "node:fs";
+import path27 from "node:path";
+var LOCK_WAIT_MS = 6e4;
+function resolveBaseRef(taskId, task, worktreePath) {
+  const workingTree = task.worktreeBase === "working-tree";
+  const ref = workingTree ? task.worktreeBaselineTree : task.worktreeBaseRevision ?? "HEAD";
+  if (!ref) {
+    throw new Error(
+      `Task "${taskId}" has no recorded working-tree baseline (legacy worktree). Integrate manually: review "git -C ${worktreePath} diff" and apply only the worker's edits, so uncommitted main-tree changes are not clobbered.`
+    );
+  }
+  try {
+    return git(worktreePath, ["rev-parse", "--verify", "--end-of-options", `${ref}^{${workingTree ? "tree" : "commit"}}`]).toString("utf8").trim();
+  } catch {
+    throw new Error(`Base ref "${ref}" for task "${taskId}" no longer resolves; integrate "${worktreePath}" manually.`);
+  }
+}
+function resolveTarget(state, taskId, opts) {
+  if (!isSafeWorktreeTaskId(taskId)) throw new Error(`Invalid taskId for worktree integration: "${taskId}"`);
+  const managed = state.tasks.get(taskId);
+  const record2 = state.runLogs.getTaskRecord(taskId);
+  const task = managed ?? record2;
+  if (!task) throw new Error(`Task "${taskId}" not found.`);
+  assertAuthorized([task.cwd], opts.mcpRoots);
+  assertIdle(state, taskId, managed, record2);
+  const partialWarning = assertTrustedOutcome(taskId, managed, record2, opts);
+  const { worktreePath } = task;
+  if (!worktreePath) throw new Error(`Task "${taskId}" has no worktree to integrate.`);
+  const worktreesRoot = path27.join(state.dataDir, "worktrees");
+  if (!isPathInsideDir(worktreePath, worktreesRoot) || resolveCanonicalPath(worktreePath) !== path27.join(resolveCanonicalPath(worktreesRoot), taskId)) {
+    throw new Error(`Refusing to integrate "${worktreePath}": not the managed worktree of task "${taskId}".`);
+  }
+  if (!fs31.existsSync(worktreePath)) throw new Error(`Worktree "${worktreePath}" for task "${taskId}" no longer exists.`);
+  const repoRoot = resolveRepoRoot(taskId, worktreePath, task.cwd);
+  const info = describeWorktreeStatus({
+    taskId,
+    worktreePath,
+    worktreeBase: task.worktreeBase,
+    baseRevision: task.worktreeBaseRevision,
+    parentRepoRoot: repoRoot
+  });
+  if (info.integrationState === "unknown") throw new Error(`Cannot determine the state of worktree "${worktreePath}".`);
+  if (info.headDrifted && !opts.allowDriftedHead) {
+    throw new Error(`Main HEAD moved (${info.baseRevision} -> ${info.currentMainHead}) since the worktree was created. Pass allowDriftedHead=true to 3-way merge anyway.`);
+  }
+  if (task.worktreeBase !== "working-tree" && !task.worktreeBaseRevision && info.unintegratedCommitCount) {
+    throw new Error(`Task "${taskId}" has worktree commits but no recorded base revision; integrate manually.`);
+  }
+  const baseRef = resolveBaseRef(taskId, task, worktreePath);
+  return { managed, record: record2, cwd: task.cwd, worktreePath, repoRoot, baseRef, partialWarning };
+}
+function collectWorktreeDiff(worktreePath, baseRef) {
+  return withTempIndex(worktreePath, (env) => {
+    git(worktreePath, ["add", "-A"], env);
+    const diff = ["diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative"];
+    const tokens = git(worktreePath, [...diff, "--raw", "-z", baseRef], env).toString("utf8").split("\0");
+    const changes = [];
+    for (let i = 0; i + 1 < tokens.length; i += 2) {
+      changes.push({ mode: tokens[i].split(" ")[1], path: tokens[i + 1] });
+    }
+    const patch = git(worktreePath, [...diff, "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", baseRef], env);
+    return { patch, changes };
+  });
+}
+function collectSafeDiff(state, target, mcpRoots) {
+  const { patch, changes } = collectWorktreeDiff(target.worktreePath, target.baseRef);
+  assertSafeChanges(state, target, changes, mcpRoots);
+  return { patch, files: changes.map((c) => c.path), omitted: findOmittedOutputs(target, changes) };
+}
+function applyPatch(repoRoot, files, patch, dryRun) {
+  const withCurrentTree = (args) => withTempIndex(repoRoot, (env) => {
+    git(repoRoot, ["update-index", "--add", "--remove", "-z", "--stdin"], env, `${files.join("\0")}\0`);
+    git(repoRoot, ["apply", ...args, "--3way", "--whitespace=nowarn"], env, patch);
+  });
+  try {
+    const unmerged = git(repoRoot, ["--literal-pathspecs", "ls-files", "-u", "--", ...files]);
+    if (unmerged.length > 0) return "Main tree has unresolved merge conflicts in files changed by this task.";
+    withCurrentTree(["--cached"]);
+    withCurrentTree(["--check"]);
+    if (!dryRun) withCurrentTree([]);
+    return void 0;
+  } catch (err) {
+    const failure2 = err;
+    return redactText(failure2.stderr?.toString("utf8").trim() || failure2.message);
+  }
+}
+function removeIntegratedWorktree(state, target, warnings) {
+  if (!removeGitWorktree(target.repoRoot, target.worktreePath)) {
+    warnings.push(`Could not remove worktree "${target.worktreePath}"; remove it manually.`);
+    return false;
+  }
+  try {
+    detachWorktreeFromTask(state, target.managed, target.record);
+  } catch (err) {
+    warnings.push(`Worktree removed but the task record was not updated: ${redactText(err.message)}`);
+  }
+  return true;
+}
+function planCleanup(opts, worktreePath, partialWarning, omitted) {
+  const warnings = partialWarning ? [partialWarning] : [];
+  if (omitted.length > 0) {
+    const more = omitted.length > 10 ? ` (+${omitted.length - 10} more)` : "";
+    warnings.push(`Not integrated (gitignored or otherwise omitted from the diff): ${omitted.slice(0, 10).join(", ")}${more}.`);
+  }
+  const preserve = warnings.length > 0 && opts.cleanupWorktree === void 0;
+  if (preserve) warnings.push(`Worktree "${worktreePath}" is preserved; pass cleanupWorktree=true to remove it.`);
+  return { cleanup: opts.dryRun !== true && !preserve && opts.cleanupWorktree !== false, warnings };
+}
+async function integrateClaimed(state, taskId, opts, initial) {
+  const dryRun = opts.dryRun === true;
+  let target = initial;
+  let diff = collectSafeDiff(state, target, opts.mcpRoots);
+  const { files } = diff;
+  if (files.length === 0) {
+    const { cleanup: cleanup2, warnings: warnings2 } = planCleanup(opts, target.worktreePath, target.partialWarning, diff.omitted);
+    const cleanedUp2 = cleanup2 && removeIntegratedWorktree(state, target, warnings2);
+    return { ok: true, integrated: false, noChanges: true, dryRun, cleanedUp: cleanedUp2, files, ...cleanedUp2 ? {} : { worktreePath: target.worktreePath }, warnings: warnings2 };
+  }
+  const ownership = await acquireSharedWriteOwnership(state, {
+    taskId,
+    dir: target.repoRoot,
+    writeScope: files,
+    signal: AbortSignal.timeout(LOCK_WAIT_MS)
+  });
+  let conflict;
+  try {
+    if (state.resumingTasks.has(taskId)) throw new Error(`Cannot integrate active task "${taskId}" (resume in progress).`);
+    target = resolveTarget(state, taskId, opts);
+    diff = collectSafeDiff(state, target, opts.mcpRoots);
+    if (diff.files.join("\0") !== files.join("\0")) {
+      throw new Error(`Worktree of task "${taskId}" changed while waiting for the write lock; retry the integration.`);
+    }
+    conflict = applyPatch(target.repoRoot, files, diff.patch, dryRun);
+  } finally {
+    ownership.release();
+  }
+  const { worktreePath } = target;
+  const { cleanup, warnings } = planCleanup(opts, worktreePath, target.partialWarning, diff.omitted);
+  if (conflict !== void 0) {
+    return { ok: false, integrated: false, dryRun, cleanedUp: false, files, conflicts: [conflict], worktreePath, warnings };
+  }
+  if (dryRun) return { ok: true, integrated: false, dryRun, cleanedUp: false, files, worktreePath, warnings };
+  const cleanedUp = cleanup && removeIntegratedWorktree(state, target, warnings);
+  return { ok: true, integrated: true, dryRun, cleanedUp, files, ...cleanedUp ? {} : { worktreePath }, warnings };
+}
+async function integrateTaskWorktree(state, taskId, opts = {}) {
+  if (state.resumingTasks.has(taskId) || state.integratingTasks?.has(taskId)) {
+    throw new Error(`Cannot integrate active task "${taskId}" (resume or integration in progress).`);
+  }
+  const target = resolveTarget(state, taskId, opts);
+  const claims = state.integratingTasks ??= /* @__PURE__ */ new Set();
+  claims.add(taskId);
+  try {
+    return await integrateClaimed(state, taskId, opts, target);
+  } finally {
+    claims.delete(taskId);
+  }
+}
+
+// src/mcp/worktree-tools.ts
+function registerWorktreeTools(deps) {
+  const { server, runner, awaitRootsReady, getAuthorizedRoots } = deps;
+  server.tool(
+    "aom_integrate_worktree",
+    "Safely apply a finished useWorktree task's changes to the main working tree (3-way, unstaged, conflict-preserving) and remove the worktree.",
+    {
+      taskId: external_exports.string().min(1).describe("Finished task that owns the isolated worktree."),
+      dryRun: external_exports.boolean().optional().describe("Check for conflicts and list files without modifying anything."),
+      cleanupWorktree: external_exports.boolean().optional().describe("Remove the worktree after a clean apply (default true; false for partial work or omitted gitignored outputs)."),
+      allowDriftedHead: external_exports.boolean().optional().describe("Integrate even if main HEAD moved since the worktree was created."),
+      allowUnverified: external_exports.boolean().optional().describe("Integrate even if the task's verification failed."),
+      allowPartial: external_exports.boolean().optional().describe("Salvage a task that did not complete or failed its output contract (never a boundary violation).")
+    },
+    (args) => runToolHandler(awaitRootsReady, async () => {
+      const mcpRoots = getAuthorizedRoots();
+      if (mcpRoots.length === 0) throw new Error("No authorized MCP workspace root is available; refusing to integrate.");
+      const { state } = runner;
+      const { taskId, ...options } = args;
+      const result = await integrateTaskWorktree(state, taskId, { ...options, mcpRoots });
+      return jsonResult(result, !result.ok);
+    })
   );
 }
 
@@ -59603,7 +60276,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements in the same workspace/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate. Use outputContractPreset="review_findings" for architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps. Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements in the same workspace/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate. Use outputContractPreset="review_findings" for architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps. Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;
@@ -59685,6 +60358,7 @@ function createMaestroServer(opts) {
     awaitRootsReady,
     getMcpRoots: getAuthorizedWorkspaceRoots
   });
+  registerWorktreeTools({ server, runner, awaitRootsReady, getAuthorizedRoots: getAuthorizedWorkspaceRoots });
   registerConfigTools({
     server,
     dataDir: opts.dataDir,
@@ -59744,10 +60418,10 @@ function parseArgs(argv) {
   }
   if (!dataDir) {
     const xdgData = process.env.XDG_DATA_HOME?.trim();
-    const base = xdgData && xdgData.length > 0 ? xdgData : path25.join(os3.homedir(), ".local", "share");
-    dataDir = path25.join(base, "agy-opencode-maestro");
+    const base = xdgData && xdgData.length > 0 ? xdgData : path28.join(os4.homedir(), ".local", "share");
+    dataDir = path28.join(base, "agy-opencode-maestro");
   }
-  return { dataDir: path25.resolve(dataDir), showHelp };
+  return { dataDir: path28.resolve(dataDir), showHelp };
 }
 async function main() {
   const { dataDir, showHelp } = parseArgs(process.argv.slice(2));
@@ -59757,8 +60431,8 @@ Usage: node server.mjs [--data-dir=<path>]
 `);
     process.exit(0);
   }
-  const here = path25.dirname(fileURLToPath8(import.meta.url));
-  const pluginRoot = path25.resolve(here, "..");
+  const here = path28.dirname(fileURLToPath9(import.meta.url));
+  const pluginRoot = path28.resolve(here, "..");
   const { server, shutdown } = createMaestroServer({
     dataDir,
     pluginRoot

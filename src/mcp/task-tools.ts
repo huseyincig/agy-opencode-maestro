@@ -12,6 +12,7 @@ import { allocateSummaryBudgets } from "../runner/handoff.js";
 import { parseModelString, redactText, validateContextFiles } from "../security.js";
 import { runToolHandler, type ToolResult } from "./config-tools.js";
 import { assertActiveCancelAllowed, BatchItemSchema, jsonResult, TaskPayloadFields } from "./schemas.js";
+import { assertLocalDependencyWorkspaces, planStartTaskDag, rollbackStartTaskBatch, withLocalDependencies, type StartTaskItem } from "./start-task-dag.js";
 
 export interface TaskToolDeps {
   server: McpServer;
@@ -42,7 +43,7 @@ interface ToolExtra {
 
 type StartTaskArgs = Partial<Omit<TaskInput, "prompt">> & {
   prompt?: string;
-  tasks?: TaskInput[];
+  tasks?: StartTaskItem[];
   createCollaborationGroup?: boolean;
 };
 
@@ -200,8 +201,10 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
   const allowCwdFallback = allowCwdFallbackFor(ctx);
   if (args.tasks && args.tasks.length > 0) {
     // N02: Pre-validate EVERY item (including derived/inherited group membership) before creating a group or launching any task.
+    const plan = planStartTaskDag(args.tasks);
     for (const t of args.tasks) validateTaskLaunch(t, ctx.resolveToolCwd, mcpRoots);
     const validated = args.tasks.map((t) => ctx.runner.validateStartTask(t, { mcpRoots, allowCwdFallback }));
+    assertLocalDependencyWorkspaces(plan, validated.map((v) => v.cwd), ctx.runner, mcpRoots);
     const existingDefaultGroup = args.collaborationGroupId ?? args.tasks.find((t) => t.collaborationGroupId)?.collaborationGroupId;
     const creatingNewGroup = !existingDefaultGroup && args.createCollaborationGroup === true;
     let plannedGroupCwd: string | undefined;
@@ -222,34 +225,27 @@ export async function handleStartTask(ctx: TaskHandlerContext, args: StartTaskAr
     }
     const groupId = creatingNewGroup ? ctx.runner.createCollaborationGroup({ workspaceRoot: plannedGroupCwd! }).groupId : existingDefaultGroup;
     const tasks = groupId ? args.tasks.map((t) => (t.collaborationGroupId ? t : { ...t, collaborationGroupId: groupId })) : args.tasks;
-    const started: Array<Awaited<ReturnType<TaskRunner["startAsync"]>>> = [];
+    const startedInOriginalOrder: Array<Awaited<ReturnType<TaskRunner["startAsync"]>>> = [];
+    const startedTaskIds: string[] = [];
     const wave = tasks.length >= 2 ? createAsyncBatchLauncher(ctx.runner, tasks, { cwds: validated.map((v) => v.cwd), collaborationGroupId: groupId }) : undefined;
     try {
-      for (const [idx, t] of tasks.entries()) started.push(await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback }));
-      wave?.commit(started);
+      for (const idx of plan.launchOrder) {
+        const t = withLocalDependencies(tasks[idx]!, plan.localDepIndices[idx]!.map((dep) => startedInOriginalOrder[dep]!.taskId), plan.dependencyWaitTimeoutMs[idx]);
+        const s = await ctx.runner.startAsync(wave ? { ...t, ...wave.metaAt(idx) } : t, { mcpRoots, allowCwdFallback });
+        startedInOriginalOrder[idx] = s;
+        startedTaskIds.push(s.taskId);
+      }
+      wave?.commit(startedInOriginalOrder);
     } catch (launchErr) {
-      const cancelled: string[] = [], cancelErrors: string[] = [];
-      for (const s of started) {
-        try { await ctx.runner.cancelTask(s.taskId); cancelled.push(s.taskId); }
-        catch (err) { cancelErrors.push(`${s.taskId}: ${err instanceof Error ? err.message : String(err)}`); }
-      }
-      let groupClosed = false;
-      if (creatingNewGroup && groupId) {
-        try {
-          const closeGroup = ctx.runner.closeTeamGroup;
-          if (typeof closeGroup === "function") { closeGroup.call(ctx.runner, groupId, { workspaceRoots: [plannedGroupCwd!] }); groupClosed = true; }
-        } catch { groupClosed = false; }
-      }
-      const failure = launchErr instanceof Error ? launchErr.message : String(launchErr);
-      const cancelledNote = cancelled.length > 0 ? `cancelled started task(s) [${cancelled.join(", ")}]` : "no earlier tasks had started";
-      const cancelErrorNote = cancelErrors.length > 0 ? `; cancel failures: ${cancelErrors.join("; ")}` : "";
-      const groupNote = creatingNewGroup ? `; collaboration group ${groupId} ${groupClosed ? "closed" : "could not be closed"}` : "";
-      throw new Error(`Batch task launch failed: ${failure}; ${cancelledNote}${cancelErrorNote}${groupNote}.`);
+      throw await rollbackStartTaskBatch(ctx.runner, {
+        startedTaskIds, newGroupId: creatingNewGroup ? groupId : undefined, groupWorkspace: plannedGroupCwd, launchErr,
+      });
     }
     return jsonResult({
-      tasks: started.map((s, idx) => {
+      tasks: startedInOriginalOrder.map((s, idx) => {
         const actualGroupId = s.collaborationGroupId ?? tasks[idx]?.collaborationGroupId;
-        return actualGroupId ? { ...s, collaborationGroupId: actualGroupId } : s;
+        const id = tasks[idx]?.id?.trim();
+        return { ...(id ? { id } : {}), ...s, ...(actualGroupId ? { collaborationGroupId: actualGroupId } : {}) };
       }),
       ...(groupId ? { collaborationGroupId: groupId } : {}), ...(wave ? { batchId: wave.batchId } : {}),
     });
@@ -407,7 +403,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
   // 3. aom_start_task
   server.tool(
     "aom_start_task",
-    "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately.",
+    "Start one or more long-running OpenCode v2 worker tasks asynchronously and return taskIds immediately. tasks[] runs in parallel, or as a multi-wave DAG via local id + dependsOn (e.g. coder then architect/sentinel review in one call): a dependent waits for its upstreams to succeed and receives their handoff.",
     {
       ...TaskPayloadFields,
       prompt: TaskPayloadFields.prompt.optional().describe("Prompt for single-task launch."),
@@ -415,7 +411,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
         .boolean()
         .optional()
         .describe("Create one collaboration group for this call (single task or tasks[]) and pass it to every launched task."),
-      tasks: z.array(z.object(TaskPayloadFields)).max(10).optional().describe("Optional list of tasks to launch asynchronously in parallel."),
+      tasks: z.array(BatchItemSchema).max(10).optional().describe("Optional tasks to launch asynchronously: parallel by default; set id + dependsOn for multi-wave ordering."),
     },
     (args) => runToolHandler(awaitRootsReady, () => handleStartTask(ctx, args as StartTaskArgs)),
   );

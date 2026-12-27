@@ -6,7 +6,7 @@ export type { PersistedLineageFields, SessionRotationReason } from "../run-log-l
 
 export const MAX_LINEAGE_IDS = 20;
 export const MAX_PREVIOUS_SESSION_IDS = 10;
-const ROTATION_REASONS = new Set<string>(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+const ROTATION_REASONS = new Set<string>(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable", "worktree_removed"]);
 
 export function generateBatchId(startedAt: number = Date.now()): string {
   return `bat_${Math.trunc(startedAt).toString(36)}_${crypto.randomBytes(3).toString("hex")}`;

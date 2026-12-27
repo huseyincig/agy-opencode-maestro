@@ -7,7 +7,7 @@ import { applyRoleConfigPatch } from "../src/config.js";
 import { ModelCatalogService, ProviderCooldownTracker } from "../src/models.js";
 import type { OpenCodeClient, OpenCodeEvent } from "../src/opencode/client.js";
 import { getOutputContractPreset, type OutputContractPresetName } from "../src/output-contract-presets.js";
-import { buildOutputContractPromptGuidance, evaluateOutputContract } from "../src/output-contract.js";
+import { boundContractResult, buildOutputContractPromptGuidance, evaluateOutputContract } from "../src/output-contract.js";
 import { RunLogStore } from "../src/run-log.js";
 import { TaskRunner } from "../src/runner.js";
 import { canonicalVerificationTarget, summarizeExitEvidence } from "../src/structured-verification.js";
@@ -38,7 +38,7 @@ const CEILINGS: Array<{ name: OutputContractPresetName; limits: Lengths; build: 
   },
   {
     name: "investigation_report",
-    limits: { answer: 6000, file: 400, detail: 2000, gaps: 800 },
+    limits: { answer: 16000, file: 400, detail: 2000, gaps: 800 },
     build: (n) => ({
       answer: text(n.answer!),
       confidence: "high",
@@ -73,6 +73,33 @@ describe("preset maxLength ceilings", () => {
   it("guidance reminds the worker to obey maxLength and maxItems", () => {
     const guidance = buildOutputContractPromptGuidance(getOutputContractPreset("review_findings"));
     expect(guidance).toMatch(/obey.*maxLength.*maxItems/i);
+  });
+});
+
+describe("retained contract data bound", () => {
+  const blobSchema = { type: "object", properties: { blob: { type: "string" } }, required: ["blob"] };
+
+  it("keeps a large valid investigation_report intact", () => {
+    const report = {
+      answer: text(15_500), confidence: "high",
+      evidence: [{ file: "src/a.ts", detail: text(2000) }], gaps: [text(800)],
+    };
+    const result = evaluateOutputContract(jsonBlock(report), getOutputContractPreset("investigation_report"));
+    expect(result).toEqual({ ok: true, data: report });
+    expect(boundContractResult(result)).toEqual({ ok: true, data: report });
+  });
+
+  it("flags valid data beyond 32,768 bytes as omitted and keeps the flag when re-bounded", () => {
+    const result = evaluateOutputContract(jsonBlock({ blob: text(33_000) }), blobSchema);
+    expect(result).toEqual({ ok: true, dataOmitted: true });
+    expect(result.data).toBeUndefined();
+    expect(boundContractResult(result)).toEqual({ ok: true, dataOmitted: true });
+    expect(boundContractResult({ ok: true, data: { blob: text(33_000) } })).toEqual({ ok: true, dataOmitted: true });
+  });
+
+  it("flags unserializable data as omitted, but never on a failed contract", () => {
+    expect(boundContractResult({ ok: true, data: { n: 1n } })).toEqual({ ok: true, dataOmitted: true });
+    expect(boundContractResult({ ok: false, data: { blob: text(33_000) }, dataOmitted: true })).toEqual({ ok: false });
   });
 });
 

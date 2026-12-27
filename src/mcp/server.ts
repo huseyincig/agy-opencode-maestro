@@ -13,6 +13,7 @@ import { registerConfigTools } from "./config-tools.js";
 import { registerCollabTools } from "./collab-tools.js";
 import { registerFeedbackTools } from "./feedback-tools.js";
 import { registerTaskTools } from "./task-tools.js";
+import { registerWorktreeTools } from "./worktree-tools.js";
 
 export interface CreateMaestroServerOptions {
   dataDir: string;
@@ -101,6 +102,7 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
         "Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements in the same workspace/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate. " +
         "Use outputContractPreset=\"review_findings\" for architect/sentinel reviews, \"investigation_report\" for structured explorer audits, and \"verification_summary\" for check rollups when machine-checkable JSON structure helps. " +
         "Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. " +
+        "Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. " +
         "Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2–3 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. " +
         "Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply — configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. " +
         "Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.",
@@ -200,6 +202,8 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
     awaitRootsReady,
     getMcpRoots: getAuthorizedWorkspaceRoots,
   });
+
+  registerWorktreeTools({ server, runner, awaitRootsReady, getAuthorizedRoots: getAuthorizedWorkspaceRoots });
 
   registerConfigTools({
     server,

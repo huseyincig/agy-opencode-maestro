@@ -17,7 +17,8 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 | One bounded specialist task needed immediately | `aom_delegate_task` |
 | Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
 | Long, uncertain-duration, dynamically evolving, or parallel ad-hoc work alongside an active wave | `aom_start_task` (returns `taskId`s immediately) + `aom_wait_tasks` / `aom_task_status` |
-| Dependencies on already-launched async tasks | `aom_start_task` with `dependsOnTaskIds` |
+| Multi-wave async DAG or dependencies on already-launched tasks | `aom_start_task` with local `id`+`dependsOn` and/or `dependsOnTaskIds` |
+| Isolated parallel writers | `useWorktree: true` + `aom_integrate_worktree` (safe 3-way apply + cleanup) |
 | Follow-up fixes, review remediations or refinements in the same workspace/files of a finished or `needs_input` task | `aom_steer_task` (reuses session & prompt cache; prefer over a cold duplicate) |
 | Cooperating workers that need shared decisions/evidence | Opt-in collaboration group (`aom_collab_*`, `aom_team`) |
 | Independent second opinions on a high-stakes decision | Parallel read-only `aom_delegate_batch` |
@@ -26,14 +27,15 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 
 | Tool | Purpose |
 |---|---|
-| `aom_delegate_task` | Single-task delegation (with optional bounded `outputContract` JSON-Schema validation). On Antigravity it runs as a host-native background task (non-blocking turn, reactive completion wakeup); elsewhere synchronous. |
-| `aom_delegate_batch` | Parallel batch (1–10 tasks) with optional topological `dependsOn` waves, `outputContract`, and persisted batch manifests (`runs/batches/`) within one bounded deadline. Host-native background task on Antigravity (see above). |
-| `aom_start_task` | Immediate async launch (not host-backgrounded; 1–10 tasks) returning `taskId`s immediately — for dynamic waves or parallel ad-hoc work alongside an active wave. Supports adaptive budgets, `dependsOnTaskIds` (max 10 same-workspace prerequisites), `outputContract`, and collaboration group enrollment (cancels already-started items on mid-launch failure). |
-| `aom_wait_tasks` | Collect up to 20 async task IDs (`mode: "any" \| "all"`, `summaryMode: "full" \| "excerpt" \| "metadata"`). Host-native background task on Antigravity; wait expiry never cancels workers. Snapshots include live `lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`. |
-| `aom_task_status` | Inspect task state, phase, wait reason, model, progress or results. Use `activeOnly`, `taskIds`, `limit`, and `includeResult: false` (compact `resultSummary`, default `true`) for lean peeks; a single `taskId` ignores list filters and throws if unknown. |
+| `aom_delegate_task` | Single-task delegation (optional bounded `outputContract` JSON Schema). Host-native background task on Antigravity (reactive wakeup); synchronous elsewhere. |
+| `aom_delegate_batch` | Parallel batch (1–10 tasks) with topological `dependsOn` waves, `outputContract`, and persisted manifests (`runs/batches/`). Host-native background task on Antigravity. |
+| `aom_start_task` | Immediate async launch (1–10 tasks) returning `taskId`s immediately — supports adaptive budgets, local `id`+`dependsOn` DAG waves and `dependsOnTaskIds` (max 10 combined), `outputContract`, and collaboration groups (rolls back on mid-launch failure). |
+| `aom_wait_tasks` | Collect up to 20 async task IDs (`mode: "any" \| "all"`, `summaryMode: "full" \| "excerpt" \| "metadata"`). Host-native background task on Antigravity; expiry never cancels workers. Snapshots carry `lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`. |
+| `aom_task_status` | Inspect task state, phase, wait reason, model, progress or results (`activeOnly`, `taskIds`, `limit`, `includeResult: false` for compact `resultSummary`); single `taskId` ignores list filters and throws if unknown. |
 | `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
 | `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session. Returns immediately after resume preparation while the resumed turn executes asynchronously; collect via `aom_wait_tasks` or `aom_task_status`. |
-| `aom_cancel_task` | Stop unneeded or unsafe work (including queued, waiting or `needs_input`), with optional worktree cleanup. Deterministically refuses cancelling a live actively-thinking/streaming task (`stale: false`) unless `confirmActiveCancel: true` is passed for an explicit user abort or obsolete objective. |
+| `aom_cancel_task` | Stop unneeded/unsafe work (queued, waiting, `needs_input`), with optional worktree cleanup. Blocks cancelling live actively-thinking/streaming tasks (`stale: false`) unless `confirmActiveCancel: true`. |
+| `aom_integrate_worktree` | Safely integrate a finished worktree into the main working tree (`dryRun`, 3-way conflict check, floor/symlink & verification gates, repo lock, auto-cleanup). |
 | `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group. |
 | `aom_collab_read` | Read bounded paginated entries, peer membership and unresolved blockers/questions from an authorized group. |
 | `aom_team` | Manager-only collaboration lifecycle: `"list"` (open groups, optional `includeClosed`), `"status"`, or `"close"` (idle explicit groups only). |
@@ -97,7 +99,7 @@ Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrift
 - Treat `isolated_changes_pending` and `unintegrated_commits` as pending integration, not completed delivery.
 - If `integrationState` is `unknown` or `headDrifted` is `true`, inspect the relevant Git state before integrating or cleaning up.
 - A `clean_empty` worktree does not independently establish task acceptance.
-- Integrate intended changes into the main working tree and verify the integrated outcome. Never discard unintegrated work without authorization; `aom_cancel_task` supports `cleanupWorktree: true` and a separate destructive `forceCleanupWorktree: true` flag.
+- Integrate verified worktrees in one step via `aom_integrate_worktree({ taskId })` (use `dryRun: true` to preview files/conflicts; auto-cleans on success). Never discard unintegrated work without authorization; `aom_cancel_task` supports `cleanupWorktree: true` and `forceCleanupWorktree: true`.
 
 ### Independent diff review
 
@@ -153,7 +155,7 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 
 ### Optional collaboration groups & interruption recovery
 
-- Prefer `handoffFromTaskIds` + `dependsOnTaskIds` for ordinary 2–3 task waves; reserve `createCollaborationGroup` (`collaborationGroupId`; batch `enableCollaborationGroup: true`) for larger multi-wave (4+ worker) dynamic investigations needing shared live findings via `aom_collab_publish`, `aom_collab_read`, `aom_team`.
+- Prefer `handoffFromTaskIds` + `dependsOn`/`dependsOnTaskIds` for ordinary 2–3 task waves; use `createCollaborationGroup` (`enableCollaborationGroup: true` in batch) for larger multi-wave (4+ worker) investigations — settled tasks auto-publish bounded findings to the active group and later/steered peers receive them automatically (`aom_collab_*`, `aom_team`).
 - Implicit batch groups close automatically when the batch ends; explicit groups stay open and idle (no slots) until `aom_team({action:"close", groupId})` once members settle (limits: 20 open, 50 retained closed; capacity rejects new groups rather than closing open ones). Coordination remains manager-mediated.
 - For interrupted or restarted tasks, inspect actual files, task/session state, warnings and partial evidence before resuming or replacing. Respect pending reconciliation; do not launch conflicting work or assume interruption rolled back edits.
 

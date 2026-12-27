@@ -1,31 +1,27 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import type { EffectiveConfig, EffectiveRoleConfig } from "../config/schema.js";
 import { OpenCodeHttpError, type OpenCodeClient, type PromptSkillAttachment } from "../opencode/client.js";
+import { auditCoderDiff, auditWriterDiff } from "../roles.js";
 import type { RunLogEntry } from "../run-log.js";
-import { parseModelString, redactText } from "../security.js";
+import { isPathInsideDir, parseModelString, redactText, resolveCanonicalPath } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
-import type { EffortLevel, VerifiedCommandRecord } from "../types.js";
+import type { EffortLevel, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
 import { extractAssistantOutput } from "./output.js";
 import { persistTask } from "./recovery.js";
 import { accumulateMessageTokens } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
 import { auditSessionFiles } from "./write-audit.js";
-import { cleanupWorktree } from "./worktree.js";
+import { cleanupWorktree, withTempIndex } from "./worktree.js";
 
 export type RotationReason =
-  | "policy_or_model_drift"
-  | "context_saturated"
-  | "session_unarchive_failed"
-  | "session_unavailable";
+  "policy_or_model_drift" | "context_saturated" | "session_unarchive_failed" | "session_unavailable" | "worktree_removed";
 
 export interface SteerTaskResult {
-  taskId: string;
-  sessionId: string;
-  status: string;
-  delivery: "steer" | "queue";
-  sessionReused: boolean;
-  rotatedSession?: boolean;
-  rotationReason?: RotationReason;
+  taskId: string; sessionId: string; status: string; delivery: "steer" | "queue";
+  sessionReused: boolean; rotatedSession?: boolean; rotationReason?: RotationReason;
 }
 
 const CONTEXT_SATURATION_THRESHOLD = 0.8;
@@ -161,17 +157,9 @@ export function absorbResumePartialEvidence(
 }
 
 interface ResumeFileAuditOptions {
-  state: RunnerState;
-  managed: ManagedTask;
-  client: OpenCodeClient;
-  sessionId: string;
-  baseRole: ManagedTask["baseRole"];
-  execDir: string;
-  allowedWriteGlobs: string[];
-  writeScope?: string[];
-  preDirtySnapshot?: Map<string, string>;
-  turnStartedAtMs?: number;
-  warnings: string[];
+  state: RunnerState; managed: ManagedTask; client: OpenCodeClient; sessionId: string;
+  baseRole: ManagedTask["baseRole"]; execDir: string; allowedWriteGlobs: string[]; writeScope?: string[];
+  preDirtySnapshot?: Map<string, string>; turnStartedAtMs?: number; warnings: string[];
 }
 
 export async function collectResumeFileAudit(
@@ -185,6 +173,54 @@ export async function collectResumeFileAudit(
     signal: AbortSignal.timeout(2000), warnings: opts.warnings,
   });
   return { filesChanged: audit.filesChanged, boundaryViolation: audit.boundaryViolation };
+}
+
+/**
+ * Worktree diff plus prior-turn paths it cannot show (e.g. gitignored files) that still exist.
+ * Returns undefined when remediation is unprovable: no recorded paths, or one outside the worktree.
+ */
+function collectRemediationPaths(root: string, execDir: string, baseRef: string, priorFiles: string[]): string[] | undefined {
+  const prior = priorFiles.map((file) => path.resolve(execDir, file));
+  if (prior.length === 0 || priorFiles.some((file, i) => path.isAbsolute(file) || !isPathInsideDir(prior[i], root))) return undefined;
+  return withTempIndex(root, (env) => {
+    const git = (args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8", stdio: "pipe", timeout: 30_000 })
+      .split("\0").filter(Boolean);
+    git(["add", "-A"]);
+    const diff = git(["diff", "--cached", "--name-only", "--no-renames", "--no-relative", "-z", baseRef, "--"]);
+    const existing = prior.filter((file) => fs.lstatSync(file, { throwIfNoEntry: false }))
+      .map((file) => path.relative(root, file).split(path.sep).join("/"));
+    // A base-tree file absent from the diff is unchanged (restored); any other survivor must be audited.
+    const inBase = new Set(existing.length === 0 ? [] : git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", baseRef, "--", ...existing]));
+    return [...diff, ...existing.filter((file) => !inBase.has(file))];
+  });
+}
+
+/**
+ * A worktree violation recorded by an earlier turn stays sticky until neither the live worktree diff nor any
+ * surviving prior path is out of scope. `result` must reflect only the current turn's own audit.
+ */
+export function reauditInheritedWorktreeViolation(
+  managed: ManagedTask, result: TaskResult, execDir: string, allowedWriteGlobs: string[], priorFilesChanged: string[],
+): TaskResult {
+  if (result.boundaryViolation) return result;
+  try {
+    const root = resolveCanonicalPath(managed.worktreePath!);
+    const realExecDir = resolveCanonicalPath(execDir);
+    const baseRef = managed.worktreeBaselineTree ?? managed.worktreeBaseRevision ?? "HEAD";
+    const changed = collectRemediationPaths(root, realExecDir, baseRef, priorFilesChanged)
+      ?.map((file) => path.relative(realExecDir, path.join(root, file)));
+    if (changed) {
+      const audit = managed.baseRole === "writer"
+        ? auditWriterDiff(execDir, changed, allowedWriteGlobs, managed.writeScope)
+        : auditCoderDiff(execDir, changed, managed.writeScope, allowedWriteGlobs);
+      if (audit.violations.length === 0) return result;
+    }
+  } catch { /* an unverifiable worktree keeps the violation */ }
+  const { pendingQuestion: _dropped, ...rest } = result;
+  return {
+    ...rest, status: "failed", boundaryViolation: true, errorCategory: "boundary_violation",
+    error: "Boundary violation from an earlier turn: out-of-scope changes remain or their removal cannot be verified.",
+  };
 }
 
 export interface ResumeSkillPlan {

@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.8";
+var PLUGIN_VERSION = "0.5.9";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -221,7 +221,7 @@ import fs2 from "node:fs";
 
 // src/run-log-validation.ts
 var TOKEN_FIELDS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"];
-var ROTATION_REASONS = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable"]);
+var ROTATION_REASONS = /* @__PURE__ */ new Set(["policy_or_model_drift", "context_saturated", "session_unarchive_failed", "session_unavailable", "worktree_removed"]);
 var ATTEMPT_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "timed_out", "cancelled", "needs_input", "empty", "skipped"]);
 var ERROR_CATEGORIES = /* @__PURE__ */ new Set(["model_policy", "rate_limit", "timeout", "cancelled", "boundary_violation", "permission", "provider_error", "validation", "unknown"]);
 var SAFE_TASK_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
@@ -315,6 +315,7 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "worktreeExecDir",
   "worktreeBase",
   "worktreeBaseRevision",
+  "worktreeBaselineTree",
   "collaborationGroupId",
   "agent",
   "explicitAgent",
@@ -22947,7 +22948,7 @@ function readDirtyStatus(worktreePath) {
 }
 function describeWorktreeStatus(opts) {
   const status = readDirtyStatus(opts.worktreePath);
-  const parentRepo = deriveParentRepoFromWorktree(opts.worktreePath);
+  const parentRepo = opts.parentRepoRoot ?? deriveParentRepoFromWorktree(opts.worktreePath);
   const currentMainHead = parentRepo ? readShortHead(parentRepo) : void 0;
   const parentHeadFull = parentRepo ? readFullHead(parentRepo) : void 0;
   const unintegratedCommitCount = status.ok ? countUnintegratedCommits(opts.worktreePath, parentHeadFull) : void 0;
@@ -23658,7 +23659,7 @@ import path19 from "node:path";
 
 // src/output-contract.ts
 var MAX_ERRORS = 12;
-var MAX_DATA_BYTES = 16384;
+var MAX_DATA_BYTES = 32768;
 var MAX_ERROR_PATH = 256;
 var MAX_ERROR_MESSAGE = 300;
 var MAX_VALUE_DEPTH = 32;
@@ -23674,6 +23675,13 @@ var makeError = (path22, message) => ({
   path: clip(redactText(path22), MAX_ERROR_PATH),
   message: clip(redactText(message), MAX_ERROR_MESSAGE)
 });
+function retainedData(safe) {
+  try {
+    if (isPlainObject2(safe) && byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) return { ok: true, data: safe };
+  } catch {
+  }
+  return { ok: true, dataOmitted: true };
+}
 function cloneSafe(value, seen = /* @__PURE__ */ new WeakSet(), depth = 0) {
   if (typeof value === "string") return redactText(value);
   if (value === null || typeof value !== "object") return value;
@@ -23703,15 +23711,8 @@ function boundContractResult(input2) {
       return [makeError(rawPath, rawMessage)];
     });
   }
-  if (ok && isPlainObject2(input2.data)) {
-    const safe = cloneSafe(input2.data);
-    if (isPlainObject2(safe)) {
-      try {
-        if (byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) out.data = safe;
-      } catch {
-      }
-    }
-  }
+  if (ok && isPlainObject2(input2.data)) Object.assign(out, retainedData(cloneSafe(input2.data)));
+  else if (ok && input2.dataOmitted === true) out.dataOmitted = true;
   return out;
 }
 

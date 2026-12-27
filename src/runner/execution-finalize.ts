@@ -5,6 +5,7 @@ import { addTokens } from "./helpers.js";
 import { collectPartialAttemptEvidence } from "./partial-evidence.js";
 import { mergeTokenPresence, mergeVerifiedCommands } from "./turn-helpers.js";
 import { cleanupEmptyWorktree, removeGitWorktree } from "./worktree.js";
+import { markWorktreeDetachedInMemory } from "./worktree-integrate-helpers.js";
 import { attachTaskWorktreeStatus, hasUnintegratedWorktreeCommits } from "./worktree-status.js";
 
 export function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): void {
@@ -15,9 +16,9 @@ export function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): vo
   if (input.worktreeBase === "working-tree") {
     const auditUncertain = runOutcome.boundaryViolation === true ||
       runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
-    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath)) {
-      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-      managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
+    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath) &&
+      removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath)) {
+      markWorktreeDetachedInMemory(managed); delete runOutcome.worktreePath;
     } else {
       runOutcome.worktreePath = managed.worktreePath; attachTaskWorktreeStatus(managed, runOutcome);
     }
@@ -25,7 +26,7 @@ export function finalizeAttemptSuccess(ctx: ExecCtx, runOutcome: TaskResult): vo
   }
   const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
   if (!wtCleanup.kept) {
-    managed.worktreePath = undefined; managed.worktreeExecDir = undefined; delete runOutcome.worktreePath;
+    markWorktreeDetachedInMemory(managed); delete runOutcome.worktreePath;
     return;
   }
   runOutcome.worktreePath = managed.worktreePath;

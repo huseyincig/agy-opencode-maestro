@@ -5,10 +5,8 @@ import { isPersistedTaskRecord } from "./run-log-validation.js";
 export { isPersistedAttemptRecord, isPersistedTaskRecord, isTokenPresence } from "./run-log-validation.js";
 
 export type SessionRotationReason =
-  | "policy_or_model_drift"
-  | "context_saturated"
-  | "session_unarchive_failed"
-  | "session_unavailable";
+  | "policy_or_model_drift" | "context_saturated"
+  | "session_unarchive_failed" | "session_unavailable" | "worktree_removed";
 
 export interface PersistedLineageFields {
   batchId?: string;
@@ -63,6 +61,7 @@ export interface PersistedTaskRecord extends PersistedLineageFields {
   worktreeExecDir?: string;
   worktreeBase?: "head" | "working-tree";
   worktreeBaseRevision?: string;
+  worktreeBaselineTree?: string;
   writeScope?: string[];
   writeScopeRecorded?: boolean;
   collaborationGroupId?: string;

@@ -4,7 +4,7 @@ import type { StructuredContractError, StructuredContractResult } from "./types.
 export type { StructuredContractError, StructuredContractResult } from "./types.js";
 
 const MAX_SCHEMA_BYTES = 16_384, MAX_SCHEMA_DEPTH = 8, MAX_SCHEMA_NODES = 128, MAX_PROPERTIES = 64, MAX_ENUM_ITEMS = 64;
-const MAX_INPUT_CHARS = 64_000, MAX_PAYLOAD_BYTES = 65_536, MAX_ERRORS = 12, MAX_DATA_BYTES = 16_384;
+const MAX_INPUT_CHARS = 64_000, MAX_PAYLOAD_BYTES = 65_536, MAX_ERRORS = 12, MAX_DATA_BYTES = 32_768;
 const MAX_ERROR_PATH = 256, MAX_ERROR_MESSAGE = 300;
 const MAX_GUIDANCE_CHARS = MAX_SCHEMA_BYTES, MAX_VALUE_DEPTH = 32, MAX_FENCE_STARTS = 256;
 
@@ -333,14 +333,15 @@ function evaluateOutputContractCore(rawText: string, schema: unknown): Structure
   collectDangerousKeys(extracted.value, "$", ctx);
   if (ctx.errors.length === 0) validateValue(extracted.value, schema as PlainObject, "$", ctx);
   if (ctx.errors.length > 0) return { ok: false, errors: ctx.errors };
-  const safe = cloneSafe(extracted.value);
+  return retainedData(cloneSafe(extracted.value));
+}
+function retainedData(safe: unknown): StructuredContractResult {
   try {
-    return isPlainObject(safe) && byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES
-      ? { ok: true, data: safe }
-      : { ok: true };
+    if (isPlainObject(safe) && byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) return { ok: true, data: safe };
   } catch {
-    return { ok: true };
+    // Unserializable data is reported as omitted.
   }
+  return { ok: true, dataOmitted: true };
 }
 export function evaluateOutputContract(rawText: string, schema: unknown): StructuredContractResult {
   try {
@@ -379,16 +380,8 @@ export function boundContractResult(input: StructuredContractResult | undefined)
       return [makeError(rawPath, rawMessage)];
     });
   }
-  if (ok && isPlainObject(input.data)) {
-    const safe = cloneSafe(input.data);
-    if (isPlainObject(safe)) {
-      try {
-        if (byteLength(JSON.stringify(safe)) <= MAX_DATA_BYTES) out.data = safe;
-      } catch {
-        // Omit unserializable data.
-      }
-    }
-  }
+  if (ok && isPlainObject(input.data)) Object.assign(out, retainedData(cloneSafe(input.data)));
+  else if (ok && input.dataOmitted === true) out.dataOmitted = true;
   return out;
 }
 

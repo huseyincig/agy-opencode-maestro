@@ -40,7 +40,7 @@ const PRESETS: Record<OutputContractPresetName, JsonSchema> = {
     additionalProperties: false,
     required: ["answer", "confidence", "evidence"],
     properties: {
-      answer: { type: "string", maxLength: 6000 },
+      answer: { type: "string", maxLength: 16000 },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
       evidence: {
         type: "array",

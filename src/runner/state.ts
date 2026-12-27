@@ -56,6 +56,7 @@ export function createRunnerState(opts: {
     fileLocks: new FileOwnershipLockManager(),
     inflightInterrupts: new Map(),
     resumingTasks: new Set(),
+    integratingTasks: new Set(),
     tasks: new Map(),
     collaboration,
     hydratedInFlightSessions: [],

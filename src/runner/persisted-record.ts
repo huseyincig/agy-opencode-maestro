@@ -16,13 +16,14 @@ export type TaskResultWithExtensions = TaskResult & {
 };
 
 export interface PendingTaskEvidence {
-  tokens: TokenUsage; costUsd: number; filesChanged: string[]; summary: string;
+  tokens: TokenUsage; costUsd: number; filesChanged: string[]; summary: string; boundaryViolation?: boolean;
 }
 const pendingTaskEvidenceByTask = new WeakMap<ManagedTask, PendingTaskEvidence>();
 export function setPendingTaskEvidence(managed: ManagedTask, evidence: PendingTaskEvidence): void {
   pendingTaskEvidenceByTask.set(managed, {
     tokens: { ...evidence.tokens }, costUsd: evidence.costUsd,
     filesChanged: [...evidence.filesChanged], summary: evidence.summary,
+    ...(evidence.boundaryViolation === true ? { boundaryViolation: true } : {}),
   });
 }
 export function clearPendingTaskEvidence(managed: ManagedTask): void {
@@ -51,6 +52,7 @@ function buildPersistedWorkspace(managed: ManagedTask) {
     ...(managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {}),
     ...(managed.worktreeBase ? { worktreeBase: managed.worktreeBase } : {}),
     ...(managed.worktreeBaseRevision ? { worktreeBaseRevision: managed.worktreeBaseRevision } : {}),
+    ...(managed.worktreeBaselineTree ? { worktreeBaselineTree: managed.worktreeBaselineTree } : {}),
     ...(managed.writeScope ? { writeScope: managed.writeScope } : {}),
     writeScopeRecorded: managed.writeScopeRecorded,
     ...(managed.agent ? { agent: managed.agent } : {}),
@@ -131,7 +133,10 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
   const verification = buildPersistedVerification(result);
   const ext = resultExtensions(result);
   const attempts = ext?.attempts ?? managed.attempts;
+  // An in-flight resume has no result yet; a crash must not lose the earlier turn's violation.
+  const pendingViolation = !result && pendingTaskEvidenceByTask.get(managed)?.boundaryViolation === true;
   return {
+    ...(pendingViolation ? { boundaryViolation: true, errorCategory: "boundary_violation" as const } : {}),
     ...(result?.routing ? { routing: result.routing } : {}),
     ...(managed.collaborationGroupId ?? result?.collaborationGroupId
       ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId }
@@ -291,6 +296,7 @@ export function buildManagedTask(
     worktreeExecDir: rec.worktreeExecDir,
     worktreeBase: rec.worktreeBase,
     worktreeBaseRevision: rec.worktreeBaseRevision,
+    worktreeBaselineTree: rec.worktreeBaselineTree,
     writeScope: rec.writeScope,
     writeScopeRecorded: rec.writeScopeRecorded === true,
     ...(rec.collaborationGroupId ? { collaborationGroupId: rec.collaborationGroupId } : {}),

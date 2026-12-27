@@ -4,6 +4,7 @@ import { isWriteRole } from "../roles.js";
 import { resolveSafeCwd } from "../security.js";
 import type { RoleName, TaskStatus } from "../types.js";
 import { reconcileBatchManifestTask } from "./async-batch-manifest.js";
+import { retireCollaborationQuestionOnCancel } from "./collaboration-auto.js";
 import { buildPromptMessageId } from "./helpers.js";
 import { persistTask, registerUnreconciledSession } from "./recovery.js";
 import { isStateTaskActive, type SteerTaskResult } from "./resume-helpers.js";
@@ -127,6 +128,12 @@ function assertLiveRootsAuthorized(
   });
 }
 
+function assertNotIntegrating(state: RunnerState, taskId: string): void {
+  if (state.integratingTasks?.has(taskId)) {
+    throw new Error(`Cannot steer task "${taskId}" while its worktree is being integrated; retry once integration finishes.`);
+  }
+}
+
 /** F30: Serialize per-task lifecycle transitions so cancel and resume cannot interleave. */
 function withTaskLifecycle<T>(t: ManagedTask, fn: () => Promise<T>): Promise<T> {
   const prev = t.lifecycleTransition;
@@ -201,6 +208,7 @@ export async function steerTask(
   if (!t) {
     throw new Error(`Cannot steer task "${taskId}": task or OpenCode session not found.`);
   }
+  assertNotIntegrating(state, taskId);
   // A dependency-waiting task is queued before it has any session; report its real blocker first.
   if (t.status === "queued" && t.waitingForTaskIds && t.waitingForTaskIds.length > 0) {
     throw new Error(
@@ -222,6 +230,7 @@ export async function steerTask(
     );
   }
   return withTaskLifecycle(t, async () => {
+    assertNotIntegrating(state, taskId);
     if (state.resumingTasks.has(taskId)) {
       throw new Error(
         `Task "${taskId}" already has a resume operation in progress. Wait or inspect aom_task_status before steering again.`,
@@ -317,6 +326,7 @@ async function cancelNeedsInputTask(state: RunnerState, t: ManagedTask): Promise
   } catch { /* diagnostic log failure must not break cancellation */ }
   persistTask(state, t, t.result);
   if (t.batchId && t.result) reconcileBatchManifestTask(state.dataDir, t.batchId, t.taskId, { result: t.result }, state.instanceId);
+  retireCollaborationQuestionOnCancel(state, t);
   try { state.collaboration?.onTaskTerminal(t.taskId, (id) => isStateTaskActive(state, id)); } catch { /* non-fatal */ }
 }
 

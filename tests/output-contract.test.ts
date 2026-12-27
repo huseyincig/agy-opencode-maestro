@@ -179,10 +179,10 @@ describe("output contract extraction and validation", () => {
     expect(fences.errors?.length).toBeGreaterThan(0);
   });
 
-  it("omits data when the valid payload exceeds the 16 KiB result bound", () => {
+  it("omits data when the valid payload exceeds the 32 KiB result bound", () => {
     const schema = { type: "object", properties: { blob: { type: "string" } }, required: ["blob"] };
-    const huge = evaluateOutputContract(JSON.stringify({ blob: "a".repeat(20_000) }), schema);
-    expect(huge).toEqual({ ok: true });
+    const huge = evaluateOutputContract(JSON.stringify({ blob: "a".repeat(33_000) }), schema);
+    expect(huge).toEqual({ ok: true, dataOmitted: true });
     const small = evaluateOutputContract(JSON.stringify({ blob: "ok" }), schema);
     expect(small).toEqual({ ok: true, data: { blob: "ok" } });
   });
@@ -192,8 +192,8 @@ describe("output contract extraction and validation", () => {
     const bounded = boundContractResult({ ok: false, errors });
     expect(bounded?.errors).toHaveLength(12);
     expect(JSON.stringify(bounded)).not.toContain("sk-ABCDEFGHIJKLMNOP1234");
-    const withData = boundContractResult({ ok: true, data: { secret: "sk-ABCDEFGHIJKLMNOP1234", huge: "x".repeat(20_000) } });
-    expect(withData).toEqual({ ok: true });
+    const withData = boundContractResult({ ok: true, data: { secret: "sk-ABCDEFGHIJKLMNOP1234", huge: "x".repeat(33_000) } });
+    expect(withData).toEqual({ ok: true, dataOmitted: true });
     const safe = boundContractResult({ ok: true, data: JSON.parse('{"__proto__":{"x":1},"keep":"ok"}') });
     expect(safe?.data).toEqual({ keep: "ok" });
   });

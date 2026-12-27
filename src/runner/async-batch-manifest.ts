@@ -120,9 +120,25 @@ function plannedWavesFrom(itemIds: ReadonlyArray<string>, waves: ReadonlyMap<str
   return planned;
 }
 
+/** Declared ids win; `task_N` fallbacks and collisions are suffixed so every item id stays unique. */
+export function assignBatchItemIds(tasks: ReadonlyArray<{ id?: string }>): string[] {
+  const used = new Set<string>();
+  const claim = (base: string): string => {
+    let candidate = base;
+    for (let n = 2; used.has(candidate); n++) candidate = `${base.slice(0, 60)}_${n}`;
+    used.add(candidate);
+    return candidate;
+  };
+  const declared = tasks.map((task) => {
+    const id = typeof task.id === "string" ? task.id.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) : "";
+    return id ? claim(id) : undefined;
+  });
+  return declared.map((id, idx) => id ?? claim(`task_${idx + 1}`));
+}
+
 export function createAsyncBatchLauncher(runner: TaskRunner, tasks: ReadonlyArray<TaskInput>, opts: AsyncBatchLauncherOptions = {}): AsyncBatchLauncher {
   const batchId = createAsyncBatchId();
-  const itemIds = tasks.map((_, idx) => `task_${idx + 1}`);
+  const itemIds = assignBatchItemIds(tasks);
   const dependsOn = computeDependencies(tasks, itemIds);
   const waves = computeWaves(itemIds, dependsOn);
   const plannedWaves = plannedWavesFrom(itemIds, waves);
