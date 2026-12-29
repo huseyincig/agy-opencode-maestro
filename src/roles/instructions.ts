@@ -115,7 +115,7 @@ export function buildRoleInstructions(
   if (reviewRole) {
     parts.push(
       contractActive
-        ? "Place actual findings inside the outputContract JSON fields permitted by the schema, using severity labels such as critical, important, minor or info where allowed. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
+        ? "Place actual findings inside the outputContract JSON fields permitted by the schema, strictly using the exact severity enum values declared by the schema (e.g., critical, high, medium, low, info when defined). Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
         : "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review.",
     );
   }

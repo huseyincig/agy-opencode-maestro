@@ -474,7 +474,7 @@ export function registerTaskTools(deps: TaskToolDeps): void {
         .max(1_800_000)
         .optional()
         .describe(
-          "Optional hard timeout in ms (1000–1800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension.",
+          "Optional hard timeout in ms (1000–1800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap.",
         ),
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args)),

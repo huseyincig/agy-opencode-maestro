@@ -91,6 +91,7 @@ export interface SnapshotTaskSummary {
   skillsRecommended?: string[];
   skillsUsed?: string[];
   verification: VerificationSnapshot | null;
+  contractOk?: boolean | null;
   hasWorktree?: boolean;
   worktreeStatus?: { integrationState: string | null } | null;
   integrationState?: string | null;

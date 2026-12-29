@@ -212,10 +212,7 @@ export function buildRecoveryViewModel(
   };
 
   const worktreeAudit: WorktreeAuditItem[] = tasks
-    .filter((task) => {
-      const state = integrationOf(task);
-      return state !== null && state !== undefined;
-    })
+    .filter((task) => integrationOf(task) !== null || task.hasWorktree === true)
     .sort((a, b) => (b.finishedAt ?? b.startedAt) - (a.finishedAt ?? a.startedAt))
     .map((task) => {
       const milestones = buildMilestones(task);
@@ -225,7 +222,7 @@ export function buildRecoveryViewModel(
         role: task.role,
         status: task.status,
         integrationState: state,
-        integrationStateLabel: state ?? "Not reported",
+        integrationStateLabel: state ?? "unknown",
         verificationLabel: (milestones[1] as MilestoneView).detail,
         milestones,
         executionMilestone: milestones[0] as MilestoneView,

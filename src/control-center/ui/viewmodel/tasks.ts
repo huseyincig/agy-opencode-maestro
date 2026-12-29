@@ -475,22 +475,13 @@ export function buildReadOnlyCommandHints(task: CommandHintTaskInput): ReadOnlyC
   const isActive = ACTIVE_STATUSES.has(status) || ACTIVE_STATUSES.has(phase);
   const needsInput = status === "needs_input";
   const unintegrated = isUnintegrated(task);
+  if (unintegrated) {
+    hints.push(hint("aom_integrate_worktree", "Preview worktree merge", "Dry-run 3-way merge check in your MCP client (Control Center does not execute it).", { taskId, dryRun: true }));
+  }
   if (isActive || needsInput || unintegrated) {
     hints.push(
-      hint(
-        "aom_steer_task",
-        needsInput ? "Answer via steer" : "Steer task",
-        needsInput
-          ? "Answer the pending question in your MCP client (Control Center does not send it)."
-          : "Send a follow-up instruction in your MCP client (Control Center does not send it).",
-        needsInput ? { taskId, message: "<your reply>" } : { taskId, message: "<your instruction>" },
-      ),
-      hint(
-        "aom_cancel_task",
-        "Cancel task",
-        "Stop the task from your MCP client; worktree cleanup stays off unless you explicitly choose it there.",
-        { taskId },
-      ),
+      hint("aom_steer_task", needsInput ? "Answer via steer" : "Steer task", needsInput ? "Answer the pending question in your MCP client (Control Center does not send it)." : "Send a follow-up instruction in your MCP client (Control Center does not send it).", needsInput ? { taskId, message: "<your reply>" } : { taskId, message: "<your instruction>" }),
+      hint("aom_cancel_task", "Cancel task", "Stop the task from your MCP client; worktree cleanup stays off unless you explicitly choose it there.", { taskId }),
     );
   }
   return hints;

@@ -109,7 +109,7 @@ const OPTIONAL_STRING_RECORD_KEYS = [
   "sessionId", "lockRoot", "worktreePath", "worktreeExecDir", "worktreeBase", "worktreeBaseRevision", "worktreeBaselineTree",
   "collaborationGroupId", "agent", "explicitAgent", "ownerInstanceId", "ownerPidStartTime", "writeLeaseId", "actualModelUsed", "permissionHash",
   "costProvenance", "pendingQuestion", "error", "errorCategory", "fallbackReason", "sourceRevision",
-  "batchId", "batchItemId", "rotationReason",
+  "batchId", "batchItemId", "rotationReason", "integrationState",
 ] as const;
 const OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"] as const;
 const OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"] as const;
@@ -134,7 +134,12 @@ function hasRequiredTaskFields(record: Record<string, unknown>): boolean {
   );
 }
 
+function isContractSummary(value: unknown): boolean {
+  return Boolean(value) && typeof value === "object" && typeof (value as Record<string, unknown>).ok === "boolean";
+}
+
 function hasValidOptionalTaskFields(record: Record<string, unknown>): boolean {
+  if (record.contract !== undefined && !isContractSummary(record.contract)) return false;
   if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k) => record[k] === undefined || isFiniteNumber(record[k]))) return false;
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record[k] === undefined || typeof record[k] === "boolean")) return false;

@@ -41,6 +41,7 @@ export interface DetailContractError {
 export interface DetailContract {
   ok: boolean;
   data?: Record<string, unknown>;
+  dataOmitted?: boolean;
   errors?: DetailContractError[];
 }
 

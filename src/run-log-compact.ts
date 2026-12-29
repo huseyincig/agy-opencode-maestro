@@ -45,8 +45,10 @@ export function compactLedgerRecord(record: PersistedTaskRecord): PersistedTaskR
   const dependsOnTaskIds = boundIds(record.dependsOnTaskIds, 10);
   const handoffFromTaskIds = boundIds(record.handoffFromTaskIds, 10);
   const previousSessionIds = boundIds(record.previousSessionIds, 10);
+  const contractOk = record.contract?.ok ?? record.structured?.contract?.ok;
   return {
     ...rest,
+    ...(typeof contractOk === "boolean" ? { contract: { ok: contractOk } } : {}),
     ...(dependsOnTaskIds ? { dependsOnTaskIds } : {}),
     ...(handoffFromTaskIds ? { handoffFromTaskIds } : {}),
     ...(previousSessionIds ? { previousSessionIds } : {}),

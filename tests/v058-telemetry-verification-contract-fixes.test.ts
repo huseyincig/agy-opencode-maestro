@@ -142,7 +142,7 @@ describe("named workspace verification scripts", () => {
       for (const selector of ["-w packages/oc-studio", "--workspace packages/oc-studio", "--workspace=./packages/oc-studio/"]) {
         const target = canonicalVerificationTarget(`${manager} test ${selector}`);
         expect(target, selector).toMatchObject({
-          family: "test", key: "verify:test:suite:ws:packages/oc-studio", workspace: "packages/oc-studio",
+          family: "test", key: "verify:test:pkg:test:suite:ws:packages/oc-studio", workspace: "packages/oc-studio",
         });
         expect(target.files, selector).toBeUndefined();
       }

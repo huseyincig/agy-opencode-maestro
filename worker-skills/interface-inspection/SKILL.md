@@ -83,7 +83,7 @@ Do not use invented visual scores or arbitrary pass thresholds as substitutes fo
 
 For each issue return environment/revision, safe steps, expected behavior, observed behavior and actual evidence.
 Include impact/severity with a reason, affected user journey and a proportionate correction or opportunity suggestion. Explain the benefit without prescribing unrelated design or implementation choices.
-Use critical/high/medium/low according to actual user impact and reachability, not security severity by analogy.
+When an `outputContract` JSON schema is active, strictly use its declared severity enum values; otherwise use Maestro's reporting labels (`Critical`, `Important`, `Minor`, `Info`) or `critical`/`high`/`medium`/`low` grounded in actual user impact and reachability, not security severity by analogy.
 Label confirmed observations, suspected defects and checks not performed separately.
 Use a screenshot, accessibility node, measured state or precise observation only if actually captured.
 If no real renderer is accessible, give a small recommended inspection scenario rather than a fictional result.

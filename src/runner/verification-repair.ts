@@ -2,9 +2,11 @@ import type { PersistedTokenPresence } from "../run-log-lock.js";
 import { fenceUntrustedContent, redactText } from "../security.js";
 import {
   attachFullVerifiedCommands,
-  canonicalVerificationTarget,
   compactVerifiedCommand,
   getFullVerifiedCommands,
+  hasUnquotedShellControlOperators,
+  type RecordedCommand,
+  recordedTarget,
   supersedesPrevious,
   type VerificationTarget,
 } from "../structured-verification.js";
@@ -78,12 +80,13 @@ function isRetryableOrAbortFailure(ctx: ExecCtx, err: unknown): boolean {
 
 function latestTargetStatuses(commands: VerifiedCommandRecord[] | undefined): Array<{
   target: VerificationTarget;
+  command: string;
   exitCode?: number;
 }> {
-  const latest = new Map<string, { target: VerificationTarget; exitCode?: number }>();
+  const latest = new Map<string, { target: VerificationTarget; command: string; exitCode?: number }>();
   for (const command of commands ?? []) {
-    const target = canonicalVerificationTarget(command.command);
-    latest.set(target.key, { target, exitCode: command.exitCode });
+    const target = recordedTarget(command);
+    latest.set(target.key, { target, command: command.command, exitCode: command.exitCode });
   }
   return Array.from(latest.values());
 }
@@ -94,10 +97,12 @@ function hasObservedFailingCommands(verification: StructuredVerification | undef
   );
 }
 
-function failingTargetsFor(verification: StructuredVerification | undefined): VerificationTarget[] {
+export function failingTargetsFor(verification: StructuredVerification | undefined): VerificationTarget[] {
   return latestTargetStatuses(getFullVerifiedCommands(verification))
     .filter((entry) =>
-      entry.target.family !== "other" &&
+      // A compound command classifies as "other" but may hide a real check; only its own rerun clears it.
+      (entry.target.family !== "other" || entry.target.key.startsWith("truncated:") ||
+        hasUnquotedShellControlOperators(entry.command)) &&
       typeof entry.exitCode === "number" &&
       entry.exitCode !== 0)
     .map((entry) => entry.target);
@@ -107,10 +112,12 @@ function passingCommandsOf(verification: StructuredVerification): VerifiedComman
   return getFullVerifiedCommands(verification).filter((command) => command.exitCode === 0);
 }
 
-function targetCoveredBy(previousTarget: VerificationTarget, passingCommands: VerifiedCommandRecord[]): boolean {
+export function targetCoveredBy(previousTarget: VerificationTarget, passingCommands: VerifiedCommandRecord[]): boolean {
   return passingCommands.some((command) => {
-    const nextTarget = canonicalVerificationTarget(command.command);
-    return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
+    const nextTarget = recordedTarget(command);
+    if (nextTarget.key === previousTarget.key) return true;
+    // A truncated pass clears only its identical command.
+    return !nextTarget.key.startsWith("truncated:") && supersedesPrevious(previousTarget, nextTarget);
   });
 }
 
@@ -135,7 +142,8 @@ function mergePreservedVerification(
   const merged: VerifiedCommandRecord[] = [];
   const seen = new Set<string>();
   const push = (command: VerifiedCommandRecord): void => {
-    const key = `${command.command}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
+    const identity = (command as RecordedCommand).commandHash ?? command.command;
+    const key = `${identity}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
     merged.push(command);

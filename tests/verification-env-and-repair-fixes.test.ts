@@ -140,20 +140,20 @@ describe("Bug #2: env-prefixed verification commands canonicalize and repair cle
     expect(canonicalVerificationTarget(
       "OPENCODE_PASSWORD= npx vitest run packages/oc-media/tests/host-smoke.test.ts",
     )).toMatchObject({
-      key: "verify:test:files:packages/oc-media/tests/host-smoke.test.ts", family: "test",
+      key: "verify:test:vitest:files:packages/oc-media/tests/host-smoke.test.ts", family: "test",
       files: ["packages/oc-media/tests/host-smoke.test.ts"],
     });
     expect(canonicalVerificationTarget("OPENCODE_PASSWORD= npm run test")).toMatchObject({
-      key: "verify:test:suite", family: "test", isSuite: true,
+      key: "verify:test:pkg:test:suite", family: "test", isSuite: true,
     });
     expect(canonicalVerificationTarget("FOO= BAR=1 npm test")).toMatchObject({
-      key: "verify:test:suite", family: "test", isSuite: true,
+      key: "verify:test:pkg:test:suite", family: "test", isSuite: true,
     });
     expect(canonicalVerificationTarget("env FOO= npx vitest run tests/app.test.ts")).toMatchObject({
-      key: "verify:test:files:tests/app.test.ts", family: "test",
+      key: "verify:test:vitest:files:tests/app.test.ts", family: "test",
     });
-    expect(canonicalVerificationTarget("FOO='' npm test")).toMatchObject({ key: "verify:test:suite", family: "test" });
-    expect(canonicalVerificationTarget('FOO="" npm test')).toMatchObject({ key: "verify:test:suite", family: "test" });
+    expect(canonicalVerificationTarget("FOO='' npm test")).toMatchObject({ key: "verify:test:pkg:test:suite", family: "test" });
+    expect(canonicalVerificationTarget('FOO="" npm test')).toMatchObject({ key: "verify:test:pkg:test:suite", family: "test" });
 
     const summary = summarizeExitEvidence(
       [{ command: "OPENCODE_PASSWORD= npm test", exitCode: 0 }],
@@ -179,10 +179,10 @@ describe("Bug #2: env-prefixed verification commands canonicalize and repair cle
       expect(canonicalVerificationTarget(command).family, command).toBe("other");
     }
     expect(canonicalVerificationTarget('FOO="a&&b" npm test')).toMatchObject({
-      key: "verify:test:suite", family: "test",
+      key: "verify:test:pkg:test:suite", family: "test",
     });
     expect(canonicalVerificationTarget("FOO='a;b' npm test")).toMatchObject({
-      key: "verify:test:suite", family: "test",
+      key: "verify:test:pkg:test:suite", family: "test",
     });
   });
 
@@ -202,7 +202,7 @@ describe("Bug #2: env-prefixed verification commands canonicalize and repair cle
       diff: (_sid, count) => (count >= 2 ? ["src/app.ts"] : []),
     });
     expect(rejected.res.structured?.verification?.ok).toBe(false);
-    expect(rejected.res.warnings.some((w) => /verify:test:files:tests\/app\.test\.ts/.test(w))).toBe(true);
+    expect(rejected.res.warnings.some((w) => /verify:test:vitest:files:tests\/app\.test\.ts/.test(w))).toBe(true);
   });
 });
 

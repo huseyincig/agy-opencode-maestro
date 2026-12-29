@@ -24,7 +24,7 @@ import {
   reauditInheritedWorktreeViolation, reserveRotatedTurnGeneration, resolveResumePreferredVariant, resumePrepTimeout, verifySessionReusable,
   type RotationReason, type SteerTaskResult,
 } from "./resume-helpers.js";
-import { handleResumeFailure, buildResumePriorFailureResult, captureResumePriorEvidence, type ResumePriorEvidence } from "./resume-failure.js";
+import { handleResumeFailure, buildResumePriorFailureResult, captureResumePriorEvidence, carryResumeAuditUncertainty, type ResumePriorEvidence } from "./resume-failure.js";
 import { clearPendingTaskEvidence, setPendingTaskEvidence } from "./persisted-record.js";
 import { runSessionTurn } from "./session-turn.js";
 import { pruneTaskMap } from "./task-store.js";
@@ -289,6 +289,7 @@ async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promis
   const collab = prepareResumedCollaborationContext(state, t, { fullHistory: prep.rotatedSession });
   const promptText = [collab.block, message].filter(Boolean).join("\n\n");
   const inherited = prep.priorEvidence?.boundaryViolation === true;
+  const incomplete = prep.priorEvidence?.auditIncomplete === true;
   const result = await runSessionTurn(state, {
     client: client!, managed: t, sessionId: resumedSessionId!, execDir: execDir!, promptText,
     delivery, sendPrompt: true, isReusedSession: !prep.rotatedSession, resolvedRole: t.role, baseRole: baseRole!,
@@ -304,12 +305,12 @@ async function runResumedSessionTurn(prep: PrepState, run: TurnRunState): Promis
     priorSkillsUsed: prep.priorEvidence?.skillsUsed,
     priorVerifiedCommands: prep.priorEvidence?.verifiedCommands,
     // A worktree can be remediated, so its inherited violation is re-checked against the live diff below.
-    priorBoundaryViolation: inherited && !t.worktreePath,
+    priorBoundaryViolation: inherited && (!t.worktreePath || incomplete),
   });
   collab.commit();
-  return inherited && t.worktreePath
-    ? reauditInheritedWorktreeViolation(t, result, execDir!, roleCfg!.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? [])
-    : result;
+  return carryResumeAuditUncertainty(inherited && (t.worktreePath || incomplete)
+    ? reauditInheritedWorktreeViolation(t, result, execDir!, roleCfg!.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? [], incomplete)
+    : result, prep.priorEvidence);
 }
 
 async function executeResumedAttempt(prep: PrepState, run: TurnRunState, turnStartMs: number): Promise<TaskResult> {

@@ -21,10 +21,16 @@ export function ContractSummary({ contract }: { contract?: DetailContract | null
         <p style={{ margin: "0 0 8px" }}>
           <span class="cc-badge cc-badge-ok">Output contract passed</span>
         </p>
-        <details class="cc-details">
-          <summary class="cc-details-summary">Contract output data</summary>
-          <pre class="cc-log-capped cc-mono">{prettyContractData(contract.data)}</pre>
-        </details>
+        {contract.dataOmitted === true && contract.data === undefined ? (
+          <p class="cc-muted" style={{ margin: 0 }}>
+            Contract output exceeded the 32 KB retention cap and was omitted from the index; inspect task logs for the full JSON.
+          </p>
+        ) : (
+          <details class="cc-details">
+            <summary class="cc-details-summary">Contract output data</summary>
+            <pre class="cc-log-capped cc-mono">{prettyContractData(contract.data)}</pre>
+          </details>
+        )}
       </div>
     );
   }

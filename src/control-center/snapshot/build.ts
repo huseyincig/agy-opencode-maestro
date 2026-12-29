@@ -241,7 +241,8 @@ function toTaskSummary(rec: AnyRecord, auth: SnapshotAuthorizer | null | undefin
     storageTier: storageTierFor(rec, hotIds, dataDir),
     requestedSkills: strArray(rec.requestedSkills, 50, 200), skillsInjected: strArray(rec.skillsInjected, 50, 200),
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200), skillsUsed: strArray(rec.skillsUsed, 50, 200),
-    verification, hasWorktree, worktreeStatus: hasWorktree || integrationState !== null ? { integrationState } : null, integrationState, acceptance: "unobservable",
+    verification, ...(typeof (rec.structured?.contract?.ok ?? rec.contract?.ok) === "boolean" ? { contractOk: Boolean(rec.structured?.contract?.ok ?? rec.contract?.ok) } : {}),
+    hasWorktree, worktreeStatus: hasWorktree || integrationState !== null ? { integrationState } : null, integrationState, acceptance: "unobservable",
     fallbackUsed: typeof rec.fallbackUsed === "boolean" ? rec.fallbackUsed : undefined,
     fallbackReason: cleanStr(rec.fallbackReason, 500), filesChanged, filesChangedCount: filesChangedAll.length,
     summaryExcerpt: cleanStr(rec.summaryExcerpt, 1000) ?? undefined,
@@ -302,12 +303,11 @@ function synthesizeFromLive(lt: SnapshotLiveTask): SnapshotTaskSummary {
     rotationReason: null, liveStatus: lt.status, livePhase: lt.phase, lastEventAt: lt.lastEventAt, source: "live",
   };
 }
-function verificationFailureMessage(verification: SnapshotTaskSummary["verification"]): string {
-  const failed = verification?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
+function verificationFailureMessage(v: SnapshotTaskSummary["verification"]): string {
+  const failed = v?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
   if (failed) return `Verification failed: ${failed}`;
-  const count = verification?.commands?.length ?? 0;
-  if (count > 0) return `Verification failed (${count} command${count === 1 ? "" : "s"})`;
-  return "Verification checks failed";
+  const count = v?.commands?.length ?? 0;
+  return count > 0 ? `Verification failed (${count} command${count === 1 ? "" : "s"})` : "Verification checks failed";
 }
 function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readonly SnapshotLiveTask[], nowMs: number): AttentionItem[] {
   const byTask = new Map<string, Omit<AttentionItem, "rank">>();
@@ -320,14 +320,15 @@ function buildAttention(tasks: readonly SnapshotTaskSummary[], liveTasks: readon
   for (const t of tasks) {
     const at = t.updatedAt ?? t.finishedAt ?? t.startedAt;
     const terminalAt = t.finishedAt ?? t.updatedAt ?? t.startedAt;
-    const recentTerminal = typeof terminalAt === "number" && Number.isFinite(terminalAt)
-      && nowMs - terminalAt <= ATTENTION_TERMINAL_WINDOW_MS;
+    const recentTerminal = typeof terminalAt === "number" && Number.isFinite(terminalAt) && nowMs - terminalAt <= ATTENTION_TERMINAL_WINDOW_MS;
     if (t.status === "needs_input") add(t, "needs_input", at, t.pendingQuestion);
     if (t.needsReconciliation === true) add(t, "needsReconciliation", at, t.error);
     if (recentTerminal && t.boundaryViolation === true) add(t, "boundary_violation", terminalAt, t.error);
     if (recentTerminal && t.status === "failed") add(t, "failed", terminalAt, t.error);
     if (recentTerminal && t.status === "timed_out") add(t, "timed_out", terminalAt, t.error);
-    if (recentTerminal && t.status === "completed" && t.verification?.ok === false) add(t, "verification_failed", terminalAt, verificationFailureMessage(t.verification));
+    if (recentTerminal && t.status === "completed" && (t.verification?.ok === false || t.contractOk === false)) {
+      add(t, "verification_failed", terminalAt, t.verification?.ok === false && t.contractOk === false ? "Verification and output contract failed" : t.contractOk === false ? "Output contract validation failed" : verificationFailureMessage(t.verification));
+    }
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });

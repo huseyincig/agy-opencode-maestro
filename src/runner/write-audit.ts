@@ -494,6 +494,6 @@ export async function auditSessionFiles(
     return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings, siblings.length > 0);
   } catch (diffErr) {
     warnings.push(`BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText((diffErr as Error).message)})`);
-    return { filesChanged: [], boundaryViolation: true };
+    return { filesChanged: Array.from(collectOwnTouchedNorm(opts, execDir)), boundaryViolation: true };
   }
 }

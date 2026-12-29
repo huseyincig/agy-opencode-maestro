@@ -9,6 +9,7 @@ import {
 } from "./resume-helpers.js";
 import { isWriteRole } from "../roles.js";
 import type { ManagedTask } from "./types.js";
+import { AUDIT_ERROR_MARKER, AUDIT_UNCERTAIN_WARNING, leadWithAuditUncertainty, leadWithAuditWarning } from "./persisted-record.js";
 import type { PrepState, TurnRunState } from "./session-resume.js";
 
 export interface ResumePriorEvidence {
@@ -24,6 +25,13 @@ export interface ResumePriorEvidence {
   sourceRevision?: string;
   fileFingerprints?: Record<string, string>;
   boundaryViolation?: boolean;
+  auditIncomplete?: boolean;
+  auditUncertain?: boolean;
+}
+
+export function carryResumeAuditUncertainty(result: TaskResult, prior: ResumePriorEvidence | undefined): TaskResult {
+  if (prior?.auditUncertain) result.warnings = leadWithAuditUncertainty(result.warnings);
+  return result;
 }
 
 export function captureResumePriorEvidence(t: ManagedTask): ResumePriorEvidence | undefined {
@@ -31,6 +39,12 @@ export function captureResumePriorEvidence(t: ManagedTask): ResumePriorEvidence 
   if (!r && t.sourceRevision === undefined && t.fileFingerprints === undefined) return undefined;
   const ext = r as (TaskResult & { tokenPresence?: PersistedTokenPresence }) | undefined;
   const tokenPresence = ext?.tokenPresence ?? t.tokenPresence;
+  // A tolerated post-completion audit timeout warns without recording a violation; beside an
+  // inherited boundaryViolation the two are indistinguishable, so this fails closed as incomplete.
+  const auditIncomplete = r?.boundaryViolation === true && r.warnings?.some((w) => w.includes(AUDIT_ERROR_MARKER)) === true;
+  // An already carried warning stays even if a later turn records an unrelated violation.
+  const auditUncertain = r?.warnings?.some((w) => w === AUDIT_UNCERTAIN_WARNING ||
+    (r.boundaryViolation !== true && (w.includes(AUDIT_ERROR_MARKER) || /file audit timed out/i.test(w)))) === true;
   return {
     filesChanged: [...(r?.filesChanged ?? [])],
     tokens: r?.tokens ? { ...r.tokens } : emptyTokens(),
@@ -44,6 +58,8 @@ export function captureResumePriorEvidence(t: ManagedTask): ResumePriorEvidence 
     ...(t.sourceRevision !== undefined ? { sourceRevision: t.sourceRevision } : {}),
     ...(t.fileFingerprints ? { fileFingerprints: { ...t.fileFingerprints } } : {}),
     ...(r?.boundaryViolation ? { boundaryViolation: true } : {}),
+    ...(auditIncomplete ? { auditIncomplete: true } : {}),
+    ...(auditUncertain ? { auditUncertain: true } : {}),
   };
 }
 
@@ -121,7 +137,8 @@ export async function handleResumeFailure(
   appendResumeRunLogSafely(state, taskId, {
     ts: new Date().toISOString(), type: status, summary: finalError,
   }, run.warnings);
-  return res;
+  if (prior?.auditIncomplete) res.warnings = leadWithAuditWarning(res.warnings, true);
+  return carryResumeAuditUncertainty(res, prior);
 }
 
 export function buildResumePriorFailureResult(prep: PrepState, err: unknown, turnStartMs: number): TaskResult {
@@ -150,5 +167,6 @@ export function buildResumePriorFailureResult(prep: PrepState, err: unknown, tur
   appendResumeRunLogSafely(state, taskId, {
     ts: new Date().toISOString(), type: status, summary: finalError,
   }, prep.prepWarnings);
-  return result;
+  if (prior?.auditIncomplete) result.warnings = leadWithAuditWarning(result.warnings, true);
+  return carryResumeAuditUncertainty(result, prior);
 }

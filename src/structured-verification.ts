@@ -1,4 +1,32 @@
+import { createHash } from "node:crypto";
+import { redactExcerpt, redactText } from "./security.js";
 import type { StructuredVerification, VerifiedCommandRecord } from "./types.js";
+import {
+  buildScopedToolTarget,
+  buildTestTarget,
+  isNoopFlagToken,
+  normalizeFileToken,
+  optionCarrierModifiers,
+  splitWorkspaceSelectors,
+  unquoteShellToken,
+  type VerificationTarget,
+} from "./structured-verification-helpers.js";
+
+export type { VerificationTarget };
+
+/**
+ * `commandTruncated`: the stored command no longer classifies like the one that ran.
+ * `commandHash` identifies the full command; `truncatedTool` names the runner whose full suite also covers it.
+ * `truncatedFamily`: the full command verifies nothing, whatever its stored prefix looks like.
+ */
+export type RecordedCommand = VerifiedCommandRecord & {
+  commandTruncated?: boolean;
+  commandHash?: string;
+  truncatedTool?: string;
+  truncatedFamily?: "other";
+};
+
+const MAX_COMMAND_LENGTH = 300;
 
 export const READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
 
@@ -7,22 +35,13 @@ export function isReadOnlyInspectionCommand(command: string): boolean {
   return !hasUnquotedShellControlOperators(trimmed) && READ_ONLY_INSPECTION_CMD_RE.test(trimmed);
 }
 
-export interface VerificationTarget {
-  key: string;
-  family: "typecheck" | "lint" | "build" | "test" | "other";
-  tool?: string;
-  isSuite?: boolean;
-  files?: string[];
-  workspace?: string;
-}
-
 const LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
 const PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
 const NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
 const NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
 const NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
-const TEST_FILE_TOKEN_RE = /(?:^|\/)[^\s"'`]+\.(?:test|spec)\.[a-z0-9]+$/i;
-const GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
+/** Interpreter and `-m <module>` are stripped so Python's `-m` is not read as a marker filter. */
+const PYTHON_MODULE_TEST_RE = /^(?:\S*\/)?python3?(?: -[BuEIs])* -m (pytest|unittest)(?= |$)/i;
 
 const CLI_USAGE_OUTPUT_RE =
   /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
@@ -30,38 +49,31 @@ const CLI_USAGE_OUTPUT_RE =
 const TEST_EXECUTION_OUTPUT_RE =
   /\b(?:FAIL|FAILED|PASS|AssertionError|Tests\s+\d|Test Files\s+\d|passed|failed|failing|not ok)\b|#\s*(?:fail|pass)\s+\d+|[✓×❯]/;
 
-const NOOP_LONG_FLAGS = new Set([
-  "--version", "--help", "--list", "--list-tests", "--listtests",
-  "--collect-only", "--co", "--show-config", "--showconfig",
-]);
-
-const SHORT_VERSION_FLAG_TOOLS = new Set([
-  "tsc", "vue-tsc", "eslint", "jest", "vitest", "oxlint", "biome", "prettier",
-  "node", "pkg:test", "pkg:typecheck", "pkg:lint", "pkg:format:check", "pkg:check", "pkg:build",
-]);
-
 const PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
 const PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
 const PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
 const UNSUPPORTED_LINT_OUTPUT_RE = /No parser could be inferred|Unsupported file|No files matching/i;
 
-const FLAGS_WITH_VALUE = new Set([
-  "--test-name-pattern", "--test-reporter", "--test-reporter-destination",
-  "--import", "--require", "--loader", "--conditions", "--tsconfig", "--project",
-  "-t", "-g", "-k", "-p", "-c", "--config", "--reporter", "--filter", "--grep", "-m", "--testNamePattern",
-]);
+const RECURSIVE_RUNNERS = new Set(["vitest", "jest", "pytest"]);
+/** `pkg:test` is the only runner-agnostic identity: its underlying runner is unknown. */
+const GENERIC_RUNNER = "pkg:test";
+const JS_RUNNERS = new Set(["vitest", "jest", "mocha", "node"]);
+const HARMLESS_BUILD_TOKENS = new Set(["--", "--silent", "--quiet", "--verbose", "--color", "--no-color"]);
 
-const TEST_FILTER_FLAGS = new Set([
-  "--test-name-pattern", "-t", "-g", "-k", "--grep", "--filter", "-m", "--testNamePattern",
-]);
-
-const PROJECT_FLAGS = new Set(["-p", "--project", "--tsconfig", "-c", "--config"]);
+const SUBCOMMAND_RUNNERS: ReadonlyArray<[RegExp, string]> = [
+  [/^(?:npx\s+)?playwright\s+test\b/, "playwright"],
+  [/^go\s+test\b/, "go-test"],
+  [/^cargo\s+test\b/, "cargo-test"],
+  [/^dotnet\s+test\b/, "dotnet-test"],
+  [/^swift\s+test\b/, "swift-test"],
+  [/^make\s+test\b/, "make-test"],
+];
 
 function stripEnvPrefix(cmd: string): string {
   return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
 }
 
-function hasUnquotedShellControlOperators(command: string): boolean {
+export function hasUnquotedShellControlOperators(command: string): boolean {
   let quote: "'" | '"' | "" = "";
   for (let i = 0; i < command.length; i++) {
     const ch = command[i] ?? "";
@@ -78,54 +90,7 @@ function hasUnquotedShellControlOperators(command: string): boolean {
   return false;
 }
 
-function unquoteShellToken(token: string): string {
-  let out = "";
-  let quote: "'" | '"' | "" = "";
-  for (let i = 0; i < token.length; i++) {
-    const ch = token[i]!;
-    if (!quote && ch === "$" && token[i + 1] === "'") { quote = "'"; i++; continue; }
-    if (!quote && (ch === "'" || ch === '"')) { quote = ch; continue; }
-    if (quote && ch === quote) { quote = ""; continue; }
-    if (ch === "\\" && quote !== "'" && i + 1 < token.length) { out += token[++i]!; continue; }
-    out += ch;
-  }
-  return out;
-}
-
-function isNoopFlagToken(token: string, tool = ""): boolean {
-  const unquoted = unquoteShellToken(token);
-  const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;
-  if (flag === "-V" || flag === "-h") return true;
-  if (flag.startsWith("--") && NOOP_LONG_FLAGS.has(flag.toLowerCase())) return true;
-  if (tool === "go-test" && flag === "-list") return true;
-  return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || /^pkg:(?:test|typecheck|lint|build):/.test(tool));
-}
-
-function hasTestFilterFlag(tokens: string[]): boolean {
-  return tokens.some((raw) => {
-    const tok = unquoteShellToken(raw);
-    const flag = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
-    return TEST_FILTER_FLAGS.has(flag);
-  });
-}
-
-function extractProjectScope(tokens: string[]): string | undefined {
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (PROJECT_FLAGS.has(tok) && i + 1 < tokens.length) return tokens[i + 1].replace(/^\.\//, "");
-    const eqIdx = tok.indexOf("=");
-    if (eqIdx > 0 && PROJECT_FLAGS.has(tok.slice(0, eqIdx))) return tok.slice(eqIdx + 1).replace(/^\.\//, "");
-  }
-  return undefined;
-}
-
-function normalizeFileToken(file: string): string {
-  return file.replace(/\\/g, "/").replace(/^\.\//, "");
-}
-
-function escapeRegexText(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+const escapeRegexText = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function outputMentionsFile(file: string, excerpt: string): boolean {
   const normalized = normalizeFileToken(file);
@@ -143,74 +108,6 @@ function commandOutputExcerpt(cmd: VerifiedCommandRecord): string {
   return (cmd as VerifiedCommandRecord & { outputExcerpt?: string }).outputExcerpt ?? "";
 }
 
-function extractTargetFiles(tokens: string[]): string[] {
-  const files: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (FLAGS_WITH_VALUE.has(tok)) {
-      i++;
-      continue;
-    }
-    if (tok.startsWith("-")) continue;
-    if (TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || (tok.includes("/") && !tok.startsWith("http"))) {
-      files.push(normalizeFileToken(tok));
-    }
-  }
-  return Array.from(new Set(files)).sort();
-}
-
-function buildTestTarget(clean: string, tokens: string[], tool = ""): VerificationTarget {
-  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-  const files = extractTargetFiles(tokens);
-  const filtered = hasTestFilterFlag(tokens);
-  if (filtered) {
-    return {
-      key: `verify:test:filtered:${clean}`,
-      family: "test",
-      isSuite: false,
-      ...(files.length > 0 ? { files } : {}),
-    };
-  }
-  return files.length > 0
-    ? { key: `verify:test:files:${files.join(",")}`, family: "test", files }
-    : { key: "verify:test:suite", family: "test", isSuite: true };
-}
-
-function buildScopedToolTarget(
-  clean: string,
-  family: "typecheck" | "lint",
-  tool: string,
-  tokens: string[],
-): VerificationTarget {
-  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-  const project = extractProjectScope(tokens);
-  const files = extractTargetFiles(tokens);
-  if (project) {
-    return { key: `verify:${family}:${tool}:project:${project}`, family, tool, isSuite: false };
-  }
-  if (files.length > 0) {
-    return { key: `verify:${family}:${tool}:files:${files.join(",")}`, family, tool, files, isSuite: false };
-  }
-  return { key: `verify:${family}:${tool}:suite`, family, tool, isSuite: true };
-}
-
-/** Package-manager workspace selectors; tokens after `--` belong to the script. */
-function splitWorkspaceSelectors(tokens: string[]): { rest: string[]; workspace?: string } {
-  const rest: string[] = [];
-  const selected = new Set<string>();
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i]!;
-    if (tok === "--") { rest.push(...tokens.slice(i)); break; }
-    if (tok === "--workspaces") { selected.add("*"); continue; }
-    const match = tok.match(/^(?:-w|--workspace)(?:=(.*))?$/);
-    const next = tokens[i + 1];
-    const value = match && (match[1] ?? (next && !next.startsWith("-") ? tokens[++i] : undefined));
-    if (value) selected.add(normalizeFileToken(value).replace(/\/+$/, ""));
-    else rest.push(tok);
-  }
-  return { rest, ...(selected.size > 0 ? { workspace: Array.from(selected).sort().join(",") } : {}) };
-}
-
 function buildPackageScriptTarget(clean: string, script: string, extraTokens: string[]): VerificationTarget | undefined {
   const tool = `pkg:${script}`;
   if (script === "typecheck" || script.startsWith("typecheck:") || script === "check") {
@@ -222,14 +119,71 @@ function buildPackageScriptTarget(clean: string, script: string, extraTokens: st
   const isBuild = script === "build" || script.startsWith("build:");
   if (isBuild || script.startsWith("test:")) {
     if (extraTokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-    return isBuild
-      ? { key: `verify:build:${tool}`, family: "build", tool, isSuite: true }
-      : { key: `verify:test:script:${script}`, family: "test", isSuite: false };
+    if (isBuild) {
+      return extraTokens.every((tok) => HARMLESS_BUILD_TOKENS.has(tok))
+        ? { key: `verify:build:${tool}`, family: "build", tool, isSuite: true }
+        : { key: `verify:build:filtered:${clean}`, family: "build", tool, isSuite: false };
+    }
+    const args = buildTestTarget(clean, extraTokens, tool, ["run", "watch"]);
+    // A narrowed rerun must not overwrite the whole script's result.
+    if (args.key.startsWith(`verify:test:${tool}:filtered:`) || args.workspace !== undefined) {
+      return { key: `verify:test:${tool}:filtered:${clean}`, family: "test", tool, isSuite: false };
+    }
+    if (args.files) {
+      return { key: `verify:test:script:${script}:files:${args.files.join(",")}`, family: "test", tool, files: args.files };
+    }
+    return { key: `verify:test:script:${script}`, family: "test", tool, isSuite: true };
   }
-  return script === "test" ? buildTestTarget(clean, extraTokens, tool) : undefined;
+  return script === "test" ? buildTestTarget(clean, extraTokens, GENERIC_RUNNER, ["run", "watch"]) : undefined;
 }
 
 export function canonicalVerificationTarget(rawCommand: string): VerificationTarget {
+  const target = classifyCommand(rawCommand);
+  const normalized = rawCommand.trim().replace(/\s+/g, " ");
+  const carriers = optionCarrierModifiers(normalized.match(LEADING_ENV_RE)?.[0] ?? "");
+  if (carriers.length === 0) return target;
+  if (target.family === "other") return { key: normalized, family: "other" };
+  return {
+    key: `verify:${target.family}:filtered:${normalized}`,
+    family: target.family,
+    isSuite: false,
+    ...(target.tool ? { tool: target.tool } : {}),
+    ...(target.workspace !== undefined ? { workspace: target.workspace } : {}),
+    modifiers: [...(target.modifiers ?? []), ...carriers],
+  };
+}
+
+/** Classify the full command before it is shortened, so a late `|| true` or filter cannot vanish. */
+export function recordedCommand(
+  rawCommand: string,
+): Pick<RecordedCommand, "command" | "commandTruncated" | "commandHash" | "truncatedTool" | "truncatedFamily"> {
+  const command = redactExcerpt(rawCommand, MAX_COMMAND_LENGTH);
+  if (rawCommand.length <= MAX_COMMAND_LENGTH && redactText(rawCommand).length <= MAX_COMMAND_LENGTH) return { command };
+  if (isReadOnlyInspectionCommand(rawCommand)) return { command };
+  const full = canonicalVerificationTarget(rawCommand);
+  if (full.family !== "other" && full.key === canonicalVerificationTarget(command).key) return { command };
+  const commandHash = createHash("sha256").update(rawCommand.trim().replace(/\s+/g, " ")).digest("hex").slice(0, 16);
+  if (full.family === "other") return { command, commandTruncated: true, commandHash, truncatedFamily: "other" };
+  // Only a plain file list is covered by the runner's full suite; filters, scopes and modifiers are not.
+  const suiteCoverable = full.family === "test" && full.tool !== GENERIC_RUNNER && full.files !== undefined &&
+    full.modifiers === undefined && full.workspace === undefined;
+  return { command, commandTruncated: true, commandHash, ...(suiteCoverable ? { truncatedTool: full.tool } : {}) };
+}
+
+const isTruncated = (cmd: VerifiedCommandRecord): boolean => (cmd as RecordedCommand).commandTruncated === true;
+const hashOf = (cmd: VerifiedCommandRecord): string | undefined => (cmd as RecordedCommand).commandHash;
+
+/** Identity of a recorded command; a truncated one is never classified by its stored text alone. */
+export function recordedTarget(cmd: VerifiedCommandRecord): VerificationTarget {
+  if (!isTruncated(cmd)) return canonicalVerificationTarget(cmd.command);
+  const { commandHash, truncatedTool, truncatedFamily } = cmd as RecordedCommand;
+  if (!commandHash) return { key: `truncated:${cmd.command}`, family: "other" };
+  if (truncatedFamily === "other") return { key: `truncated:hash:${commandHash}`, family: "other" };
+  const { family } = canonicalVerificationTarget(cmd.command);
+  return { key: `truncated:hash:${commandHash}`, family, ...(truncatedTool ? { tool: truncatedTool } : {}) };
+}
+
+function classifyCommand(rawCommand: string): VerificationTarget {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
   const tokens = clean.split(" ").map(unquoteShellToken);
@@ -241,13 +195,19 @@ export function canonicalVerificationTarget(rawCommand: string): VerificationTar
     const target = buildPackageScriptTarget(clean, pkg[1]!, rest);
     if (target) {
       return workspace && target.family !== "other"
-        ? { ...target, key: `${target.key}:ws:${workspace}`, workspace }
+        ? { ...target, key: `${target.key}:ws:${workspace}`, workspace: [workspace, target.workspace].filter(Boolean).join("|") }
         : target;
     }
   }
 
   if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1), "node");
   if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget(clean, "typecheck", "node-check", tokens.slice(1));
+
+  const python = clean.match(PYTHON_MODULE_TEST_RE);
+  if (python) {
+    const module = python[1]!.toLowerCase();
+    return buildTestTarget(clean, tokens.slice(python[0].split(" ").length), module, module === "unittest" ? ["discover"] : []);
+  }
 
   const binMatch = lower.match(NPX_OR_LOCAL_BIN_RE);
   const bin = binMatch?.[1] ?? "";
@@ -269,14 +229,11 @@ export function canonicalVerificationTarget(rawCommand: string): VerificationTar
     if (tokens.slice(2).some((tok) => isNoopFlagToken(tok, buildTool))) return { key: clean, family: "other" };
     return { key: `verify:build:${clean}`, family: "build", isSuite: true };
   }
-  if (
-    ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) ||
-    /^(?:(?:npx\s+)?playwright\s+test|go\s+test|cargo\s+test|dotnet\s+test|swift\s+test|make\s+test|python3?\s+-m\s+(?:pytest|unittest)|uv\s+run\s+pytest)\b/.test(lower)
-  ) {
-    const testTool = ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin)
-      ? bin
-      : /\bgo\s+test\b/.test(lower) ? "go-test" : "test";
-    return buildTestTarget(clean, tokens.slice(argStart), testTool);
+  if (/^uv\s+run\s+pytest\b/.test(lower)) return buildTestTarget(clean, tokens.slice(3), "pytest");
+  const runner = SUBCOMMAND_RUNNERS.find(([re]) => re.test(lower))?.[1];
+  if (runner) return buildTestTarget(clean, tokens.slice(argStart), runner, ["test"]);
+  if (["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin)) {
+    return buildTestTarget(clean, tokens.slice(argStart), bin, bin === "vitest" ? ["run", "watch"] : []);
   }
 
   return { key: clean, family: "other" };
@@ -293,7 +250,8 @@ export function isCliUsageProbeFailure(
   const clean = stripEnvPrefix(cmd.command);
   // Preserve the explicit Node --test/--eval mutual-exclusion usage error.
   if (cmd.exitCode === 9 && /either\s+--test\s+or\s+--eval/i.test(excerpt)) return true;
-  if (target?.family === "test" && target.isSuite) return false;
+  // A test run that names no specific files stands for the whole run and is never dismissed.
+  if (target?.family === "test" && !target.files?.some((file) => file !== ".")) return false;
   // Node.js documented exit code 9 = Invalid Argument.
   if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
   // Python 3.12+ unittest exit code 5 = no tests ran, but only for a non-test source
@@ -321,17 +279,37 @@ function isSubset(subset: string[] | undefined, superset: string[] | undefined):
   return subset.every((f) => set.has(f));
 }
 
+/** Exact files always match; containment needs the same runner and one known to descend into `n`. */
+function isTestTargetCovered(prev: VerificationTarget, next: VerificationTarget): boolean {
+  if (!prev.files?.length || !next.files?.length) return false;
+  const tool = prev.tool === next.tool ? next.tool ?? "" : "";
+  const recursive = RECURSIVE_RUNNERS.has(tool) || (tool === "mocha" && next.recursive === true);
+  const prefixFilters = tool === "vitest" || tool === "jest";
+  return prev.files.every((p) => next.files!.some((n) => {
+    if (p === n) return true;
+    if (tool === "go-test") {
+      return n === "..." || (n.endsWith("/...") && (p === n.slice(0, -4) || p.startsWith(n.slice(0, -3))));
+    }
+    if (recursive && p.startsWith(n.endsWith("/") ? n : `${n}/`)) return true;
+    return prefixFilters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
+  }));
+}
+
+/** Distinct concrete runners never stand in for each other; a named script is cleared only by itself or `npm test`. */
+function isRunnerCompatible(prev: VerificationTarget, next: VerificationTarget): boolean {
+  if (prev.tool === next.tool) return true;
+  if (prev.tool === GENERIC_RUNNER) return JS_RUNNERS.has(next.tool ?? "");
+  if (next.tool !== GENERIC_RUNNER) return false;
+  return JS_RUNNERS.has(prev.tool ?? "") || (next.isSuite === true && prev.tool?.startsWith("pkg:") === true);
+}
+
 function isUnsupportedLintProbeFailure(cmd: VerifiedCommandRecord, target: VerificationTarget): boolean {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
   if (target.family !== "lint" || !target.tool || !target.files || target.files.length === 0) return false;
   return UNSUPPORTED_LINT_OUTPUT_RE.test(commandOutputExcerpt(cmd));
 }
 
-function unsupportedLintProbeCovered(
-  prev: VerificationTarget,
-  next: VerificationTarget,
-  excerpt: string,
-): boolean {
+function unsupportedLintProbeCovered(prev: VerificationTarget, next: VerificationTarget, excerpt: string): boolean {
   if (next.family !== "lint" || prev.tool !== next.tool || prev.workspace !== next.workspace) return false;
   const prevFiles = prev.files ?? [];
   if (prevFiles.length === 0) return false;
@@ -345,12 +323,17 @@ function unsupportedLintProbeCovered(
 
 export function supersedesPrevious(prev: VerificationTarget, next: VerificationTarget): boolean {
   if (prev.family !== next.family || prev.workspace !== next.workspace) return false;
+  if (!(prev.modifiers ?? []).every((modifier) => next.modifiers?.includes(modifier))) return false;
+  if (prev.key.startsWith("truncated:")) {
+    return next.isSuite === true && prev.tool !== undefined && prev.tool === next.tool;
+  }
   if (next.family === "test") {
+    if (!isRunnerCompatible(prev, next)) return false;
     if (next.isSuite) return true;
-    return isSubset(prev.files, next.files) && !next.key.startsWith("verify:test:filtered:");
+    return !next.key.startsWith(`verify:test:${next.tool}:filtered:`) && isTestTargetCovered(prev, next);
   }
   if ((next.family === "typecheck" || next.family === "lint") && prev.tool === next.tool) {
-    if (next.isSuite && prev.files && prev.files.length > 0) return true;
+    if (next.isSuite && (prev.isSuite || (prev.files && prev.files.length > 0))) return true;
     return isSubset(prev.files, next.files);
   }
   return false;
@@ -359,25 +342,17 @@ export function supersedesPrevious(prev: VerificationTarget, next: VerificationT
 const FULL_VERIFIED_COMMANDS = Symbol("aom.fullVerifiedCommands");
 type HiddenVerificationCommands = { [FULL_VERIFIED_COMMANDS]?: VerifiedCommandRecord[] };
 
-export function attachFullVerifiedCommands(
-  verification: StructuredVerification,
-  commands: VerifiedCommandRecord[],
-): StructuredVerification {
-  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, {
-    value: commands,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  });
+export function attachFullVerifiedCommands(verification: StructuredVerification, commands: VerifiedCommandRecord[]): StructuredVerification {
+  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, { value: commands, enumerable: false, configurable: true, writable: true });
   return verification;
 }
 
-export function getFullVerifiedCommands(
-  verification: StructuredVerification | undefined,
-): VerifiedCommandRecord[] {
+export function getFullVerifiedCommands(verification: StructuredVerification | undefined): VerifiedCommandRecord[] {
   if (!verification) return [];
   const hidden = (verification as StructuredVerification & HiddenVerificationCommands)[FULL_VERIFIED_COMMANDS];
-  return Array.isArray(hidden) ? hidden : (verification.verifiedCommands ?? []);
+  const commands = Array.isArray(hidden) ? hidden : (verification.verifiedCommands ?? []);
+  // A truncated pass without a digest has no identity and is not evidence.
+  return commands.filter((c) => !(c.exitCode === 0 && isTruncated(c) && !hashOf(c)));
 }
 
 export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunRecovery: boolean): ExitEvidenceSummary {
@@ -385,7 +360,7 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
   const complete = cmds.length > 0 && exitCodes.length === cmds.length;
   const partial = exitCodes.length > 0 && exitCodes.length < cmds.length;
 
-  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const verificationCmds = cmds.filter((c) => isTruncated(c) || !isReadOnlyInspectionCommand(c.command));
   const callIdExits = new Map<string, Set<number>>();
   let hasCallIdConflict = false;
   let anyRawFailure = false;
@@ -393,8 +368,9 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
 
   const passingFamilies = new Set<VerificationTarget["family"]>();
   for (const c of verificationCmds) {
-    const target = canonicalVerificationTarget(c.command);
-    if (c.exitCode === 0 && target.family !== "other") passingFamilies.add(target.family);
+    if (c.exitCode !== 0) continue;
+    const { family } = recordedTarget(c);
+    if (family !== "other") passingFamilies.add(family);
   }
 
   const latestByKey = new Map<string, {
@@ -414,11 +390,13 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
       callIdExits.set(cid, seen);
       if (seen.size > 1) hasCallIdConflict = true;
     }
-    const target = canonicalVerificationTarget(c.command);
+    // A truncated pass clears only the identical command; without a digest it proves nothing.
+    if (isTruncated(c) && c.exitCode === 0 && !hashOf(c)) continue;
+    const target = recordedTarget(c);
     if (c.exitCode !== 0) {
       anyRawFailure = true;
       rawFailures++;
-      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) &&
+      if (allowRerunRecovery && !isTruncated(c) && target.family !== "other" && passingFamilies.has(target.family) &&
         isCliUsageProbeFailure(c, target, passingFamilies)) {
         ignoredUsageProbes++;
         continue;
@@ -427,11 +405,11 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
     latestByKey.set(target.key, {
       exitCode: c.exitCode,
       target,
-      ...(c.exitCode !== 0 && isUnsupportedLintProbeFailure(c, target)
+      ...(c.exitCode !== 0 && !isTruncated(c) && isUnsupportedLintProbeFailure(c, target)
         ? { unsupportedLintProbe: true, lintProbeExcerpt: commandOutputExcerpt(c) }
         : {}),
     });
-    if (allowRerunRecovery && c.exitCode === 0 && target.family !== "other") {
+    if (allowRerunRecovery && c.exitCode === 0 && !isTruncated(c) && target.family !== "other") {
       for (const [prevKey, prev] of latestByKey) {
         if (prevKey === target.key || prev.exitCode === 0) continue;
         const superseded = supersedesPrevious(prev.target, target) ||
@@ -462,12 +440,16 @@ export function summarizeExitEvidence(cmds: VerifiedCommandRecord[], allowRerunR
   };
 }
 
-export function compactVerifiedCommand(cmd: VerifiedCommandRecord): VerifiedCommandRecord {
+export function compactVerifiedCommand(cmd: VerifiedCommandRecord): RecordedCommand {
   const extended = cmd as VerifiedCommandRecord & { outputExcerpt?: string; callID?: string };
-  const out: VerifiedCommandRecord = {
+  const out: RecordedCommand = {
     command: cmd.command,
     ...(cmd.exitCode !== undefined ? { exitCode: cmd.exitCode } : {}),
     ...(cmd.status !== undefined ? { status: cmd.status } : {}),
+    ...(isTruncated(cmd) ? { commandTruncated: true } : {}),
+    ...(hashOf(cmd) ? { commandHash: hashOf(cmd) } : {}),
+    ...((cmd as RecordedCommand).truncatedTool ? { truncatedTool: (cmd as RecordedCommand).truncatedTool } : {}),
+    ...((cmd as RecordedCommand).truncatedFamily ? { truncatedFamily: (cmd as RecordedCommand).truncatedFamily } : {}),
   };
   if (typeof cmd.exitCode === "number" && cmd.exitCode !== 0 && extended.outputExcerpt) {
     (out as VerifiedCommandRecord & { outputExcerpt?: string }).outputExcerpt = extended.outputExcerpt.slice(0, 200);

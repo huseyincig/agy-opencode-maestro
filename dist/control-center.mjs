@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.9";
+var PLUGIN_VERSION = "0.5.10";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -332,7 +332,8 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "sourceRevision",
   "batchId",
   "batchItemId",
-  "rotationReason"
+  "rotationReason",
+  "integrationState"
 ];
 var OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"];
 var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"];
@@ -352,7 +353,11 @@ var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
 function hasRequiredTaskFields(record2) {
   return typeof record2.taskId === "string" && SAFE_TASK_ID_RE.test(record2.taskId) && typeof record2.role === "string" && record2.role.length > 0 && typeof record2.baseRole === "string" && record2.baseRole.length > 0 && typeof record2.cwd === "string" && typeof record2.modelUsed === "string" && typeof record2.status === "string" && TASK_STATUSES.has(record2.status) && isFiniteNumber(record2.startedAt) && isFiniteNumber(record2.durationMs) && isFiniteNumber(record2.toolCount) && isTokenUsage(record2.tokens) && isFiniteNumber(record2.costUsd) && isStringArray(record2.filesChanged) && typeof record2.summaryExcerpt === "string" && typeof record2.logPath === "string";
 }
+function isContractSummary(value) {
+  return Boolean(value) && typeof value === "object" && typeof value.ok === "boolean";
+}
 function hasValidOptionalTaskFields(record2) {
+  if (record2.contract !== void 0 && !isContractSummary(record2.contract)) return false;
   if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k3) => record2[k3] === void 0 || isFiniteNumber(record2[k3]))) return false;
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k3) => record2[k3] === void 0 || typeof record2[k3] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k3) => record2[k3] === void 0 || typeof record2[k3] === "boolean")) return false;
@@ -21500,8 +21505,10 @@ function compactLedgerRecord(record2) {
   const dependsOnTaskIds = boundIds(record2.dependsOnTaskIds, 10);
   const handoffFromTaskIds = boundIds(record2.handoffFromTaskIds, 10);
   const previousSessionIds = boundIds(record2.previousSessionIds, 10);
+  const contractOk = record2.contract?.ok ?? record2.structured?.contract?.ok;
   return {
     ...rest,
+    ...typeof contractOk === "boolean" ? { contract: { ok: contractOk } } : {},
     ...dependsOnTaskIds ? { dependsOnTaskIds } : {},
     ...handoffFromTaskIds ? { handoffFromTaskIds } : {},
     ...previousSessionIds ? { previousSessionIds } : {},
@@ -25310,6 +25317,7 @@ async function verifyAndActivateGoCredential(opts) {
 
 // src/control-center/readers/config.ts
 var DOCTOR_TTL_MS = 3e4;
+var DOCTOR_WARMING_TTL_MS = 3e3;
 var DOCTOR_REFRESH_MIN_MS = 2e3;
 var CONFIG_TTL_MS = 5e3;
 function buildSafeGlobalSettings(cfg, includeMaxOutputChars) {
@@ -25550,7 +25558,8 @@ function createConfigAndDoctorReader(opts) {
   };
   const getDoctorSnapshot = async (o3 = {}) => {
     const t2 = now();
-    if (doctorCache && t2 - doctorCache.fetchedAt < DOCTOR_TTL_MS && !o3.refresh) {
+    const cacheTtl = doctorCache?.snapshot.warmingUp ? DOCTOR_WARMING_TTL_MS : DOCTOR_TTL_MS;
+    if (doctorCache && t2 - doctorCache.fetchedAt < cacheTtl && !o3.refresh) {
       return structuredCloneSafe(doctorCache.snapshot);
     }
     if (o3.refresh && doctorCache && t2 - lastRefreshAttemptAt < DOCTOR_REFRESH_MIN_MS) {
@@ -26404,6 +26413,7 @@ function toTaskSummary(rec, auth, hotIds, dataDir) {
     skillsRecommended: strArray(rec.skillsRecommended, 50, 200),
     skillsUsed: strArray(rec.skillsUsed, 50, 200),
     verification,
+    ...typeof (rec.structured?.contract?.ok ?? rec.contract?.ok) === "boolean" ? { contractOk: Boolean(rec.structured?.contract?.ok ?? rec.contract?.ok) } : {},
     hasWorktree,
     worktreeStatus: hasWorktree || integrationState !== null ? { integrationState } : null,
     integrationState,
@@ -26524,12 +26534,11 @@ function synthesizeFromLive(lt) {
     source: "live"
   };
 }
-function verificationFailureMessage(verification) {
-  const failed = verification?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
+function verificationFailureMessage(v3) {
+  const failed = v3?.failedTests?.find((value) => typeof value === "string" && value.trim().length > 0);
   if (failed) return `Verification failed: ${failed}`;
-  const count = verification?.commands?.length ?? 0;
-  if (count > 0) return `Verification failed (${count} command${count === 1 ? "" : "s"})`;
-  return "Verification checks failed";
+  const count = v3?.commands?.length ?? 0;
+  return count > 0 ? `Verification failed (${count} command${count === 1 ? "" : "s"})` : "Verification checks failed";
 }
 function buildAttention(tasks, liveTasks, nowMs) {
   const byTask = /* @__PURE__ */ new Map();
@@ -26547,7 +26556,9 @@ function buildAttention(tasks, liveTasks, nowMs) {
     if (recentTerminal && t2.boundaryViolation === true) add(t2, "boundary_violation", terminalAt, t2.error);
     if (recentTerminal && t2.status === "failed") add(t2, "failed", terminalAt, t2.error);
     if (recentTerminal && t2.status === "timed_out") add(t2, "timed_out", terminalAt, t2.error);
-    if (recentTerminal && t2.status === "completed" && t2.verification?.ok === false) add(t2, "verification_failed", terminalAt, verificationFailureMessage(t2.verification));
+    if (recentTerminal && t2.status === "completed" && (t2.verification?.ok === false || t2.contractOk === false)) {
+      add(t2, "verification_failed", terminalAt, t2.verification?.ok === false && t2.contractOk === false ? "Verification and output contract failed" : t2.contractOk === false ? "Output contract validation failed" : verificationFailureMessage(t2.verification));
+    }
   }
   for (const lt of liveTasks) {
     if (lt.stale) consider({ taskId: lt.taskId, kind: "stale", label: ATTENTION_LABELS.stale, priority: ATTENTION_PRIORITY.stale, workspaceId: lt.workspaceId, instanceId: lt.instanceId, status: lt.status, at: lt.lastEventAt, message: lt.pendingQuestion });
@@ -28253,7 +28264,12 @@ var NativeSessionResolver = class {
   }
   async listModels() {
     const t1 = await this.#tryTier1("/api/model");
-    if (t1.ok && Array.isArray(t1.data)) return t1.data;
+    if (t1.ok && Array.isArray(t1.data)) {
+      if (t1.data.length > 0) return t1.data;
+      await this.#tryTier1("/api/provider");
+      const hydrated = await this.#tryTier1("/api/model");
+      if (hydrated.ok && Array.isArray(hydrated.data) && hydrated.data.length > 0) return hydrated.data;
+    }
     const t2 = await this.#tryTier2("/api/model");
     return t2.ok && Array.isArray(t2.data) ? t2.data : [];
   }

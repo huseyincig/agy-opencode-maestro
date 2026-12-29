@@ -85,23 +85,33 @@ describe("core verification: no-op and named test scripts cannot clear failures"
     for (const summary of summaries) expect(summary.anyFailed).toBe(true);
   });
 
-  it("keys named test:<name> package scripts separately and marks them non-suite", () => {
+  it("keys named test:<name> package scripts separately, each a suite for its own script only", () => {
     for (const command of ["npm run test:unit", "pnpm test:unit", "yarn test:unit", "bun test:unit"]) {
       expect(canonicalVerificationTarget(command), command).toMatchObject({
-        key: "verify:test:script:test:unit", family: "test", isSuite: false,
+        key: "verify:test:script:test:unit", family: "test", tool: "pkg:test:unit", isSuite: true,
       });
     }
-    expect(canonicalVerificationTarget("npm run test:e2e")).toMatchObject({
-      key: "verify:test:script:test:e2e", family: "test", isSuite: false,
-    });
-    expect(canonicalVerificationTarget("pnpm run test:e2e")).toMatchObject({
-      key: "verify:test:script:test:e2e", family: "test", isSuite: false,
-    });
+    for (const command of ["npm run test:e2e", "pnpm run test:e2e"]) {
+      expect(canonicalVerificationTarget(command), command).toMatchObject({
+        key: "verify:test:script:test:e2e", family: "test", tool: "pkg:test:e2e", isSuite: true,
+      });
+    }
     expect(canonicalVerificationTarget("npm run test:unit -- tests/unit/a.test.ts")).toMatchObject({
-      key: "verify:test:script:test:unit", family: "test", isSuite: false,
+      key: "verify:test:script:test:unit:files:tests/unit/a.test.ts", family: "test", files: ["tests/unit/a.test.ts"],
     });
-    expect(canonicalVerificationTarget("npm test")).toMatchObject({ key: "verify:test:suite", family: "test", isSuite: true });
-    expect(canonicalVerificationTarget("npm run test")).toMatchObject({ key: "verify:test:suite", family: "test", isSuite: true });
+    for (const command of ["npm test", "npm run test"]) {
+      expect(canonicalVerificationTarget(command), command).toMatchObject({
+        key: "verify:test:pkg:test:suite", family: "test", isSuite: true,
+      });
+    }
+  });
+
+  it("keeps a failed named script when only one of its files is rerun", () => {
+    const summary = summarizeExitEvidence([
+      { command: "npm run test:unit", exitCode: 1, outputExcerpt: "Tests 1 failed | 0 passed" },
+      { command: "npm run test:unit -- tests/unit/a.test.ts", exitCode: 0, outputExcerpt: "Tests 1 passed" },
+    ], true);
+    expect(summary.anyFailed).toBe(true);
   });
 
   it("prevents no-op test invocations from superseding a failed suite", () => {
@@ -168,10 +178,10 @@ describe("core verification: compound read-only commands are not discarded", () 
     expect(isReadOnlyInspectionCommand("rg $PATTERN src/")).toBe(true);
     expect(isReadOnlyInspectionCommand("rg ${PATTERN} src/")).toBe(true);
     expect(canonicalVerificationTarget("FOO=$BAR npm test")).toMatchObject({
-      key: "verify:test:suite", family: "test", isSuite: true,
+      key: "verify:test:pkg:test:suite", family: "test", isSuite: true,
     });
     expect(canonicalVerificationTarget("FOO=${BAR} npm test")).toMatchObject({
-      key: "verify:test:suite", family: "test", isSuite: true,
+      key: "verify:test:pkg:test:suite", family: "test", isSuite: true,
     });
     expect(canonicalVerificationTarget("FOO=$(echo hi) npm test").family).toBe("other");
     expect(canonicalVerificationTarget("FOO=`echo hi` npm test").family).toBe("other");
@@ -246,7 +256,7 @@ describe("core verification: real test failures are never dismissed as CLI usage
 
   it("never exempts a node --test suite target via the node exit-9 usage probe shortcut", () => {
     const nodeSuite = canonicalVerificationTarget("node --test --bogus");
-    expect(nodeSuite).toMatchObject({ family: "test", isSuite: true });
+    expect(nodeSuite).toMatchObject({ family: "test", isSuite: false });
     expect(isCliUsageProbeFailure(
       { command: "node --test --bogus", exitCode: 9, outputExcerpt: "bad option: --bogus" },
       nodeSuite,

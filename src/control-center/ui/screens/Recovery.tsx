@@ -208,7 +208,15 @@ export function RecoveryContent(props: RecoveryContentProps): JSX.Element {
                     <td data-label="Integration"><span class="cc-milestone cc-ms-integrate">{item.integrationMilestone.detail}</span></td>
                     <td data-label="Acceptance"><span class="cc-milestone cc-ms-accept">Acceptance: Unobservable — human only</span></td>
                     <td data-label="Read-only hints">
-                      {READONLY_HINTS.map((hint) => (
+                      {[
+                        ...(item.integrationMilestone.state.includes("pending") || item.integrationMilestone.state.includes("unintegrated")
+                          ? [`aom_integrate_worktree(${JSON.stringify({ taskId: item.taskId, dryRun: true })})`]
+                          : []),
+                        ...(item.integrationMilestone.state === "unknown"
+                          ? [`aom_task_status(${JSON.stringify({ taskId: item.taskId })})`]
+                          : []),
+                        ...READONLY_HINTS,
+                      ].map((hint) => (
                         <p key={hint} class="cc-hint-row" style={{ margin: "0 0 4px" }}>
                           <code class="cc-mono cc-hint-code">{hint}</code>
                           <button type="button" class="cc-btn cc-btn-small cc-btn-ghost" onClick={() => props.onCopyHint(hint, item.taskId)}>

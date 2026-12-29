@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-29
+
+Verification accuracy, write-audit durability, Control Center live-cockpit alignment, and rule/skill/MCP schema alignment (`1,719/1,719` tests across `132` suites, `agy 1.6.5`, `OpenCode v2.6.7`).
+
+### Fixed
+
+- **Verification accuracy (`src/structured-verification.ts`, `src/structured-verification-helpers.ts`, `src/structured.ts`, `src/runner/verification-repair.ts`, `src/runner/resume-helpers.ts`):** Scoped supersession by runner and accounted for strictness/option-carrier modifiers, identified truncated `>300`-char commands by full-command `commandHash` so identical-command recovery still works, pinned chained failures in repair turns, merged resume evidence by `commandHash`, and supported long-command RED→GREEN recovery through `passingFamilies`.
+- **Prose verification parsing (`src/structured-prose.ts`):** Made parsing O(N) and excluded HTTP status phrasing (`500 errors`) and repaired-count verbs (`removed`/`eliminated`/`cleared`) from failure counts.
+- **Write-audit & durability (`src/runner/persisted-record.ts`, `src/runner/resume-failure.ts`, `src/runner/session-resume.ts`, `src/run-log-lock.ts`, `src/run-log-validation.ts`, `src/run-log-compact.ts`, `src/runner/worktree-integrate.ts`):** Kept `auditIncomplete` sticky and persisted non-violating audit-timeout uncertainty across clean and failed resumes, refreshed the persisted worktree `integrationState` after `aom_integrate_worktree`, and retained a top-level `contract: { ok }` through hot→cold compaction.
+- **Control Center live-cockpit alignment (`src/control-center/*`):** Hydrated cold `/api/model` catalogs via `/api/provider` in `NativeSessionResolver.listModels()` with a 3 s `DOCTOR_WARMING_TTL_MS`; showed a `dataOmitted: true` 32 KB message in `ContractSummary` instead of `null`; elevated `contract.ok === false` to Attention; added copyable `aom_integrate_worktree({ taskId, dryRun: true })` / `aom_task_status` hints in TaskDetail and Recovery; exposed `maxVerificationRepairTurns` under `System → Runtime Policy`; and corrected catalog readiness (`modelCount > 0`) and `hasWorktree` tab visibility.
+
+### Security
+
+- **Verification anti-gaming (`src/structured-verification.ts`, `src/structured-verification-helpers.ts`):** Classified the full command before truncation; commands that verify nothing are marked `truncatedFamily: "other"`, so a late `|| true` or a different target cannot earn verification credit.
+
+### Changed
+
+- **Rules, skills & MCP schema alignment (`rules/AGENTS.md`, `skills/agy-opencode-maestro/SKILL.md`, `src/mcp/server.ts`, `src/mcp/task-tools.ts`, `src/roles/instructions.ts`, `worker-skills/*`):** Aligned `useWorktree: true` vs. disjoint `writeScope` guidance, `review_findings` JSON severity enum guidance, the `aom_steer_task` liveness/stall watchdog schema and `writeScope` preservation, the `writer` `.md`/`.mdx`/`.txt` boundary reminder, `attachments[]` / `gitDiffScope` activation cues, and the `contract.ok === false` acceptance gate, trimming `SKILL.md` to `22,246` of its `24,000`-byte budget.
+
 ## [0.5.9] - 2026-12-28
 
 Zero-friction activation of Maestro's isolated worktree integration, single-call async multi-wave DAGs, automatic collaboration group memory, and expanded `investigation_report` retention (`1,256/1,256` tests across `128` suites, `18` `aom_*` MCP tools).
@@ -542,7 +561,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.9...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.10...HEAD
+[0.5.10]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.9...v0.5.10
 [0.5.9]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.6...v0.5.7

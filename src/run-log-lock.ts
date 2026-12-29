@@ -111,6 +111,8 @@ export interface PersistedTaskRecord extends PersistedLineageFields {
   warnings?: string[];
   structured?: StructuredTaskOutput;
   verification?: PersistedVerificationSummary;
+  contract?: { ok: boolean };
+  integrationState?: string;
   sourceRevision?: string;
   fileFingerprints?: Record<string, string>;
   executionStartedAt?: number;

@@ -17,6 +17,21 @@ export type TaskResultWithExtensions = TaskResult & {
 
 export interface PendingTaskEvidence {
   tokens: TokenUsage; costUsd: number; filesChanged: string[]; summary: string; boundaryViolation?: boolean;
+  auditIncomplete?: boolean;
+  auditUncertain?: boolean;
+}
+
+export const AUDIT_ERROR_MARKER = "BOUNDARY AUDIT ERROR:";
+/** Puts the audit-error warning first so warning caps and cold compaction cannot drop it. */
+export function leadWithAuditWarning(warnings: readonly string[], required = false): string[] {
+  const marked = warnings.find((w) => w.includes(AUDIT_ERROR_MARKER)) ??
+    (required ? `${AUDIT_ERROR_MARKER} prior session diff audit was incomplete.` : undefined);
+  return marked === undefined ? [...warnings] : [marked, ...warnings.filter((w) => w !== marked)];
+}
+/** Non-violating, and matched by the "file audit timed out" checks so it keeps carrying over. */
+export const AUDIT_UNCERTAIN_WARNING = "An earlier turn's file audit timed out; its file changes may be incompletely verified.";
+export function leadWithAuditUncertainty(warnings: readonly string[]): string[] {
+  return leadWithAuditWarning([AUDIT_UNCERTAIN_WARNING, ...warnings.filter((w) => w !== AUDIT_UNCERTAIN_WARNING)]);
 }
 const pendingTaskEvidenceByTask = new WeakMap<ManagedTask, PendingTaskEvidence>();
 export function setPendingTaskEvidence(managed: ManagedTask, evidence: PendingTaskEvidence): void {
@@ -24,6 +39,8 @@ export function setPendingTaskEvidence(managed: ManagedTask, evidence: PendingTa
     tokens: { ...evidence.tokens }, costUsd: evidence.costUsd,
     filesChanged: [...evidence.filesChanged], summary: evidence.summary,
     ...(evidence.boundaryViolation === true ? { boundaryViolation: true } : {}),
+    ...(evidence.auditIncomplete === true ? { auditIncomplete: true } : {}),
+    ...(evidence.auditUncertain === true ? { auditUncertain: true } : {}),
   });
 }
 export function clearPendingTaskEvidence(managed: ManagedTask): void {
@@ -45,8 +62,10 @@ function buildPersistedIdentity(managed: ManagedTask, result: TaskResult | undef
   };
 }
 
-function buildPersistedWorkspace(managed: ManagedTask) {
+function buildPersistedWorkspace(managed: ManagedTask, result: TaskResult | undefined) {
+  const integrationState = result?.worktreeStatus?.integrationState;
   return {
+    ...(integrationState ? { integrationState } : {}),
     ...(managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {}),
     ...(managed.worktreePath ? { worktreePath: managed.worktreePath } : {}),
     ...(managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {}),
@@ -134,8 +153,13 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
   const ext = resultExtensions(result);
   const attempts = ext?.attempts ?? managed.attempts;
   // An in-flight resume has no result yet; a crash must not lose the earlier turn's violation.
-  const pendingViolation = !result && pendingTaskEvidenceByTask.get(managed)?.boundaryViolation === true;
+  const pending = result ? undefined : pendingTaskEvidenceByTask.get(managed);
+  const pendingViolation = pending?.boundaryViolation === true || pending?.auditIncomplete === true;
+  const warnings = result ? leadWithAuditWarning(result.warnings ?? [])
+    : pending?.auditUncertain ? leadWithAuditUncertainty([]) : leadWithAuditWarning([], pending?.auditIncomplete);
+  const contractOk = result?.structured?.contract?.ok;
   return {
+    ...(typeof contractOk === "boolean" ? { contract: { ok: contractOk } } : {}),
     ...(pendingViolation ? { boundaryViolation: true, errorCategory: "boundary_violation" as const } : {}),
     ...(result?.routing ? { routing: result.routing } : {}),
     ...(managed.collaborationGroupId ?? result?.collaborationGroupId
@@ -152,7 +176,7 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
     ...(result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {}),
     ...(result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {}),
     ...(result?.truncated !== undefined ? { truncated: result.truncated } : {}),
-    ...(result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     ...(result?.structured ? { structured: boundStructured(result.structured) } : {}),
     ...(verification ? { verification } : {}),
     ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
@@ -172,7 +196,7 @@ export function buildPersistedRecord(
   ensureRequestedSkillsTracked(managed);
   return {
     ...buildPersistedIdentity(managed, result, lockRoot),
-    ...buildPersistedWorkspace(managed),
+    ...buildPersistedWorkspace(managed, result),
     ...buildPersistedOwnership(state, managed),
     ...buildPersistedExecution(managed, result),
     ...buildPersistedMetrics(state, managed, result),

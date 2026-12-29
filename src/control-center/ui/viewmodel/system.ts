@@ -73,12 +73,14 @@ export interface SystemRuntimePolicy {
   stallThresholdMs: number | null;
   batchDefaultTimeoutMs: number | null;
   waitDefaultTimeoutMs: number | null;
+  maxVerificationRepairTurns: number | null;
   diffMaxChars: number | null;
   maxRetainedRuns: number | null;
   maxConcurrencyLabel: string;
   stallThresholdLabel: string;
   batchDefaultTimeoutLabel: string;
   waitDefaultTimeoutLabel: string;
+  maxVerificationRepairTurnsLabel: string;
   diffMaxCharsLabel: string;
   maxRetainedRunsLabel: string;
 }
@@ -205,23 +207,26 @@ function toRuntimePolicy(config: unknown): SystemRuntimePolicy {
   const stallThresholdMs = pick("stallThresholdMs");
   const batchDefaultTimeoutMs = pick("batchDefaultTimeoutMs");
   const waitDefaultTimeoutMs = pick("waitDefaultTimeoutMs");
+  const maxVerificationRepairTurns = pick("maxVerificationRepairTurns");
   const diffMaxChars = pick("diffMaxChars");
   const maxRetainedRuns = pick("maxRetainedRuns");
   const countLabel = (value: number | null): string => (value === null ? "Not reported" : String(value));
   const durationLabel = (value: number | null): string => (value === null ? "Not reported" : formatDuration(value));
   const charsLabel = (value: number | null): string => (value === null ? "Not reported" : `${formatTokens(value)} chars`);
   return {
-    available: [maxConcurrency, stallThresholdMs, batchDefaultTimeoutMs, waitDefaultTimeoutMs, diffMaxChars, maxRetainedRuns].some((v) => v !== null),
+    available: [maxConcurrency, stallThresholdMs, batchDefaultTimeoutMs, waitDefaultTimeoutMs, maxVerificationRepairTurns, diffMaxChars, maxRetainedRuns].some((v) => v !== null),
     maxConcurrency,
     stallThresholdMs,
     batchDefaultTimeoutMs,
     waitDefaultTimeoutMs,
+    maxVerificationRepairTurns,
     diffMaxChars,
     maxRetainedRuns,
     maxConcurrencyLabel: countLabel(maxConcurrency),
     stallThresholdLabel: durationLabel(stallThresholdMs),
     batchDefaultTimeoutLabel: durationLabel(batchDefaultTimeoutMs),
     waitDefaultTimeoutLabel: durationLabel(waitDefaultTimeoutMs),
+    maxVerificationRepairTurnsLabel: countLabel(maxVerificationRepairTurns),
     diffMaxCharsLabel: charsLabel(diffMaxChars),
     maxRetainedRunsLabel: countLabel(maxRetainedRuns),
   };
@@ -316,7 +321,7 @@ export function buildSystemViewModel(
   const modelCatalogStale = doctorRec?.modelCatalogStale === true || doctorRec?.stale === true;
   const warmingUp = doctorRec?.warmingUp === true;
   const readinessState: SystemViewModel["modelCatalog"]["readinessState"] =
-    doctorRec === null ? "unknown" : warmingUp || models.length === 0 ? "warming" : modelCatalogStale ? "stale" : "ready";
+    doctorRec === null ? "unknown" : warmingUp || ((modelCount === null || modelCount === 0) && models.length === 0) ? "warming" : modelCatalogStale ? "stale" : "ready";
   const readiness =
     readinessState === "ready"
       ? "Ready"

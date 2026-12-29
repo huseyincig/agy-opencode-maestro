@@ -376,12 +376,31 @@ describe("config policy enforcement, workspace admission, model catalog & skill 
     const coder = buildRoleInstructions("coder", { outputFormat: "structured" });
     expect(coder).toMatch(/--noEmit/);
     expect(coder).toContain("boundary_violation");
+    const reviewWithContract = buildRoleInstructions("architect", {
+      outputFormat: "structured",
+      outputContract: {
+        type: "object",
+        required: ["findings"],
+        properties: { findings: { type: "array", items: { type: "object", properties: { severity: { type: "string", enum: ["critical", "high", "medium", "low", "info"] } } } } },
+      },
+    });
+    expect(reviewWithContract).not.toContain("important, minor");
+    expect(reviewWithContract).toContain("exact severity enum values declared by the schema");
     const agents = fs.readFileSync(path.resolve("rules/AGENTS.md"), "utf8");
     expect(agents).toContain("maxVerificationRepairTurns");
     expect(agents).toContain("verification_failed");
+    expect(agents).toContain("contract.ok === false");
+    expect(agents).toContain("gitDiffScope");
+    expect(agents).toContain("attachments[]");
+    expect(agents).toContain("preserves the original task's `writeScope`");
+    expect(agents).not.toContain("for parallel `coder`/`designer` waves");
     const skill = fs.readFileSync(path.resolve("skills/agy-opencode-maestro/SKILL.md"), "utf8");
     expect(Buffer.byteLength(skill, "utf8")).toBeLessThan(24_000);
     expect(skill).toContain("maxVerificationRepairTurns");
     expect(skill).toContain("verification_failed");
+    expect(skill).toContain("contract.ok === false");
+    expect(skill).toContain("worktree_removed");
+    expect(skill).toContain("dataOmitted: true");
+    expect(skill).toContain("dependencyWaitTimeoutMs");
   });
 });

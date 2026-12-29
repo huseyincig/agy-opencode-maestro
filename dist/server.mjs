@@ -31448,7 +31448,8 @@ var OPTIONAL_STRING_RECORD_KEYS = [
   "sourceRevision",
   "batchId",
   "batchItemId",
-  "rotationReason"
+  "rotationReason",
+  "integrationState"
 ];
 var OPTIONAL_EFFORT_RECORD_KEYS = ["resolvedEffort"];
 var OPTIONAL_NUMBER_RECORD_KEYS = ["updatedAt", "finishedAt", "ownerPid", "turnGeneration", "queueMs", "executionMs", "permissionRejectionCount", "executionStartedAt", "batchWave", "dependencyWaitMs"];
@@ -31468,7 +31469,11 @@ var OPTIONAL_STRING_ARRAY_RECORD_KEYS = [
 function hasRequiredTaskFields(record2) {
   return typeof record2.taskId === "string" && SAFE_TASK_ID_RE.test(record2.taskId) && typeof record2.role === "string" && record2.role.length > 0 && typeof record2.baseRole === "string" && record2.baseRole.length > 0 && typeof record2.cwd === "string" && typeof record2.modelUsed === "string" && typeof record2.status === "string" && TASK_STATUSES.has(record2.status) && isFiniteNumber(record2.startedAt) && isFiniteNumber(record2.durationMs) && isFiniteNumber(record2.toolCount) && isTokenUsage(record2.tokens) && isFiniteNumber(record2.costUsd) && isStringArray(record2.filesChanged) && typeof record2.summaryExcerpt === "string" && typeof record2.logPath === "string";
 }
+function isContractSummary(value) {
+  return Boolean(value) && typeof value === "object" && typeof value.ok === "boolean";
+}
 function hasValidOptionalTaskFields(record2) {
+  if (record2.contract !== void 0 && !isContractSummary(record2.contract)) return false;
   if (!OPTIONAL_NUMBER_RECORD_KEYS.every((k) => record2[k] === void 0 || isFiniteNumber(record2[k]))) return false;
   if (!OPTIONAL_STRING_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "string")) return false;
   if (!OPTIONAL_BOOL_RECORD_KEYS.every((k) => record2[k] === void 0 || typeof record2[k] === "boolean")) return false;
@@ -43163,8 +43168,10 @@ function compactLedgerRecord(record2) {
   const dependsOnTaskIds = boundIds(record2.dependsOnTaskIds, 10);
   const handoffFromTaskIds = boundIds(record2.handoffFromTaskIds, 10);
   const previousSessionIds = boundIds(record2.previousSessionIds, 10);
+  const contractOk = record2.contract?.ok ?? record2.structured?.contract?.ok;
   return {
     ...rest,
+    ...typeof contractOk === "boolean" ? { contract: { ok: contractOk } } : {},
     ...dependsOnTaskIds ? { dependsOnTaskIds } : {},
     ...handoffFromTaskIds ? { handoffFromTaskIds } : {},
     ...previousSessionIds ? { previousSessionIds } : {},
@@ -44463,7 +44470,7 @@ function buildRoleInstructions(role, options) {
   }
   if (reviewRole) {
     parts.push(
-      contractActive ? "Place actual findings inside the outputContract JSON fields permitted by the schema, using severity labels such as critical, important, minor or info where allowed. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review." : "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
+      contractActive ? "Place actual findings inside the outputContract JSON fields permitted by the schema, strictly using the exact severity enum values declared by the schema (e.g., critical, high, medium, low, info when defined). Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review." : "For actual findings, use one severity-prefixed bullet per finding, such as `- [Critical] ...`, `- [Important] ...`, `- [Minor] ...` or `- [Info] ...`. Use these Maestro reporting labels based on actual impact; explain finer-grained severity or confidence in the finding when useful. Include decisive file:line or visual references where available. Do not invent findings for a design recommendation or a clean review."
     );
   }
   if (options.writeScope && options.writeScope.length > 0 && isWriteRole(role)) {
@@ -48165,112 +48172,73 @@ function ensureRequestedSkillsTracked(managed) {
 }
 
 // src/structured-verification.ts
-var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
-function isReadOnlyInspectionCommand(command) {
-  const trimmed = command.trim();
-  return !hasUnquotedShellControlOperators(trimmed) && READ_ONLY_INSPECTION_CMD_RE.test(trimmed);
-}
-var LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
-var PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
-var NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
-var NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
-var NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
+import { createHash } from "node:crypto";
+
+// src/structured-verification-helpers.ts
 var TEST_FILE_TOKEN_RE = /(?:^|\/)[^\s"'`]+\.(?:test|spec)\.[a-z0-9]+$/i;
 var GENERIC_FILE_TOKEN_RE = /^(?:\.\/)?[A-Za-z0-9_./-]+\.[a-z0-9]{1,8}$/i;
-var CLI_USAGE_OUTPUT_RE = /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
-var TEST_EXECUTION_OUTPUT_RE = /\b(?:FAIL|FAILED|PASS|AssertionError|Tests\s+\d|Test Files\s+\d|passed|failed|failing|not ok)\b|#\s*(?:fail|pass)\s+\d+|[✓×❯]/;
-var NOOP_LONG_FLAGS = /* @__PURE__ */ new Set([
-  "--version",
-  "--help",
-  "--list",
-  "--list-tests",
-  "--listtests",
-  "--collect-only",
-  "--co",
-  "--show-config",
-  "--showconfig"
-]);
-var SHORT_VERSION_FLAG_TOOLS = /* @__PURE__ */ new Set([
-  "tsc",
-  "vue-tsc",
-  "eslint",
-  "jest",
-  "vitest",
-  "oxlint",
-  "biome",
-  "prettier",
-  "node",
-  "pkg:test",
-  "pkg:typecheck",
-  "pkg:lint",
-  "pkg:format:check",
-  "pkg:check",
-  "pkg:build"
-]);
-var PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
-var PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
-var PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
-var UNSUPPORTED_LINT_OUTPUT_RE = /No parser could be inferred|Unsupported file|No files matching/i;
-var FLAGS_WITH_VALUE = /* @__PURE__ */ new Set([
-  "--test-name-pattern",
-  "--test-reporter",
-  "--test-reporter-destination",
-  "--import",
-  "--require",
-  "--loader",
-  "--conditions",
-  "--tsconfig",
-  "--project",
-  "-t",
-  "-g",
-  "-k",
-  "-p",
-  "-c",
-  "--config",
-  "--reporter",
-  "--filter",
-  "--grep",
-  "-m",
-  "--testNamePattern"
-]);
-var TEST_FILTER_FLAGS = /* @__PURE__ */ new Set([
-  "--test-name-pattern",
-  "-t",
-  "-g",
-  "-k",
-  "--grep",
-  "--filter",
-  "-m",
-  "--testNamePattern"
-]);
-var PROJECT_FLAGS = /* @__PURE__ */ new Set(["-p", "--project", "--tsconfig", "-c", "--config"]);
-function stripEnvPrefix(cmd) {
-  return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
+var flagSet = (flags) => new Set(flags.split(" "));
+var NOOP_LONG_FLAGS = flagSet("--version --help --list --list-tests --listtests --collect-only --co --show-config --showconfig");
+var SHORT_VERSION_FLAG_TOOLS = flagSet(
+  "tsc vue-tsc eslint jest vitest oxlint biome prettier node pkg:test pkg:typecheck pkg:lint pkg:format:check pkg:check pkg:build"
+);
+var FLAGS_WITH_VALUE = flagSet(
+  "--test-name-pattern --test-reporter --test-reporter-destination --import --require --loader --conditions --tsconfig --project -t -g -k -p -c --config --reporter --filter --grep -m --testnamepattern --exclude --ignore --ignore-glob --deselect --testpathignorepatterns --testpathpattern --testpathpatterns --test-skip-pattern --shard --root --dir -run -skip -count -timeout --timeout --testtimeout --maxworkers --max-workers --pool --environment --tb -n --selectprojects --rootdir --prefix --outputfile --durations --maxfail --retries --retry --workers --reporters --logger --verbosity --test-concurrency --test-timeout --hooktimeout --test-threads --cov-report -R -W -r -coverprofile -parallel -shuffle -cpu -coverpkg -covermode -vet"
+);
+var OPTIONAL_VALUE_FLAGS = flagSet("--bail --pretty --incremental --jobs -j -w");
+var LINT_VALUE_FLAGS = flagSet(
+  "--max-warnings --format -f --output-file --output-format -o --cache-location --cache-strategy --ignore-pattern --ignore-path --rule --select --extend-select --extend-ignore -D -A"
+);
+var PROJECT_FLAGS = flagSet("-p --project --tsconfig -c --config");
+var SCOPE_FLAGS = flagSet("--root --rootdir --dir --project --prefix --config -c -p");
+var NON_PROJECT_P_TOOLS = flagSet("pytest unittest go-test cargo-test");
+var REPORTING = "--silent --verbose --color --no-color --reporter";
+var JS_HARMLESS = `${REPORTING} --run --coverage --no-coverage --bail --pool --workers --maxworkers --no-file-parallelism --outputfile --no-cache --testtimeout`;
+var JEST_HARMLESS = `${JS_HARMLESS} --colors --runinband -i -w --ci --json --reporters --forceexit --detectopenhandles`;
+var HARMLESS_TEST_FLAGS = {
+  vitest: flagSet(`${JS_HARMLESS} --minworkers --hooktimeout --logheapusage --no-watch`),
+  jest: flagSet(JEST_HARMLESS),
+  mocha: flagSet(`${REPORTING} --colors --recursive --bail -b -R --exit --timeout --jobs --parallel --require -r`),
+  pytest: flagSet(`${REPORTING} --quiet --exitfirst --tb --no-header --durations --maxfail --showlocals --cov --cov-report --no-cov --cache-clear --disable-warnings --strict-markers -W -r -n`),
+  unittest: flagSet("-v -q -b -f --verbose --quiet --buffer --failfast --locals"),
+  phpunit: flagSet("--colors --verbose -v --testdox --no-coverage --stop-on-failure"),
+  playwright: flagSet("--reporter --workers --retries --quiet --trace --forbid-only --fully-parallel"),
+  "go-test": flagSet("-v -race -count -timeout -cover -coverprofile -coverpkg -covermode -failfast -shuffle -parallel -p -json -vet -x -cpu"),
+  "cargo-test": flagSet("-q --quiet -v --verbose --color --nocapture --no-fail-fast --test-threads --locked --offline --frozen --workspace --all"),
+  "dotnet-test": flagSet("--nologo --verbosity -v --no-restore --logger"),
+  "swift-test": flagSet("-v --verbose --parallel"),
+  "make-test": flagSet("-s --silent -j --jobs"),
+  node: flagSet("--test --test-reporter --test-reporter-destination --import --require --loader --conditions --test-concurrency --test-timeout --test-force-exit --no-warnings --enable-source-maps --experimental-strip-types")
+};
+var PKG_HARMLESS = flagSet(`${JEST_HARMLESS} --recursive --tb --no-header --durations -q -s`);
+var HARMLESS_LINT_FLAGS = flagSet(
+  "--noemit --pretty --incremental --max-warnings --format -f --output-format --output-file -o --color --no-color --colors --quiet --verbose --silent --cache --cache-location --cache-strategy --check --write --fix -w --list-different -l --strict --report-unused-disable-directives --error-on-unmatched-pattern --stats --all-targets --all-features --workspace --all --show-error-codes --fail-on-warnings --recursive -D -W"
+);
+var LINT_SUBCOMMANDS = {
+  ruff: ["check", "format"],
+  biome: ["check", "lint", "ci", "format"],
+  "golangci-lint": ["run"]
+};
+var STRICTNESS_FLAGS = flagSet(
+  "-D --max-warnings --strict --fail-on-warnings -race --workspace --all --all-targets --all-features -W --strict-markers --forbid-only --report-unused-disable-directives --error-on-unmatched-pattern --coverage --cov"
+);
+var OPTION_CARRIER_VARS = flagSet(
+  "PYTEST_ADDOPTS GOFLAGS NODE_OPTIONS VITEST_OPTS JEST_OPTS MOCHA_OPTS RUSTFLAGS CARGO_BUILD_TARGET PLAYWRIGHT_ARGS TS_NODE_COMPILER_OPTIONS"
+);
+var ENV_ASSIGNMENT_RE = /([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S*)/g;
+function optionCarrierModifiers(envPrefix) {
+  return Array.from(envPrefix.matchAll(ENV_ASSIGNMENT_RE)).filter(([, name, value]) => (OPTION_CARRIER_VARS.has(name) || /^npm_config_/i.test(name)) && unquoteShellToken(value) !== "").map(([, name, value]) => `env:${name}=${value}`);
 }
-function hasUnquotedShellControlOperators(command) {
-  let quote = "";
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i] ?? "";
-    if (quote) {
-      if (ch === "\\" && quote === '"') {
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = "";
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (ch === "\\") {
-      i++;
-      continue;
-    }
-    if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
-    if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
-  }
-  return false;
+function strictnessModifiers(flags) {
+  return uniqueSorted(flags.filter((f) => STRICTNESS_FLAGS.has(f.name)).map((f) => {
+    const name = f.name === "--all" ? "--workspace" : f.name;
+    return f.value === void 0 ? name : `${name}=${f.value}`;
+  }));
+}
+var modifierSuffix = (modifiers) => modifiers.length > 0 ? `:mods:${modifiers.join(",")}` : "";
+function flagName(token) {
+  const flag = token.includes("=") ? token.slice(0, token.indexOf("=")) : token;
+  return flag.startsWith("--") ? flag.toLowerCase() : flag;
 }
 function unquoteShellToken(token) {
   let out = "";
@@ -48303,85 +48271,106 @@ function isNoopFlagToken(token, tool = "") {
   const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;
   if (flag === "-V" || flag === "-h") return true;
   if (flag.startsWith("--") && NOOP_LONG_FLAGS.has(flag.toLowerCase())) return true;
-  if (tool === "go-test" && flag === "-list") return true;
+  if (tool === "go-test" && (flag === "-list" || flag === "-c")) return true;
+  if (tool === "cargo-test" && flag === "--no-run") return true;
   return flag === "-v" && (SHORT_VERSION_FLAG_TOOLS.has(tool) || /^pkg:(?:test|typecheck|lint|build):/.test(tool));
 }
-function hasTestFilterFlag(tokens) {
-  return tokens.some((raw) => {
-    const tok = unquoteShellToken(raw);
-    const flag = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
-    return TEST_FILTER_FLAGS.has(flag);
-  });
-}
-function extractProjectScope(tokens) {
+var normalizeFileToken = (file2) => file2.replace(/\\/g, "/").replace(/^\.\//, "");
+var normalizeScopeValue = (value) => normalizeFileToken(value).replace(/\/+$/, "");
+var isFileToken = (tok) => TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || tok.includes("/") && !tok.startsWith("http");
+var uniqueSorted = (values) => Array.from(new Set(values)).sort();
+function scanArgs(tokens, extraValueFlags) {
+  const positionals = [];
+  const flags = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    if (PROJECT_FLAGS.has(tok) && i + 1 < tokens.length) return tokens[i + 1].replace(/^\.\//, "");
-    const eqIdx = tok.indexOf("=");
-    if (eqIdx > 0 && PROJECT_FLAGS.has(tok.slice(0, eqIdx))) return tok.slice(eqIdx + 1).replace(/^\.\//, "");
-  }
-  return void 0;
-}
-function normalizeFileToken(file2) {
-  return file2.replace(/\\/g, "/").replace(/^\.\//, "");
-}
-function escapeRegexText(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function outputMentionsFile(file2, excerpt) {
-  const normalized = normalizeFileToken(file2);
-  const basename = normalized.split("/").pop() ?? normalized;
-  const haystack = excerpt.replace(/\\/g, "/");
-  for (const candidate of /* @__PURE__ */ new Set([normalized, basename])) {
-    if (!candidate) continue;
-    const re = new RegExp(`(?:^|[^A-Za-z0-9_.-])${escapeRegexText(candidate)}(?:$|[^A-Za-z0-9_.-])`, "i");
-    if (re.test(haystack)) return true;
-  }
-  return false;
-}
-function commandOutputExcerpt(cmd) {
-  return cmd.outputExcerpt ?? "";
-}
-function extractTargetFiles(tokens) {
-  const files = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (FLAGS_WITH_VALUE.has(tok)) {
-      i++;
+    if (tok === "" || tok === "--") continue;
+    if (!tok.startsWith("-")) {
+      positionals.push(tok);
       continue;
     }
-    if (tok.startsWith("-")) continue;
-    if (TEST_FILE_TOKEN_RE.test(tok) || GENERIC_FILE_TOKEN_RE.test(tok) || tok.includes("/") && !tok.startsWith("http")) {
-      files.push(normalizeFileToken(tok));
-    }
+    const name = flagName(tok);
+    const eq = tok.indexOf("=");
+    const takesValue = FLAGS_WITH_VALUE.has(name) || extraValueFlags?.has(name) === true || OPTIONAL_VALUE_FLAGS.has(name) && /^(?:\d+|true|false)$/.test(tokens[i + 1] ?? "");
+    const value = eq >= 0 ? tok.slice(eq + 1) : takesValue ? tokens[++i] : void 0;
+    flags.push({ name, value });
   }
-  return Array.from(new Set(files)).sort();
+  return { positionals, flags };
 }
-function buildTestTarget(clean, tokens, tool = "") {
-  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-  const files = extractTargetFiles(tokens);
-  const filtered = hasTestFilterFlag(tokens);
-  if (filtered) {
-    return {
-      key: `verify:test:filtered:${clean}`,
-      family: "test",
-      isSuite: false,
-      ...files.length > 0 ? { files } : {}
-    };
+var isRelaxingFlag = ({ name, value }) => name === "--no-cov" || name === "--no-coverage" || name === "-vet" && value === "off";
+function isHarmlessTestFlag(tool, { name, value }) {
+  if (name === "--watch" || name === "--watchall") return value === "false";
+  if (tool === "pytest") {
+    if (/^-(?:[vqsxl]+|r[A-Za-z]+)$/.test(name)) return true;
+    if (name === "-p") return value === "no:cacheprovider";
   }
-  return files.length > 0 ? { key: `verify:test:files:${files.join(",")}`, family: "test", files } : { key: "verify:test:suite", family: "test", isSuite: true };
+  return (HARMLESS_TEST_FLAGS[tool] ?? PKG_HARMLESS).has(name);
+}
+function buildTestTarget(clean, tokens, tool, subcommands = []) {
+  if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
+  const { positionals, flags } = scanArgs(tokens);
+  if (subcommands.includes(positionals[0] ?? "")) positionals.shift();
+  const isScope = (name) => SCOPE_FLAGS.has(name) && !(name === "-p" && NON_PROJECT_P_TOOLS.has(tool));
+  const isGo = tool === "go-test";
+  if (isGo && flags.some((f) => f.name === "-count" && !/^[1-9]\d*$/.test(f.value ?? ""))) return { key: clean, family: "other" };
+  if (isGo && positionals.length === 0) positionals.push(".");
+  const opaque = !positionals.every((p) => isFileToken(p) || isGo && p === ".");
+  const filtered = opaque || flags.some((f) => isRelaxingFlag(f) || !isScope(f.name) && !isHarmlessTestFlag(tool, f));
+  let files = opaque ? [] : uniqueSorted(positionals.map(normalizeFileToken));
+  if (isGo && !filtered && files.length === 1 && files[0] === "...") files = [];
+  const scope = uniqueSorted(flags.filter((f) => isScope(f.name)).map((f) => {
+    const name = f.name === "-p" ? "--project" : f.name === "-c" ? "--config" : f.name;
+    return `${name}=${normalizeScopeValue(f.value ?? "")}`;
+  })).join(",");
+  const key = `verify:test:${tool}:` + (filtered ? `filtered:${clean}` : files.length > 0 ? `files:${files.join(",")}` : "suite");
+  const isSuite = filtered || (files.length > 0 ? isGo : scope !== "") ? false : files.length === 0 ? true : void 0;
+  const modifiers = strictnessModifiers(flags);
+  return {
+    family: "test",
+    tool,
+    key: `${key}${scope ? `:scope:${scope}` : ""}${modifierSuffix(modifiers)}`,
+    ...modifiers.length > 0 ? { modifiers } : {},
+    ...isSuite !== void 0 ? { isSuite } : {},
+    ...files.length > 0 ? { files } : {},
+    ...scope ? { workspace: scope } : {},
+    ...flags.some((f) => f.name === "--recursive") ? { recursive: true } : {}
+  };
 }
 function buildScopedToolTarget(clean, family, tool, tokens) {
   if (tokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-  const project = extractProjectScope(tokens);
-  const files = extractTargetFiles(tokens);
+  const args = tool === "prettier" ? tokens.map((tok) => tok === "-c" ? "--check" : tok) : tokens;
+  const { positionals, flags } = scanArgs(args, LINT_VALUE_FLAGS);
+  let identity = tool;
+  if (LINT_SUBCOMMANDS[tool]?.includes(positionals[0] ?? "")) {
+    const subcommand = positionals.shift();
+    if (subcommand === "format" || tool === "biome" && subcommand !== "check") identity = `${tool}-${subcommand}`;
+  }
+  if (tool === "prettier") {
+    const has = (...names) => flags.some((f) => names.includes(f.name));
+    if (has("--write", "-w")) identity = "prettier-write";
+    else if (!has("--check", "--list-different", "-l")) return { key: clean, family: "other" };
+  }
+  const isProject = (f) => PROJECT_FLAGS.has(f.name) && f.value !== void 0;
+  const narrowed = flags.some((f) => !isProject(f) && !HARMLESS_LINT_FLAGS.has(f.name) && !((f.name === "--watch" || f.name === "--watchall") && f.value === "false"));
+  if (narrowed) return { key: `verify:${family}:filtered:${clean}`, family, tool: identity, isSuite: false };
+  const isGoVet = tool === "go-vet";
+  if (isGoVet && positionals.length === 0) positionals.push(".");
+  const paths = uniqueSorted(positionals.map((p) => normalizeScopeValue(p) || "."));
+  const wholeTree = isGoVet ? paths.length === 1 && paths[0] === "..." : paths.includes(".");
+  const files = wholeTree ? [] : paths;
+  const project = uniqueSorted(flags.filter(isProject).map((f) => normalizeFileToken(f.value))).join(",");
+  const prefix = `verify:${family}:${identity}`;
+  const modifiers = strictnessModifiers(flags);
+  const base = { family, tool: identity, ...modifiers.length > 0 ? { modifiers } : {} };
+  const mods = modifierSuffix(modifiers);
   if (project) {
-    return { key: `verify:${family}:${tool}:project:${project}`, family, tool, isSuite: false };
+    const suffix = files.length > 0 ? `:files:${files.join(",")}` : "";
+    return { ...base, key: `${prefix}:project:${project}${suffix}${mods}`, isSuite: false };
   }
   if (files.length > 0) {
-    return { key: `verify:${family}:${tool}:files:${files.join(",")}`, family, tool, files, isSuite: false };
+    return { ...base, key: `${prefix}:files:${files.join(",")}${mods}`, files, isSuite: false };
   }
-  return { key: `verify:${family}:${tool}:suite`, family, tool, isSuite: true };
+  return { ...base, key: `${prefix}:suite${mods}`, isSuite: true };
 }
 function splitWorkspaceSelectors(tokens) {
   const rest = [];
@@ -48396,13 +48385,88 @@ function splitWorkspaceSelectors(tokens) {
       selected.add("*");
       continue;
     }
-    const match = tok.match(/^(?:-w|--workspace)(?:=(.*))?$/);
+    const match = tok.match(/^(-w|--workspace|--prefix)(?:=(.*))?$/);
     const next = tokens[i + 1];
-    const value = match && (match[1] ?? (next && !next.startsWith("-") ? tokens[++i] : void 0));
-    if (value) selected.add(normalizeFileToken(value).replace(/\/+$/, ""));
+    const value = match && (match[2] ?? (next && !next.startsWith("-") ? tokens[++i] : void 0));
+    if (value) selected.add(`${match[1] === "--prefix" ? "prefix=" : ""}${normalizeScopeValue(value)}`);
     else rest.push(tok);
   }
   return { rest, ...selected.size > 0 ? { workspace: Array.from(selected).sort().join(",") } : {} };
+}
+
+// src/structured-verification.ts
+var MAX_COMMAND_LENGTH = 300;
+var READ_ONLY_INSPECTION_CMD_RE = /^(?:rg\b|git\s+(?:status|diff|log|show|branch)\b|wc\s+-l\b)/i;
+function isReadOnlyInspectionCommand(command) {
+  const trimmed = command.trim();
+  return !hasUnquotedShellControlOperators(trimmed) && READ_ONLY_INSPECTION_CMD_RE.test(trimmed);
+}
+var LEADING_ENV_RE = /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|(?:[^\s;&|<>$`"'()]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})*)\s+)+/;
+var PKG_MGR_RUN_RE = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([a-z0-9:_-]+)/i;
+var NPX_OR_LOCAL_BIN_RE = /^(?:npx\s+|\.?\/?node_modules\/\.bin\/)?([a-z0-9_-]+)/i;
+var NODE_TEST_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--test(?:\s|$)/;
+var NODE_CHECK_RE = /^(?:\/usr(?:\/local)?\/bin\/)?node\b.*\s--check(?:\s|$)/;
+var PYTHON_MODULE_TEST_RE = /^(?:\S*\/)?python3?(?: -[BuEIs])* -m (pytest|unittest)(?= |$)/i;
+var CLI_USAGE_OUTPUT_RE = /(?:unknown\s+(?:compiler\s+)?option|unrecognized\s+(?:option|flag|arguments?)|unexpected\s+argument|invalid\s+(?:option|flag)|bad\s+option|flag\s+provided\s+but\s+not\s+defined|either\s+--test\s+or\s+--eval|unknown\s+argument)/i;
+var TEST_EXECUTION_OUTPUT_RE = /\b(?:FAIL|FAILED|PASS|AssertionError|Tests\s+\d|Test Files\s+\d|passed|failed|failing|not ok)\b|#\s*(?:fail|pass)\s+\d+|[✓×❯]/;
+var PYTHON_UNITTEST_CMD_RE = /^(?:\S*\/)?python3?\b[^\n]*\s-m\s+unittest\b/i;
+var PYTHON_NO_TESTS_RAN_RE = /NO TESTS RAN|Ran 0 tests/i;
+var PYTHON_TEST_FILE_RE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/i;
+var UNSUPPORTED_LINT_OUTPUT_RE = /No parser could be inferred|Unsupported file|No files matching/i;
+var RECURSIVE_RUNNERS = /* @__PURE__ */ new Set(["vitest", "jest", "pytest"]);
+var GENERIC_RUNNER = "pkg:test";
+var JS_RUNNERS = /* @__PURE__ */ new Set(["vitest", "jest", "mocha", "node"]);
+var HARMLESS_BUILD_TOKENS = /* @__PURE__ */ new Set(["--", "--silent", "--quiet", "--verbose", "--color", "--no-color"]);
+var SUBCOMMAND_RUNNERS = [
+  [/^(?:npx\s+)?playwright\s+test\b/, "playwright"],
+  [/^go\s+test\b/, "go-test"],
+  [/^cargo\s+test\b/, "cargo-test"],
+  [/^dotnet\s+test\b/, "dotnet-test"],
+  [/^swift\s+test\b/, "swift-test"],
+  [/^make\s+test\b/, "make-test"]
+];
+function stripEnvPrefix(cmd) {
+  return cmd.trim().replace(/\s+/g, " ").replace(LEADING_ENV_RE, "").trim();
+}
+function hasUnquotedShellControlOperators(command) {
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote) {
+      if (ch === "\\" && quote === '"') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
+    if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
+  }
+  return false;
+}
+var escapeRegexText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function outputMentionsFile(file2, excerpt) {
+  const normalized = normalizeFileToken(file2);
+  const basename = normalized.split("/").pop() ?? normalized;
+  const haystack = excerpt.replace(/\\/g, "/");
+  for (const candidate of /* @__PURE__ */ new Set([normalized, basename])) {
+    if (!candidate) continue;
+    const re = new RegExp(`(?:^|[^A-Za-z0-9_.-])${escapeRegexText(candidate)}(?:$|[^A-Za-z0-9_.-])`, "i");
+    if (re.test(haystack)) return true;
+  }
+  return false;
+}
+function commandOutputExcerpt(cmd) {
+  return cmd.outputExcerpt ?? "";
 }
 function buildPackageScriptTarget(clean, script, extraTokens) {
   const tool = `pkg:${script}`;
@@ -48415,11 +48479,57 @@ function buildPackageScriptTarget(clean, script, extraTokens) {
   const isBuild = script === "build" || script.startsWith("build:");
   if (isBuild || script.startsWith("test:")) {
     if (extraTokens.some((tok) => isNoopFlagToken(tok, tool))) return { key: clean, family: "other" };
-    return isBuild ? { key: `verify:build:${tool}`, family: "build", tool, isSuite: true } : { key: `verify:test:script:${script}`, family: "test", isSuite: false };
+    if (isBuild) {
+      return extraTokens.every((tok) => HARMLESS_BUILD_TOKENS.has(tok)) ? { key: `verify:build:${tool}`, family: "build", tool, isSuite: true } : { key: `verify:build:filtered:${clean}`, family: "build", tool, isSuite: false };
+    }
+    const args = buildTestTarget(clean, extraTokens, tool, ["run", "watch"]);
+    if (args.key.startsWith(`verify:test:${tool}:filtered:`) || args.workspace !== void 0) {
+      return { key: `verify:test:${tool}:filtered:${clean}`, family: "test", tool, isSuite: false };
+    }
+    if (args.files) {
+      return { key: `verify:test:script:${script}:files:${args.files.join(",")}`, family: "test", tool, files: args.files };
+    }
+    return { key: `verify:test:script:${script}`, family: "test", tool, isSuite: true };
   }
-  return script === "test" ? buildTestTarget(clean, extraTokens, tool) : void 0;
+  return script === "test" ? buildTestTarget(clean, extraTokens, GENERIC_RUNNER, ["run", "watch"]) : void 0;
 }
 function canonicalVerificationTarget(rawCommand) {
+  const target = classifyCommand(rawCommand);
+  const normalized = rawCommand.trim().replace(/\s+/g, " ");
+  const carriers = optionCarrierModifiers(normalized.match(LEADING_ENV_RE)?.[0] ?? "");
+  if (carriers.length === 0) return target;
+  if (target.family === "other") return { key: normalized, family: "other" };
+  return {
+    key: `verify:${target.family}:filtered:${normalized}`,
+    family: target.family,
+    isSuite: false,
+    ...target.tool ? { tool: target.tool } : {},
+    ...target.workspace !== void 0 ? { workspace: target.workspace } : {},
+    modifiers: [...target.modifiers ?? [], ...carriers]
+  };
+}
+function recordedCommand(rawCommand) {
+  const command = redactExcerpt(rawCommand, MAX_COMMAND_LENGTH);
+  if (rawCommand.length <= MAX_COMMAND_LENGTH && redactText(rawCommand).length <= MAX_COMMAND_LENGTH) return { command };
+  if (isReadOnlyInspectionCommand(rawCommand)) return { command };
+  const full = canonicalVerificationTarget(rawCommand);
+  if (full.family !== "other" && full.key === canonicalVerificationTarget(command).key) return { command };
+  const commandHash = createHash("sha256").update(rawCommand.trim().replace(/\s+/g, " ")).digest("hex").slice(0, 16);
+  if (full.family === "other") return { command, commandTruncated: true, commandHash, truncatedFamily: "other" };
+  const suiteCoverable = full.family === "test" && full.tool !== GENERIC_RUNNER && full.files !== void 0 && full.modifiers === void 0 && full.workspace === void 0;
+  return { command, commandTruncated: true, commandHash, ...suiteCoverable ? { truncatedTool: full.tool } : {} };
+}
+var isTruncated = (cmd) => cmd.commandTruncated === true;
+var hashOf = (cmd) => cmd.commandHash;
+function recordedTarget(cmd) {
+  if (!isTruncated(cmd)) return canonicalVerificationTarget(cmd.command);
+  const { commandHash, truncatedTool, truncatedFamily } = cmd;
+  if (!commandHash) return { key: `truncated:${cmd.command}`, family: "other" };
+  if (truncatedFamily === "other") return { key: `truncated:hash:${commandHash}`, family: "other" };
+  const { family } = canonicalVerificationTarget(cmd.command);
+  return { key: `truncated:hash:${commandHash}`, family, ...truncatedTool ? { tool: truncatedTool } : {} };
+}
+function classifyCommand(rawCommand) {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
   const tokens = clean.split(" ").map(unquoteShellToken);
@@ -48429,11 +48539,16 @@ function canonicalVerificationTarget(rawCommand) {
     const { rest, workspace } = splitWorkspaceSelectors(tokens.slice(tokens[1] === "run" ? 3 : 2));
     const target = buildPackageScriptTarget(clean, pkg[1], rest);
     if (target) {
-      return workspace && target.family !== "other" ? { ...target, key: `${target.key}:ws:${workspace}`, workspace } : target;
+      return workspace && target.family !== "other" ? { ...target, key: `${target.key}:ws:${workspace}`, workspace: [workspace, target.workspace].filter(Boolean).join("|") } : target;
     }
   }
   if (NODE_TEST_RE.test(clean)) return buildTestTarget(clean, tokens.slice(1), "node");
   if (NODE_CHECK_RE.test(clean)) return buildScopedToolTarget(clean, "typecheck", "node-check", tokens.slice(1));
+  const python = clean.match(PYTHON_MODULE_TEST_RE);
+  if (python) {
+    const module = python[1].toLowerCase();
+    return buildTestTarget(clean, tokens.slice(python[0].split(" ").length), module, module === "unittest" ? ["discover"] : []);
+  }
   const binMatch = lower.match(NPX_OR_LOCAL_BIN_RE);
   const bin = binMatch?.[1] ?? "";
   const argStart = lower.startsWith("npx ") ? 2 : 1;
@@ -48454,9 +48569,11 @@ function canonicalVerificationTarget(rawCommand) {
     if (tokens.slice(2).some((tok) => isNoopFlagToken(tok, buildTool))) return { key: clean, family: "other" };
     return { key: `verify:build:${clean}`, family: "build", isSuite: true };
   }
-  if (["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) || /^(?:(?:npx\s+)?playwright\s+test|go\s+test|cargo\s+test|dotnet\s+test|swift\s+test|make\s+test|python3?\s+-m\s+(?:pytest|unittest)|uv\s+run\s+pytest)\b/.test(lower)) {
-    const testTool = ["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin) ? bin : /\bgo\s+test\b/.test(lower) ? "go-test" : "test";
-    return buildTestTarget(clean, tokens.slice(argStart), testTool);
+  if (/^uv\s+run\s+pytest\b/.test(lower)) return buildTestTarget(clean, tokens.slice(3), "pytest");
+  const runner = SUBCOMMAND_RUNNERS.find(([re]) => re.test(lower))?.[1];
+  if (runner) return buildTestTarget(clean, tokens.slice(argStart), runner, ["test"]);
+  if (["vitest", "jest", "mocha", "pytest", "phpunit"].includes(bin)) {
+    return buildTestTarget(clean, tokens.slice(argStart), bin, bin === "vitest" ? ["run", "watch"] : []);
   }
   return { key: clean, family: "other" };
 }
@@ -48466,7 +48583,7 @@ function isCliUsageProbeFailure(cmd, target, passingFamilies) {
   if (TEST_EXECUTION_OUTPUT_RE.test(excerpt)) return false;
   const clean = stripEnvPrefix(cmd.command);
   if (cmd.exitCode === 9 && /either\s+--test\s+or\s+--eval/i.test(excerpt)) return true;
-  if (target?.family === "test" && target.isSuite) return false;
+  if (target?.family === "test" && !target.files?.some((file2) => file2 !== ".")) return false;
   if (cmd.exitCode === 9 && /^(?:\/usr(?:\/local)?\/bin\/)?node\b/.test(clean)) return true;
   if (cmd.exitCode === 5 && PYTHON_UNITTEST_CMD_RE.test(clean) && PYTHON_NO_TESTS_RAN_RE.test(excerpt)) {
     if (!target || !target.files || target.files.length === 0 || !passingFamilies?.has("test")) return false;
@@ -48479,6 +48596,26 @@ function isSubset(subset, superset) {
   if (!subset || subset.length === 0 || !superset || superset.length === 0) return false;
   const set2 = new Set(superset);
   return subset.every((f) => set2.has(f));
+}
+function isTestTargetCovered(prev, next) {
+  if (!prev.files?.length || !next.files?.length) return false;
+  const tool = prev.tool === next.tool ? next.tool ?? "" : "";
+  const recursive2 = RECURSIVE_RUNNERS.has(tool) || tool === "mocha" && next.recursive === true;
+  const prefixFilters = tool === "vitest" || tool === "jest";
+  return prev.files.every((p) => next.files.some((n) => {
+    if (p === n) return true;
+    if (tool === "go-test") {
+      return n === "..." || n.endsWith("/...") && (p === n.slice(0, -4) || p.startsWith(n.slice(0, -3)));
+    }
+    if (recursive2 && p.startsWith(n.endsWith("/") ? n : `${n}/`)) return true;
+    return prefixFilters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
+  }));
+}
+function isRunnerCompatible(prev, next) {
+  if (prev.tool === next.tool) return true;
+  if (prev.tool === GENERIC_RUNNER) return JS_RUNNERS.has(next.tool ?? "");
+  if (next.tool !== GENERIC_RUNNER) return false;
+  return JS_RUNNERS.has(prev.tool ?? "") || next.isSuite === true && prev.tool?.startsWith("pkg:") === true;
 }
 function isUnsupportedLintProbeFailure(cmd, target) {
   if (typeof cmd.exitCode !== "number" || cmd.exitCode === 0) return false;
@@ -48498,44 +48635,46 @@ function unsupportedLintProbeCovered(prev, next, excerpt) {
 }
 function supersedesPrevious(prev, next) {
   if (prev.family !== next.family || prev.workspace !== next.workspace) return false;
+  if (!(prev.modifiers ?? []).every((modifier) => next.modifiers?.includes(modifier))) return false;
+  if (prev.key.startsWith("truncated:")) {
+    return next.isSuite === true && prev.tool !== void 0 && prev.tool === next.tool;
+  }
   if (next.family === "test") {
+    if (!isRunnerCompatible(prev, next)) return false;
     if (next.isSuite) return true;
-    return isSubset(prev.files, next.files) && !next.key.startsWith("verify:test:filtered:");
+    return !next.key.startsWith(`verify:test:${next.tool}:filtered:`) && isTestTargetCovered(prev, next);
   }
   if ((next.family === "typecheck" || next.family === "lint") && prev.tool === next.tool) {
-    if (next.isSuite && prev.files && prev.files.length > 0) return true;
+    if (next.isSuite && (prev.isSuite || prev.files && prev.files.length > 0)) return true;
     return isSubset(prev.files, next.files);
   }
   return false;
 }
 var FULL_VERIFIED_COMMANDS = /* @__PURE__ */ Symbol("aom.fullVerifiedCommands");
 function attachFullVerifiedCommands(verification, commands) {
-  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, {
-    value: commands,
-    enumerable: false,
-    configurable: true,
-    writable: true
-  });
+  Object.defineProperty(verification, FULL_VERIFIED_COMMANDS, { value: commands, enumerable: false, configurable: true, writable: true });
   return verification;
 }
 function getFullVerifiedCommands(verification) {
   if (!verification) return [];
   const hidden = verification[FULL_VERIFIED_COMMANDS];
-  return Array.isArray(hidden) ? hidden : verification.verifiedCommands ?? [];
+  const commands = Array.isArray(hidden) ? hidden : verification.verifiedCommands ?? [];
+  return commands.filter((c) => !(c.exitCode === 0 && isTruncated(c) && !hashOf(c)));
 }
 function summarizeExitEvidence(cmds, allowRerunRecovery) {
   const exitCodes = cmds.map((c) => c.exitCode).filter((c) => typeof c === "number");
   const complete = cmds.length > 0 && exitCodes.length === cmds.length;
   const partial2 = exitCodes.length > 0 && exitCodes.length < cmds.length;
-  const verificationCmds = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const verificationCmds = cmds.filter((c) => isTruncated(c) || !isReadOnlyInspectionCommand(c.command));
   const callIdExits = /* @__PURE__ */ new Map();
   let hasCallIdConflict = false;
   let anyRawFailure = false;
   let rawFailures = 0;
   const passingFamilies = /* @__PURE__ */ new Set();
   for (const c of verificationCmds) {
-    const target = canonicalVerificationTarget(c.command);
-    if (c.exitCode === 0 && target.family !== "other") passingFamilies.add(target.family);
+    if (c.exitCode !== 0) continue;
+    const { family } = recordedTarget(c);
+    if (family !== "other") passingFamilies.add(family);
   }
   const latestByKey = /* @__PURE__ */ new Map();
   let ignoredUsageProbes = 0;
@@ -48548,11 +48687,12 @@ function summarizeExitEvidence(cmds, allowRerunRecovery) {
       callIdExits.set(cid, seen);
       if (seen.size > 1) hasCallIdConflict = true;
     }
-    const target = canonicalVerificationTarget(c.command);
+    if (isTruncated(c) && c.exitCode === 0 && !hashOf(c)) continue;
+    const target = recordedTarget(c);
     if (c.exitCode !== 0) {
       anyRawFailure = true;
       rawFailures++;
-      if (allowRerunRecovery && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c, target, passingFamilies)) {
+      if (allowRerunRecovery && !isTruncated(c) && target.family !== "other" && passingFamilies.has(target.family) && isCliUsageProbeFailure(c, target, passingFamilies)) {
         ignoredUsageProbes++;
         continue;
       }
@@ -48560,9 +48700,9 @@ function summarizeExitEvidence(cmds, allowRerunRecovery) {
     latestByKey.set(target.key, {
       exitCode: c.exitCode,
       target,
-      ...c.exitCode !== 0 && isUnsupportedLintProbeFailure(c, target) ? { unsupportedLintProbe: true, lintProbeExcerpt: commandOutputExcerpt(c) } : {}
+      ...c.exitCode !== 0 && !isTruncated(c) && isUnsupportedLintProbeFailure(c, target) ? { unsupportedLintProbe: true, lintProbeExcerpt: commandOutputExcerpt(c) } : {}
     });
-    if (allowRerunRecovery && c.exitCode === 0 && target.family !== "other") {
+    if (allowRerunRecovery && c.exitCode === 0 && !isTruncated(c) && target.family !== "other") {
       for (const [prevKey, prev] of latestByKey) {
         if (prevKey === target.key || prev.exitCode === 0) continue;
         const superseded = supersedesPrevious(prev.target, target) || prev.unsupportedLintProbe === true && prev.lintProbeExcerpt !== void 0 && unsupportedLintProbeCovered(prev.target, target, prev.lintProbeExcerpt);
@@ -48591,12 +48731,299 @@ function compactVerifiedCommand(cmd) {
   const out = {
     command: cmd.command,
     ...cmd.exitCode !== void 0 ? { exitCode: cmd.exitCode } : {},
-    ...cmd.status !== void 0 ? { status: cmd.status } : {}
+    ...cmd.status !== void 0 ? { status: cmd.status } : {},
+    ...isTruncated(cmd) ? { commandTruncated: true } : {},
+    ...hashOf(cmd) ? { commandHash: hashOf(cmd) } : {},
+    ...cmd.truncatedTool ? { truncatedTool: cmd.truncatedTool } : {},
+    ...cmd.truncatedFamily ? { truncatedFamily: cmd.truncatedFamily } : {}
   };
   if (typeof cmd.exitCode === "number" && cmd.exitCode !== 0 && extended2.outputExcerpt) {
     out.outputExcerpt = extended2.outputExcerpt.slice(0, 200);
   }
   return out;
+}
+
+// src/structured-prose.ts
+var FAIL_LINE_RE = /^(?:FAIL|×|✗|FAILED)\s+(.+)$/i;
+var PASSED_PATTERNS = [/\b(\d+)\s+(?:passed|passing)\b/i, /\bpassed\s*[:=]\s*(\d+)\b/i];
+var SKIPPED_PATTERNS = [/\b(\d+)\s+skipped\b/i, /\bskipped\s*[:=]\s*(\d+)\b/i];
+var KEY_VALUE_FAILED = String.raw`\b(?:failed|failing|failures|errors)\s*[:=]\s*(\d+)\b`;
+var ALL_FAILED_RE = new RegExp([
+  String.raw`\b(\d+)\s+(?:tests?\s+)?(?:failed|failing|failures?|errors?|fails?\b(?!-|\s+closed\b))\b`,
+  // Non-zero only: "0 ... the build failed" must not read as a clean count.
+  String.raw`\b([1-9]\d*)\s+(?:(?!(?:pass|fail|error|skip))[a-z][\w-]*\s+){1,3}(?:failed|failing)\b`,
+  // Looser endings: "3 tests for error handling" and "2 new error cases" are not failure counts.
+  String.raw`\b([1-9]\d*)\s+(?:(?!(?:pass|fail|error|skip|(?:for|about|to|no|zero|covers?|covering|catch(?:es)?|handles?|verif(?:y|ies))\b))[a-z][\w-]*\s+){1,3}(?:fails?|failures?|errors?)\b(?!-|\s+(?:closed|handling|paths?|cases?|messages?|scenarios?|types?|codes?|branch(?:es)?|boundar(?:y|ies)|modes?|states?|tests?)\b)`,
+  KEY_VALUE_FAILED
+].join("|"), "gi");
+var REPAIRED_COUNT_RE = /(?<!\b(?:not|never)\s+)\b(?:fixed|resolved|repaired|corrected|addressed|removed|eliminated|cleared|cleaned\s+up)\**\s+\**(?:(?:the|all|these|those|both)\s+)*\d+\s+(?:(?:failing|failed|broken)\s+(?:(?!(?:and|but)\b)[a-z][\w-]*\s+){0,2}(?:tests?|checks?|specs?|assertions?|cases?|suites?)|(?:(?:unit|integration|test|type|lint|build)\s+){0,2}(?:failures?|errors?))\b/gi;
+var KEY_VALUE_FAILED_RE = new RegExp(KEY_VALUE_FAILED, "gi");
+var HTTP_STATUS_ERROR_RE = /\b(?:40\d|41[0-8]|42[1-689]|431|451|50[0-8]|51[01])\s+errors?\b/gi;
+var COUNT_CONTEXT_RE = /\b(?:tsc|eslint|ruff|mypy|pyright|clippy|lint|typecheck|type-check|build|compil\w+|reports?|reported|found|produced|emitted|total|still|remain\w*|there\s+(?:are|were)|(?:finished|completed|ended)\s+with|\d+\s+(?:passed|passing|failed))\b/i;
+var KEY_VALUE_LINE_RE = /\b(?:passed|failed|failing|failures|errors|skipped|total)\s*[:=]\s*\d+[\s,|;]+(?:passed|failed|failing|failures|errors|skipped)\s*[:=]/i;
+var RATIO = String.raw`\b(\d+)\**\s*(?:\/|(?:out\s+)?of\b)\s*\**(\d+)`;
+var RATIO_RES = [
+  new RegExp(String.raw`${RATIO}\**\s+(?:(?!(?:pass|fail))[a-z][\w-]*\s+){0,3}pass(?:ed|es|ing)?\b`, "gi"),
+  new RegExp(String.raw`\b(?:passed|passing|pass(?:es)?(?=\s*[:=]))\s*[:=]?\s*\**${RATIO}\b`, "gi")
+];
+var HISTORICAL_RED_RE = /\bverified\s+red\b|(?:^|\|)\s*(?:#{1,6}\s*)?(?:(?:[-*]|\d+[.)])\s*)?red\s*:|\bintentional\s+failing[- ]test\s+(?:step|run|phase)\b|\b(?:failing|failed)\s+first\b|\bupdated\s+first\s+and\s+failed\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
+var RED_RUN_RE = /\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b/i;
+var WAS_FAILING_RE = /\b(?:was|were)\s+(?:\w+ly\s+|earlier\s+)?(?:failing|failed|broken|red)\b/i;
+var EARLIER_RE = /\b(?:earlier|previously|initially|originally|pre[- ]?fix|before\s+(?:the\s+)?fix)\b/i;
+var CURRENT_RE = /\b(?:latest|current(?:ly)?)\b/i;
+var BEFORE_CHANGE_RE = /\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix(?:es)?|implementation|changes?|patch(?:es)?|edits?|updates?|refactors?)\b|\bbefore\s+(?:i\s+|we\s+)?(?:implement(?:ed|ing)?|fix(?:ed|ing)?|edit(?:ed|ing)?|updat(?:ed|ing)?)\b/i;
+var PAST_FAILURE_RE = /\b(?:failed|failures?|was|were|had|broke|errored|red)\b/i;
+var FORWARD_LOOKING_RE = /\b(?:before|prior\s+to)\b[^.;,]{0,40}\b(?:can|could|will|would|should|may|might|must)\b/i;
+var ACTIVE_FAILURE_RE = /\b(?:still|remains?|remaining|unresolved|unfixed|persists?|continues?\s+to\s+fail|currently\s+failing|not\s+(?:yet\s+)?(?:fixed|resolved))\b/i;
+var COMPARISON_RE = /\b(?:(?:same\s+)?as\s+before|also\s+failed\s+before|pre-?existing|unchanged)\b/i;
+var FAILURE_CONTEXT_RE = /\b(?:fail(?:s|ed|ing|ures?)?|errors?|broken|red)\b/i;
+var BACK_REFERENCE_RE = /^\W*(?:this|that|these|those|they|it|both|all|same|as\s+before|pre-?existing|unchanged|the(?:se)?\s+(?:failures?|errors?))\b/i;
+var SCOPE_RE = /(?:\b(?:in|for|on|under|from|at)\s+(?:the\s+)?|\((?=[^\s()]+\)))([a-z_@./][\w@./-]*)/gi;
+var NON_SCOPE_RE = /^(?:total|all|final|first|second|last|latest|initial|this|that)$/;
+var TOOL_NAME_RE = /\b(?:tsc|eslint|ruff|mypy|clippy|build|lint|typecheck)\b/i;
+var RESOLVED_RECAP_RE = /\b(?:fixed|resolved|repaired|corrected|addressed|now\s+(?:pass(?:es|ed|ing)?|green|ok))\b/i;
+var SAME_LINE_REMEDIATION_RE = /\b(?:then|now|finally)\b[^\r\n]{0,60}?(?<!\d\s)\b(?:pass(?:ed|es|ing)?|green)\b|\b(?:re-?run|test\s+run)\s+exit(?:ed)?(?:\s+code)?\s+0\b|(?<!\d\s)\bpass(?:es|ed|ing)?\s+(?:now|after)\b/i;
+var NEGATED_PASS_RE = /\b(?:not|never)\b[^.;,]{0,16}\b(?:pass|green)/i;
+var FIRST_RUN_AFTER_FIX_RE = /\bfirst\s+run\s+after\s+the\s+fix\b/i;
+var EXIT_ZERO_RE = /\bexit(?:ed)?(?:\s+code)?\s+0\b/i;
+var NEGATED_EXIT_RE = /\b(?:did\s+not|didn['’]?t|does\s+not|doesn['’]?t|never|not|non-?zero|failed\s+to)\b[^.;,]{0,24}\bexit/i;
+var TEST_RUN_NAME_RE = /\b(?:tests?|specs?|vitest|jest|pytest|mocha)\b/i;
+var ACTIVE_PROSE_FAILURE_RES = [
+  /(?<!\bno\s)\b(?:tests?|checks?|build|typecheck|lint)\s+(?:is\s+|are\s+)?still\s+fail(?:s|ing)?\b(?!\s+closed\b)/i,
+  /\bstill\s+fails\b(?!\s+closed\b)/i,
+  /\b(?:and|but)\s+(?:one|two|three|\d+)\s+(?:of\s+them\s+)?(?:still\s+)?fails?\b/i,
+  /\b(?:is|are)\s+(?:still\s+)?not\s+(?:yet\s+)?green\b/i
+];
+var EXPECTED_REJECTION_RE = /\b(?:invalid|expired|malformed|bad|unauthorized|missing)\s+[a-z0-9_-]+\s+still\s+fails\s+(?:validation|auth|authentication|verification|check|parsing)\b/gi;
+var SUITE_NAME_RE = /\b(?:unit|integration|e2e|end-to-end|smoke|acceptance|api|ui|gui|frontend|backend|client|server|lint|typecheck)\b/gi;
+var EARLY_RUN_RE = /\b(?:red|initial|first\s+run|run\s+1|before|pre-?fix)\b/i;
+var LATE_RUN_RE = /\b(?:green|final|re-?run|run\s+[2-9]|after|post-?fix)\b/i;
+var NON_SUITE_WORDS_RE = /\b(?:(?:before|after)(?:\s+(?:the\s+)?fix)?|first\s+run|run(?:\s+\d+)?|re-?run|red|green|initial|final|pre-?fix|post-?fix|phase|step|full|suite|tests?|verification|results?|outcome|summary|status)\b/g;
+function stripInlineMarkdown(line) {
+  return line.replace(/[*_`]/g, "");
+}
+function firstMatch(source, patterns) {
+  for (const re of patterns) {
+    const m = source.match(re);
+    if (m) return Number(m[1]);
+  }
+  return void 0;
+}
+function countPassed(line) {
+  return firstMatch(line, KEY_VALUE_LINE_RE.test(line) ? PASSED_PATTERNS.slice(1) : PASSED_PATTERNS);
+}
+function failureCounts(line) {
+  const re = KEY_VALUE_LINE_RE.test(line) ? KEY_VALUE_FAILED_RE : ALL_FAILED_RE;
+  const unrepaired = line.replace(REPAIRED_COUNT_RE, "");
+  const counted = COUNT_CONTEXT_RE.test(unrepaired) ? unrepaired : unrepaired.replace(HTTP_STATUS_ERROR_RE, "");
+  return Array.from(counted.matchAll(re), (m) => Number(m.slice(1).find((group) => group !== void 0)));
+}
+function countFailures(line) {
+  const counts = failureCounts(line);
+  return counts.length > 0 ? counts.reduce((a, b) => a + b, 0) : void 0;
+}
+function normalizeRatios(text) {
+  return text.split(/\r?\n/).map((line) => RATIO_RES.reduce((current, re) => current.replace(re, (match, n, m) => {
+    const missing = Number(m) - Number(n);
+    if (missing < 0) return match;
+    const skipped = firstMatch(line, SKIPPED_PATTERNS) ?? 0;
+    const failed = countFailures(line) ?? 0;
+    const accounted = missing === 0 || [skipped, failed, skipped + failed].includes(missing);
+    return accounted ? `${n} passed` : `${n} passed, ${missing} failed`;
+  }), line)).join("\n");
+}
+function findTestsSummaryLines(text) {
+  return text.split(/\r?\n/).filter((l) => /^\s*tests?\b/i.test(l) && !/^\s*test\s+(?:files?|suites?)\b/i.test(l) && /\b(?:passed|failed)\b/i.test(l));
+}
+function sumCounts(lines, count) {
+  const values = lines.map(count).filter((value) => value !== void 0);
+  return values.length > 0 ? values.reduce((a, b) => a + b, 0) : void 0;
+}
+function collectFailingTests(text) {
+  const failingTests = /* @__PURE__ */ new Set();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const name = rawLine.trim().match(FAIL_LINE_RE)?.[1]?.trim().slice(0, 200);
+    if (name) failingTests.add(name);
+  }
+  return Array.from(failingTests);
+}
+function isActiveProseLine(rawLine) {
+  const claim2 = stripInlineMarkdown(rawLine).replace(EXPECTED_REJECTION_RE, "");
+  return ACTIVE_PROSE_FAILURE_RES.some((re) => re.test(claim2));
+}
+function hasActiveProseFailure(text) {
+  return text.split(/\r?\n/).some(isActiveProseLine);
+}
+function isTestExitZero(line) {
+  return EXIT_ZERO_RE.test(line) && !NEGATED_EXIT_RE.test(line) && TEST_RUN_NAME_RE.test(line);
+}
+function hasPassingSignal(text) {
+  return PASSED_PATTERNS.some((re) => re.test(text)) || /\bGREEN\b[^\r\n]*\b(?:pass(?:ed|ing)?|ok|clean)\b/i.test(text) || text.split(/\r?\n/).map(stripInlineMarkdown).some(isTestExitZero);
+}
+function isGreenEvidenceLine(line) {
+  if ((countFailures(line) ?? 0) > 0) return false;
+  const uncounted = line.replace(REPAIRED_COUNT_RE, "").replace(ALL_FAILED_RE, "");
+  if (/\b(?:failed|failing|failures?|errors?)\b/i.test(uncounted)) return false;
+  return /\bGREEN\b/i.test(line) || isTestExitZero(line) || PASSED_PATTERNS.some((re) => re.test(line));
+}
+function hasFailedSuiteSummary(text) {
+  const suiteLines = text.split(/\r?\n/).filter(isSuiteSummaryLine);
+  return (sumCounts(suiteLines, countFailures) ?? 0) > 0;
+}
+function isSuiteSummaryLine(line) {
+  return /^\s*test\s+(?:files?|suites?)\b/i.test(line);
+}
+function isFailureEvidenceLine(line) {
+  return FAIL_LINE_RE.test(line.trim()) || countFailures(line) !== void 0;
+}
+function hasMultipleFailureCounts(line) {
+  return failureCounts(line).filter((count) => count > 0).length > 1;
+}
+function markComparisons(lines) {
+  const marked = lines.map(() => false);
+  let previous = -1;
+  lines.forEach((line, i) => {
+    if (COMPARISON_RE.test(line)) {
+      const above = previous !== -1 && countFailures(line) === void 0 && BACK_REFERENCE_RE.test(line) && isFailureEvidenceLine(lines[previous]);
+      if (above) marked[previous] = true;
+      if (above || FAILURE_CONTEXT_RE.test(line)) marked[i] = true;
+    }
+    if (line.trim()) previous = i;
+  });
+  return marked;
+}
+function isHistoricalLine(line) {
+  if (FORWARD_LOOKING_RE.test(line)) return false;
+  if (HISTORICAL_RED_RE.test(line) || BEFORE_CHANGE_RE.test(line) && PAST_FAILURE_RE.test(line)) return true;
+  if (CURRENT_RE.test(line)) return false;
+  return RED_RUN_RE.test(line) || WAS_FAILING_RE.test(line) && EARLIER_RE.test(line);
+}
+function lineLabel(line) {
+  const body = line.replace(/^[\s|#>]*(?:(?:[-+]|\d+[.)])\s+)?/, "");
+  const label = body.match(/^([^:|]{1,60})[:|]/)?.[1]?.trim().toLowerCase() ?? "";
+  const isCount = /^(?:passed|failed|skipped|errors?|total)$/.test(label) || /\d\s+(?:tests?\s+)?(?:passed|failed|errors?)\b/.test(label);
+  return isCount ? "" : label;
+}
+function labelSuite(label) {
+  return label.replace(NON_SUITE_WORDS_RE, " ").replace(/\s+/g, " ").trim();
+}
+function suiteNames(line) {
+  const label = line.split(/\b\d+\b/)[0] ?? "";
+  return Array.from(new Set(label.toLowerCase().match(SUITE_NAME_RE) ?? [])).sort().join(",");
+}
+function suiteOf(line) {
+  return suiteNames(line) || labelSuite(lineLabel(line));
+}
+function isDetailLine(line, above) {
+  if (TOOL_NAME_RE.test(line) && (countFailures(line) ?? 0) > 0) return false;
+  return FAIL_LINE_RE.test(line.trim()) || /^\s*tests\b/i.test(line) && FAIL_LINE_RE.test(above.trim());
+}
+function stripHistoricalRedEvidence(text) {
+  const raw = text.split(/\r?\n/);
+  const lines = raw.map(stripInlineMarkdown);
+  const failure2 = raw.map(isFailureEvidenceLine);
+  const compared = markComparisons(lines);
+  const active = lines.map((line, i) => compared[i] || ACTIVE_FAILURE_RE.test(line) || isActiveProseLine(raw[i]) || hasMultipleFailureCounts(line));
+  const suites = lines.map(suiteOf);
+  const nextGreen = new Array(lines.length);
+  const nextActiveFailure = new Array(lines.length);
+  const greens = /* @__PURE__ */ new Map();
+  let anyGreen = -1;
+  for (let i = lines.length - 1, blocked = lines.length; i >= 0; i--) {
+    const suite = suites[i];
+    const own2 = suite ? [greens.get(suite), greens.get("")].filter((g) => g !== void 0) : [];
+    nextGreen[i] = suite ? own2.length > 0 ? Math.min(...own2) : -1 : anyGreen;
+    nextActiveFailure[i] = blocked;
+    if (isGreenEvidenceLine(lines[i])) {
+      greens.set(suite, i);
+      anyGreen = i;
+    }
+    if (active[i] && failure2[i]) blocked = i;
+  }
+  const remove = /* @__PURE__ */ new Set();
+  let remediatedOnLine = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (active[i] || remove.has(i)) continue;
+    const line = lines[i];
+    const historical = isHistoricalLine(line);
+    if (!historical && !FIRST_RUN_AFTER_FIX_RE.test(line)) continue;
+    const green = nextGreen[i];
+    const resolved = RESOLVED_RECAP_RE.test(line);
+    if (!historical && green === -1 && !resolved) continue;
+    const selfRemediated = SAME_LINE_REMEDIATION_RE.test(line) && !NEGATED_PASS_RE.test(line) && !NEGATED_EXIT_RE.test(line);
+    if (suites[i] && green === -1 && anyGreen !== -1 && !resolved && !selfRemediated) continue;
+    if (green !== -1 && nextActiveFailure[i] < green) continue;
+    remove.add(i);
+    remediatedOnLine ||= selfRemediated;
+    for (let j = i + 1; j < green && failure2[j] && !remove.has(j) && isDetailLine(lines[j], lines[j - 1]); j++) remove.add(j);
+  }
+  if (remove.size === 0) return { text, remediatedOnLine };
+  return { text: raw.filter((_, idx) => !remove.has(idx)).join("\n"), remediatedOnLine };
+}
+function sameRunLabel(failing, clean) {
+  return failing === clean || EARLY_RUN_RE.test(failing) && LATE_RUN_RE.test(clean) && labelSuite(failing) === labelSuite(clean);
+}
+function trailingScope(line) {
+  const tail = line.slice(line.search(/\b(?:passed|passing|failed|failing|failures?|errors?)\b/i));
+  return Array.from(tail.matchAll(SCOPE_RE), (m) => m[1].toLowerCase().replace(/\.+$/, "")).filter((name) => !NON_SCOPE_RE.test(name)).join(",");
+}
+function findFinalCleanRun(text) {
+  const lines = text.split(/\r?\n/).map(stripInlineMarkdown);
+  if (lines.some((line) => ACTIVE_FAILURE_RE.test(line)) || markComparisons(lines).includes(true)) return void 0;
+  const counted = lines.flatMap((line, index) => countPassed(line) !== void 0 || countFailures(line) !== void 0 ? [{ line, index }] : []);
+  const last = counted[counted.length - 1];
+  if (counted.length < 2 || !last || countFailures(last.line) !== 0 || !countPassed(last.line)) return void 0;
+  const failing = counted.filter(({ line }) => (countFailures(line) ?? 0) > 0);
+  const suite = suiteNames(last.line);
+  const label = lineLabel(last.line);
+  if (failing.some(({ line }) => !sameRunLabel(lineLabel(line), label) || trailingScope(line) !== trailingScope(last.line) || suite && (suiteNames(line) || suite) !== suite)) return void 0;
+  const from = failing[failing.length - 1]?.index ?? 0;
+  return lines.slice(from, last.index + 1).some((line) => RESOLVED_RECAP_RE.test(line)) ? last.line : void 0;
+}
+function resolveVerificationOk(failed, failingTests, passed, suiteFailed) {
+  if (failingTests.length > 0 || suiteFailed) return false;
+  if (typeof failed === "number") return failed === 0;
+  if (typeof passed === "number" && passed > 0) return true;
+  return void 0;
+}
+function parseVerifierSummaryText(text) {
+  const summaryLines = findTestsSummaryLines(text);
+  const failingTests = collectFailingTests(text);
+  const suiteFailed = hasFailedSuiteSummary(text);
+  const activeProse = hasActiveProseFailure(text);
+  const finalRun = summaryLines.length === 0 && failingTests.length === 0 && !suiteFailed && !activeProse ? findFinalCleanRun(text) : void 0;
+  const totals = (count) => summaryLines.length > 0 ? sumCounts(summaryLines, count) : (finalRun ?? text).split(/\r?\n/).map(count).find((value) => value !== void 0);
+  const passed = totals(countPassed);
+  const skipped = totals((line) => firstMatch(line, SKIPPED_PATTERNS));
+  const failureLines = (finalRun ?? text).split(/\r?\n/).filter((line) => summaryLines.length === 0 || !isSuiteSummaryLine(line));
+  const failed = sumCounts(failureLines, countFailures);
+  if (passed === void 0 && failed === void 0 && skipped === void 0 && failingTests.length === 0 && !suiteFailed && !activeProse) {
+    return void 0;
+  }
+  const ok = activeProse ? false : resolveVerificationOk(failed, failingTests, passed, suiteFailed);
+  return {
+    ...ok !== void 0 ? { ok } : {},
+    ...passed !== void 0 ? { passed } : {},
+    ...failed !== void 0 ? { failed } : {},
+    ...skipped !== void 0 ? { skipped } : {},
+    failingTests: failingTests.slice(0, 30)
+  };
+}
+function resolveTextVerification(text, summary) {
+  const source = normalizeRatios(text);
+  const stripped = stripHistoricalRedEvidence(source);
+  const full = parseVerifierSummaryText(source);
+  const keep = (verification) => ({ verification, historicalOverride: false });
+  if (stripped.text === source) return keep(full);
+  const candidate = parseVerifierSummaryText(stripped.text);
+  const passing = hasPassingSignal(stripped.text);
+  if (full?.ok !== false) return keep(passing ? candidate : full);
+  if (!summary.passingFamilies.includes("test") || candidate?.ok === false) return keep(full);
+  const remediated = candidate?.ok === true || stripped.remediatedOnLine || summary.intermediateFailures > 0 && !hasActiveProseFailure(stripped.text);
+  if (remediated && summary.complete && summary.hasVerificationCommand) {
+    return { verification: candidate, historicalOverride: true };
+  }
+  return keep(passing ? candidate : full);
 }
 
 // src/structured.ts
@@ -48634,28 +49061,9 @@ function extractNeedsInputQuestion(text) {
 var SEVERITY_HEADER_RE = /^#{1,4}\s*(critical|high|important|medium|minor|low|info)\b/i;
 var INLINE_FINDING_RE = /^\s*(?:[-*]|\d+[.)])\s*(?:\*\*)?(?:\[(critical|high|important|medium|minor|low|info)\](?:\*\*)?\s*[:\-–—]?|(critical|high|important|medium|minor|low|info)\b(?:\*\*)?\s*[:\-–—])\s*(.+)$/i;
 var FILE_LINE_RE = /`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?::(\d+))`?/;
-var FAIL_LINE_RE = /^(?:FAIL|×|✗|FAILED)\s+(.+)$/i;
 var REVIEW_ROLES = /* @__PURE__ */ new Set(["architect", "sentinel", "vision"]);
 var WORKER_ROLES = /* @__PURE__ */ new Set(["coder", "designer"]);
-var PASSED_PATTERNS = [
-  /\b(\d+)\s+passed\b/i,
-  /\bpassed\s*[:=]\s*(\d+)\b/i,
-  /\b(\d+)\s*\/\s*\d+\s+(?:tests?\s+)?passed\b/i
-];
-var FAILED_PATTERNS = [
-  /\b(\d+)\s+failed\b/i,
-  /\bfailed\s*[:=]\s*(\d+)\b/i,
-  /\b(\d+)\s+errors?\b/i
-];
-var SKIPPED_PATTERNS = [
-  /\b(\d+)\s+skipped\b/i,
-  /\bskipped\s*[:=]\s*(\d+)\b/i
-];
-var MODEL_POLICY_MARKERS = [
-  "strict model policy",
-  "no configured main/fallback model",
-  "outside the user's authorized"
-];
+var MODEL_POLICY_MARKERS = ["strict model policy", "no configured main/fallback model", "outside the user's authorized"];
 var RATE_LIMIT_MARKERS = ["429", "rate limit", "too many requests", "quota", "cooldown", "capacity"];
 var PERMISSION_MARKERS = [
   "permission",
@@ -48666,23 +49074,8 @@ var PERMISSION_MARKERS = [
   "cannot be relaxed",
   "cannot modify"
 ];
-var VALIDATION_MARKERS = [
-  "does not support requested variant",
-  "unknown role",
-  "invalid ",
-  "missing ",
-  "requires "
-];
-var PROVIDER_ERROR_MARKERS = [
-  "500",
-  "502",
-  "503",
-  "504",
-  "econnrefused",
-  "fetch failed",
-  "provider",
-  "opencode"
-];
+var VALIDATION_MARKERS = ["does not support requested variant", "unknown role", "invalid ", "missing ", "requires "];
+var PROVIDER_ERROR_MARKERS = ["500", "502", "503", "504", "econnrefused", "fetch failed", "provider", "opencode"];
 function normalizeSeverity(raw) {
   const s = raw.toLowerCase();
   if (s === "critical" || s === "high") return "critical";
@@ -48728,149 +49121,15 @@ function parseReviewerFindings(text) {
   }
   return findings.slice(0, 50);
 }
-function findTestsSummaryLines(text) {
-  return text.split(/\r?\n/).filter((l) => /^\s*tests?\b/i.test(l) && !/^\s*test\s+(?:files?|suites?)\b/i.test(l) && /\b(?:passed|failed)\b/i.test(l));
-}
-function firstMatch(source, patterns) {
-  for (const re of patterns) {
-    const m = source.match(re);
-    if (m) return Number(m[1]);
-  }
-  return void 0;
-}
-function aggregateSummaryCounts(lines, patterns) {
-  let total = 0;
-  let found = false;
-  for (const line of lines) {
-    const value = firstMatch(line, patterns);
-    if (value !== void 0) {
-      total += value;
-      found = true;
-    }
-  }
-  return found ? total : void 0;
-}
-function collectFailingTests(text) {
-  const failingTests = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const failLine = line.match(FAIL_LINE_RE);
-    if (!failLine || !failLine[1]) continue;
-    const name = failLine[1].trim().slice(0, 200);
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      failingTests.push(name);
-    }
-  }
-  return failingTests;
-}
-var HISTORICAL_RED_RE = /\bverified\s+red\b|\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix|implementation|change|patch|edit|refactor)\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\b(?:was|were)\s+(?:previously\s+|earlier\s+|initially\s+|originally\s+)?(?:failing|failed|broken|red)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
-var ACTIVE_FAILURE_RE = /\b(?:still|remains?|remaining|unresolved|unfixed|persists?|continues?\s+to\s+fail|currently\s+failing|not\s+(?:yet\s+)?(?:fixed|resolved))\b/i;
-var RESOLVED_RECAP_RE = /\b(?:fixed|resolved|repaired|corrected|addressed|now\s+(?:pass(?:es|ed|ing)?|green|ok))\b/i;
-function hasPassingSignal(text) {
-  return PASSED_PATTERNS.some((re) => re.test(text)) || /\bGREEN\b[^\r\n]*\b(?:pass(?:ed|ing)?|ok|clean)\b/i.test(text);
-}
-function isGreenEvidenceLine(line) {
-  if (/\b(?:failed|failing|errors?)\b/i.test(line)) return false;
-  return /\bGREEN\b/i.test(line) || PASSED_PATTERNS.some((re) => re.test(line));
-}
-function isFailureEvidenceLine(line) {
-  const trimmed = line.trim();
-  return FAIL_LINE_RE.test(trimmed) || hasFailedSuiteSummary(line) || FAILED_PATTERNS.some((re) => re.test(line));
-}
-function isHistoricalRedLine(line) {
-  return !ACTIVE_FAILURE_RE.test(line) && HISTORICAL_RED_RE.test(line);
-}
-function stripHistoricalRedEvidence(text) {
-  const lines = text.split(/\r?\n/);
-  const activeLines = /* @__PURE__ */ new Set();
-  for (let i = 0; i < lines.length; i++) {
-    if (ACTIVE_FAILURE_RE.test(lines[i] ?? "")) activeLines.add(i);
-  }
-  const remove = /* @__PURE__ */ new Set();
-  for (let i = 0; i < lines.length; i++) {
-    const markerLine = lines[i] ?? "";
-    if (!isHistoricalRedLine(markerLine)) continue;
-    const candidates = /* @__PURE__ */ new Set([i]);
-    let green = -1;
-    for (let j = i + 1; j < lines.length; j++) {
-      if (isGreenEvidenceLine(lines[j] ?? "")) {
-        green = j;
-        break;
-      }
-    }
-    if (green === -1) {
-      if (RESOLVED_RECAP_RE.test(markerLine)) {
-        for (let j = i - 1; j >= 0; j--) {
-          if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
-          candidates.add(j);
-        }
-      }
-    } else {
-      for (let j = i + 1; j < green; j++) {
-        if (isFailureEvidenceLine(lines[j] ?? "")) candidates.add(j);
-      }
-      for (let j = i - 1; j >= 0; j--) {
-        if (remove.has(j) || !isFailureEvidenceLine(lines[j] ?? "")) break;
-        candidates.add(j);
-      }
-    }
-    if (Array.from(candidates).some((idx) => activeLines.has(idx))) continue;
-    for (const idx of candidates) remove.add(idx);
-  }
-  if (remove.size === 0) return text;
-  return lines.filter((_, idx) => !remove.has(idx)).join("\n");
-}
-function hasFailedSuiteSummary(text) {
-  const suiteLines = text.split(/\r?\n/).filter((l) => /^\s*test\s+(?:files?|suites?)\b/i.test(l) && /\b(?:failed|errors?)\b/i.test(l));
-  const suiteFailed = aggregateSummaryCounts(suiteLines, FAILED_PATTERNS);
-  return typeof suiteFailed === "number" && suiteFailed > 0;
-}
-function resolveVerificationOk(failed, failingTests, passed, suiteFailed) {
-  if (failingTests.length > 0 || suiteFailed) return false;
-  if (typeof failed === "number") return failed === 0;
-  if (typeof passed === "number" && passed > 0) return true;
-  return void 0;
-}
-function parseVerifierSummaryText(text) {
-  const summaryLines = findTestsSummaryLines(text);
-  const sources = summaryLines.length > 0 ? summaryLines : [text];
-  const passed = aggregateSummaryCounts(sources, PASSED_PATTERNS);
-  const failed = aggregateSummaryCounts(sources, FAILED_PATTERNS);
-  const skipped = aggregateSummaryCounts(sources, SKIPPED_PATTERNS);
-  const failingTests = collectFailingTests(text);
-  const suiteFailed = hasFailedSuiteSummary(text);
-  if (passed === void 0 && failed === void 0 && skipped === void 0 && failingTests.length === 0 && !suiteFailed) {
-    return void 0;
-  }
-  const ok = resolveVerificationOk(failed, failingTests, passed, suiteFailed);
-  return {
-    ...ok !== void 0 ? { ok } : {},
-    ...passed !== void 0 ? { passed } : {},
-    ...failed !== void 0 ? { failed } : {},
-    ...skipped !== void 0 ? { skipped } : {},
-    failingTests: failingTests.slice(0, 30)
-  };
-}
-function parseVerifierSummary(text) {
-  const stripped = stripHistoricalRedEvidence(text);
-  const source = stripped !== text && hasPassingSignal(stripped) ? stripped : text;
-  return parseVerifierSummaryText(source);
-}
-function resolveWorkerOk(textVerification, summary, historicalOnlyFailure = false, fullyStrippedHistoricalText = false) {
+function resolveWorkerOk(textVerification, summary, historicalOverride = false) {
   if (summary.anyFailed) return false;
   const toolPass = summary.complete && summary.hasVerificationCommand;
-  if (toolPass && textVerification?.ok === false) {
-    const testFamilyCovered = summary.passingFamilies.includes("test");
-    if (historicalOnlyFailure && (summary.intermediateFailures > 0 || testFamilyCovered)) return true;
-    if (fullyStrippedHistoricalText && summary.intermediateFailures > 0 && testFamilyCovered) return true;
-  }
+  if (historicalOverride) return true;
   if (toolPass && textVerification?.ok === void 0) return true;
   return textVerification?.ok;
 }
 function selectBoundedVerifiedCommands(cmds, limit = 30) {
-  const nonReadOnly = cmds.filter((c) => !isReadOnlyInspectionCommand(c.command));
+  const nonReadOnly = cmds.filter((c) => Boolean(c.commandTruncated) || !isReadOnlyInspectionCommand(c.command));
   const pool = nonReadOnly.length > 0 ? nonReadOnly : cmds;
   let selected;
   if (pool.length <= limit) {
@@ -48894,8 +49153,8 @@ function selectBoundedVerifiedCommands(cmds, limit = 30) {
   }
   return selected.map(compactVerifiedCommand);
 }
-function buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOnlyFailure = false, fullyStrippedHistoricalText = false) {
-  const ok = resolveWorkerOk(textVerification, summary, historicalOnlyFailure, fullyStrippedHistoricalText);
+function buildVerification(textVerification, cmds, summary, hasToolEvents, historicalOverride = false) {
+  const ok = resolveWorkerOk(textVerification, summary, historicalOverride);
   return attachFullVerifiedCommands({
     ...ok !== void 0 ? { ok } : {},
     ...textVerification?.passed !== void 0 ? { passed: textVerification.passed } : {},
@@ -48914,24 +49173,12 @@ function buildReviewerOutput(text) {
   return findings.length > 0 ? { findings } : void 0;
 }
 function buildWorkerOutput(text, verifiedCommands) {
-  const textVerification = text.trim() ? parseVerifierSummary(text) : void 0;
   const cmds = verifiedCommands ?? [];
   const hasToolEvents = cmds.length > 0;
-  if (!textVerification && !hasToolEvents) return void 0;
   const summary = summarizeExitEvidence(cmds, text.trim().length > 0);
-  const stripped = text.trim() ? stripHistoricalRedEvidence(text) : text;
-  const historicalOnlyFailure = stripped !== text && parseVerifierSummaryText(stripped)?.ok === true;
-  const fullyStrippedHistoricalText = text.trim().length > 0 && stripped.trim().length === 0;
-  return {
-    verification: buildVerification(
-      textVerification,
-      cmds,
-      summary,
-      hasToolEvents,
-      historicalOnlyFailure,
-      fullyStrippedHistoricalText
-    )
-  };
+  const { verification, historicalOverride } = resolveTextVerification(text, summary);
+  if (!verification && !historicalOverride && !hasToolEvents) return void 0;
+  return { verification: buildVerification(verification, cmds, summary, hasToolEvents, historicalOverride) };
 }
 function extractStructuredOutput(baseRole, text, verifiedCommands) {
   if (REVIEW_ROLES.has(baseRole)) return buildReviewerOutput(text);
@@ -49732,6 +49979,15 @@ function awaitResumeChange(state, taskId, signal) {
 }
 
 // src/runner/persisted-record.ts
+var AUDIT_ERROR_MARKER = "BOUNDARY AUDIT ERROR:";
+function leadWithAuditWarning(warnings, required2 = false) {
+  const marked = warnings.find((w) => w.includes(AUDIT_ERROR_MARKER)) ?? (required2 ? `${AUDIT_ERROR_MARKER} prior session diff audit was incomplete.` : void 0);
+  return marked === void 0 ? [...warnings] : [marked, ...warnings.filter((w) => w !== marked)];
+}
+var AUDIT_UNCERTAIN_WARNING = "An earlier turn's file audit timed out; its file changes may be incompletely verified.";
+function leadWithAuditUncertainty(warnings) {
+  return leadWithAuditWarning([AUDIT_UNCERTAIN_WARNING, ...warnings.filter((w) => w !== AUDIT_UNCERTAIN_WARNING)]);
+}
 var pendingTaskEvidenceByTask = /* @__PURE__ */ new WeakMap();
 function setPendingTaskEvidence(managed, evidence) {
   pendingTaskEvidenceByTask.set(managed, {
@@ -49739,7 +49995,9 @@ function setPendingTaskEvidence(managed, evidence) {
     costUsd: evidence.costUsd,
     filesChanged: [...evidence.filesChanged],
     summary: evidence.summary,
-    ...evidence.boundaryViolation === true ? { boundaryViolation: true } : {}
+    ...evidence.boundaryViolation === true ? { boundaryViolation: true } : {},
+    ...evidence.auditIncomplete === true ? { auditIncomplete: true } : {},
+    ...evidence.auditUncertain === true ? { auditUncertain: true } : {}
   });
 }
 function clearPendingTaskEvidence(managed) {
@@ -49758,8 +50016,10 @@ function buildPersistedIdentity(managed, result, lockRoot) {
     lockRoot
   };
 }
-function buildPersistedWorkspace(managed) {
+function buildPersistedWorkspace(managed, result) {
+  const integrationState = result?.worktreeStatus?.integrationState;
   return {
+    ...integrationState ? { integrationState } : {},
     ...managed.workspaceRoots && managed.workspaceRoots.length > 0 ? { workspaceRoots: managed.workspaceRoots } : {},
     ...managed.worktreePath ? { worktreePath: managed.worktreePath } : {},
     ...managed.worktreeExecDir ? { worktreeExecDir: managed.worktreeExecDir } : {},
@@ -49839,8 +50099,12 @@ function buildPersistedOutcome(managed, result) {
   const verification = buildPersistedVerification(result);
   const ext = resultExtensions(result);
   const attempts = ext?.attempts ?? managed.attempts;
-  const pendingViolation = !result && pendingTaskEvidenceByTask.get(managed)?.boundaryViolation === true;
+  const pending = result ? void 0 : pendingTaskEvidenceByTask.get(managed);
+  const pendingViolation = pending?.boundaryViolation === true || pending?.auditIncomplete === true;
+  const warnings = result ? leadWithAuditWarning(result.warnings ?? []) : pending?.auditUncertain ? leadWithAuditUncertainty([]) : leadWithAuditWarning([], pending?.auditIncomplete);
+  const contractOk = result?.structured?.contract?.ok;
   return {
+    ...typeof contractOk === "boolean" ? { contract: { ok: contractOk } } : {},
     ...pendingViolation ? { boundaryViolation: true, errorCategory: "boundary_violation" } : {},
     ...result?.routing ? { routing: result.routing } : {},
     ...managed.collaborationGroupId ?? result?.collaborationGroupId ? { collaborationGroupId: managed.collaborationGroupId ?? result?.collaborationGroupId } : {},
@@ -49855,7 +50119,7 @@ function buildPersistedOutcome(managed, result) {
     ...result?.skillsRecommended && result.skillsRecommended.length > 0 ? { skillsRecommended: result.skillsRecommended } : {},
     ...result?.skillsUsed && result.skillsUsed.length > 0 ? { skillsUsed: result.skillsUsed } : {},
     ...result?.truncated !== void 0 ? { truncated: result.truncated } : {},
-    ...result?.warnings && result.warnings.length > 0 ? { warnings: result.warnings } : {},
+    ...warnings.length > 0 ? { warnings } : {},
     ...result?.structured ? { structured: boundStructured(result.structured) } : {},
     ...verification ? { verification } : {},
     ...managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {},
@@ -49867,7 +50131,7 @@ function buildPersistedRecord(state, managed, result, lockRoot) {
   ensureRequestedSkillsTracked(managed);
   return {
     ...buildPersistedIdentity(managed, result, lockRoot),
-    ...buildPersistedWorkspace(managed),
+    ...buildPersistedWorkspace(managed, result),
     ...buildPersistedOwnership(state, managed),
     ...buildPersistedExecution(managed, result),
     ...buildPersistedMetrics(state, managed, result),
@@ -50903,7 +51167,7 @@ async function auditSessionFiles(state, opts) {
     return applyBoundaryAudit(baseRole, execDir, rawPaths, allowedWriteGlobs, writeScope, warnings, siblings.length > 0);
   } catch (diffErr) {
     warnings.push(`BOUNDARY AUDIT ERROR: failed to fetch ${baseRole} session diff (${redactText(diffErr.message)})`);
-    return { filesChanged: [], boundaryViolation: true };
+    return { filesChanged: Array.from(collectOwnTouchedNorm(opts, execDir)), boundaryViolation: true };
   }
 }
 
@@ -51095,7 +51359,7 @@ function buildVerifiedCommand(cmd, exitCode, state, part, outputObj) {
     (candidate) => typeof candidate === "string" && candidate.trim().length > 0
   );
   return {
-    command: redactExcerpt(cmd, 300),
+    ...recordedCommand(cmd),
     ...exitCode !== void 0 ? { exitCode } : {},
     ...callId ? { callID: callId.trim() } : {},
     ...rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}
@@ -52047,7 +52311,8 @@ function appendResumeRunLogSafely(state, taskId, entry, warnings) {
   }
 }
 function verifiedCommandIdentity(command) {
-  return `${command.command}\0${command.exitCode ?? ""}\0${command.status ?? ""}`;
+  const identity = command.commandHash ?? command.command;
+  return `${identity}\0${command.exitCode ?? ""}\0${command.status ?? ""}`;
 }
 function mergeVerifiedCommandEvidence(rest, sse) {
   const all = [];
@@ -52133,9 +52398,10 @@ function collectRemediationPaths(root, execDir, baseRef, priorFiles) {
     return [...diff, ...existing.filter((file2) => !inBase.has(file2))];
   });
 }
-function reauditInheritedWorktreeViolation(managed, result, execDir, allowedWriteGlobs, priorFilesChanged) {
+function reauditInheritedWorktreeViolation(managed, result, execDir, allowedWriteGlobs, priorFilesChanged, auditIncomplete = false) {
+  if (auditIncomplete) result = { ...result, warnings: leadWithAuditWarning(result.warnings, true) };
   if (result.boundaryViolation) return result;
-  try {
+  if (!auditIncomplete) try {
     const root = resolveCanonicalPath(managed.worktreePath);
     const realExecDir = resolveCanonicalPath(execDir);
     const baseRef = managed.worktreeBaselineTree ?? managed.worktreeBaseRevision ?? "HEAD";
@@ -52376,11 +52642,17 @@ function reserveRotatedTurnGeneration(state, t) {
 import fs26 from "node:fs";
 
 // src/runner/resume-failure.ts
+function carryResumeAuditUncertainty(result, prior) {
+  if (prior?.auditUncertain) result.warnings = leadWithAuditUncertainty(result.warnings);
+  return result;
+}
 function captureResumePriorEvidence(t) {
   const r = t.result;
   if (!r && t.sourceRevision === void 0 && t.fileFingerprints === void 0) return void 0;
   const ext = r;
   const tokenPresence = ext?.tokenPresence ?? t.tokenPresence;
+  const auditIncomplete = r?.boundaryViolation === true && r.warnings?.some((w) => w.includes(AUDIT_ERROR_MARKER)) === true;
+  const auditUncertain = r?.warnings?.some((w) => w === AUDIT_UNCERTAIN_WARNING || r.boundaryViolation !== true && (w.includes(AUDIT_ERROR_MARKER) || /file audit timed out/i.test(w))) === true;
   return {
     filesChanged: [...r?.filesChanged ?? []],
     tokens: r?.tokens ? { ...r.tokens } : emptyTokens(),
@@ -52393,7 +52665,9 @@ function captureResumePriorEvidence(t) {
     verifiedCommands: [...r?.structured?.verification?.verifiedCommands ?? []],
     ...t.sourceRevision !== void 0 ? { sourceRevision: t.sourceRevision } : {},
     ...t.fileFingerprints ? { fileFingerprints: { ...t.fileFingerprints } } : {},
-    ...r?.boundaryViolation ? { boundaryViolation: true } : {}
+    ...r?.boundaryViolation ? { boundaryViolation: true } : {},
+    ...auditIncomplete ? { auditIncomplete: true } : {},
+    ...auditUncertain ? { auditUncertain: true } : {}
   };
 }
 function mergePriorSummary(priorSummary, partialSummary) {
@@ -52482,7 +52756,8 @@ async function handleResumeFailure(prep, run, err, turnStartMs) {
     type: status,
     summary: finalError
   }, run.warnings);
-  return res;
+  if (prior?.auditIncomplete) res.warnings = leadWithAuditWarning(res.warnings, true);
+  return carryResumeAuditUncertainty(res, prior);
 }
 function buildResumePriorFailureResult(prep, err, turnStartMs) {
   const { state, t, taskId, baseRole } = prep;
@@ -52527,7 +52802,8 @@ function buildResumePriorFailureResult(prep, err, turnStartMs) {
     type: status,
     summary: finalError
   }, prep.prepWarnings);
-  return result;
+  if (prior?.auditIncomplete) result.warnings = leadWithAuditWarning(result.warnings, true);
+  return carryResumeAuditUncertainty(result, prior);
 }
 
 // src/runner/session-events.ts
@@ -52759,7 +53035,7 @@ function recordShellCompletion(ctx, toolName, callId, payload) {
   if (exitCode === void 0) return;
   const rawOut = extractShellOutput(payload);
   ctx.sseVerifiedCommands.push({
-    command: redactExcerpt(cmd, 300),
+    ...recordedCommand(cmd),
     exitCode,
     ...callId ? { callID: callId } : {},
     ...rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}
@@ -53994,6 +54270,7 @@ async function runResumedSessionTurn(prep, run) {
   const collab = prepareResumedCollaborationContext(state, t, { fullHistory: prep.rotatedSession });
   const promptText = [collab.block, message].filter(Boolean).join("\n\n");
   const inherited = prep.priorEvidence?.boundaryViolation === true;
+  const incomplete = prep.priorEvidence?.auditIncomplete === true;
   const result = await runSessionTurn(state, {
     client,
     managed: t,
@@ -54030,10 +54307,10 @@ async function runResumedSessionTurn(prep, run) {
     priorSkillsUsed: prep.priorEvidence?.skillsUsed,
     priorVerifiedCommands: prep.priorEvidence?.verifiedCommands,
     // A worktree can be remediated, so its inherited violation is re-checked against the live diff below.
-    priorBoundaryViolation: inherited && !t.worktreePath
+    priorBoundaryViolation: inherited && (!t.worktreePath || incomplete)
   });
   collab.commit();
-  return inherited && t.worktreePath ? reauditInheritedWorktreeViolation(t, result, execDir, roleCfg.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? []) : result;
+  return carryResumeAuditUncertainty(inherited && (t.worktreePath || incomplete) ? reauditInheritedWorktreeViolation(t, result, execDir, roleCfg.allowedWriteGlobs, prep.priorEvidence?.filesChanged ?? [], incomplete) : result, prep.priorEvidence);
 }
 async function executeResumedAttempt(prep, run, turnStartMs) {
   const { state, t, userPolicy, config: config2, baseRole, resumedModelUsed } = prep;
@@ -57223,8 +57500,8 @@ function isRetryableOrAbortFailure(ctx, err) {
 function latestTargetStatuses(commands) {
   const latest = /* @__PURE__ */ new Map();
   for (const command of commands ?? []) {
-    const target = canonicalVerificationTarget(command.command);
-    latest.set(target.key, { target, exitCode: command.exitCode });
+    const target = recordedTarget(command);
+    latest.set(target.key, { target, command: command.command, exitCode: command.exitCode });
   }
   return Array.from(latest.values());
 }
@@ -57234,15 +57511,19 @@ function hasObservedFailingCommands(verification) {
   );
 }
 function failingTargetsFor(verification) {
-  return latestTargetStatuses(getFullVerifiedCommands(verification)).filter((entry) => entry.target.family !== "other" && typeof entry.exitCode === "number" && entry.exitCode !== 0).map((entry) => entry.target);
+  return latestTargetStatuses(getFullVerifiedCommands(verification)).filter((entry) => (
+    // A compound command classifies as "other" but may hide a real check; only its own rerun clears it.
+    (entry.target.family !== "other" || entry.target.key.startsWith("truncated:") || hasUnquotedShellControlOperators(entry.command)) && typeof entry.exitCode === "number" && entry.exitCode !== 0
+  )).map((entry) => entry.target);
 }
 function passingCommandsOf(verification) {
   return getFullVerifiedCommands(verification).filter((command) => command.exitCode === 0);
 }
 function targetCoveredBy(previousTarget, passingCommands) {
   return passingCommands.some((command) => {
-    const nextTarget = canonicalVerificationTarget(command.command);
-    return nextTarget.key === previousTarget.key || supersedesPrevious(previousTarget, nextTarget);
+    const nextTarget = recordedTarget(command);
+    if (nextTarget.key === previousTarget.key) return true;
+    return !nextTarget.key.startsWith("truncated:") && supersedesPrevious(previousTarget, nextTarget);
   });
 }
 function repairVerificationAccepted(next, failingTargets, hadObservedFailure) {
@@ -57258,7 +57539,8 @@ function mergePreservedVerification(preserved, current) {
   const merged = [];
   const seen = /* @__PURE__ */ new Set();
   const push = (command) => {
-    const key = `${command.command}\0${command.exitCode ?? ""}\0${command.status ?? ""}`;
+    const identity = command.commandHash ?? command.command;
+    const key = `${identity}\0${command.exitCode ?? ""}\0${command.status ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
     merged.push(command);
@@ -58434,7 +58716,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.9";
+var PLUGIN_VERSION = "0.5.10";
 
 // src/mcp/config-tools.ts
 import fs30 from "node:fs";
@@ -60012,7 +60294,7 @@ function registerTaskTools(deps) {
       message: external_exports.string().describe("Follow-up, answer, or steering instruction."),
       delivery: external_exports.enum(["steer", "queue"]).optional().describe("OpenCode V2 delivery mode (default steer)."),
       timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe(
-        "Optional hard timeout in ms (1000\u20131800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit for adaptive execution (120s initial, auto-extends up to 1800s while actively progressing); an explicit value disables auto-extension."
+        "Optional hard timeout in ms (1000\u20131800000) capping the resumed execution budget when resuming a finished/needs_input task; steering returns immediately after resume preparation while the resumed turn runs asynchronously. Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap."
       )
     },
     (args) => runToolHandler(awaitRootsReady, () => handleSteerTask(ctx, args))
@@ -60129,6 +60411,15 @@ function removeIntegratedWorktree(state, target, warnings) {
   }
   return true;
 }
+function recordIntegrationState(state, taskId, integrationState, warnings) {
+  const record2 = state.runLogs.getTaskRecord(taskId);
+  if (!record2) return;
+  try {
+    state.runLogs.saveTaskRecord({ ...record2, integrationState }, { strict: true });
+  } catch (err) {
+    warnings.push(`The integration state was not recorded: ${redactText(err.message)}`);
+  }
+}
 function planCleanup(opts, worktreePath, partialWarning, omitted) {
   const warnings = partialWarning ? [partialWarning] : [];
   if (omitted.length > 0) {
@@ -60147,6 +60438,7 @@ async function integrateClaimed(state, taskId, opts, initial) {
   if (files.length === 0) {
     const { cleanup: cleanup2, warnings: warnings2 } = planCleanup(opts, target.worktreePath, target.partialWarning, diff.omitted);
     const cleanedUp2 = cleanup2 && removeIntegratedWorktree(state, target, warnings2);
+    if (!dryRun && (cleanedUp2 || diff.omitted.length === 0)) recordIntegrationState(state, taskId, "clean_empty", warnings2);
     return { ok: true, integrated: false, noChanges: true, dryRun, cleanedUp: cleanedUp2, files, ...cleanedUp2 ? {} : { worktreePath: target.worktreePath }, warnings: warnings2 };
   }
   const ownership = await acquireSharedWriteOwnership(state, {
@@ -60174,6 +60466,7 @@ async function integrateClaimed(state, taskId, opts, initial) {
   }
   if (dryRun) return { ok: true, integrated: false, dryRun, cleanedUp: false, files, worktreePath, warnings };
   const cleanedUp = cleanup && removeIntegratedWorktree(state, target, warnings);
+  if (cleanedUp || diff.omitted.length === 0) recordIntegrationState(state, taskId, "integrated", warnings);
   return { ok: true, integrated: true, dryRun, cleanedUp, files, ...cleanedUp ? {} : { worktreePath }, warnings };
 }
 async function integrateTaskWorktree(state, taskId, opts = {}) {
@@ -60276,7 +60569,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements in the same workspace/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate. Use outputContractPreset="review_findings" for architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps. Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements within the same writeScope/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate (dispatch a new task if edits must reach outside the original writeScope). Use outputContractPreset="review_findings" with gitDiffScope for blind architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps; pass native local attachments[] (.png/.jpg/.webp/.gif/.pdf) for vision or other multimodal tasks, and keep writer writeScope strictly to Markdown/MDX/text docs (.md/.mdx/.txt). Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests, monorepo builds emitting tracked dist/, or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

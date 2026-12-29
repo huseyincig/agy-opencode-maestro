@@ -80,6 +80,7 @@ function normalizeContract(value: unknown): DetailContract | null | undefined {
   const out: DetailContract = { ok: src.ok };
   const data = rec(src.data);
   if (data) out.data = data;
+  if (src.dataOmitted === true) out.dataOmitted = true;
   if (Array.isArray(src.errors)) {
     out.errors = src.errors.flatMap((entry) => {
       const err = rec(entry);

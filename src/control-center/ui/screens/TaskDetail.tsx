@@ -68,7 +68,7 @@ export function tabLabel(tab: TabId, detail: DetailTask | null): string {
 
 export function tabIsEmpty(tab: TabId, detail: DetailTask | null): boolean {
   if (!detail) return false;
-  if (tab === "worktree") return !detail.integrationState;
+  if (tab === "worktree") return !detail.integrationState && detail.hasWorktree !== true;
   if (tab === "collab") return !detail.collaborationGroupId;
   return false;
 }

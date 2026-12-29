@@ -140,6 +140,17 @@ function removeIntegratedWorktree(state: RunnerState, target: IntegrationTarget,
   return true;
 }
 
+/** Written after cleanup: detaching rebuilds the record without a worktree status. */
+function recordIntegrationState(state: RunnerState, taskId: string, integrationState: string, warnings: string[]): void {
+  const record = state.runLogs.getTaskRecord(taskId);
+  if (!record) return;
+  try {
+    state.runLogs.saveTaskRecord({ ...record, integrationState }, { strict: true });
+  } catch (err) {
+    warnings.push(`The integration state was not recorded: ${redactText((err as Error).message)}`);
+  }
+}
+
 /** Unless the caller decides, a worktree holding partial or omitted work is preserved. */
 function planCleanup(
   opts: IntegrateWorktreeOptions, worktreePath: string, partialWarning: string | undefined, omitted: string[],
@@ -164,6 +175,7 @@ async function integrateClaimed(
   if (files.length === 0) {
     const { cleanup, warnings } = planCleanup(opts, target.worktreePath, target.partialWarning, diff.omitted);
     const cleanedUp = cleanup && removeIntegratedWorktree(state, target, warnings);
+    if (!dryRun && (cleanedUp || diff.omitted.length === 0)) recordIntegrationState(state, taskId, "clean_empty", warnings);
     return { ok: true, integrated: false, noChanges: true, dryRun, cleanedUp, files, ...(cleanedUp ? {} : { worktreePath: target.worktreePath }), warnings };
   }
   const ownership = await acquireSharedWriteOwnership(state, {
@@ -189,6 +201,8 @@ async function integrateClaimed(
   }
   if (dryRun) return { ok: true, integrated: false, dryRun, cleanedUp: false, files, worktreePath, warnings };
   const cleanedUp = cleanup && removeIntegratedWorktree(state, target, warnings);
+  // A preserved worktree with omitted outputs still holds work that was not integrated.
+  if (cleanedUp || diff.omitted.length === 0) recordIntegrationState(state, taskId, "integrated", warnings);
   return { ok: true, integrated: true, dryRun, cleanedUp, files, ...(cleanedUp ? {} : { worktreePath }), warnings };
 }
 

@@ -1,5 +1,6 @@
 import type { OpenCodeClient, OpenCodeEvent } from "../opencode/client.js";
 import { redactExcerpt, redactText } from "../security.js";
+import { recordedCommand } from "../structured-verification.js";
 import type { RoleName, VerifiedCommandRecord } from "../types.js";
 import { extractEventSessionId, extractStructuredError, formatToolBreadcrumb, getEventPayload, isShellToolName, isWriteToolName, notifyTaskProgress } from "./helpers.js";
 import { interruptAndGuard } from "./session-control.js";
@@ -301,7 +302,7 @@ function recordShellCompletion(ctx: EventCtx, toolName: string, callId: string, 
   if (exitCode === undefined) return;
   const rawOut = extractShellOutput(payload);
   ctx.sseVerifiedCommands.push({
-    command: redactExcerpt(cmd, 300), exitCode,
+    ...recordedCommand(cmd), exitCode,
     ...(callId ? { callID: callId } : {}),
     ...(rawOut ? { outputExcerpt: redactExcerpt(rawOut, 300) } : {}),
   });

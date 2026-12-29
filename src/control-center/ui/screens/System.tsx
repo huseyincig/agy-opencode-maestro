@@ -64,6 +64,7 @@ export function SystemSummaryGrid(props: { vm: SystemViewModel }): JSX.Element {
           <li title={rawMs(policy.stallThresholdMs)}>{`Stall threshold: ${policy.stallThresholdLabel}`}</li>
           <li title={rawMs(policy.batchDefaultTimeoutMs)}>{`Batch default timeout: ${policy.batchDefaultTimeoutLabel}`}</li>
           <li title={rawMs(policy.waitDefaultTimeoutMs)}>{`Wait heartbeat default: ${policy.waitDefaultTimeoutLabel}`}</li>
+          <li>{`Verification repair turns: ${policy.maxVerificationRepairTurnsLabel}`}</li>
           <li title={rawChars(policy.diffMaxChars)}>{`Diff max chars: ${policy.diffMaxCharsLabel}`}</li>
           <li>{`Max retained runs: ${policy.maxRetainedRunsLabel}`}</li>
         </ul>

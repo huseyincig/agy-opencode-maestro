@@ -365,7 +365,13 @@ export class NativeSessionResolver {
 
   async listModels(): Promise<unknown[]> {
     const t1 = await this.#tryTier1("/api/model");
-    if (t1.ok && Array.isArray(t1.data)) return t1.data;
+    if (t1.ok && Array.isArray(t1.data)) {
+      if (t1.data.length > 0) return t1.data;
+      // Cold OpenCode services return [] from /api/model until /api/provider hydrates the catalog.
+      await this.#tryTier1("/api/provider");
+      const hydrated = await this.#tryTier1("/api/model");
+      if (hydrated.ok && Array.isArray(hydrated.data) && hydrated.data.length > 0) return hydrated.data;
+    }
     const t2 = await this.#tryTier2("/api/model");
     return t2.ok && Array.isArray(t2.data) ? t2.data : [];
   }

@@ -11,6 +11,7 @@ import { PLUGIN_VERSION } from "../../version.js";
 // accounts through toSafeCredentialSummary (no raw credential material).
 
 export const DOCTOR_TTL_MS = 30_000;
+export const DOCTOR_WARMING_TTL_MS = 3_000;
 export const DOCTOR_REFRESH_MIN_MS = 2_000;
 export const CONFIG_TTL_MS = 5_000;
 
@@ -397,7 +398,8 @@ export function createConfigAndDoctorReader(opts: ConfigDoctorReaderOptions): Co
 
   const getDoctorSnapshot = async (o: { refresh?: boolean; cwd?: string } = {}): Promise<DoctorSnapshot> => {
     const t = now();
-    if (doctorCache && t - doctorCache.fetchedAt < DOCTOR_TTL_MS && !o.refresh) {
+    const cacheTtl = doctorCache?.snapshot.warmingUp ? DOCTOR_WARMING_TTL_MS : DOCTOR_TTL_MS;
+    if (doctorCache && t - doctorCache.fetchedAt < cacheTtl && !o.refresh) {
       return structuredCloneSafe(doctorCache.snapshot);
     }
     if (o.refresh && doctorCache && t - lastRefreshAttemptAt < DOCTOR_REFRESH_MIN_MS) {

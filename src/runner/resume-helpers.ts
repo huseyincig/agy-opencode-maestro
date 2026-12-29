@@ -7,9 +7,11 @@ import { auditCoderDiff, auditWriterDiff } from "../roles.js";
 import type { RunLogEntry } from "../run-log.js";
 import { isPathInsideDir, parseModelString, redactText, resolveCanonicalPath } from "../security.js";
 import { discoverSkills, loadSkillsForInjection } from "../skills.js";
+import type { RecordedCommand } from "../structured-verification.js";
 import type { EffortLevel, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { emptyTokens, toInstructionSkillKey } from "./helpers.js";
 import { extractAssistantOutput } from "./output.js";
+import { leadWithAuditWarning } from "./persisted-record.js";
 import { persistTask } from "./recovery.js";
 import { accumulateMessageTokens } from "./turn-helpers.js";
 import type { ManagedTask, RunnerState } from "./types.js";
@@ -57,12 +59,7 @@ export function raceResumePrepWithAbort<T>(promise: Promise<T>, signal: AbortSig
 }
 
 /** Diagnostic log appends must never strand a resumed task that is already persisted as queued/running. */
-export function appendResumeRunLogSafely(
-  state: RunnerState,
-  taskId: string,
-  entry: RunLogEntry,
-  warnings: string[],
-): void {
+export function appendResumeRunLogSafely(state: RunnerState, taskId: string, entry: RunLogEntry, warnings: string[]): void {
   try {
     state.runLogs.append(taskId, entry);
   } catch (err) {
@@ -74,7 +71,8 @@ export function appendResumeRunLogSafely(
 }
 
 function verifiedCommandIdentity(command: VerifiedCommandRecord): string {
-  return `${command.command}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
+  const identity = (command as RecordedCommand).commandHash ?? command.command;
+  return `${identity}\u0000${command.exitCode ?? ""}\u0000${command.status ?? ""}`;
 }
 
 /** Merge REST-context and SSE verified commands without dropping SSE failures. */
@@ -201,9 +199,12 @@ function collectRemediationPaths(root: string, execDir: string, baseRef: string,
  */
 export function reauditInheritedWorktreeViolation(
   managed: ManagedTask, result: TaskResult, execDir: string, allowedWriteGlobs: string[], priorFilesChanged: string[],
+  auditIncomplete = false,
 ): TaskResult {
+  // An incomplete audit may have missed writes that no later diff can show, so it never clears.
+  if (auditIncomplete) result = { ...result, warnings: leadWithAuditWarning(result.warnings, true) };
   if (result.boundaryViolation) return result;
-  try {
+  if (!auditIncomplete) try {
     const root = resolveCanonicalPath(managed.worktreePath!);
     const realExecDir = resolveCanonicalPath(execDir);
     const baseRef = managed.worktreeBaselineTree ?? managed.worktreeBaseRevision ?? "HEAD";
@@ -292,12 +293,7 @@ export async function injectResumedSkillInstructions(
 }
 
 /** Only remove a clean worktree on terminal completion; needs_input and resumable outcomes keep it. */
-export function cleanupResumeWorktreeIfComplete(
-  state: RunnerState,
-  managed: ManagedTask,
-  status: string,
-  warnings: string[],
-): void {
+export function cleanupResumeWorktreeIfComplete(state: RunnerState, managed: ManagedTask, status: string, warnings: string[]): void {
   if (!managed.worktreePath || managed.needsReconciliation) return;
   if (!RESUME_WORKTREE_CLEANUP_STATUSES.has(status)) return;
   try {
