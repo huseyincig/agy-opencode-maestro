@@ -6,6 +6,7 @@ import {
   type GoUsageWindow,
   type OpenCodeCredentialEntry,
 } from "../../opencode/go-quota.js";
+import { isSupportedV2Major, parseMajorVersion } from "../../opencode/process-helpers.js";
 import {
   fetchServiceJson,
   probeVerifiedService,
@@ -359,7 +360,7 @@ export class NativeSessionResolver {
     const source: NativeSource = t1.ok ? "service" : t2?.ok ? "standalone" : "disk";
     const rec = asRecord(raw);
     const version = typeof rec?.version === "string" && rec.version.trim().length > 0 ? rec.version.trim() : null;
-    const v2Compatible = version !== null ? /^2\./.test(version) : null;
+    const v2Compatible = version !== null ? isSupportedV2Major(parseMajorVersion(version).major) : null;
     return { version, v2Compatible, source };
   }
 
@@ -388,8 +389,8 @@ export class NativeSessionResolver {
     const cached = this.#cacheGet(cacheKey);
     if (cached !== undefined) return cached as GoAccountStatusSummary[];
     const tier1 = await this.#tryTier1("/api/credential");
-    const tier2 = tier1.ok ? null : await this.#tryTier2("/api/credential");
-    const raw = tier1.ok ? tier1.data : tier2?.ok ? tier2.data : null;
+    // No Tier-2 fallback: the standalone runner bans /api/credential.
+    const raw = tier1.ok ? tier1.data : null;
     if (!Array.isArray(raw) || raw.length === 0) {
       this.#cacheSet(cacheKey, [], 60_000);
       return [];

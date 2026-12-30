@@ -30484,7 +30484,22 @@ var RESERVED_NON_MCP_ACTIONS = /* @__PURE__ */ new Set([
   "subagent",
   "task",
   "agent",
-  "external_directory"
+  "external_directory",
+  "execute",
+  "opencode_api",
+  "opencode_session_create",
+  "opencode_session_prompt",
+  "opencode_session_interrupt",
+  "opencode_session_rename",
+  "opencode_session_move",
+  "worktree_create",
+  "webfetch",
+  "websearch",
+  "lsp",
+  "question",
+  "form",
+  "automation",
+  "mcp"
 ]);
 function buildBaseRules() {
   return [
@@ -30724,7 +30739,15 @@ function pushFloorAndDenyRules(rules) {
     { action: "subagent", resource: "*", effect: "deny" },
     { action: "task", resource: "*", effect: "deny" },
     { action: "agent", resource: "*", effect: "deny" },
-    { action: "external_directory", resource: "*", effect: "deny" }
+    { action: "external_directory", resource: "*", effect: "deny" },
+    // OpenCode 2.7.0 control-plane actions: several default to allow or piggyback on `edit`.
+    { action: "opencode_api", resource: "*", effect: "deny" },
+    { action: "opencode_session_create", resource: "*", effect: "deny" },
+    { action: "opencode_session_prompt", resource: "*", effect: "deny" },
+    { action: "opencode_session_interrupt", resource: "*", effect: "deny" },
+    { action: "opencode_session_rename", resource: "*", effect: "deny" },
+    { action: "opencode_session_move", resource: "*", effect: "deny" },
+    { action: "worktree_create", resource: "*", effect: "deny" }
   );
 }
 function compileRolePermissions(role, options = {}) {
@@ -41256,6 +41279,42 @@ var ModelCatalogService = class {
 };
 
 // src/opencode/events.ts
+var AOM_SSE_EVENT_TYPES = [
+  "permission.asked",
+  "form.created",
+  "session.reasoning.started",
+  "session.reasoning.delta",
+  "session.reasoning.ended",
+  "session.text.started",
+  "session.text.delta",
+  "session.text.ended",
+  "session.compaction.started",
+  "session.compaction.delta",
+  "session.compaction.ended",
+  "session.compaction.failed",
+  "experimental.job.updated",
+  "session.skill.activated",
+  "session.retry.scheduled",
+  "session.tool.input.started",
+  "session.tool.input.delta",
+  "session.tool.input.ended",
+  "session.tool.called",
+  "session.tool.durable",
+  "session.tool.progress",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.step.started",
+  "session.step.first-token",
+  "session.step.streamed",
+  "session.step.ended",
+  "session.usage.updated",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.idle",
+  "model.updated",
+  "provider.updated"
+];
 var INITIAL_BACKOFF_MS = 200;
 var MAX_BACKOFF_MS = 5e3;
 var MAX_SSE_BUFFER_CHARS = 4 * 1024 * 1024;
@@ -41278,6 +41337,8 @@ var SseEventHub = class {
   listeners = /* @__PURE__ */ new Set();
   getUrl;
   getHeaders;
+  eventTypes;
+  typeFilterDisabled = false;
   sseAbort = null;
   sseGeneration = 0;
   closed = false;
@@ -41286,6 +41347,7 @@ var SseEventHub = class {
   constructor(opts) {
     this.getUrl = opts.getUrl;
     this.getHeaders = opts.getHeaders;
+    this.eventTypes = opts.eventTypes ?? [];
   }
   markConnected() {
     this.connected = true;
@@ -41376,8 +41438,8 @@ var SseEventHub = class {
       this.sseAbort = null;
     }
   }
-  async openStream(gen, hubAbort) {
-    const res = await fetch(this.getUrl(), {
+  fetchStream(url2, hubAbort) {
+    return fetch(url2, {
       method: "GET",
       headers: {
         ...this.getHeaders(),
@@ -41385,6 +41447,20 @@ var SseEventHub = class {
       },
       signal: hubAbort.signal
     });
+  }
+  filteredUrl() {
+    const url2 = new URL(this.getUrl());
+    for (const type of this.eventTypes) url2.searchParams.append("types", type);
+    return url2.toString();
+  }
+  async openStream(gen, hubAbort) {
+    const filtered = !this.typeFilterDisabled && this.eventTypes.length > 0;
+    let res = await this.fetchStream(filtered ? this.filteredUrl() : this.getUrl(), hubAbort);
+    if (filtered && (res.status === 400 || res.status === 422) && this.isGenActive(gen, hubAbort)) {
+      await res.body?.cancel().catch(() => void 0);
+      this.typeFilterDisabled = true;
+      res = await this.fetchStream(this.getUrl(), hubAbort);
+    }
     if (!this.isGenActive(gen, hubAbort)) {
       await res.body?.cancel().catch(() => void 0);
       return "stale";
@@ -41847,7 +41923,8 @@ var OpenCodeClient = class {
     this.defaultTimeoutMs = Math.max(500, Math.trunc(opts.defaultTimeoutMs ?? 3e4));
     this.eventHub = new SseEventHub({
       getUrl: () => this.buildUrl("/api/event"),
-      getHeaders: () => this.headers
+      getHeaders: () => this.headers,
+      eventTypes: AOM_SSE_EVENT_TYPES
     });
   }
   buildUrl(pathname, query) {
@@ -44444,7 +44521,7 @@ var ROLE_PROMPTS = {
   ].join("\n\n")
 };
 function describeNonShellTools(role) {
-  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, webfetch, skill";
+  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, skill";
   if (role === "architect" || role === "sentinel") return "read, glob, grep, list, lsp, skill";
   if (role === "writer") return "read, glob, grep, list, write, edit, skill";
   return "read, glob, grep, list, skill";
@@ -53121,6 +53198,7 @@ var HANDLERS = {
   "session.retry.scheduled": (ctx, _e, payload, _m, now) => handleRetryScheduled(ctx, payload, now),
   "session.tool.progress": markProgress,
   "session.tool.input.delta": markProgress,
+  "session.tool.durable": markProgress,
   "session.tool.input.ended": markProgress,
   "session.reasoning.ended": markProgress,
   "session.text.ended": markProgress,
@@ -58716,7 +58794,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.10";
+var PLUGIN_VERSION = "0.5.11";
 
 // src/mcp/config-tools.ts
 import fs30 from "node:fs";
@@ -60569,7 +60647,7 @@ function createMaestroServer(opts) {
       version: PLUGIN_VERSION
     },
     {
-      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements within the same writeScope/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate (dispatch a new task if edits must reach outside the original writeScope). Use outputContractPreset="review_findings" with gitDiffScope for blind architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps; pass native local attachments[] (.png/.jpg/.webp/.gif/.pdf) for vision or other multimodal tasks, and keep writer writeScope strictly to Markdown/MDX/text docs (.md/.mdx/.txt). Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests, monorepo builds emitting tracked dist/, or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
+      instructions: 'Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro; default to Maestro specialists (explorer, coder, designer, writer, architect, sentinel, vision) on any multi-file implementation/refactor, multi-item fix, UI/GUI build, broad codebase investigation, multi-section docs update, or independent architecture/security review WITHOUT waiting for the user to mention Maestro or AOM, reserving direct Antigravity edits for simple questions or trivial single-file changes. Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: "any" waits. Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. Prefer aom_steer_task for follow-up fixes, review remediations, or iterative refinements within the same writeScope/files of a finished or needs_input task to reuse session and prompt cache instead of a cold duplicate (dispatch a new task if edits must reach outside the original writeScope). Use outputContractPreset="review_findings" with gitDiffScope for blind architect/sentinel reviews, "investigation_report" for structured explorer audits, and "verification_summary" for check rollups when machine-checkable JSON structure helps; pass native local attachments[] (.png/.jpg/.webp/.gif/.pdf) for vision or other multimodal tasks, and keep writer writeScope strictly to Markdown/MDX/text docs (.md/.mdx/.txt). Use useWorktree:true for concurrent coder/designer edits touching overlapping files/shared manifests, monorepo builds emitting tracked dist/, or risky exploratory refactors needing isolation; otherwise prefer disjoint writeScope in the shared tree. Integrate finished useWorktree:true tasks with aom_integrate_worktree (dryRun first); chain local aom_start_task calls with id+dependsOn, and collaboration group settlement outcomes are published automatically. Prefer handoffFromTaskIds + dependsOnTaskIds for ordinary 2\u20133 task waves; reserve createCollaborationGroup for larger multi-wave (4+ worker) dynamic investigations needing shared live findings. Active receiving_reasoning or streaming_output with stale: false is normal forward progress across ALL roles (including coder/designer/writer with 0 writes and 0 new tool calls across multiple wait windows); NEVER cancel, steer, downgrade effort, or manually switch away from a healthy configured primary model to a fallback merely because it thinks deeply \u2014 configured fallbacks are strictly for automatic runtime error, outage, or quota recovery. Cancelling a backgrounded aom_wait_tasks wait does not cancel the underlying worker; use aom_cancel_task to stop it.'
     }
   );
   const isStaleRootsGeneration = (generation) => generation < rootsGeneration || generation < rootsCommittedGeneration;

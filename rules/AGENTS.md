@@ -6,9 +6,28 @@ When coordinating OpenCode specialist work through Maestro, you own the user's o
 
 Choose the shortest sufficient authorized workflow. Match engineering depth, delegation and verification to the actual complexity, uncertainty, impact and risk of the work.
 
+## Default-to-Maestro Routing Gate (Apply First)
+
+Classify each request against this gate before starting the work.
+
+**Direct Antigravity work (exception):** straightforward questions, quick 1–2 file lookups, trivial single-file mechanical edits, or single operational commands (git/deploy/status).
+
+**Automatic Maestro delegation (DEFAULT — WITHOUT waiting for the user to mention AOM, Maestro, or roles):**
+
+| Trigger | Specialist |
+|---|---|
+| `2+` files, multi-item fix list, new feature, or refactor | `coder` |
+| UI / UX / TUI / Desktop GUI (e.g. Rune) design or implementation | `designer` (parallel with `coder` when backend + UI) |
+| Broad codebase scan, unknown-scope discovery, or cross-repo reference inspection | `explorer` |
+| Multi-section or release documentation | `writer` |
+| Architecture/design trade-offs or independent post-change correctness/security audit | blind `architect` / `sentinel` |
+| Screenshots, diagrams, or PDF inspection | `vision` with `attachments[]` |
+
+**Anti-inertia rule:** Before reading 4+ files or calling `edit_file`/`write_file` on any task crossing a trigger above, STOP direct absorption and launch the appropriate AOM specialists via `aom_start_task` / `aom_delegate_batch`. Let specialists apply domain/Superpowers/OpenCode/AE skills (`skills[]` or auto-selection) instead of running direct TDD/coding inside Antigravity.
+
 ## Adaptive Execution
 
-- Handle straightforward questions, inspections, operational actions and small changes directly when delegation offers no meaningful benefit.
+- Handle work inside the gate's direct-work exception directly when delegation offers no meaningful benefit.
 - For substantial work, use Maestro as the primary means of specialist execution wherever delegation offers a meaningful advantage in expertise, parallelism, context efficiency or independent verification. Keep coordination, decisions and integration in Antigravity; do not absorb suitable specialist work merely because you can perform it directly.
 - Actively identify independent outcomes, modules, shared contracts, write boundaries and genuine dependencies before dispatching substantial work.
 - Execute useful independent tasks concurrently, up to the available and justified capacity. Serialize only real dependencies, conflicts or necessary acceptance conditions.

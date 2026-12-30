@@ -395,7 +395,7 @@ const HANDLERS: Readonly<Record<string, EventHandler>> = {
   "experimental.job.updated": (ctx, _e, payload, _m, now) => handleJobUpdated(ctx, payload, now),
   "session.skill.activated": (ctx, _e, payload, _m, now) => handleSkillActivated(ctx, payload, now),
   "session.retry.scheduled": (ctx, _e, payload, _m, now) => handleRetryScheduled(ctx, payload, now),
-  "session.tool.progress": markProgress, "session.tool.input.delta": markProgress,
+  "session.tool.progress": markProgress, "session.tool.input.delta": markProgress, "session.tool.durable": markProgress,
   "session.tool.input.ended": markProgress, "session.reasoning.ended": markProgress,
   "session.text.ended": markProgress, "session.step.started": markProgress,
   "session.step.first-token": markProgress, "session.step.streamed": markProgress,

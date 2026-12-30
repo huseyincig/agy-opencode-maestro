@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.11] - 2026-12-30
+
+Default-to-Maestro routing, OpenCode `v2.7.0` security hardening and SSE/resolver alignment, and persistent Control Center sessions (`1,765/1,765` tests across `135` suites, `agy 1.6.6`, `OpenCode v2.7.0` `0bca64a`, `Node.js 26.15.1`).
+
+### Added
+
+- **Default-to-Maestro routing gate (`rules/AGENTS.md`, `rules/GEMINI.md`, `skills/agy-opencode-maestro/SKILL.md`, `src/mcp/server.ts`):** Added explicit direct-vs-Maestro routing thresholds and an anti-inertia stop rule so Antigravity dispatches specialists on multi-file, multi-domain, UI/GUI, broad-research, or review tasks without user reminders; rewrote the `SKILL.md` frontmatter description around task-type triggers (`22,836` of its `24,000`-byte budget) while keeping `GEMINI.md` strictly role-agnostic.
+- **Persistent Control Center sessions (`src/control-center/auth-store.ts`, `src/control-center/auth.ts`, `src/control-center/server.ts`, `src/control-center/main.ts`):** Sessions now survive restarts through `${PLUGIN_DATA}/control-center.sessions.json`, with a 7-day idle and 7-day absolute (`createdAt`) lifetime, `Max-Age` on the `HttpOnly; SameSite=Strict` cookie, and 5-minute throttled touch persistence. A fixed `global.controlCenterPort` (e.g. `8383`) keeps the same address across restarts.
+- **CSRF hydration after reload/restart (`src/control-center/server.ts`, `src/control-center/auth.ts`, `src/control-center/ui/api.ts`, `src/control-center/ui/index.tsx`):** Added `POST /api/auth/csrf` and UI `hydrateCsrfToken()` so reloaded pages and restarted Control Centers keep full sessions without re-entering a bootstrap code.
+
+### Fixed
+
+- **OpenCode `v2.7.0` SSE alignment (`src/opencode/events.ts`, `src/opencode/client.ts`, `src/runner/session-events.ts`):** Filtered `GET /api/event?types=...` to 34 canonical `AOM_SSE_EVENT_TYPES`, with automatic fallback to unfiltered `/api/event` on HTTP `400`/`422`, and counted `session.tool.durable` as progress.
+- **Control Center resolver alignment (`src/control-center/native/resolve.ts`):** Made `probeHealth()` use `isSupportedV2Major(parseMajorVersion(version).major)` and removed the dead Tier-2 `/api/credential` fallback.
+
+### Security
+
+- **Non-overridable control-plane denies (`src/roles/permissions.ts`):** Expanded `RESERVED_NON_MCP_ACTIONS` and appended 7 explicit final denies (`opencode_api`, `opencode_session_create`, `opencode_session_prompt`, `opencode_session_interrupt`, `opencode_session_rename`, `opencode_session_move`, `worktree_create`) in `pushFloorAndDenyRules`, verified live on `POST /api/session`.
+- **Hashed, fail-closed session storage (`src/control-center/auth-store.ts`, `src/control-center/auth.ts`):** Persisted only SHA-256 `tokenHashHex`/`csrfHashHex` (no plaintext secrets, at most 32 sessions) atomically with mode `0600`; loading fails closed via `O_NOFOLLOW | O_NONBLOCK`, `lstat`/`fstat` inode/device/UID/mode checks and a 64 KiB cap, and revocation falls back to in-place truncation if both atomic write and unlink fail.
+- **Guarded CSRF hydration endpoint (`src/control-center/server.ts`, `src/control-center/auth.ts`):** `POST /api/auth/csrf` requires a loopback or explicitly allowed `Host`/`Origin`, `X-Maestro-CSRF: 1`, and a valid session cookie, and rejects any `Sec-Fetch-Site` value other than `same-origin`.
+
+### Changed
+
+- **Explorer tool descriptions (`src/roles/instructions.ts`):** Removed the `webfetch` tool name deleted upstream (`#75741`), preserving the `webfetch` permission rule for Code Mode/media compatibility.
+
 ## [0.5.10] - 2026-12-29
 
 Verification accuracy, write-audit durability, Control Center live-cockpit alignment, and rule/skill/MCP schema alignment (`1,719/1,719` tests across `132` suites, `agy 1.6.5`, `OpenCode v2.6.7`).
@@ -561,7 +586,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.10...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.11...HEAD
+[0.5.11]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.10...v0.5.11
 [0.5.10]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.9...v0.5.10
 [0.5.9]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.7...v0.5.8

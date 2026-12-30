@@ -1,6 +1,6 @@
 ---
 name: agy-opencode-maestro
-description: Use when delegating specialist work to OpenCode through Maestro, coordinating parallel tasks or dependencies, reviewing results, or managing worker sessions and configuration. Not needed for ordinary direct work.
+description: Use by default for any multi-file implementation, refactor, UI/GUI/frontend build, multi-item fix, broad codebase investigation, technical documentation update, or independent architecture/security review — orchestrate OpenCode specialists (explorer, coder, designer, writer, architect, sentinel, vision) via aom_* tools without waiting for the user to ask for Maestro. Skip only for simple questions or trivial single-file edits.
 ---
 
 # Maestro — Operational Playbook
@@ -13,7 +13,7 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 
 | Work situation | Preferred execution shape |
 |---|---|
-| Small, clear change or quick lookup | Handle directly in Antigravity |
+| Simple question, quick 1–2 file lookup, trivial single-file edit or single operational command | Handle directly in Antigravity |
 | One bounded specialist task needed immediately | `aom_delegate_task` |
 | Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
 | Long, uncertain-duration, dynamically evolving, or parallel ad-hoc work alongside an active wave | `aom_start_task` (returns `taskId`s immediately) + `aom_wait_tasks` / `aom_task_status` |
@@ -58,7 +58,8 @@ Use a configured custom role when it fits better. `role: "auto"` assists classif
 
 ### Capability boundaries & attachments
 
-- **Read/search & LSP:** All roles have local read/search and native skill access. `explorer` adds LSP, web and configured research MCP access; `architect`, `sentinel`, `coder` and `designer` have LSP.
+- **Read/search & LSP:** All roles have local read/search and native skill access. `explorer` adds LSP, `websearch` and configured research MCP access; `architect`, `sentinel`, `coder` and `designer` have LSP.
+- **OpenCode v2.7.0:** The standalone `webfetch` tool is removed (the `webfetch` permission remains). Maestro's non-overridable floor explicitly denies `subagent`, `task`, `agent`, `external_directory`, `opencode_api`, `opencode_session_*` (create/prompt/interrupt/rename/move) and `worktree_create`.
 - **Write scope:** `explorer`, `architect`, `sentinel` and `vision` are read-only. `coder` and `designer` share the same code-write and allowed-shell profile (task intent determines the role). `writer` is scoped to documentation writes (default Markdown/MDX/text; source extensions denied). For Markdown-only `writer` scopes, use `dir/**/*.md` rather than `dir/**`.
 - **Native attachments (`attachments[]`):** Supported on `aom_delegate_task`, `aom_delegate_batch` and `aom_start_task` for up to 8 authorized local workspace `.png`/`.jpg`/`.jpeg`/`.webp`/`.gif` or `.pdf` files (`<=10 MB` each, `<=20 MB` total). Maestro checks image vs. PDF model modalities separately, warns when a model omits modality metadata, re-validates files at dispatch after queue waits, and fails closed if the host rejects `files[]`. Browser control or live UI rendering depends on actual host tooling.
 

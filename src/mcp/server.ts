@@ -95,7 +95,7 @@ export function createMaestroServer(opts: CreateMaestroServerOptions): {
     },
     {
       instructions:
-        "Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro. " +
+        "Antigravity OpenCode Maestro: orchestrate permission-bounded OpenCode v2 workers (explorer, architect, sentinel, coder, designer, writer, vision, plus customRoles) via aom_* tools while Antigravity remains the Maestro; default to Maestro specialists (explorer, coder, designer, writer, architect, sentinel, vision) on any multi-file implementation/refactor, multi-item fix, UI/GUI build, broad codebase investigation, multi-section docs update, or independent architecture/security review WITHOUT waiting for the user to mention Maestro or AOM, reserving direct Antigravity edits for simple questions or trivial single-file changes. " +
         "Long execution/wait tools (aom_delegate_task, aom_delegate_batch, aom_wait_tasks) run as background tasks on hosts supporting per-tool backgrounding, freeing the turn for concurrent user questions and parallel aom_start_task work; on hosts without tool backgrounding, prefer aom_start_task plus short mode: \"any\" waits. " +
         "Use aom_task_status({ activeOnly: true }), taskIds, limit, or includeResult: false to avoid dumping large task histories. " +
         "For multi-worker waves, repeat aom_wait_tasks({ taskIds, mode: \"any\", summaryMode: \"excerpt\" }) omitting timeoutMs so it honors configured global.waitDefaultTimeoutMs (default 180000 ms = 180 s; customizable in config.json) while waking immediately on any task completion or needs_input. " +

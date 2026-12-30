@@ -1,6 +1,6 @@
 import { redactText } from "../security.js";
 import type { ModelInfo, ModelRef, PermissionRule } from "../types.js";
-import { SseEventHub, type OpenCodeEvent } from "./events.js";
+import { AOM_SSE_EVENT_TYPES, SseEventHub, type OpenCodeEvent } from "./events.js";
 import type { OpenCodeCredentialEntry } from "./go-quota.js";
 import {
   extractQuotaMeta,
@@ -123,6 +123,7 @@ export class OpenCodeClient {
     this.eventHub = new SseEventHub({
       getUrl: () => this.buildUrl("/api/event"),
       getHeaders: () => this.headers,
+      eventTypes: AOM_SSE_EVENT_TYPES,
     });
   }
   private buildUrl(pathname: string, query?: Record<string, string | undefined>): string {

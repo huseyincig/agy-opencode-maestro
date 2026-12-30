@@ -54,7 +54,7 @@ const ROLE_PROMPTS: Record<RoleName, string> = {
 };
 
 function describeNonShellTools(role: RoleName): string {
-  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, webfetch, skill";
+  if (role === "explorer") return "read, glob, grep, list, lsp, websearch, skill";
   if (role === "architect" || role === "sentinel") return "read, glob, grep, list, lsp, skill";
   if (role === "writer") return "read, glob, grep, list, write, edit, skill";
   return "read, glob, grep, list, skill";

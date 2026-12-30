@@ -6,6 +6,7 @@ import path from "node:path";
 import { PLUGIN_VERSION } from "../version.js";
 import {
   ControlCenterAuth,
+  handleAuthCsrf,
   handleAuthDelete,
   handleAuthExchange,
   type AuthOptions,
@@ -231,6 +232,12 @@ export function createControlCenterServer(opts: ControlCenterServerOptions = {})
 
     if (method === "POST" && pathname === "/api/auth/session") {
       await handleAuthExchange(req, res, auth);
+      return;
+    }
+
+    // Ahead of the CSRF gate: this is how a reloaded page gets its token back.
+    if (method === "POST" && pathname === "/api/auth/csrf") {
+      handleAuthCsrf(req, res, auth);
       return;
     }
 

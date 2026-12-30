@@ -97,15 +97,48 @@ export async function apiFetch<T>(path: string, options?: FetchOptions): Promise
   return payload as T;
 }
 
-/** DELETE the session (real CSRF token) and clear the in-memory token. */
+/** Fetch the CSRF token for the cookie session (lost on reload, may rotate on server restart). */
+export async function hydrateCsrfToken(): Promise<string | null> {
+  const response = await fetch("/api/auth/csrf", {
+    method: "POST",
+    headers: { Accept: "application/json", "X-Maestro-CSRF": "1" },
+    credentials: "same-origin",
+  });
+  const payload = (await response.json().catch(() => null)) as { csrfToken?: unknown } | null;
+  if (!response.ok) {
+    if (response.status === 401) clearCsrfToken();
+    throw parseErrorEnvelope(payload, response.status);
+  }
+  const token = payload?.csrfToken;
+  if (typeof token !== "string" || token.trim().length === 0) return null;
+  setCsrfToken(token);
+  return token;
+}
+
+/**
+ * DELETE the session (real CSRF token) and clear the in-memory token. A stale
+ * token is refreshed once; network errors and an already-ended session are ignored.
+ */
 export async function logoutSession(): Promise<void> {
-  const csrf = getCsrfToken();
-  try {
-    await fetch("/api/auth/session", {
+  const send = (): Promise<Response | null> => {
+    const csrf = getCsrfToken();
+    return fetch("/api/auth/session", {
       method: "DELETE",
       headers: csrf !== null ? { "X-Maestro-CSRF": csrf } : {},
       credentials: "same-origin",
-    });
+    }).catch(() => null);
+  };
+  try {
+    let response = await send();
+    if (response?.status === 403) {
+      await hydrateCsrfToken().catch((err: unknown) => {
+        if (err instanceof ApiError && err.status !== 401) throw err;
+      });
+      response = await send();
+    }
+    if (response !== null && !response.ok && response.status !== 401) {
+      throw new ApiError(response.status, `Logout failed (${response.status})`);
+    }
   } finally {
     clearCsrfToken();
   }

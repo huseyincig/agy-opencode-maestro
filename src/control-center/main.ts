@@ -382,7 +382,7 @@ export async function startControlCenter(opts: StartControlCenterOptions = {}): 
   if (explicitRoots.length > 0) routerDeps.workspaceRoots = explicitRoots;
   router = createControlCenterRouter(routerDeps);
   serverHandle = createControlCenterServer({
-    ...(opts.auth ? { auth: opts.auth } : {}), ...(opts.authOptions ? { authOptions: opts.authOptions } : {}),
+    ...(opts.auth ? { auth: opts.auth } : { authOptions: { ...opts.authOptions, sessionStorePath: opts.authOptions?.sessionStorePath ?? path.join(dataDir, "control-center.sessions.json") } }),
     issueBootstrapOnCreate: opts.issueBootstrapOnCreate ?? true, handleApi: router,
     assets: opts.assets ?? loadControlCenterAssets({ dir: path.dirname(fileURLToPath(import.meta.url)) }),
     ...(opts.indexHtml ? { indexHtml: opts.indexHtml } : {}), allowHosts,

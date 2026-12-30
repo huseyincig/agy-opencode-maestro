@@ -176,6 +176,21 @@ const RESERVED_NON_MCP_ACTIONS = new Set([
   "task",
   "agent",
   "external_directory",
+  "execute",
+  "opencode_api",
+  "opencode_session_create",
+  "opencode_session_prompt",
+  "opencode_session_interrupt",
+  "opencode_session_rename",
+  "opencode_session_move",
+  "worktree_create",
+  "webfetch",
+  "websearch",
+  "lsp",
+  "question",
+  "form",
+  "automation",
+  "mcp",
 ]);
 
 interface CompileRolePermissionsOptions {
@@ -431,6 +446,14 @@ function pushFloorAndDenyRules(rules: PermissionRule[]): void {
     { action: "task", resource: "*", effect: "deny" },
     { action: "agent", resource: "*", effect: "deny" },
     { action: "external_directory", resource: "*", effect: "deny" },
+    // OpenCode 2.7.0 control-plane actions: several default to allow or piggyback on `edit`.
+    { action: "opencode_api", resource: "*", effect: "deny" },
+    { action: "opencode_session_create", resource: "*", effect: "deny" },
+    { action: "opencode_session_prompt", resource: "*", effect: "deny" },
+    { action: "opencode_session_interrupt", resource: "*", effect: "deny" },
+    { action: "opencode_session_rename", resource: "*", effect: "deny" },
+    { action: "opencode_session_move", resource: "*", effect: "deny" },
+    { action: "worktree_create", resource: "*", effect: "deny" },
   );
 }
 

@@ -100,7 +100,7 @@ describe("Read-only bash/shell boundary clarity and external_directory guidance"
   it("emits explicit disabled bash/shell and external_directory boundaries for explorer and normalizes alias error", () => {
     const instr = buildRoleInstructions("explorer", { outputFormat: "structured" });
     expect(instr).toContain("`bash` and `shell` tools are disabled and unavailable in the explorer role");
-    expect(instr).toContain("read, glob, grep, list, lsp, websearch, webfetch, skill");
+    expect(instr).toContain("read, glob, grep, list, lsp, websearch, skill");
     expect(instr).toContain("external_directory");
 
     const normalized = normalizeToolErrorDetail("explorer", "bash", 'tool.execution: No tool named "shell" is currently available.');

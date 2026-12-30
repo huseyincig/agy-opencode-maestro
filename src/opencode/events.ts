@@ -5,6 +5,21 @@ export interface OpenCodeEvent {
   [key: string]: unknown;
 }
 
+/** OpenCode v2.7.0 SSE event types AOM consumes; sent as the server-side `types` filter. */
+export const AOM_SSE_EVENT_TYPES: readonly string[] = [
+  "permission.asked", "form.created",
+  "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended",
+  "session.text.started", "session.text.delta", "session.text.ended",
+  "session.compaction.started", "session.compaction.delta", "session.compaction.ended", "session.compaction.failed",
+  "experimental.job.updated", "session.skill.activated", "session.retry.scheduled",
+  "session.tool.input.started", "session.tool.input.delta", "session.tool.input.ended",
+  "session.tool.called", "session.tool.durable", "session.tool.progress", "session.tool.success", "session.tool.failed",
+  "session.step.started", "session.step.first-token", "session.step.streamed", "session.step.ended",
+  "session.usage.updated",
+  "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.idle",
+  "model.updated", "provider.updated",
+];
+
 const INITIAL_BACKOFF_MS = 200;
 const MAX_BACKOFF_MS = 5_000;
 const MAX_SSE_BUFFER_CHARS = 4 * 1024 * 1024; // S4: 4 MiB headroom for v2.6.7 1 MiB tools.shell outputs + envelope
@@ -32,15 +47,18 @@ export class SseEventHub {
   private readonly listeners = new Set<(event: OpenCodeEvent) => void>();
   private readonly getUrl: () => string;
   private readonly getHeaders: () => Record<string, string>;
+  private readonly eventTypes: readonly string[];
+  private typeFilterDisabled = false;
   private sseAbort: AbortController | null = null;
   private sseGeneration = 0;
   private closed = false;
   private connected = false;
   private readonly readyWaiters = new Set<(ok: boolean) => void>();
 
-  constructor(opts: { getUrl: () => string; getHeaders: () => Record<string, string> }) {
+  constructor(opts: { getUrl: () => string; getHeaders: () => Record<string, string>; eventTypes?: readonly string[] }) {
     this.getUrl = opts.getUrl;
     this.getHeaders = opts.getHeaders;
+    this.eventTypes = opts.eventTypes ?? [];
   }
 
   private markConnected(): void {
@@ -141,11 +159,8 @@ export class SseEventHub {
     }
   }
 
-  private async openStream(
-    gen: number,
-    hubAbort: AbortController,
-  ): Promise<{ reader: ReadableStreamDefaultReader<Uint8Array> } | "stale"> {
-    const res = await fetch(this.getUrl(), {
+  private fetchStream(url: string, hubAbort: AbortController): Promise<Response> {
+    return fetch(url, {
       method: "GET",
       headers: {
         ...this.getHeaders(),
@@ -153,6 +168,26 @@ export class SseEventHub {
       },
       signal: hubAbort.signal,
     });
+  }
+
+  private filteredUrl(): string {
+    const url = new URL(this.getUrl());
+    for (const type of this.eventTypes) url.searchParams.append("types", type);
+    return url.toString();
+  }
+
+  private async openStream(
+    gen: number,
+    hubAbort: AbortController,
+  ): Promise<{ reader: ReadableStreamDefaultReader<Uint8Array> } | "stale"> {
+    const filtered = !this.typeFilterDisabled && this.eventTypes.length > 0;
+    let res = await this.fetchStream(filtered ? this.filteredUrl() : this.getUrl(), hubAbort);
+    // Older servers reject `types` or unknown enum values: drop the filter for this hub and retry without backoff.
+    if (filtered && (res.status === 400 || res.status === 422) && this.isGenActive(gen, hubAbort)) {
+      await res.body?.cancel().catch(() => undefined);
+      this.typeFilterDisabled = true;
+      res = await this.fetchStream(this.getUrl(), hubAbort);
+    }
     if (!this.isGenActive(gen, hubAbort)) {
       await res.body?.cancel().catch(() => undefined);
       return "stale";

@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { render } from "preact";
 import type { JSX } from "preact";
-import { ApiError, apiFetch, clearCsrfToken, connectEventStream, setCsrfToken } from "./api.js";
+import { ApiError, apiFetch, clearCsrfToken, connectEventStream, getCsrfToken, hydrateCsrfToken, setCsrfToken } from "./api.js";
 import type { ConnectionState } from "./api.js";
 import { buildHash, getCurrentRoute, hasInAppHistory, navigate, subscribeToRoute } from "./router.js";
 import type { Route } from "./router.js";
@@ -119,6 +119,13 @@ export function ControlCenterApp(): JSX.Element {
           apiFetch<ControlCenterSnapshot>("/api/snapshot"),
         ]);
         if (cancelled) return;
+        if (getCsrfToken() === null) {
+          // Only 401 matters here; other failures are retried by the event stream.
+          await hydrateCsrfToken().catch((err: unknown) => {
+            if (err instanceof ApiError && err.status === 401) throw err;
+          });
+          if (cancelled) return;
+        }
         controlCenterStore.setCapabilities(capabilities);
         controlCenterStore.setSnapshot(snapshot);
         controlCenterStore.setAuthState("authenticated");
@@ -159,6 +166,8 @@ export function ControlCenterApp(): JSX.Element {
         }
       }
     });
+    const refreshCsrf = (): void => { void hydrateCsrfToken().catch(() => {}); };
+    let wasLive = false;
     const handle = connectEventStream("/api/events", {
       onDelta: (data: unknown) => {
         if (data === null || data === undefined) return;
@@ -168,6 +177,7 @@ export function ControlCenterApp(): JSX.Element {
             // legitimately reset seq (e.g. 500 -> 1).
             controlCenterStore.setSnapshot(data, { authoritative: true });
             setLastSyncAtMs(data.asOf);
+            if (!getCsrfToken()) refreshCsrf();
           } else {
             controlCenterStore.applyDelta(data as SnapshotDelta);
             const current = controlCenterStore.getState();
@@ -182,6 +192,9 @@ export function ControlCenterApp(): JSX.Element {
       onStateChange: (next: ConnectionState) => {
         controlCenterStore.setConnectionState(next);
         if (next === "live") {
+          // A restart or another tab may have replaced the token while disconnected.
+          if (wasLive) refreshCsrf();
+          wasLive = true;
           setEverLive(true);
           setShutdownNotice(false);
         }

@@ -2,13 +2,15 @@ import crypto from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApiError } from "./security/project.js";
 import { getHeaderValue } from "./security/headers.js";
+import { loadSessionRecords, saveSessionRecords } from "./auth-store.js";
 
 export const SESSION_COOKIE_NAME = "aom_cc";
 export const CSRF_HEADER_NAME = "x-maestro-csrf";
 export const BOOTSTRAP_CODE_RE = /^[A-Z2-7]{26}$/;
 
 const DEFAULT_BOOTSTRAP_TTL_MS = 300_000;
-const DEFAULT_SESSION_IDLE_TTL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_SESSION_IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_FLUSH_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_FAILED_ATTEMPTS = 5;
 const MAX_BOOTSTRAP_POOL = 8;
 const REISSUE_WINDOW_MS = 30_000;
@@ -34,21 +36,11 @@ function encodeBase32(bytes: Buffer): string {
   return out;
 }
 
-export function generateBootstrapCode(): string {
-  return encodeBase32(crypto.randomBytes(16));
-}
+export function generateBootstrapCode(): string { return encodeBase32(crypto.randomBytes(16)); }
+export function generateReissueSecret(): string { return crypto.randomBytes(32).toString("hex"); }
 
-function sha256Hex(input: string): string {
-  return crypto.createHash("sha256").update(input).digest("hex");
-}
-
-function hmacHex(key: Buffer, input: string): string {
-  return crypto.createHmac("sha256", key).update(input).digest("hex");
-}
-
-export function generateReissueSecret(): string {
-  return crypto.randomBytes(32).toString("hex");
-}
+function sha256Hex(input: string): string { return crypto.createHash("sha256").update(input).digest("hex"); }
+function hmacHex(key: Buffer, input: string): string { return crypto.createHmac("sha256", key).update(input).digest("hex"); }
 
 function normalizeReissueSecret(input: string | Buffer): Buffer {
   if (Buffer.isBuffer(input)) return Buffer.from(input);
@@ -58,8 +50,8 @@ function normalizeReissueSecret(input: string | Buffer): Buffer {
     : Buffer.from(text, "utf8");
 }
 
-export function sessionCookieHeader(token: string): string {
-  return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
+export function sessionCookieHeader(token: string, maxAgeSec = Math.floor(DEFAULT_SESSION_IDLE_TTL_MS / 1000)): string {
+  return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}`;
 }
 
 export function clearSessionCookieHeader(): string {
@@ -96,11 +88,16 @@ interface StoredSession {
   csrfToken: string;
   createdAt: number;
   lastSeenAt: number;
+  flushedAt: number;
 }
 
 export interface AuthOptions {
+  /** Persist hashed sessions here so they survive restarts. */
+  sessionStorePath?: string;
   bootstrapTtlMs?: number;
   sessionIdleTtlMs?: number;
+  /** Hard cap from sign-in that activity cannot extend. */
+  sessionAbsoluteTtlMs?: number;
   maxFailedAttempts?: number;
   now?: () => number;
   serverKey?: Buffer | string;
@@ -119,6 +116,7 @@ export class ControlCenterAuth {
   readonly #now: () => number;
   readonly #bootstrapTtlMs: number;
   readonly #sessionIdleTtlMs: number;
+  readonly #sessionAbsoluteTtlMs: number;
   readonly #maxFailedAttempts: number;
   #bootstrapPool: Array<{ hashHex: string; expiresAt: number }> = [];
   #failedAttempts = 0;
@@ -128,19 +126,60 @@ export class ControlCenterAuth {
   readonly #nonces = new Map<string, number>();
   readonly #sessionListeners = new Map<string, Set<(sessionId: string) => void>>();
   readonly #sessions = new Map<string, StoredSession>();
+  readonly #sessionStorePath: string | null;
 
   constructor(opts: AuthOptions = {}) {
-    this.#serverKey =
-      opts.serverKey !== undefined
-        ? Buffer.isBuffer(opts.serverKey)
-          ? Buffer.from(opts.serverKey)
-          : Buffer.from(String(opts.serverKey), "utf8")
-        : crypto.randomBytes(32);
+    const key = opts.serverKey;
+    // Buffers are copied so later caller mutation cannot change the key.
+    this.#serverKey = key === undefined ? crypto.randomBytes(32) : Buffer.isBuffer(key) ? Buffer.from(key) : Buffer.from(String(key), "utf8");
     this.#now = opts.now ?? (() => Date.now());
     this.#bootstrapTtlMs = Math.max(1, opts.bootstrapTtlMs ?? DEFAULT_BOOTSTRAP_TTL_MS);
     this.#sessionIdleTtlMs = Math.max(1, opts.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS);
+    this.#sessionAbsoluteTtlMs = Math.max(1, opts.sessionAbsoluteTtlMs ?? Math.max(this.#sessionIdleTtlMs, DEFAULT_SESSION_IDLE_TTL_MS));
     this.#maxFailedAttempts = Math.max(1, opts.maxFailedAttempts ?? DEFAULT_MAX_FAILED_ATTEMPTS);
     this.#reissueSecret = opts.reissueSecret ? normalizeReissueSecret(opts.reissueSecret) : null;
+    this.#sessionStorePath = opts.sessionStorePath || null;
+    this.#hydrateSessions();
+  }
+
+  #hydrateSessions(): void {
+    if (!this.#sessionStorePath) return;
+    const now = this.#now();
+    for (const record of loadSessionRecords(this.#sessionStorePath)) {
+      // Future timestamps must not extend either expiry window.
+      const lastSeenAt = Math.min(record.lastSeenAt, now);
+      const createdAt = Math.min(record.createdAt, lastSeenAt);
+      if (this.#expired({ createdAt, lastSeenAt }, now)) continue;
+      this.#sessions.set(record.tokenHashHex, {
+        sessionId: record.sessionId,
+        tokenHash: Buffer.from(record.tokenHashHex, "hex"),
+        csrfHash: Buffer.from(record.csrfHashHex, "hex"),
+        csrfToken: "",
+        createdAt,
+        lastSeenAt,
+        flushedAt: lastSeenAt,
+      });
+    }
+  }
+
+  #persistSessions(): void {
+    if (!this.#sessionStorePath) return;
+    const records = [...this.#sessions].map(([tokenHashHex, stored]) => {
+      stored.flushedAt = stored.lastSeenAt;
+      const { sessionId, createdAt, lastSeenAt } = stored;
+      return { sessionId, tokenHashHex, csrfHashHex: stored.csrfHash.toString("hex"), createdAt, lastSeenAt };
+    });
+    const now = this.#now();
+    saveSessionRecords(this.#sessionStorePath, records.filter((r) => !this.#expired(r, now)), now - this.#sessionIdleTtlMs);
+  }
+
+  #expired({ createdAt, lastSeenAt }: { createdAt: number; lastSeenAt: number }, now: number): boolean {
+    return now - lastSeenAt > this.#sessionIdleTtlMs || now - createdAt > this.#sessionAbsoluteTtlMs;
+  }
+
+  #touchSession(stored: StoredSession, now: number): void {
+    stored.lastSeenAt = now;
+    if (now - stored.flushedAt >= SESSION_FLUSH_INTERVAL_MS) this.#persistSessions();
   }
 
   hasReissueSecret(): boolean { return this.#reissueSecret !== null && this.#reissueSecret.length > 0; }
@@ -152,10 +191,7 @@ export class ControlCenterAuth {
 
   getBootstrapTtlMs(): number { return this.#bootstrapTtlMs; }
 
-  #pruneBootstrap(): void {
-    const now = this.#now();
-    this.#bootstrapPool = this.#bootstrapPool.filter((e) => now <= e.expiresAt);
-  }
+  #pruneBootstrap(): void { this.#bootstrapPool = this.#bootstrapPool.filter((e) => this.#now() <= e.expiresAt); }
 
   /** Generates a fresh code into the bounded pool; only its HMAC is retained. Lockout is never reset by re-issuing. */
   issueBootstrapCode(): string {
@@ -198,13 +234,9 @@ export class ControlCenterAuth {
     return false;
   }
 
-  isLockedOut(): boolean {
-    return this.#lockoutActive();
-  }
+  isLockedOut(): boolean { return this.#lockoutActive(); }
 
-  failedAttemptCount(): number {
-    return this.#lockoutActive() ? this.#failedAttempts : 0;
-  }
+  failedAttemptCount(): number { return this.#lockoutActive() ? this.#failedAttempts : 0; }
 
   clearLockout(): void {
     this.#failedAttempts = 0;
@@ -212,9 +244,7 @@ export class ControlCenterAuth {
     this.#lockedUntil = null;
   }
 
-  clearBootstrapLockout(): void {
-    this.clearLockout();
-  }
+  clearBootstrapLockout(): void { this.clearLockout(); }
 
   #recordFailure(): void {
     this.#failedAttempts += 1;
@@ -261,13 +291,14 @@ export class ControlCenterAuth {
       csrfToken,
       createdAt: now,
       lastSeenAt: now,
+      flushedAt: now,
     });
-    return { token, csrfToken, cookieHeader: sessionCookieHeader(token), sessionId };
+    this.#persistSessions();
+    const maxAgeSec = Math.max(1, Math.floor(Math.min(this.#sessionIdleTtlMs, this.#sessionAbsoluteTtlMs) / 1000));
+    return { token, csrfToken, cookieHeader: sessionCookieHeader(token, maxAgeSec), sessionId };
   }
 
-  createSession(): ExchangeResult {
-    return this.#createSession();
-  }
+  createSession(): ExchangeResult { return this.#createSession(); }
 
   #fireSessionEnd(sessionId: string): void {
     const listeners = this.#sessionListeners.get(sessionId);
@@ -280,6 +311,7 @@ export class ControlCenterAuth {
     const stored = this.#sessions.get(key);
     if (!stored) return false;
     this.#sessions.delete(key);
+    this.#persistSessions();
     this.#fireSessionEnd(stored.sessionId);
     return true;
   }
@@ -287,7 +319,7 @@ export class ControlCenterAuth {
   #pruneExpiredSessions(): void {
     const now = this.#now();
     for (const [key, session] of [...this.#sessions]) {
-      if (now - session.lastSeenAt > this.#sessionIdleTtlMs) this.#deleteSession(key);
+      if (this.#expired(session, now)) this.#deleteSession(key);
     }
   }
 
@@ -296,7 +328,7 @@ export class ControlCenterAuth {
     this.#pruneExpiredSessions();
     for (const stored of this.#sessions.values()) {
       if (stored.sessionId !== sessionId) continue;
-      if (opts.touch === true) stored.lastSeenAt = this.#now();
+      if (opts.touch === true) this.#touchSession(stored, this.#now());
       return true;
     }
     return false;
@@ -328,26 +360,40 @@ export class ControlCenterAuth {
     const stored = this.#sessions.get(hashHex);
     if (!stored) return null;
     const candidate = Buffer.from(hashHex, "hex");
-    if (candidate.length !== stored.tokenHash.length || !crypto.timingSafeEqual(candidate, stored.tokenHash)) {
-      return null;
-    }
+    if (candidate.length !== stored.tokenHash.length || !crypto.timingSafeEqual(candidate, stored.tokenHash)) return null;
     const now = this.#now();
-    if (now - stored.lastSeenAt > this.#sessionIdleTtlMs) {
+    if (this.#expired(stored, now)) {
       this.#deleteSession(hashHex);
       return null;
     }
-    stored.lastSeenAt = now;
+    this.#touchSession(stored, now);
     return { sessionId: stored.sessionId, csrfToken: stored.csrfToken, createdAt: stored.createdAt, lastSeenAt: now };
+  }
+
+  /** Reuses the in-memory token so other tabs keep working; only a restored session gets a new one. */
+  getOrIssueCsrfToken(session: AuthSession): string | null {
+    this.#pruneExpiredSessions();
+    const stored = [...this.#sessions.values()].find((s) => s.sessionId === session.sessionId);
+    if (!stored) return null;
+    if (stored.csrfToken) return stored.csrfToken;
+    const csrfToken = crypto.randomBytes(32).toString("base64url");
+    stored.csrfToken = csrfToken;
+    stored.csrfHash = Buffer.from(sha256Hex(csrfToken), "hex");
+    stored.lastSeenAt = stored.flushedAt = this.#now();
+    this.#persistSessions();
+    return csrfToken;
   }
 
   verifyCsrfHeader(req: Pick<IncomingMessage, "headers">, session?: AuthSession | null): boolean {
     const header = getHeaderValue(req.headers, CSRF_HEADER_NAME);
     if (typeof header !== "string" || !header) return false;
-    const expectedToken = session?.csrfToken;
-    if (!expectedToken) return header === "1";
+    if (!session) return header === "1";
     if (header === "1") return false;
+    // Restored sessions have no plaintext token, so compare against the stored hash.
+    const stored = [...this.#sessions.values()].find((s) => s.sessionId === session.sessionId);
+    const expected = stored?.csrfHash ?? (session.csrfToken ? Buffer.from(sha256Hex(session.csrfToken), "hex") : null);
+    if (!expected) return false;
     const candidate = Buffer.from(sha256Hex(header), "hex");
-    const expected = Buffer.from(sha256Hex(expectedToken), "hex");
     return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
   }
 
@@ -362,9 +408,7 @@ export class ControlCenterAuth {
     return this.#deleteSession(sha256Hex(token));
   }
 
-  revokeByToken(token: string): boolean {
-    return this.#deleteSession(sha256Hex(token));
-  }
+  revokeByToken(token: string): boolean { return this.#deleteSession(sha256Hex(token)); }
 }
 
 export const AuthStore = ControlCenterAuth;
@@ -418,6 +462,21 @@ export async function handleAuthExchange(req: IncomingMessage, res: ServerRespon
     if (err instanceof ApiError) sendJson(res, err.status, err.toEnvelope());
     else sendJson(res, 500, new ApiError("internal", "Internal error").toEnvelope());
   }
+}
+
+/** Handles `POST /api/auth/csrf`. Host/Origin middleware must run before this. */
+export function handleAuthCsrf(req: IncomingMessage, res: ServerResponse, auth: ControlCenterAuth): void {
+  if (!auth.requiresCsrfHeaderOne(req)) {
+    sendJson(res, 403, new ApiError("forbidden_origin", "Missing CSRF header").toEnvelope());
+    return;
+  }
+  const session = auth.authenticateRequest(req);
+  const csrfToken = session ? auth.getOrIssueCsrfToken(session) : null;
+  if (!csrfToken) {
+    sendJson(res, 401, new ApiError("unauthorized", "Unauthorized").toEnvelope());
+    return;
+  }
+  sendJson(res, 200, { ok: true, csrfToken });
 }
 
 /** Handles `DELETE /api/auth/session` (session + CSRF already checked by caller or here). */
