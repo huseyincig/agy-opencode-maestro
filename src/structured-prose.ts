@@ -32,15 +32,16 @@ const RATIO_RES: RegExp[] = [
 ];
 
 const HISTORICAL_RED_RE =
-  /\bverified\s+red\b|(?:^|\|)\s*(?:#{1,6}\s*)?(?:(?:[-*]|\d+[.)])\s*)?red\s*:|\bintentional\s+failing[- ]test\s+(?:step|run|phase)\b|\b(?:failing|failed)\s+first\b|\bupdated\s+first\s+and\s+failed\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
+  /\bverified\s+red\b|(?:^|\|)\s*(?:#{1,6}\s*)?(?:(?:[-*]|\d+[.)])\s*)?red\s*:|\bintentional\s+failing[- ]test\s+(?:step|run|phase)\b|\b(?:failing|failed)\s+first\b|\bupdated\s+first\s+and\s+failed\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b|\b(?:first|initial|previous|prior)\s+(?:test\s+)?run\s+failed\b|\breported\s+failure\b[^\r\n]{0,80}?\b(?:came|was)\s+from\b/i;
 // Looser wording, never trusted on a line about the latest or current state.
 const RED_RUN_RE = /\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b/i;
 const WAS_FAILING_RE = /\b(?:was|were)\s+(?:\w+ly\s+|earlier\s+)?(?:failing|failed|broken|red)\b/i;
 const EARLIER_RE = /\b(?:earlier|previously|initially|originally|pre[- ]?fix|before\s+(?:the\s+)?fix)\b/i;
 const CURRENT_RE = /\b(?:latest|current(?:ly)?)\b/i;
+const TDD_BASELINE_RE = /\bTDD\s+baseline\b/i;
 // "before the fix" is historical only beside past-tense failure wording.
 const BEFORE_CHANGE_RE =
-  /\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix(?:es)?|implementation|changes?|patch(?:es)?|edits?|updates?|refactors?)\b|\bbefore\s+(?:i\s+|we\s+)?(?:implement(?:ed|ing)?|fix(?:ed|ing)?|edit(?:ed|ing)?|updat(?:ed|ing)?)\b/i;
+  /\b(?:before|prior\s+to)\s+(?:(?:the|my|our|this|that)\s+)?(?:fix(?:es)?|implementation|changes?|patch(?:es)?|edits?|updates?|refactors?)\b|\bbefore\s+(?:i\s+|we\s+)?(?:implement(?:ed|ing)?|fix(?:ed|ing)?|edit(?:ed|ing)?|updat(?:ed|ing)?)\b/i;
 const PAST_FAILURE_RE = /\b(?:failed|failures?|was|were|had|broke|errored|red)\b/i;
 const FORWARD_LOOKING_RE = /\b(?:before|prior\s+to)\b[^.;,]{0,40}\b(?:can|could|will|would|should|may|might|must)\b/i;
 const ACTIVE_FAILURE_RE =
@@ -72,7 +73,17 @@ const ACTIVE_PROSE_FAILURE_RES: RegExp[] = [
   /\bstill\s+fails\b(?!\s+closed\b)/i,
   /\b(?:and|but)\s+(?:one|two|three|\d+)\s+(?:of\s+them\s+)?(?:still\s+)?fails?\b/i,
   /\b(?:is|are)\s+(?:still\s+)?not\s+(?:yet\s+)?green\b/i,
+  /\b(?:tests?|specs?|checks?|build|typecheck|lint)\s+(?:still\s+)?continues?\s+to\s+fail\b(?!\s+closed\b)/i,
+  /(?<!\bno\s)\b(?:tests?|specs?|checks?)\s+(?:(?:is|are|was|were)\s+)?not\s+(?:yet\s+)?fixed\b/i,
 ];
+// Claims that outweigh even a complete set of superseding tool reruns.
+const UNRESOLVED_CLAIM_RES: RegExp[] = [
+  ...ACTIVE_PROSE_FAILURE_RES,
+  /\bstill\s+fail(?:s|ing)?\b(?!\s+closed\b)/i,
+  /\b(?:remains?\s+(?:failing|broken|red)|currently\s+failing|unresolved|not\s+yet\s+green)\b/i,
+  /\b(?:can(?:not|['’]t)|could\s+not|couldn['’]t)\s+(?:be\s+)?fix(?:ed)?\b/i,
+];
+const NEGATED_UNRESOLVED_RE = /\b(?:no|none|nothing|zero)\s+(?:(?:is|are|remains?)\s+)?unresolved\b/gi;
 const EXPECTED_REJECTION_RE =
   /\b(?:invalid|expired|malformed|bad|unauthorized|missing)\s+[a-z0-9_-]+\s+still\s+fails\s+(?:validation|auth|authentication|verification|check|parsing)\b/gi;
 const SUITE_NAME_RE =
@@ -372,11 +383,50 @@ export function parseVerifierSummary(text: string): StructuredVerification | und
   return parseVerifierSummaryText(stripped !== source && hasPassingSignal(stripped) ? stripped : source);
 }
 
+function claimsUnresolvedFailure(text: string): boolean {
+  return text.split(/\r?\n/).some((line) => {
+    const claim = stripInlineMarkdown(line).replace(EXPECTED_REJECTION_RE, "").replace(NEGATED_UNRESOLVED_RE, "");
+    return UNRESOLVED_CLAIM_RES.some((re) => re.test(claim));
+  });
+}
+
+/** Runner-shaped results ("Tests 2 failed", "FAIL x") are reports, not narrated recaps. */
+function reportsFailedRun(text: string): boolean {
+  const source = stripHistoricalRedEvidence(normalizeRatios(text)).text;
+  return collectFailingTests(source).length > 0 || hasFailedSuiteSummary(source) ||
+    findTestsSummaryLines(source).some((line) => (countFailures(line) ?? 0) > 0);
+}
+
+/** Positive past or pre-fix framing, with nothing saying the failure is still there. */
+function isFailureRecap(line: string): boolean {
+  if (ACTIVE_FAILURE_RE.test(line) || COMPARISON_RE.test(line) || FORWARD_LOOKING_RE.test(line)) return false;
+  if (HISTORICAL_RED_RE.test(line) || (BEFORE_CHANGE_RE.test(line) && PAST_FAILURE_RE.test(line))) return true;
+  if (CURRENT_RE.test(line)) return false;
+  return RED_RUN_RE.test(line) || WAS_FAILING_RE.test(line) || EARLIER_RE.test(line) || TDD_BASELINE_RE.test(line);
+}
+
+function narratesOnlyPastFailures(text: string): boolean {
+  return normalizeRatios(text).split(/\r?\n/).map(stripInlineMarkdown)
+    .every((line) => (countFailures(line) ?? 0) === 0 || isFailureRecap(line));
+}
+
+type TextVerdict = { verification: StructuredVerification | undefined; historicalOverride: boolean };
+
+/** Complete exit evidence with superseded test failures outranks failure counts only when every one is a recap. */
+export function resolveTextVerification(text: string, summary: ExitEvidenceSummary): TextVerdict {
+  const verdict = reconcileHistoricalLines(text, summary);
+  const superseded = summary.complete && summary.hasVerificationCommand && !summary.anyFailed &&
+    summary.intermediateFailures > 0 && summary.passingFamilies.includes("test");
+  if (!superseded || verdict.verification?.ok !== false || claimsUnresolvedFailure(text) || reportsFailedRun(text) ||
+    !narratesOnlyPastFailures(text)) {
+    return verdict;
+  }
+  const { failed: _superseded, ...rest } = verdict.verification;
+  return { verification: { ...rest, ok: true }, historicalOverride: true };
+}
+
 /** Reconcile the prose verdict with tool evidence before historical failures may be discounted. */
-export function resolveTextVerification(
-  text: string,
-  summary: ExitEvidenceSummary,
-): { verification: StructuredVerification | undefined; historicalOverride: boolean } {
+function reconcileHistoricalLines(text: string, summary: ExitEvidenceSummary): TextVerdict {
   const source = normalizeRatios(text);
   const stripped = stripHistoricalRedEvidence(source);
   const full = parseVerifierSummaryText(source);

@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="318" viewBox="0 0 1200 318" role="img" aria-labelledby="title description">
-<title id="title">Antigravity OpenCode Maestro v0.5.11 verification results</title>
-<desc id="description">v0.5.11: 1,765 of 1,765 automated tests across 135 test files pass, with a Default-to-Maestro routing gate, OpenCode v2.7.0 security/SSE alignment, and persistent 0600 hashed Control Center sessions with CSRF hydration. Verified on OpenCode v2.7.0, agy 1.6.6 and Node 26.15.1.</desc>
+<title id="title">Antigravity OpenCode Maestro v0.5.12 verification results: native AGY hooks, smart reviewer diffs, verification supersession and nextActions</title>
+<desc id="description">v0.5.12: 1,910 of 1,910 automated tests across 137 test files pass, with native AGY hooks (SessionStart, PreInvocation, PreToolUse), smart 256k/500k reviewer diffs, quote-aware verification supersession, and nextActions. Five prebuilt bundle files: server.mjs, hook.mjs, control-center.mjs, UI JS and CSS. Verified on OpenCode v2.7.0, agy 1.6.6 and Node 26.15.1.</desc>
 <rect width="1200" height="318" rx="14" fill="#111619"/>
 <rect x=".5" y=".5" width="1199" height="317" rx="13.5" stroke="#353e42" fill="none"/>
 <circle cx="48" cy="52" r="16" fill="none" stroke="#10b981" stroke-width="2"/>
 <path d="M41 52l5 5 9-9" stroke="#10b981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <text x="76" y="46" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#f2f5f4">ANTIGRAVITY OPENCODE MAESTRO</text>
-<text x="76" y="68" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">v0.5.11 Native Antigravity Plugin • Verified on OpenCode v2.7.0, agy 1.6.6 &amp; Node 26.15.1</text>
+<text x="76" y="68" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">v0.5.12 Native Antigravity Plugin • Verified on OpenCode v2.7.0, agy 1.6.6 &amp; Node 26.15.1</text>
 <path d="M36 91H1164" stroke="#353e42"/>
 <text x="40" y="138" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing=".8" fill="#a3b2ae">AUTOMATED TESTS</text>
-<text x="40" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">1,765<tspan font-size="25" font-weight="400" fill="#94a6a1"> / 1,765</tspan></text>
+<text x="40" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">1,910<tspan font-size="25" font-weight="400" fill="#94a6a1"> / 1,910</tspan></text>
 <text x="40" y="242" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#72d9ad">PASS</text>
-<text x="40" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">135 test files (npm test)</text>
+<text x="40" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">137 test files (npm test)</text>
 <path d="M310 117v165" stroke="#353e42"/>
 <text x="330" y="138" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing=".8" fill="#a3b2ae">LIVE OPENCODE V2.7.0</text>
 <text x="330" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">18<tspan font-size="25" font-weight="400" fill="#94a6a1"> tools</tspan></text>
 <text x="330" y="242" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#72d9ad">VERIFIED</text>
-<text x="330" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">Routing gate, SSE, 0600 sessions + CSRF</text>
+<text x="330" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">AGY hooks, smart diffs, nextActions</text>
 <path d="M600 117v165" stroke="#353e42"/>
 <text x="620" y="138" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing=".8" fill="#a3b2ae">PLUGIN VALIDATION</text>
 <text x="620" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">0<tspan font-size="25" font-weight="400" fill="#94a6a1"> errs</tspan></text>
@@ -24,7 +24,7 @@
 <text x="620" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">tsc, npm validate, agy --strict</text>
 <path d="M890 117v165" stroke="#353e42"/>
 <text x="910" y="138" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing=".8" fill="#a3b2ae">PREBUILT BUNDLES</text>
-<text x="910" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">4<tspan font-size="25" font-weight="400" fill="#94a6a1"> files</tspan></text>
+<text x="910" y="206" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="55" font-weight="700" fill="#f2f5f4">5<tspan font-size="25" font-weight="400" fill="#94a6a1"> files</tspan></text>
 <text x="910" y="242" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#72d9ad">REPRODUCIBLE</text>
-<text x="910" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">MCP server + Control Center UI</text>
+<text x="910" y="271" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="13" fill="#94a6a1">MCP server, hook + Control Center UI</text>
 </svg>

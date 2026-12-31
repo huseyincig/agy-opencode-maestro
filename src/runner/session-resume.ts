@@ -9,6 +9,7 @@ import { extractStructuredOutput } from "../structured.js";
 import type { RoleName, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
 import { reconcileBatchManifestTask } from "./async-batch-manifest.js";
+import { attachNextActions } from "./execution-finalize.js";
 import { autoPublishCollaborationOutcome, prepareResumedCollaborationContext } from "./collaboration-auto.js";
 import {
   buildSessionIdempotencyId, computePermissionHash, createExecutionDeadline,
@@ -415,7 +416,7 @@ function finalizeResumedBookkeeping(
   state: RunnerState, t: ManagedTask, finalResult: TaskResult, prior?: ResumePriorEvidence,
 ): void {
   if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
-  t.result = finalResult;
+  t.result = attachNextActions(finalResult);
   t.status = finalResult.status;
   t.phase = finalResult.status;
   t.activeToolCalls = 0;

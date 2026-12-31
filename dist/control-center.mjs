@@ -16,7 +16,7 @@ import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.11";
+var PLUGIN_VERSION = "0.5.12";
 
 // src/security.ts
 import crypto from "node:crypto";
@@ -24065,7 +24065,7 @@ var DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
 var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
 var DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 18e4;
-var DEFAULT_DIFF_MAX_CHARS = 128e3;
+var DEFAULT_DIFF_MAX_CHARS = 256e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -24186,7 +24186,7 @@ var ConfigFileSchema = external_exports.object({
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
     batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
     waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional(),
-    diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
+    diffMaxChars: external_exports.number().int().min(4e3).max(5e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
     allowAdHocModelOverride: external_exports.boolean().optional(),
@@ -24739,7 +24739,7 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
     DEFAULT_DIFF_MAX_CHARS,
     4e3,
-    2e5
+    5e5
   );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);

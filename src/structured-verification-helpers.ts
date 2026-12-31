@@ -127,6 +127,29 @@ export function unquoteShellToken(token: string): string {
   return out;
 }
 
+/** Split on whitespace outside quotes, then unquote each token. */
+export function tokenizeShellArgs(clean: string): string[] {
+  const raw: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | "" = "";
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i]!;
+    if (ch === "\\" && quote !== "'") { current += ch + (clean[++i] ?? ""); continue; }
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) raw.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current) raw.push(current);
+  return raw.map(unquoteShellToken);
+}
+
 export function isNoopFlagToken(token: string, tool = ""): boolean {
   const unquoted = unquoteShellToken(token);
   const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;

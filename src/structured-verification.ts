@@ -8,7 +8,7 @@ import {
   normalizeFileToken,
   optionCarrierModifiers,
   splitWorkspaceSelectors,
-  unquoteShellToken,
+  tokenizeShellArgs,
   type VerificationTarget,
 } from "./structured-verification-helpers.js";
 
@@ -84,6 +84,8 @@ export function hasUnquotedShellControlOperators(command: string): boolean {
     }
     if (ch === "'" || ch === '"') { quote = ch; continue; }
     if (ch === "\\") { i++; continue; }
+    // A comment hides the rest of the line from the shell but not from the tokenizer.
+    if (ch === "#" && (i === 0 || /\s/.test(command[i - 1]!))) return true;
     if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
     if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
   }
@@ -186,7 +188,7 @@ export function recordedTarget(cmd: VerifiedCommandRecord): VerificationTarget {
 function classifyCommand(rawCommand: string): VerificationTarget {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
-  const tokens = clean.split(" ").map(unquoteShellToken);
+  const tokens = tokenizeShellArgs(clean);
   if (hasUnquotedShellControlOperators(rawCommand)) return { key: clean, family: "other" };
 
   const pkg = lower.match(PKG_MGR_RUN_RE);
@@ -291,7 +293,11 @@ function isTestTargetCovered(prev: VerificationTarget, next: VerificationTarget)
       return n === "..." || (n.endsWith("/...") && (p === n.slice(0, -4) || p.startsWith(n.slice(0, -3))));
     }
     if (recursive && p.startsWith(n.endsWith("/") ? n : `${n}/`)) return true;
-    return prefixFilters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
+    // A package script's runner is unknown, so only an explicit path prefix (`tests/`, `tests/gui-`) counts,
+    // and it is not assumed to descend into subdirectories.
+    const filters = prefixFilters || (tool === GENERIC_RUNNER && prev.workspace === next.workspace &&
+      n.includes("/") && /[-_/]$/.test(n) && !p.slice(n.length).includes("/"));
+    return filters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
   }));
 }
 
@@ -330,7 +336,8 @@ export function supersedesPrevious(prev: VerificationTarget, next: VerificationT
   if (next.family === "test") {
     if (!isRunnerCompatible(prev, next)) return false;
     if (next.isSuite) return true;
-    return !next.key.startsWith(`verify:test:${next.tool}:filtered:`) && isTestTargetCovered(prev, next);
+    // Includes env-carrier keys (`verify:test:filtered:`), which name no tool.
+    return !next.key.includes(":filtered:") && isTestTargetCovered(prev, next);
   }
   if ((next.family === "typecheck" || next.family === "lint") && prev.tool === next.tool) {
     if (next.isSuite && (prev.isSuite || (prev.files && prev.files.length > 0))) return true;

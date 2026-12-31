@@ -9,7 +9,7 @@ import { formatModelRef, redactText, validateContextFiles } from "../security.js
 import type { ModelRef, TaskResult, VerifiedCommandRecord } from "../types.js";
 import { acquireExecutionSlots } from "./admission.js";
 import { createExecContext } from "./exec-context.js";
-import { finalizeAttemptSuccess, handleAttemptFailure } from "./execution-finalize.js";
+import { attachNextActions, finalizeAttemptSuccess, handleAttemptFailure } from "./execution-finalize.js";
 import {
   addTokens, buildSessionIdempotencyId, decideAttemptRecovery,
   isRetryableProviderError, snapshotTaskProgress, toInstructionSkillKey,
@@ -309,7 +309,7 @@ async function runTurnForAttempt(
     const outcomeExt = runOutcome as TaskResult & { tokenPresence?: import("../run-log-lock.js").PersistedTokenPresence; attempts?: import("../run-log-lock.js").PersistedAttemptRecord[] };
     if (outcomeExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, outcomeExt.tokenPresence);
     if (ctx.managed.attempts) outcomeExt.attempts = cloneAttempts(ctx.managed.attempts);
-    return runOutcome;
+    return attachNextActions(runOutcome);
   } catch (attemptErr) {
     await handleAttemptFailure(ctx, sessionId, attemptErr, attemptPreDirty, ssePartial);
     if (ctx.currentAttemptSeq !== undefined) {
@@ -396,7 +396,7 @@ async function finalizeTaskError(ctx: ExecCtx, err: unknown): Promise<TaskResult
     }, ctx.warnings);
   }
   safeRunLogAppend(state, managed.taskId, { ts: new Date().toISOString(), type: status, summary: finalError }, ctx.warnings);
-  return result;
+  return attachNextActions(result);
 }
 
 function finalizeDependencyFailure(

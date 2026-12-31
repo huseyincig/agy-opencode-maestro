@@ -179,6 +179,14 @@ export function findOmittedOutputs(target: IntegrationTarget, changes: WorktreeC
   return [...omitted];
 }
 
+export const PENDING_WORKTREE_ACTION_PREFIX = "Pending isolated worktree changes";
+
+function dropPendingWorktreeAction(holder: { nextActions?: string[] }): void {
+  const kept = holder.nextActions?.filter((action) => !action.startsWith(PENDING_WORKTREE_ACTION_PREFIX));
+  if (kept?.length) holder.nextActions = kept;
+  else delete holder.nextActions;
+}
+
 /**
  * Forgets a removed worktree. The permission hash is dropped because the session is bound to the
  * deleted directory, so the next steer must rotate to a fresh one. The caller persists.
@@ -192,6 +200,7 @@ export function markWorktreeDetachedInMemory(managed: ManagedTask): void {
   if (managed.result) {
     delete managed.result.worktreePath;
     delete managed.result.worktreeStatus;
+    dropPendingWorktreeAction(managed.result);
   }
 }
 
@@ -201,6 +210,7 @@ export function detachWorktreeFromTask(state: RunnerState, managed?: ManagedTask
     persistTask(state, managed, managed.result);
   } else if (record) {
     const { worktreePath: _path, worktreeExecDir: _dir, worktreeBaselineTree: _tree, permissionHash: _hash, ...rest } = record;
+    dropPendingWorktreeAction(rest as { nextActions?: string[] });
     state.runLogs.saveTaskRecord(rest);
   }
 }

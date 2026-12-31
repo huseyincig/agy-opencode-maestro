@@ -174,6 +174,7 @@ async function handleDelegateBatch(
     timeoutMs?: number;
     failFast?: boolean;
     enableCollaborationGroup?: boolean;
+    createCollaborationGroup?: boolean;
     collaborationGroupId?: string;
   },
   extra: ToolExtra,
@@ -187,7 +188,7 @@ async function handleDelegateBatch(
       signal: extra.signal,
       mcpRoots: ctx.getMcpRoots(),
       allowCwdFallback: allowCwdFallbackFor(ctx),
-      enableCollaborationGroup: args.enableCollaborationGroup,
+      enableCollaborationGroup: Boolean(args.createCollaborationGroup || args.enableCollaborationGroup),
       collaborationGroupId: args.collaborationGroupId,
       onTaskLaunched,
     }),
@@ -393,7 +394,8 @@ export function registerTaskTools(deps: TaskToolDeps): void {
       maxConcurrency: z.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
       timeoutMs: z.number().int().min(1000).max(1_800_000).optional().describe("Overall batch deadline in ms (1000–1800000, default 1800000 or configured batchDefaultTimeoutMs)."),
       failFast: z.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
-      enableCollaborationGroup: z.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      createCollaborationGroup: z.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      enableCollaborationGroup: z.boolean().optional().describe("Alias of createCollaborationGroup."),
       collaborationGroupId: z.string().min(1).optional().describe("Apply an existing collaboration group to every item instead of creating a new one."),
     },
     (args, extra) =>

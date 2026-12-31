@@ -86,7 +86,25 @@ const ccResult = await build({
 void ccResult;
 chmodExecutable(controlCenterOut);
 
-// 3. MCP server bundle LAST (preserves the mtime freshness invariant in
+// 3. Antigravity lifecycle hook bundle (see hooks.json). Minified: it is spawned
+//    on every hooked event, and imports Node built-ins only.
+const hookOut = path.join(distDir, "hook.mjs");
+const hookResult = await build({
+  entryPoints: [path.join(root, "src", "hook", "main.ts")],
+  outfile: hookOut,
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  sourcemap: false,
+  minify: true,
+  metafile: true,
+  banner: { js: "#!/usr/bin/env node" },
+});
+assertNoControlCenterInputs(hookResult.metafile, hookOut);
+chmodExecutable(hookOut);
+
+// 4. MCP server bundle LAST (preserves the mtime freshness invariant in
 //    scripts/validate-plugin.mjs) with a metafile assertion proving zero
 //    src/control-center/** inputs enter dist/server.mjs.
 const serverResult = await build({
@@ -104,7 +122,7 @@ const serverResult = await build({
 assertNoControlCenterInputs(serverResult.metafile, serverOut);
 chmodExecutable(serverOut);
 
-for (const file of [controlCenterOut, serverOut]) {
+for (const file of [controlCenterOut, hookOut, serverOut]) {
   const sizeKb = (fs.statSync(file).size / 1024).toFixed(1);
   process.stdout.write(`Built ${path.relative(root, file)} (${sizeKb} KiB)\n`);
 }

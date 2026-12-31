@@ -300,10 +300,10 @@ describe("wave 6 file lock, write audit and reviewer diff fixes", () => {
     fs.writeFileSync(path.join(repo, "  spaced name.txt  "), "hello\n", "utf8");
     fs.writeFileSync(
       path.join(repo, "a-long.txt"),
-      Array.from({ length: 205 }, (_, i) => `line-${i}`).join("\n"),
+      Array.from({ length: 405 }, (_, i) => `line-${i}`).join("\n"),
       "utf8",
     );
-    for (let i = 0; i < 54; i++) {
+    for (let i = 0; i < 104; i++) {
       fs.writeFileSync(path.join(repo, `file-${String(i).padStart(2, "0")}.txt`), "x\n", "utf8");
     }
 
@@ -312,10 +312,10 @@ describe("wave 6 file lock, write audit and reviewer diff fixes", () => {
     expect(res.fenced).toContain("  spaced name.txt  ");
     expect(res.fenced).toContain("+hello");
     expect(res.fenced).toContain("Local diff coverage limits");
-    expect(res.fenced).toContain("untracked file(s) beyond the 20-file body cap");
-    expect(res.fenced).toContain("line(s) beyond the 200-line body cap");
-    expect(res.fenced).toContain("untracked filename(s) beyond the 50-name header cap");
-    expect(res.fenced).toContain("line-199");
-    expect(res.fenced).not.toContain("line-204");
+    expect(res.fenced).toContain("untracked file(s) beyond the 40-file body cap");
+    expect(res.fenced).toContain("line(s) beyond the 400-line body cap");
+    expect(res.fenced).toContain("untracked filename(s) beyond the 100-name header cap");
+    expect(res.fenced).toContain("line-399");
+    expect(res.fenced).not.toContain("line-404");
   });
 });

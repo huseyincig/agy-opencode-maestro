@@ -29046,7 +29046,7 @@ var DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 var DEFAULT_STALL_THRESHOLD_MS = 12e4;
 var DEFAULT_BATCH_TIMEOUT_MS = 18e5;
 var DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 18e4;
-var DEFAULT_DIFF_MAX_CHARS = 128e3;
+var DEFAULT_DIFF_MAX_CHARS = 256e3;
 var DEFAULT_STRICT_MODEL_POLICY = true;
 var DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 var DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -29180,7 +29180,7 @@ var ConfigFileSchema = external_exports.object({
     stallThresholdMs: external_exports.number().int().min(1e4).max(6e5).optional(),
     batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional(),
     waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional(),
-    diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional(),
+    diffMaxChars: external_exports.number().int().min(4e3).max(5e5).optional(),
     modelConcurrency: external_exports.record(external_exports.string(), external_exports.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
     strictModelPolicy: external_exports.boolean().optional(),
     allowAdHocModelOverride: external_exports.boolean().optional(),
@@ -30031,7 +30031,7 @@ function resolveGlobalLimits(userCfg, wsCfg, warnings) {
     wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars,
     DEFAULT_DIFF_MAX_CHARS,
     4e3,
-    2e5
+    5e5
   );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);
@@ -31059,7 +31059,7 @@ function applyGlobalNumericFields(global, opts) {
   }
   if (patch.waitDefaultTimeoutMs !== void 0) global.waitDefaultTimeoutMs = Math.max(1e4, Math.min(3e5, Math.trunc(patch.waitDefaultTimeoutMs)));
   if (patch.diffMaxChars !== void 0) {
-    global.diffMaxChars = Math.max(4e3, Math.min(2e5, Math.trunc(patch.diffMaxChars)));
+    global.diffMaxChars = Math.max(4e3, Math.min(5e5, Math.trunc(patch.diffMaxChars)));
   }
   if (opts.scope === "user" && patch.maxRetainedRuns !== void 0) {
     global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);
@@ -48343,6 +48343,30 @@ function unquoteShellToken(token) {
   }
   return out;
 }
+function tokenizeShellArgs(clean) {
+  const raw = [];
+  let current = "";
+  let quote = "";
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === "\\" && quote !== "'") {
+      current += ch + (clean[++i] ?? "");
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) raw.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current) raw.push(current);
+  return raw.map(unquoteShellToken);
+}
 function isNoopFlagToken(token, tool = "") {
   const unquoted = unquoteShellToken(token);
   const flag = unquoted.includes("=") ? unquoted.slice(0, unquoted.indexOf("=")) : unquoted;
@@ -48525,6 +48549,7 @@ function hasUnquotedShellControlOperators(command) {
       i++;
       continue;
     }
+    if (ch === "#" && (i === 0 || /\s/.test(command[i - 1]))) return true;
     if (ch === "$" && (command[i + 1] === "(" || command[i + 1] === "'")) return true;
     if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "<" || ch === ">" || ch === "`") return true;
   }
@@ -48609,7 +48634,7 @@ function recordedTarget(cmd) {
 function classifyCommand(rawCommand) {
   const clean = stripEnvPrefix(rawCommand);
   const lower = clean.toLowerCase();
-  const tokens = clean.split(" ").map(unquoteShellToken);
+  const tokens = tokenizeShellArgs(clean);
   if (hasUnquotedShellControlOperators(rawCommand)) return { key: clean, family: "other" };
   const pkg = lower.match(PKG_MGR_RUN_RE);
   if (pkg) {
@@ -48685,7 +48710,8 @@ function isTestTargetCovered(prev, next) {
       return n === "..." || n.endsWith("/...") && (p === n.slice(0, -4) || p.startsWith(n.slice(0, -3)));
     }
     if (recursive2 && p.startsWith(n.endsWith("/") ? n : `${n}/`)) return true;
-    return prefixFilters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
+    const filters = prefixFilters || tool === GENERIC_RUNNER && prev.workspace === next.workspace && n.includes("/") && /[-_/]$/.test(n) && !p.slice(n.length).includes("/");
+    return filters && n.length >= 2 && !/\.[a-z0-9]{1,8}$/i.test(n) && /^[A-Za-z0-9_./-]+$/.test(n) && p.startsWith(n);
   }));
 }
 function isRunnerCompatible(prev, next) {
@@ -48719,7 +48745,7 @@ function supersedesPrevious(prev, next) {
   if (next.family === "test") {
     if (!isRunnerCompatible(prev, next)) return false;
     if (next.isSuite) return true;
-    return !next.key.startsWith(`verify:test:${next.tool}:filtered:`) && isTestTargetCovered(prev, next);
+    return !next.key.includes(":filtered:") && isTestTargetCovered(prev, next);
   }
   if ((next.family === "typecheck" || next.family === "lint") && prev.tool === next.tool) {
     if (next.isSuite && (prev.isSuite || prev.files && prev.files.length > 0)) return true;
@@ -48843,12 +48869,13 @@ var RATIO_RES = [
   new RegExp(String.raw`${RATIO}\**\s+(?:(?!(?:pass|fail))[a-z][\w-]*\s+){0,3}pass(?:ed|es|ing)?\b`, "gi"),
   new RegExp(String.raw`\b(?:passed|passing|pass(?:es)?(?=\s*[:=]))\s*[:=]?\s*\**${RATIO}\b`, "gi")
 ];
-var HISTORICAL_RED_RE = /\bverified\s+red\b|(?:^|\|)\s*(?:#{1,6}\s*)?(?:(?:[-*]|\d+[.)])\s*)?red\s*:|\bintentional\s+failing[- ]test\s+(?:step|run|phase)\b|\b(?:failing|failed)\s+first\b|\bupdated\s+first\s+and\s+failed\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b/i;
+var HISTORICAL_RED_RE = /\bverified\s+red\b|(?:^|\|)\s*(?:#{1,6}\s*)?(?:(?:[-*]|\d+[.)])\s*)?red\s*:|\bintentional\s+failing[- ]test\s+(?:step|run|phase)\b|\b(?:failing|failed)\s+first\b|\bupdated\s+first\s+and\s+failed\b|\bpre[- ]?fix\b|\bfailed\s+before\b|\bpreviously\s+fail(?:ed|ing|ures?)\b|\bfail(?:ed|ing|ures?)\s+previously\b|\bfailed\s+(?:earlier|before)\b|\b(?:earlier|previous|prior|original|initial)\s+(?:fail(?:ure|ures|ed|ing)?|errors?|red|broken)\b|\b(?:earlier|previous|prior|original)\s+(?:bug|regression|test\s+failures?)\b[^\r\n]{0,64}\b(?:fixed|resolved|repaired|corrected|addressed)\b|\bno\s+longer\s+(?:failing|failed|broken|red)\b|\b(?:first|initial|previous|prior)\s+(?:test\s+)?run\s+failed\b|\breported\s+failure\b[^\r\n]{0,80}?\b(?:came|was)\s+from\b/i;
 var RED_RUN_RE = /\bred\b[^\r\n]{0,48}\b(?:first|phase|run|step|baseline|verification|proof)\b/i;
 var WAS_FAILING_RE = /\b(?:was|were)\s+(?:\w+ly\s+|earlier\s+)?(?:failing|failed|broken|red)\b/i;
 var EARLIER_RE = /\b(?:earlier|previously|initially|originally|pre[- ]?fix|before\s+(?:the\s+)?fix)\b/i;
 var CURRENT_RE = /\b(?:latest|current(?:ly)?)\b/i;
-var BEFORE_CHANGE_RE = /\b(?:before|prior\s+to)\s+(?:the\s+)?(?:fix(?:es)?|implementation|changes?|patch(?:es)?|edits?|updates?|refactors?)\b|\bbefore\s+(?:i\s+|we\s+)?(?:implement(?:ed|ing)?|fix(?:ed|ing)?|edit(?:ed|ing)?|updat(?:ed|ing)?)\b/i;
+var TDD_BASELINE_RE = /\bTDD\s+baseline\b/i;
+var BEFORE_CHANGE_RE = /\b(?:before|prior\s+to)\s+(?:(?:the|my|our|this|that)\s+)?(?:fix(?:es)?|implementation|changes?|patch(?:es)?|edits?|updates?|refactors?)\b|\bbefore\s+(?:i\s+|we\s+)?(?:implement(?:ed|ing)?|fix(?:ed|ing)?|edit(?:ed|ing)?|updat(?:ed|ing)?)\b/i;
 var PAST_FAILURE_RE = /\b(?:failed|failures?|was|were|had|broke|errored|red)\b/i;
 var FORWARD_LOOKING_RE = /\b(?:before|prior\s+to)\b[^.;,]{0,40}\b(?:can|could|will|would|should|may|might|must)\b/i;
 var ACTIVE_FAILURE_RE = /\b(?:still|remains?|remaining|unresolved|unfixed|persists?|continues?\s+to\s+fail|currently\s+failing|not\s+(?:yet\s+)?(?:fixed|resolved))\b/i;
@@ -48869,8 +48896,17 @@ var ACTIVE_PROSE_FAILURE_RES = [
   /(?<!\bno\s)\b(?:tests?|checks?|build|typecheck|lint)\s+(?:is\s+|are\s+)?still\s+fail(?:s|ing)?\b(?!\s+closed\b)/i,
   /\bstill\s+fails\b(?!\s+closed\b)/i,
   /\b(?:and|but)\s+(?:one|two|three|\d+)\s+(?:of\s+them\s+)?(?:still\s+)?fails?\b/i,
-  /\b(?:is|are)\s+(?:still\s+)?not\s+(?:yet\s+)?green\b/i
+  /\b(?:is|are)\s+(?:still\s+)?not\s+(?:yet\s+)?green\b/i,
+  /\b(?:tests?|specs?|checks?|build|typecheck|lint)\s+(?:still\s+)?continues?\s+to\s+fail\b(?!\s+closed\b)/i,
+  /(?<!\bno\s)\b(?:tests?|specs?|checks?)\s+(?:(?:is|are|was|were)\s+)?not\s+(?:yet\s+)?fixed\b/i
 ];
+var UNRESOLVED_CLAIM_RES = [
+  ...ACTIVE_PROSE_FAILURE_RES,
+  /\bstill\s+fail(?:s|ing)?\b(?!\s+closed\b)/i,
+  /\b(?:remains?\s+(?:failing|broken|red)|currently\s+failing|unresolved|not\s+yet\s+green)\b/i,
+  /\b(?:can(?:not|['’]t)|could\s+not|couldn['’]t)\s+(?:be\s+)?fix(?:ed)?\b/i
+];
+var NEGATED_UNRESOLVED_RE = /\b(?:no|none|nothing|zero)\s+(?:(?:is|are|remains?)\s+)?unresolved\b/gi;
 var EXPECTED_REJECTION_RE = /\b(?:invalid|expired|malformed|bad|unauthorized|missing)\s+[a-z0-9_-]+\s+still\s+fails\s+(?:validation|auth|authentication|verification|check|parsing)\b/gi;
 var SUITE_NAME_RE = /\b(?:unit|integration|e2e|end-to-end|smoke|acceptance|api|ui|gui|frontend|backend|client|server|lint|typecheck)\b/gi;
 var EARLY_RUN_RE = /\b(?:red|initial|first\s+run|run\s+1|before|pre-?fix)\b/i;
@@ -49086,7 +49122,35 @@ function parseVerifierSummaryText(text) {
     failingTests: failingTests.slice(0, 30)
   };
 }
+function claimsUnresolvedFailure(text) {
+  return text.split(/\r?\n/).some((line) => {
+    const claim2 = stripInlineMarkdown(line).replace(EXPECTED_REJECTION_RE, "").replace(NEGATED_UNRESOLVED_RE, "");
+    return UNRESOLVED_CLAIM_RES.some((re) => re.test(claim2));
+  });
+}
+function reportsFailedRun(text) {
+  const source = stripHistoricalRedEvidence(normalizeRatios(text)).text;
+  return collectFailingTests(source).length > 0 || hasFailedSuiteSummary(source) || findTestsSummaryLines(source).some((line) => (countFailures(line) ?? 0) > 0);
+}
+function isFailureRecap(line) {
+  if (ACTIVE_FAILURE_RE.test(line) || COMPARISON_RE.test(line) || FORWARD_LOOKING_RE.test(line)) return false;
+  if (HISTORICAL_RED_RE.test(line) || BEFORE_CHANGE_RE.test(line) && PAST_FAILURE_RE.test(line)) return true;
+  if (CURRENT_RE.test(line)) return false;
+  return RED_RUN_RE.test(line) || WAS_FAILING_RE.test(line) || EARLIER_RE.test(line) || TDD_BASELINE_RE.test(line);
+}
+function narratesOnlyPastFailures(text) {
+  return normalizeRatios(text).split(/\r?\n/).map(stripInlineMarkdown).every((line) => (countFailures(line) ?? 0) === 0 || isFailureRecap(line));
+}
 function resolveTextVerification(text, summary) {
+  const verdict = reconcileHistoricalLines(text, summary);
+  const superseded = summary.complete && summary.hasVerificationCommand && !summary.anyFailed && summary.intermediateFailures > 0 && summary.passingFamilies.includes("test");
+  if (!superseded || verdict.verification?.ok !== false || claimsUnresolvedFailure(text) || reportsFailedRun(text) || !narratesOnlyPastFailures(text)) {
+    return verdict;
+  }
+  const { failed: _superseded, ...rest } = verdict.verification;
+  return { verification: { ...rest, ok: true }, historicalOverride: true };
+}
+function reconcileHistoricalLines(text, summary) {
   const source = normalizeRatios(text);
   const stripped = stripHistoricalRedEvidence(source);
   const full = parseVerifierSummaryText(source);
@@ -50080,6 +50144,11 @@ function setPendingTaskEvidence(managed, evidence) {
 function clearPendingTaskEvidence(managed) {
   pendingTaskEvidenceByTask.delete(managed);
 }
+function boundNextActions(actions) {
+  if (!Array.isArray(actions)) return {};
+  const nextActions = actions.filter((a) => typeof a === "string").slice(0, 8).map((a) => redactText(a).slice(0, 500));
+  return nextActions.length > 0 ? { nextActions } : {};
+}
 function resultExtensions(result) {
   return result;
 }
@@ -50199,6 +50268,7 @@ function buildPersistedOutcome(managed, result) {
     ...warnings.length > 0 ? { warnings } : {},
     ...result?.structured ? { structured: boundStructured(result.structured) } : {},
     ...verification ? { verification } : {},
+    ...boundNextActions(result?.nextActions),
     ...managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {},
     ...managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0 ? { fileFingerprints: managed.fileFingerprints } : {},
     ...attempts && attempts.length > 0 ? { attempts } : {}
@@ -50280,6 +50350,7 @@ function buildReconstructedResult(rec, baseRole, status, error62) {
     ...rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {},
     warnings: rec.warnings ?? [],
     ...structured ? { structured } : {},
+    ...boundNextActions(rec.nextActions),
     ...error62 ? { error: error62 } : {},
     ...rec.boundaryViolation ? { boundaryViolation: true } : {},
     ...rec.errorCategory ? { errorCategory: rec.errorCategory } : error62 ? { errorCategory: classifyErrorCategory({ status, error: error62 }) } : {},
@@ -51741,6 +51812,12 @@ function findOmittedOutputs(target, changes) {
   }
   return [...omitted];
 }
+var PENDING_WORKTREE_ACTION_PREFIX = "Pending isolated worktree changes";
+function dropPendingWorktreeAction(holder) {
+  const kept = holder.nextActions?.filter((action) => !action.startsWith(PENDING_WORKTREE_ACTION_PREFIX));
+  if (kept?.length) holder.nextActions = kept;
+  else delete holder.nextActions;
+}
 function markWorktreeDetachedInMemory(managed) {
   managed.worktreePath = void 0;
   managed.worktreeExecDir = void 0;
@@ -51750,6 +51827,7 @@ function markWorktreeDetachedInMemory(managed) {
   if (managed.result) {
     delete managed.result.worktreePath;
     delete managed.result.worktreeStatus;
+    dropPendingWorktreeAction(managed.result);
   }
 }
 function detachWorktreeFromTask(state, managed, record2) {
@@ -51758,6 +51836,7 @@ function detachWorktreeFromTask(state, managed, record2) {
     persistTask(state, managed, managed.result);
   } else if (record2) {
     const { worktreePath: _path, worktreeExecDir: _dir, worktreeBaselineTree: _tree, permissionHash: _hash, ...rest } = record2;
+    dropPendingWorktreeAction(rest);
     state.runLogs.saveTaskRecord(rest);
   }
 }
@@ -52717,6 +52796,86 @@ function reserveRotatedTurnGeneration(state, t) {
 
 // src/runner/session-resume.ts
 import fs26 from "node:fs";
+
+// src/runner/execution-finalize.ts
+var BUILD_OUTPUT_PATH_RE = /(?:^|\/)(?:dist|build)\/|\.(?:d\.ts|map)$/;
+var VIOLATION_PATH_RE = /^BOUNDARY VIOLATION: .*? disallowed path "([^"]+)"/;
+function attachNextActions(result) {
+  const actions = [];
+  const paths = [...result.filesChanged, ...result.warnings.flatMap((w) => w.match(VIOLATION_PATH_RE)?.[1] ?? [])];
+  if (result.boundaryViolation === true && paths.some((p) => BUILD_OUTPUT_PATH_RE.test(p))) {
+    actions.push("Boundary violation on build output \u2014 rerun with useWorktree: true (and land via aom_integrate_worktree) or restrict checks to --noEmit.");
+  }
+  const integration = result.worktreeStatus?.integrationState;
+  if (integration === "isolated_changes_pending" || integration === "unintegrated_commits") {
+    actions.push(`${PENDING_WORKTREE_ACTION_PREFIX} \u2014 preview via aom_integrate_worktree({ taskId: "${result.taskId}", dryRun: true }) then integrate.`);
+  }
+  if (result.status === "completed" && result.structured?.verification?.ok === false) {
+    actions.push(`Verification unresolved \u2014 inspect failing commands/logs and continue in the same session via aom_steer_task({ taskId: "${result.taskId}" }).`);
+  }
+  if (result.warnings.some((w) => /truncated at \d+ chars/i.test(w))) {
+    actions.push("Reviewer diff was truncated \u2014 inspect listed omitted files or re-run with gitDiffScope.excludePaths / higher diffMaxChars.");
+  }
+  if (actions.length > 0) result.nextActions = actions;
+  else delete result.nextActions;
+  return result;
+}
+function finalizeAttemptSuccess(ctx, runOutcome) {
+  const { managed, input: input2 } = ctx;
+  if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
+  if (runOutcome.status === "needs_input") {
+    attachTaskWorktreeStatus(managed, runOutcome);
+    return;
+  }
+  if (input2.worktreeBase === "working-tree") {
+    const auditUncertain = runOutcome.boundaryViolation === true || runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
+    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath) && removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath)) {
+      markWorktreeDetachedInMemory(managed);
+      delete runOutcome.worktreePath;
+    } else {
+      runOutcome.worktreePath = managed.worktreePath;
+      attachTaskWorktreeStatus(managed, runOutcome);
+    }
+    return;
+  }
+  const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
+  if (!wtCleanup.kept) {
+    markWorktreeDetachedInMemory(managed);
+    delete runOutcome.worktreePath;
+    return;
+  }
+  runOutcome.worktreePath = managed.worktreePath;
+  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
+  attachTaskWorktreeStatus(managed, runOutcome);
+}
+async function handleAttemptFailure(ctx, sessionId, attemptErr, preDirty, ssePartial) {
+  const collected = await collectPartialAttemptEvidence({
+    state: ctx.state,
+    client: ctx.client,
+    managed: ctx.managed,
+    sessionId,
+    baseRole: ctx.baseRole,
+    execDir: ctx.execDir,
+    allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs,
+    writeScope: ctx.validatedWriteScope,
+    preDirtySnapshot: preDirty,
+    turnStartedAtMs: ctx.managed.execStartedAt,
+    alreadyAccounted: Boolean(attemptErr?.alreadyAccounted),
+    isWrite: isWriteRole(ctx.baseRole),
+    ssePartial,
+    warnings: ctx.warnings
+  });
+  ctx.accTokens = addTokens(ctx.accTokens, collected.tokens);
+  if (collected.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, collected.tokenPresence);
+  ctx.accCostUsd += collected.costUsd;
+  if (collected.summaryText) ctx.partialSummaryText = collected.summaryText;
+  for (const s of collected.skillsUsed) ctx.partialSkillsUsed.add(s);
+  if (collected.verifiedCommands.length > 0) {
+    ctx.partialVerifiedCommands = mergeVerifiedCommands(ctx.partialVerifiedCommands, collected.verifiedCommands);
+  }
+  for (const f of collected.filesChanged) ctx.partialModifiedFiles.add(f);
+  if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
+}
 
 // src/runner/resume-failure.ts
 function carryResumeAuditUncertainty(result, prior) {
@@ -54515,7 +54674,7 @@ async function runResumedTurnAndFinalize(prep, turnStartMs) {
 }
 function finalizeResumedBookkeeping(state, t, finalResult, prior) {
   if (t.collaborationGroupId) finalResult.collaborationGroupId = t.collaborationGroupId;
-  t.result = finalResult;
+  t.result = attachNextActions(finalResult);
   t.status = finalResult.status;
   t.phase = finalResult.status;
   t.activeToolCalls = 0;
@@ -56236,64 +56395,6 @@ function createExecContext(state, managed, input2, batchLimiter) {
   };
 }
 
-// src/runner/execution-finalize.ts
-function finalizeAttemptSuccess(ctx, runOutcome) {
-  const { managed, input: input2 } = ctx;
-  if (!ctx.worktreeRepoRoot || !managed.worktreePath || managed.needsReconciliation) return;
-  if (runOutcome.status === "needs_input") {
-    attachTaskWorktreeStatus(managed, runOutcome);
-    return;
-  }
-  if (input2.worktreeBase === "working-tree") {
-    const auditUncertain = runOutcome.boundaryViolation === true || runOutcome.warnings.some((w) => /BOUNDARY AUDIT ERROR|file audit timed out|file audit failed/i.test(w));
-    if (!auditUncertain && runOutcome.filesChanged.length === 0 && !hasUnintegratedWorktreeCommits(managed.worktreePath) && removeGitWorktree(ctx.worktreeRepoRoot, managed.worktreePath)) {
-      markWorktreeDetachedInMemory(managed);
-      delete runOutcome.worktreePath;
-    } else {
-      runOutcome.worktreePath = managed.worktreePath;
-      attachTaskWorktreeStatus(managed, runOutcome);
-    }
-    return;
-  }
-  const wtCleanup = cleanupEmptyWorktree(ctx.worktreeRepoRoot, managed.worktreePath);
-  if (!wtCleanup.kept) {
-    markWorktreeDetachedInMemory(managed);
-    delete runOutcome.worktreePath;
-    return;
-  }
-  runOutcome.worktreePath = managed.worktreePath;
-  if (runOutcome.filesChanged.length === 0 && wtCleanup.changedPaths.length > 0) runOutcome.filesChanged = wtCleanup.changedPaths;
-  attachTaskWorktreeStatus(managed, runOutcome);
-}
-async function handleAttemptFailure(ctx, sessionId, attemptErr, preDirty, ssePartial) {
-  const collected = await collectPartialAttemptEvidence({
-    state: ctx.state,
-    client: ctx.client,
-    managed: ctx.managed,
-    sessionId,
-    baseRole: ctx.baseRole,
-    execDir: ctx.execDir,
-    allowedWriteGlobs: ctx.roleCfg.allowedWriteGlobs,
-    writeScope: ctx.validatedWriteScope,
-    preDirtySnapshot: preDirty,
-    turnStartedAtMs: ctx.managed.execStartedAt,
-    alreadyAccounted: Boolean(attemptErr?.alreadyAccounted),
-    isWrite: isWriteRole(ctx.baseRole),
-    ssePartial,
-    warnings: ctx.warnings
-  });
-  ctx.accTokens = addTokens(ctx.accTokens, collected.tokens);
-  if (collected.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, collected.tokenPresence);
-  ctx.accCostUsd += collected.costUsd;
-  if (collected.summaryText) ctx.partialSummaryText = collected.summaryText;
-  for (const s of collected.skillsUsed) ctx.partialSkillsUsed.add(s);
-  if (collected.verifiedCommands.length > 0) {
-    ctx.partialVerifiedCommands = mergeVerifiedCommands(ctx.partialVerifiedCommands, collected.verifiedCommands);
-  }
-  for (const f of collected.filesChanged) ctx.partialModifiedFiles.add(f);
-  if (collected.boundaryViolation) ctx.priorBoundaryViolation = true;
-}
-
 // src/output-contract-presets.ts
 var OUTPUT_CONTRACT_PRESET_NAMES = [
   "review_findings",
@@ -57139,6 +57240,8 @@ async function awaitDependencies(state, managed, depIds, opts) {
 
 // src/runner/reviewer-diff.ts
 import { execFileSync as execFileSync11, spawnSync as spawnSync2 } from "node:child_process";
+
+// src/runner/reviewer-diff-helpers.ts
 import fs29 from "node:fs";
 import path25 from "node:path";
 var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
@@ -57158,8 +57261,23 @@ var DEFAULT_DIFF_EXCLUDE_PATTERNS = [
   "flake.lock",
   "*.min.js",
   "*.min.css",
-  "*.map"
+  "*.map",
+  // Anchored to repo and workspace-package roots: nested `src/build/` or `src/dist/` can be handwritten source.
+  "dist/**",
+  "packages/*/dist/**",
+  "apps/*/dist/**",
+  "mcps/*/dist/**",
+  "build/**",
+  "packages/*/build/**",
+  "apps/*/build/**",
+  ".next/**",
+  "coverage/**",
+  "*.tsbuildinfo"
 ];
+var MAX_UNTRACKED_FILE_BYTES = 128 * 1024;
+var MAX_UNTRACKED_LINES = 400;
+var MAX_UNTRACKED_FILES = 40;
+var MAX_UNTRACKED_NAMES = 100;
 function sanitizeDiffExcludePattern(raw) {
   const cleaned = raw.trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!cleaned || cleaned.includes("\0")) return null;
@@ -57196,6 +57314,192 @@ function buildExcludePatterns(scope) {
     ...scope.excludePaths ?? []
   ];
 }
+var SOURCE_FILE_RE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|c|cc|cpp|h|hpp|cs|swift|sh|sql|toml|yaml|yml)$/i;
+var MANIFEST_FILE_RE = /^(package\.json|plugin\.json|hooks\.json|mcp_config\.json|tsconfig.*\.json)$/i;
+var DOC_FILE_RE = /\.(md|mdx|txt|css|scss|html|json)$/i;
+function diffPriorityTier(filePath) {
+  const norm = filePath.replace(/\\/g, "/");
+  if (DEFAULT_DIFF_EXCLUDE_PATTERNS.some((pat) => matchesGlobPattern(norm, pat))) return 2;
+  const base = norm.slice(norm.lastIndexOf("/") + 1);
+  if (MANIFEST_FILE_RE.test(base) || SOURCE_FILE_RE.test(base)) return 0;
+  return DOC_FILE_RE.test(base) ? 1 : 2;
+}
+function sortByDiffPriority(items, pathOf) {
+  return [...items].sort((a, b) => diffPriorityTier(pathOf(a)) - diffPriorityTier(pathOf(b)));
+}
+function formatExcludedNotice(label, files) {
+  const listed = files.slice(0, 25);
+  const more = files.length > listed.length ? `, ... (+${files.length - listed.length} more)` : "";
+  return `
+[${label} (${files.length}): ${listed.join(", ")}${more}]`;
+}
+function buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrackedFiles = []) {
+  const headerLines2 = [];
+  if (fullStat) {
+    headerLines2.push("### Diff Summary (--stat)", fullStat);
+  }
+  if (untrackedFiles.length > 0) {
+    headerLines2.push(
+      `${fullStat ? "\n" : ""}### Untracked New Files (${untrackedFiles.length})`,
+      ...untrackedFiles.slice(0, MAX_UNTRACKED_NAMES).map((f) => `- ${f}`)
+    );
+  }
+  if (excludedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded from patch body by lockfile/build/path filters", excludedFiles));
+  if (excludedUntrackedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded untracked files by lockfile/build/path filters", excludedUntrackedFiles));
+  return `${headerLines2.join("\n")}
+
+`;
+}
+function renderUntrackedFile(rel, realCwd) {
+  try {
+    const fullPath = path25.resolve(realCwd, rel);
+    const lst = fs29.lstatSync(fullPath);
+    if (lst.isSymbolicLink()) {
+      return { section: `diff --git a/${rel} b/${rel}
+new symlink (omitted for boundary safety)`, omittedLines: 0 };
+    }
+    if (!lst.isFile() || !isPathInsideDir(fullPath, realCwd)) {
+      return null;
+    }
+    if (lst.size > MAX_UNTRACKED_FILE_BYTES) {
+      return { section: `diff --git a/${rel} b/${rel}
+new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
+    }
+    const content = fs29.readFileSync(fullPath, "utf8");
+    const lines = content.split(/\r?\n/);
+    const added = lines.slice(0, MAX_UNTRACKED_LINES).map((l) => `+${l}`).join("\n");
+    return {
+      section: `diff --git a/${rel} b/${rel}
+new file
+--- /dev/null
++++ b/${rel}
+${added}`,
+      omittedLines: Math.max(0, lines.length - MAX_UNTRACKED_LINES)
+    };
+  } catch {
+    return null;
+  }
+}
+function buildUntrackedSections(untrackedFiles, realCwd) {
+  const sections = [];
+  let omittedLines = 0;
+  for (const rel of untrackedFiles.slice(0, MAX_UNTRACKED_FILES)) {
+    const rendered = renderUntrackedFile(rel, realCwd);
+    if (rendered !== null) {
+      sections.push(rendered.section);
+      omittedLines += rendered.omittedLines;
+    }
+  }
+  return {
+    body: sections.join("\n\n"),
+    omittedByFileCap: Math.max(0, untrackedFiles.length - MAX_UNTRACKED_FILES),
+    omittedLines
+  };
+}
+function buildLocalCoverageNotice(untrackedFiles, sections) {
+  const omittedNames = Math.max(0, untrackedFiles.length - MAX_UNTRACKED_NAMES);
+  const parts = [];
+  if (sections.omittedByFileCap > 0) {
+    parts.push(`${sections.omittedByFileCap} untracked file(s) beyond the ${MAX_UNTRACKED_FILES}-file body cap`);
+  }
+  if (sections.omittedLines > 0) {
+    parts.push(`${sections.omittedLines} line(s) beyond the ${MAX_UNTRACKED_LINES}-line body cap`);
+  }
+  if (omittedNames > 0) {
+    parts.push(`${omittedNames} untracked filename(s) beyond the ${MAX_UNTRACKED_NAMES}-name header cap`);
+  }
+  if (parts.length === 0) return void 0;
+  return `
+[Local diff coverage limits: ${parts.join("; ")} \u2014 use your read tool to inspect omitted paths before flagging missing context]`;
+}
+function splitDiffBlocks(bodies) {
+  if (!bodies) return [];
+  const rawParts = bodies.split(/(?=^diff --git )/m).map((p) => p.trimEnd()).filter(Boolean);
+  return rawParts.map((text) => {
+    const m = text.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    return { filePath: m ? m[2] : null, text };
+  });
+}
+function blockPriorityPath(block) {
+  return block.filePath ?? block.text.split("\n", 1)[0].replace(/"$/, "");
+}
+function sliceAtLineBoundary(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const cut = text.slice(0, maxChars);
+  const lastNl = cut.lastIndexOf("\n");
+  return lastNl > Math.floor(maxChars * 0.5) ? cut.slice(0, lastNl) : cut;
+}
+function formatTruncNotice(maxChars, omitted, partialFile) {
+  const tail = " \u2014 use your read tool to inspect omitted files directly before flagging missing context or conclusions]";
+  const partialTag = partialFile ? ` (first file partially shown: ${partialFile})` : "";
+  const build = (limit2) => {
+    const listed = omitted.slice(0, limit2);
+    const more = omitted.length > listed.length ? `, ... (+${omitted.length - listed.length} more)` : "";
+    const omittedClause = omitted.length > 0 ? `
+Omitted patch bodies (${omitted.length} file(s)): ${listed.join(", ")}${more}` : "";
+    return `
+
+[diff truncated at ${maxChars} chars${partialTag}${omittedClause}${tail}`;
+  };
+  let limit = Math.min(30, omitted.length);
+  let notice = build(limit);
+  while (notice.length > Math.floor(maxChars * 0.4) && limit > 1) {
+    limit = Math.max(1, Math.floor(limit / 2));
+    notice = build(limit);
+  }
+  if (notice.length > maxChars) {
+    return `
+
+[diff truncated at ${maxChars} chars${tail}`.slice(0, maxChars);
+  }
+  return notice;
+}
+function packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles) {
+  const blocks = sortByDiffPriority(splitDiffBlocks(bodies), blockPriorityPath);
+  const candidateOmitted = (included) => candidateFiles.filter((f) => !included.has(f));
+  const maxNoticeLen = formatTruncNotice(maxChars, candidateFiles).length;
+  const bodyBudget = Math.max(0, maxChars - header.length - maxNoticeLen);
+  if (bodyBudget === 0 || blocks.length === 0) {
+    return { kept: header.slice(0, Math.max(0, maxChars - maxNoticeLen)), omitted: [...candidateFiles] };
+  }
+  const packed = [];
+  const includedPaths = /* @__PURE__ */ new Set();
+  let partialFile;
+  let used = 0;
+  for (const block of blocks) {
+    const sep = packed.length > 0 ? 2 : 0;
+    if (used + sep + block.text.length <= bodyBudget) {
+      packed.push(block.text);
+      used += sep + block.text.length;
+      if (block.filePath) includedPaths.add(block.filePath);
+      continue;
+    }
+    if (packed.length > 0) break;
+    packed.push(sliceAtLineBoundary(block.text, bodyBudget));
+    if (block.filePath) {
+      includedPaths.add(block.filePath);
+      partialFile = block.filePath;
+    }
+    break;
+  }
+  const omitted = [
+    ...blocks.filter((b) => b.filePath && !includedPaths.has(b.filePath)).map((b) => b.filePath),
+    ...candidateOmitted(includedPaths).filter((f) => !blocks.some((b) => b.filePath === f))
+  ];
+  const keptBody = packed.join("\n\n");
+  return { kept: `${header}${keptBody}`, omitted: Array.from(new Set(omitted)), partialFile };
+}
+function assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles = []) {
+  const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
+  const combined = `${header}${bodies}`;
+  if (combined.length <= maxChars) return { combined };
+  const { kept, omitted, partialFile } = packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles);
+  const truncNotice = formatTruncNotice(maxChars, omitted, partialFile);
+  const finalKept = kept.length + truncNotice.length <= maxChars ? kept : sliceAtLineBoundary(kept, Math.max(0, maxChars - truncNotice.length));
+  return { combined: `${finalKept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
+}
+
+// src/runner/reviewer-diff.ts
 function createGitOpts(cwd) {
   return {
     cwd,
@@ -57248,10 +57552,10 @@ function capturePerFilePatchBody(gitOpts, diffTarget, files, maxChars) {
       const capture = spawnPatchCapture(
         repoRoot,
         gitOpts,
-        ["--literal-pathspecs", "diff", "--no-ext-diff", diffTarget, "--", rel]
+        ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-renames", diffTarget, "--", rel]
       );
       overflow = overflow || capture.overflow;
-      const chunk = capture.stdout.replace(/\s+$/, "");
+      const chunk = splitDiffBlocks(capture.stdout).filter((block) => isNotSecretFloorPath(blockPriorityPath(block))).map((block) => block.text).join("\n");
       if (chunk) {
         parts.push(chunk);
         used += chunk.length;
@@ -57274,8 +57578,8 @@ function capturePatchBody(gitOpts, diffTarget, excludeSpecs, includedFiles, maxC
     ["diff", "--no-ext-diff", diffTarget, "--", ".", ...excludeSpecs]
   );
   if (!whole.overflow) return { body: whole.stdout, overflow: false };
-  if (whole.stdout.trim()) return { body: whole.stdout, overflow: true };
-  return capturePerFilePatchBody(gitOpts, diffTarget, includedFiles, maxChars);
+  const perFile = capturePerFilePatchBody(gitOpts, diffTarget, sortByDiffPriority(includedFiles, (f) => f), maxChars);
+  return { body: perFile.body || whole.stdout, overflow: true };
 }
 function isNotSecretFloorPath(rel) {
   const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -57297,176 +57601,8 @@ function collectIncludedFiles(fullStat, gitOpts, diffTarget, excludeSpecs, allCh
   if (excludeSpecs.length === 0 || !fullStat) return new Set(allChangedFiles);
   return new Set(collectNameOnlyFiles(gitOpts, diffTarget, excludeSpecs));
 }
-function formatExcludedNotice(label, files) {
-  const listed = files.slice(0, 25);
-  const more = files.length > listed.length ? `, ... (+${files.length - listed.length} more)` : "";
-  return `
-[${label} (${files.length}): ${listed.join(", ")}${more}]`;
-}
-function buildDiffHeader(fullStat, untrackedFiles, excludedFiles, excludedUntrackedFiles = []) {
-  const headerLines2 = [];
-  if (fullStat) {
-    headerLines2.push("### Diff Summary (--stat)", fullStat);
-  }
-  if (untrackedFiles.length > 0) {
-    headerLines2.push(
-      `${fullStat ? "\n" : ""}### Untracked New Files (${untrackedFiles.length})`,
-      ...untrackedFiles.slice(0, 50).map((f) => `- ${f}`)
-    );
-  }
-  if (excludedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded from patch body by lockfile/path filters", excludedFiles));
-  if (excludedUntrackedFiles.length > 0) headerLines2.push(formatExcludedNotice("Excluded untracked files by lockfile/path filters", excludedUntrackedFiles));
-  return `${headerLines2.join("\n")}
-
-`;
-}
-function renderUntrackedFile(rel, realCwd) {
-  try {
-    const fullPath = path25.resolve(realCwd, rel);
-    const lst = fs29.lstatSync(fullPath);
-    if (lst.isSymbolicLink()) {
-      return { section: `diff --git a/${rel} b/${rel}
-new symlink (omitted for boundary safety)`, omittedLines: 0 };
-    }
-    if (!lst.isFile() || !isPathInsideDir(fullPath, realCwd)) {
-      return null;
-    }
-    if (lst.size > 64 * 1024) {
-      return { section: `diff --git a/${rel} b/${rel}
-new file (omitted: ${lst.size} bytes)`, omittedLines: 0 };
-    }
-    const content = fs29.readFileSync(fullPath, "utf8");
-    const lines = content.split(/\r?\n/);
-    const added = lines.slice(0, 200).map((l) => `+${l}`).join("\n");
-    return {
-      section: `diff --git a/${rel} b/${rel}
-new file
---- /dev/null
-+++ b/${rel}
-${added}`,
-      omittedLines: Math.max(0, lines.length - 200)
-    };
-  } catch {
-    return null;
-  }
-}
-function buildUntrackedSections(untrackedFiles, realCwd) {
-  const sections = [];
-  let omittedLines = 0;
-  for (const rel of untrackedFiles.slice(0, 20)) {
-    const rendered = renderUntrackedFile(rel, realCwd);
-    if (rendered !== null) {
-      sections.push(rendered.section);
-      omittedLines += rendered.omittedLines;
-    }
-  }
-  return {
-    body: sections.join("\n\n"),
-    omittedByFileCap: Math.max(0, untrackedFiles.length - 20),
-    omittedLines
-  };
-}
-function buildLocalCoverageNotice(untrackedFiles, sections) {
-  const omittedNames = Math.max(0, untrackedFiles.length - 50);
-  const parts = [];
-  if (sections.omittedByFileCap > 0) {
-    parts.push(`${sections.omittedByFileCap} untracked file(s) beyond the 20-file body cap`);
-  }
-  if (sections.omittedLines > 0) {
-    parts.push(`${sections.omittedLines} line(s) beyond the 200-line body cap`);
-  }
-  if (omittedNames > 0) {
-    parts.push(`${omittedNames} untracked filename(s) beyond the 50-name header cap`);
-  }
-  if (parts.length === 0) return void 0;
-  return `
-[Local diff coverage limits: ${parts.join("; ")} \u2014 use your read tool to inspect omitted paths before flagging missing context]`;
-}
-function splitDiffBlocks(bodies) {
-  if (!bodies) return [];
-  const rawParts = bodies.split(/(?=^diff --git )/m).map((p) => p.trimEnd()).filter(Boolean);
-  return rawParts.map((text) => {
-    const m = text.match(/^diff --git a\/(.+?) b\/(.+)$/m);
-    return { filePath: m ? m[2] : null, text };
-  });
-}
-function sliceAtLineBoundary(text, maxChars) {
-  if (text.length <= maxChars) return text;
-  const cut = text.slice(0, maxChars);
-  const lastNl = cut.lastIndexOf("\n");
-  return lastNl > Math.floor(maxChars * 0.5) ? cut.slice(0, lastNl) : cut;
-}
-function formatTruncNotice(maxChars, omitted, partialFile) {
-  const tail = " \u2014 use your read tool to inspect omitted files directly before flagging missing context or conclusions]";
-  const partialTag = partialFile ? ` (first file partially shown: ${partialFile})` : "";
-  const build = (limit2) => {
-    const listed = omitted.slice(0, limit2);
-    const more = omitted.length > listed.length ? `, ... (+${omitted.length - listed.length} more)` : "";
-    const omittedClause = omitted.length > 0 ? `
-Omitted patch bodies (${omitted.length} file(s)): ${listed.join(", ")}${more}` : "";
-    return `
-
-[diff truncated at ${maxChars} chars${partialTag}${omittedClause}${tail}`;
-  };
-  let limit = Math.min(30, omitted.length);
-  let notice = build(limit);
-  while (notice.length > Math.floor(maxChars * 0.4) && limit > 1) {
-    limit = Math.max(1, Math.floor(limit / 2));
-    notice = build(limit);
-  }
-  if (notice.length > maxChars) {
-    return `
-
-[diff truncated at ${maxChars} chars${tail}`.slice(0, maxChars);
-  }
-  return notice;
-}
-function packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles) {
-  const blocks = splitDiffBlocks(bodies);
-  const candidateOmitted = (included) => candidateFiles.filter((f) => !included.has(f));
-  const maxNoticeLen = formatTruncNotice(maxChars, candidateFiles).length;
-  const bodyBudget = Math.max(0, maxChars - header.length - maxNoticeLen);
-  if (bodyBudget === 0 || blocks.length === 0) {
-    return { kept: header.slice(0, Math.max(0, maxChars - maxNoticeLen)), omitted: [...candidateFiles] };
-  }
-  const packed = [];
-  const includedPaths = /* @__PURE__ */ new Set();
-  let partialFile;
-  let used = 0;
-  for (const block of blocks) {
-    const sep = packed.length > 0 ? 2 : 0;
-    if (used + sep + block.text.length <= bodyBudget) {
-      packed.push(block.text);
-      used += sep + block.text.length;
-      if (block.filePath) includedPaths.add(block.filePath);
-      continue;
-    }
-    if (packed.length > 0) break;
-    packed.push(sliceAtLineBoundary(block.text, bodyBudget));
-    if (block.filePath) {
-      includedPaths.add(block.filePath);
-      partialFile = block.filePath;
-    }
-    break;
-  }
-  const omitted = blocks.length > 0 ? [
-    ...blocks.filter((b) => b.filePath && !includedPaths.has(b.filePath)).map((b) => b.filePath),
-    ...candidateOmitted(includedPaths).filter((f) => !blocks.some((b) => b.filePath === f))
-  ] : candidateOmitted(includedPaths);
-  const keptBody = packed.join("\n\n");
-  return { kept: `${header}${keptBody}`, omitted: Array.from(new Set(omitted)), partialFile };
-}
-function assembleDiffBody(patchBody, untrackedBody, header, maxChars, candidateFiles = []) {
-  const bodies = [patchBody.trim(), untrackedBody.trim()].filter(Boolean).join("\n\n");
-  const combined = `${header}${bodies}`;
-  if (combined.length <= maxChars) return { combined };
-  const { kept, omitted, partialFile } = packWholeFileDiffBlocks(bodies, header, maxChars, candidateFiles);
-  const truncNotice = formatTruncNotice(maxChars, omitted, partialFile);
-  const finalKept = kept.length + truncNotice.length <= maxChars ? kept : sliceAtLineBoundary(kept, Math.max(0, maxChars - truncNotice.length));
-  return { combined: `${finalKept}${truncNotice}`, warning: `Reviewer git diff truncated at ${maxChars} chars.` };
-}
 function captureReviewerGitDiff(cwd, scope) {
-  const maxChars = Math.max(4e3, Math.min(2e5, Math.trunc(scope.maxChars ?? DEFAULT_DIFF_MAX_CHARS)));
+  const maxChars = Math.max(4e3, Math.min(5e5, Math.trunc(scope.maxChars ?? DEFAULT_DIFF_MAX_CHARS)));
   const excludeSpecs = buildGitExcludePathspecs(buildExcludePatterns(scope));
   const realCwd = resolveCanonicalPath(cwd);
   try {
@@ -57500,7 +57636,7 @@ function captureReviewerGitDiff(cwd, scope) {
 ` : ""}`;
     const untrackedBody = untrackedSections.body;
     if (!patchBody.trim() && !untrackedBody.trim()) {
-      const onlyExcludedNotice = "(no non-excluded diff hunks; all changed files were excluded by lockfile/path filters \u2014 inspect via read tool if needed)";
+      const onlyExcludedNotice = "(no non-excluded diff hunks; all changed files were excluded by lockfile/build/path filters (lockfiles, dist//build/ outputs, minified/sourcemap files, excludePaths) \u2014 inspect via read tool if needed)";
       const { combined: combined2 } = assembleDiffBody(onlyExcludedNotice, "", header, maxChars);
       const allExcluded = [...excludedFiles, ...excludedUntrackedFiles];
       const listed = allExcluded.slice(0, 20);
@@ -58215,7 +58351,7 @@ async function runTurnForAttempt(ctx, sessionId, modelStr, attempt, queueMs, exe
     const outcomeExt = runOutcome;
     if (outcomeExt.tokenPresence) ctx.managed.tokenPresence = mergeTokenPresence(ctx.managed.tokenPresence, outcomeExt.tokenPresence);
     if (ctx.managed.attempts) outcomeExt.attempts = cloneAttempts(ctx.managed.attempts);
-    return runOutcome;
+    return attachNextActions(runOutcome);
   } catch (attemptErr) {
     await handleAttemptFailure(ctx, sessionId, attemptErr, attemptPreDirty, ssePartial);
     if (ctx.currentAttemptSeq !== void 0) {
@@ -58323,7 +58459,7 @@ async function finalizeTaskError(ctx, err) {
     }, ctx.warnings);
   }
   safeRunLogAppend(state, managed.taskId, { ts: (/* @__PURE__ */ new Date()).toISOString(), type: status, summary: finalError }, ctx.warnings);
-  return result;
+  return attachNextActions(result);
 }
 function finalizeDependencyFailure(state, managed, failure2) {
   if (failure2.status === "cancelled" && !managed.abortController.signal.aborted) {
@@ -58794,7 +58930,7 @@ var TaskRunner = class {
 };
 
 // src/version.ts
-var PLUGIN_VERSION = "0.5.11";
+var PLUGIN_VERSION = "0.5.12";
 
 // src/mcp/config-tools.ts
 import fs30 from "node:fs";
@@ -58890,9 +59026,9 @@ var OutputFormatEnum = external_exports.enum(["summary", "structured", "bullets"
 var GitDiffScopeSchema = external_exports.object({
   mode: external_exports.enum(["working-tree", "branch"]),
   baseRef: external_exports.string().optional(),
-  excludeLockfiles: external_exports.boolean().optional().describe("Exclude common lockfiles and minified/sourcemap noise from the diff patch (default true)."),
+  excludeLockfiles: external_exports.boolean().optional().describe("Apply default lockfile/build/path filters to the diff patch: common lockfiles, root and workspace-package dist/ and build/ outputs, .next/, coverage/, *.tsbuildinfo and minified/sourcemap files (default true)."),
   excludePaths: external_exports.array(external_exports.string().min(1)).max(50).optional().describe("Additional relative glob patterns to exclude from the diff patch (e.g. dist/**, *.snap)."),
-  maxChars: external_exports.number().int().min(4e3).max(2e5).optional().describe("Max characters for the captured diff body (default from global.diffMaxChars, 128000).")
+  maxChars: external_exports.number().int().min(4e3).max(5e5).optional().describe("Max characters for the captured diff body (default from global.diffMaxChars, 256000).")
 });
 var TaskPayloadFields = {
   role: RoleOptionSchema.optional().describe(
@@ -58921,7 +59057,7 @@ var TaskPayloadFields = {
     "Optional hard execution timeout in ms (1000\u20131800000). Omit to use the liveness/stall watchdog (aborts if stalled beyond stallThresholdMs, with a 1800s safety cap and bounded streaming finish grace); setting an explicit value enforces a strict wall-clock cap."
   ),
   gitDiffScope: GitDiffScopeSchema.optional().describe("Architect/sentinel diff scope (working-tree or branch)."),
-  outputContract: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight."),
+  outputContract: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe('Optional bounded JSON-Schema subset (root type=object) validated against the worker\'s final fenced ```json object. Allowed keywords: type, properties, required, additionalProperties (boolean), items, enum, const, minLength, maxLength, minimum, maximum, minItems, maxItems, description, title. Forbidden: pattern, format, anyOf, oneOf, allOf, $ref. Unsupported keywords (including nullable; use type "null" for null-only values), oversized/unbounded schemas, and contradictions are rejected at preflight.'),
   outputContractPreset: external_exports.enum(OUTPUT_CONTRACT_PRESET_NAMES).optional().describe("Optional built-in bounded outputContract preset (review_findings, investigation_report, verification_summary); cannot be combined with outputContract.")
 };
 var BatchItemSchema = external_exports.object({
@@ -59312,7 +59448,7 @@ var ConfigureRoleSchema = external_exports.object({
   maxConcurrency: external_exports.number().int().min(1).max(16).optional().describe("Global concurrent task limit (1..16)."),
   maxOutputChars: external_exports.number().int().min(500).max(2e5).optional().describe("Default summary truncation cap in chars (500..200000, default 24000)."),
   batchDefaultTimeoutMs: external_exports.number().int().min(1e4).max(18e5).optional().describe("Default overall batch deadline in ms when timeoutMs is omitted (10000..1800000, default 1800000)."),
-  diffMaxChars: external_exports.number().int().min(4e3).max(2e5).optional().describe("Default max characters for architect/sentinel captured diff bodies (4000..200000, default 128000)."),
+  diffMaxChars: external_exports.number().int().min(4e3).max(5e5).optional().describe("Default max characters for architect/sentinel captured diff bodies (4000..500000, default 256000)."),
   waitDefaultTimeoutMs: external_exports.number().int().min(1e4).max(3e5).optional().describe("Default aom_wait_tasks wait window in ms when timeoutMs is omitted (10000..300000, default 180000)."),
   maxRetainedRuns: external_exports.number().int().min(10).max(1e3).optional().describe("User scope only: max persisted terminal records retained in runs/index.json (10..1000, default 200; newest 50 retain full .jsonl logs while older entries stay compact)."),
   maxFallbackAttempts: external_exports.number().int().min(1).max(10).optional().describe("Max configured main+fallback attempts per task on retryable errors (default 3)."),
@@ -60141,7 +60277,7 @@ async function handleDelegateBatch(ctx, args, extra) {
       signal: extra.signal,
       mcpRoots: ctx.getMcpRoots(),
       allowCwdFallback: allowCwdFallbackFor(ctx),
-      enableCollaborationGroup: args.enableCollaborationGroup,
+      enableCollaborationGroup: Boolean(args.createCollaborationGroup || args.enableCollaborationGroup),
       collaborationGroupId: args.collaborationGroupId,
       onTaskLaunched
     })
@@ -60314,7 +60450,8 @@ function registerTaskTools(deps) {
       maxConcurrency: external_exports.number().int().min(1).max(10).optional().describe("Max concurrent tasks (default 5)."),
       timeoutMs: external_exports.number().int().min(1e3).max(18e5).optional().describe("Overall batch deadline in ms (1000\u20131800000, default 1800000 or configured batchDefaultTimeoutMs)."),
       failFast: external_exports.boolean().optional().describe("Abort remaining tasks on first failure (default false)."),
-      enableCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      createCollaborationGroup: external_exports.boolean().optional().describe("Create one collaboration group for the whole batch and pass it to every item (default false)."),
+      enableCollaborationGroup: external_exports.boolean().optional().describe("Alias of createCollaborationGroup."),
       collaborationGroupId: external_exports.string().min(1).optional().describe("Apply an existing collaboration group to every item instead of creating a new one.")
     },
     (args, extra) => runToolHandler(awaitRootsReady, () => handleDelegateBatch(ctx, args, extra))
@@ -60566,7 +60703,7 @@ function registerWorktreeTools(deps) {
   const { server, runner, awaitRootsReady, getAuthorizedRoots } = deps;
   server.tool(
     "aom_integrate_worktree",
-    "Safely apply a finished useWorktree task's changes to the main working tree (3-way, unstaged, conflict-preserving) and remove the worktree.",
+    "Safely apply a finished useWorktree task's changes to the main working tree (3-way, unstaged, conflict-preserving) and remove the worktree. Run with dryRun: true first to check for conflicts and review the file list.",
     {
       taskId: external_exports.string().min(1).describe("Finished task that owns the isolated worktree."),
       dryRun: external_exports.boolean().optional().describe("Check for conflicts and list files without modifying anything."),

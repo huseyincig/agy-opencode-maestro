@@ -8,7 +8,7 @@
     "stallThresholdMs": 120000,
     "batchDefaultTimeoutMs": 1800000,
     "waitDefaultTimeoutMs": 180000,
-    "diffMaxChars": 128000,
+    "diffMaxChars": 256000,
     "modelConcurrency": {},
     "strictModelPolicy": true,
     "allowAdHocModelOverride": false,

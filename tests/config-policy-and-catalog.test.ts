@@ -395,7 +395,8 @@ describe("config policy enforcement, workspace admission, model catalog & skill 
     expect(agents).toContain("preserves the original task's `writeScope`");
     expect(agents).not.toContain("for parallel `coder`/`designer` waves");
     const skill = fs.readFileSync(path.resolve("skills/agy-opencode-maestro/SKILL.md"), "utf8");
-    expect(Buffer.byteLength(skill, "utf8")).toBeLessThan(24_000);
+    expect(Buffer.byteLength(skill, "utf8")).toBeLessThan(46_080);
+    expect(Buffer.byteLength(agents, "utf8")).toBeLessThan(24_000);
     expect(skill).toContain("maxVerificationRepairTurns");
     expect(skill).toContain("verification_failed");
     expect(skill).toContain("contract.ok === false");

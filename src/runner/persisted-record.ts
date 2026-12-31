@@ -2,6 +2,7 @@ import { DEFAULT_STALL_THRESHOLD_MS, isBuiltinRole } from "../config.js";
 import { CURRENT_PROCESS_START_TIME, type PersistedTaskRecord } from "../run-log.js";
 import type { PersistedAttemptRecord, PersistedTokenPresence } from "../run-log-lock.js";
 import { boundContractResult } from "../output-contract.js";
+import { redactText } from "../security.js";
 import { classifyErrorCategory } from "../structured.js";
 import type { EffortLevel, RoleName, RoutingDecision, StructuredTaskOutput, TaskResult, TaskStatus, TokenUsage } from "../types.js";
 import { ensureRequestedSkillsTracked } from "./execution-prepare.js";
@@ -45,6 +46,16 @@ export function setPendingTaskEvidence(managed: ManagedTask, evidence: PendingTa
 }
 export function clearPendingTaskEvidence(managed: ManagedTask): void {
   pendingTaskEvidenceByTask.delete(managed);
+}
+
+type PersistedRecordWithActions = PersistedTaskRecord & { nextActions?: string[] };
+
+/** The run-log sanitizer passes this field through untouched, so it is bounded here, on write and on hydrate. */
+function boundNextActions(actions: unknown): { nextActions?: string[] } {
+  if (!Array.isArray(actions)) return {};
+  const nextActions = actions.filter((a): a is string => typeof a === "string")
+    .slice(0, 8).map((a) => redactText(a).slice(0, 500));
+  return nextActions.length > 0 ? { nextActions } : {};
 }
 
 export function resultExtensions(result: TaskResult | undefined): TaskResultWithExtensions | undefined {
@@ -179,6 +190,7 @@ function buildPersistedOutcome(managed: ManagedTask, result: TaskResult | undefi
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(result?.structured ? { structured: boundStructured(result.structured) } : {}),
     ...(verification ? { verification } : {}),
+    ...boundNextActions(result?.nextActions),
     ...(managed.sourceRevision ? { sourceRevision: managed.sourceRevision } : {}),
     ...(managed.fileFingerprints && Object.keys(managed.fileFingerprints).length > 0
       ? { fileFingerprints: managed.fileFingerprints }
@@ -284,6 +296,7 @@ export function buildReconstructedResult(
     ...(rec.pendingQuestion ? { pendingQuestion: rec.pendingQuestion } : {}),
     warnings: rec.warnings ?? [],
     ...(structured ? { structured } : {}),
+    ...boundNextActions((rec as PersistedRecordWithActions).nextActions),
     ...(error ? { error } : {}),
     ...(rec.boundaryViolation ? { boundaryViolation: true } : {}),
     ...(rec.errorCategory

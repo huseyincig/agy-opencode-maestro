@@ -143,7 +143,7 @@ function resolveGlobalLimits(userCfg: ConfigFile, wsCfg: ConfigFile, warnings: s
     wsCfg.global?.waitDefaultTimeoutMs ?? userCfg.global?.waitDefaultTimeoutMs, DEFAULT_WAIT_DEFAULT_TIMEOUT_MS, 10_000, 300_000,
   );
   const diffMaxChars = resolveIntInRange(
-    wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars, DEFAULT_DIFF_MAX_CHARS, 4_000, 200_000,
+    wsCfg.global?.diffMaxChars ?? userCfg.global?.diffMaxChars, DEFAULT_DIFF_MAX_CHARS, 4_000, 500_000,
   );
   const maxRetainedRuns = clampRetainedRuns(userCfg.global?.maxRetainedRuns ?? DEFAULT_MAX_RETAINED_RUNS);
   const modelConcurrency = resolveModelConcurrency(userCfg, wsCfg, warnings);

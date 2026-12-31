@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-31
+
+Native Antigravity lifecycle hooks, smarter reviewer diffs with more generous limits, verification accuracy and anti-gaming fixes, and actionable `nextActions` (`1,910/1,910` tests across `137` suites, `agy 1.6.6`, `OpenCode v2.7.0`, `Node.js 26.15.1`).
+
+### Added
+
+- **Native Antigravity lifecycle hooks (`hooks.json`, `src/hook/main.ts`, `dist/hook.mjs`, `scripts/build.mjs`):** Bundled `3` native plugin hooks: `aom-session-start` (`SessionStart`), `aom-turn-reminder` (`PreInvocation`, gated to `invocationNum === 0`) and `aom-routing-gate` (`PreToolUse`). The routing gate sends `2+`-file direct edits and engineering `invoke_subagent`/`run_workflow` calls to AOM, while preserving `image-generator` and trivial single-file edits. Hook state is stored atomically with `0700`/`0600` modes, and hooks fail open on errors.
+- **Actionable `nextActions` (`src/types.ts`, `src/runner/execution-finalize.ts`, `src/runner/session-resume.ts`, `src/runner/persisted-record.ts`, `src/runner/worktree-integrate-helpers.ts`):** `TaskResult` now persists `nextActions` for build-output boundary violations (`useWorktree: true`), pending worktrees (`aom_integrate_worktree({ dryRun: true })`, cleared automatically on integrate/detach), unresolved verification (`aom_steer_task`) and truncated diffs.
+
+### Fixed
+
+- **Verification accuracy (`src/structured-verification.ts`, `src/structured-verification-helpers.ts`, `src/structured.ts`):** Replaced naive whitespace splitting with quote-aware `tokenizeShellArgs`, so quoted test filters (`--test-name-pattern="pending reload"`) stay intact and can be superseded by unfiltered reruns, and enabled safe same-directory prefix supersession for `pkg:test` (`tests/gui-`) without letting non-recursive directory commands clear nested subdirectory tests.
+- **Historical prose recognition (`src/structured-prose.ts`):** Tightened recognition of past failures (`before my fix`, `the first test run failed`, `reported failure ... came from`), while active, remaining and pre-existing failure prose still fails.
+
+### Security
+
+- **Shared-tree active-writer safety in hooks (`src/hook/main.ts`):** The routing gate enforces it unconditionally, checking `lockRoot ?? cwd` against `runs/index.json` (up to 8 MiB); routing opt-out and path substring tricks do not bypass it.
+- **Verification anti-gaming (`src/structured-verification.ts`, `src/structured-verification-helpers.ts`):** Unquoted `#` shell comments are treated as control operators to prevent comment spoofing.
+- **Reviewer-diff secret floor (`src/runner/reviewer-diff.ts`, `src/runner/reviewer-diff-helpers.ts`):** Guarded per-file overflow recapture against secret-floor leaks.
+
+### Changed
+
+- **Smart reviewer diffs & generous limits (`src/runner/reviewer-diff.ts`, `src/runner/reviewer-diff-helpers.ts`, `src/config/*`, `examples/*`):** Raised the `global.diffMaxChars` default from `128,000` to `256,000` and its ceiling from `200,000` to `500,000`; raised untracked-file local caps to `40` files / `400` lines / `128 KiB` / `100` header names; excluded root and package-root build outputs (`dist/**`, `packages/*/dist/**`, `apps/*/dist/**`, `mcps/*/dist/**`, `build/**`, `.next/**`, `coverage/**`, `*.tsbuildinfo`) by default without hiding handwritten `src/build/` source; and added source-first priority packing when diffs exceed the budget.
+- **Smart `.md` limits (`scripts/validate-plugin.mjs`, `tests/config-policy-and-catalog.test.ts`, `tests/output-contract-presets.test.ts`):** Removed the artificial fatal 24 KB cliff on on-demand `SKILL.md` (aligned to AGY's 46,080-byte single-read window), warn on AGY's real 24,000-byte truncation boundary for `rules/*.md`, kept the 500-line ceiling strictly for code (`src/`, `tests/`, `scripts/`), and added `hooks.json` + `dist/hook.mjs` validation.
+- **MCP ergonomics, rules & skill (`src/mcp/*`, `rules/*`, `skills/*`):** The `outputContract` tool schema now lists supported and unsupported JSON Schema keywords, `createCollaborationGroup` is accepted on both `aom_start_task` and `aom_delegate_batch`, and `rules/AGENTS.md`, `rules/GEMINI.md` and `skills/agy-opencode-maestro/SKILL.md` were tightened.
+
 ## [0.5.11] - 2026-12-30
 
 Default-to-Maestro routing, OpenCode `v2.7.0` security hardening and SSE/resolver alignment, and persistent Control Center sessions (`1,765/1,765` tests across `135` suites, `agy 1.6.6`, `OpenCode v2.7.0` `0bca64a`, `Node.js 26.15.1`).
@@ -586,7 +612,8 @@ Fixes and refinements from real-world multi-worker usage.
 - Progress-aware adaptive execution budgets, reactive OpenCode Go account quota verification/rotation, redacted JSONL run logs, and workspace-scoped live terminal statusline (`scripts/statusline.mjs`).
 - Automated test suite, plugin validator, and GitHub Actions CI across Node.js 22, 24, and 26.
 
-[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.11...HEAD
+[Unreleased]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.12...HEAD
+[0.5.12]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.11...v0.5.12
 [0.5.11]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.10...v0.5.11
 [0.5.10]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.9...v0.5.10
 [0.5.9]: https://github.com/huseyincig/agy-opencode-maestro/compare/v0.5.8...v0.5.9

@@ -82,7 +82,7 @@ function applyGlobalNumericFields(global: GlobalConfigOverride, opts: ApplyRoleC
   }
   if (patch.waitDefaultTimeoutMs !== undefined) global.waitDefaultTimeoutMs = Math.max(10_000, Math.min(300_000, Math.trunc(patch.waitDefaultTimeoutMs)));
   if (patch.diffMaxChars !== undefined) {
-    global.diffMaxChars = Math.max(4_000, Math.min(200_000, Math.trunc(patch.diffMaxChars)));
+    global.diffMaxChars = Math.max(4_000, Math.min(500_000, Math.trunc(patch.diffMaxChars)));
   }
   if (opts.scope === "user" && patch.maxRetainedRuns !== undefined) {
     global.maxRetainedRuns = clampRetainedRuns(patch.maxRetainedRuns);

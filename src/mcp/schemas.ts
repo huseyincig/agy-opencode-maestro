@@ -13,7 +13,7 @@ export const GitDiffScopeSchema = z.object({
   excludeLockfiles: z
     .boolean()
     .optional()
-    .describe("Exclude common lockfiles and minified/sourcemap noise from the diff patch (default true)."),
+    .describe("Apply default lockfile/build/path filters to the diff patch: common lockfiles, root and workspace-package dist/ and build/ outputs, .next/, coverage/, *.tsbuildinfo and minified/sourcemap files (default true)."),
   excludePaths: z
     .array(z.string().min(1))
     .max(50)
@@ -23,9 +23,9 @@ export const GitDiffScopeSchema = z.object({
     .number()
     .int()
     .min(4_000)
-    .max(200_000)
+    .max(500_000)
     .optional()
-    .describe("Max characters for the captured diff body (default from global.diffMaxChars, 128000)."),
+    .describe("Max characters for the captured diff body (default from global.diffMaxChars, 256000)."),
 });
 
 export const TaskPayloadFields = {
@@ -93,7 +93,7 @@ export const TaskPayloadFields = {
   outputContract: z
     .record(z.string(), z.unknown())
     .optional()
-    .describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object; unsupported keywords, oversized/unbounded schemas, and contradictions are rejected at preflight."),
+    .describe("Optional bounded JSON-Schema subset (root type=object) validated against the worker's final fenced ```json object. Allowed keywords: type, properties, required, additionalProperties (boolean), items, enum, const, minLength, maxLength, minimum, maximum, minItems, maxItems, description, title. Forbidden: pattern, format, anyOf, oneOf, allOf, $ref. Unsupported keywords (including nullable; use type \"null\" for null-only values), oversized/unbounded schemas, and contradictions are rejected at preflight."),
   outputContractPreset: z
     .enum(OUTPUT_CONTRACT_PRESET_NAMES)
     .optional()

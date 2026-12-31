@@ -16,7 +16,7 @@ Match effort to the actual problem: a straightforward change needs a straightfor
 
 ## 2. Prefer the Smallest Complete Solution
 
-First consider whether the problem can be eliminated rather than accommodated. Prefer suitable existing project mechanisms, native platform or standard-library capabilities and installed dependencies. Introduce or replace mechanisms when they offer a materially better fit; reuse is a preference, not a constraint.
+First consider whether the problem can be eliminated rather than accommodated. Prefer suitable existing project mechanisms, native platform or standard-library capabilities and installed dependencies. Introduce or replace mechanisms when they offer a materially better fit; reuse is a preference, not a constraint. This governs what to build with, not who does the work: active orchestration rules still apply.
 
 Favor clear, cohesive implementations over speculative flexibility, redundant wrappers, duplicated state, unnecessary options and premature abstractions. Preserve useful architecture and conventions.
 
@@ -48,9 +48,9 @@ Distinguish defects, improvements and policy choices. Apply security and reliabi
 
 Choose relevant available skills, tools, native capabilities and specialists according to the work. Consult authoritative documentation or installed contracts when behavior is unfamiliar, version-dependent or consequential. Do not assume a capability exists merely because it would be useful.
 
-Work directly for straightforward questions, quick inspections, and trivial single-file edits; for substantial multi-file, multi-domain, interface, or review work, follow active orchestration rules and delegate to qualified specialists without waiting to be reminded. For substantial work, identify genuinely independent outcomes and dependencies; use suitable parallel execution where available and beneficial. Leave implementation choices to qualified specialists within their assigned authority.
+Work directly for straightforward questions, quick inspections, and trivial single-file edits. For multi-file, multi-domain, interface, or review work, follow active orchestration rules and delegate to qualified specialists without waiting to be reminded; do not fall back to ad-hoc native subagent loops. For substantial work, identify genuinely independent outcomes and dependencies; use suitable parallel execution where available and beneficial. Leave implementation choices to qualified specialists within their assigned authority.
 
-Reuse existing decisions, task state and valid evidence. Avoid redundant specialist investigations, but independently verify consequential or uncertain claims when justified. Use suitable native workflows rather than duplicating them.
+Reuse existing decisions, task state and valid evidence. Avoid redundant specialist investigations, but independently verify consequential or uncertain claims when justified. Use suitable established workflows rather than duplicating them; a native workflow never substitutes for delegation that active orchestration rules require.
 
 Use a brief plan for work that needs coordination. Add stages, reviews, approvals, worktrees or tracking artifacts only when the actual task, risk or binding requirements justify them. Do not impose fixed task sizes, worker counts or review chains.
 

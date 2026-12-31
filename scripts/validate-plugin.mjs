@@ -231,7 +231,51 @@ if (fs.existsSync(ccMainPath)) {
   }
 }
 
+// 3c. Validate optional hooks.json (named hook entries, each mapping event names to handlers)
+const HOOK_EVENTS = new Set(["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"]);
+const FORBIDDEN_HOOK_KEYS = ["inherits", "entries", "exclude"];
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+function hookCommands(node) {
+  if (!node || typeof node !== "object") return [];
+  return Object.entries(node).flatMap(([key, value]) =>
+    key === "command" && typeof value === "string" ? [value] : hookCommands(value));
+}
+function validateHooks(hooksPath) {
+  assertNoBom(hooksPath);
+  let hooks;
+  try {
+    hooks = JSON.parse(fs.readFileSync(hooksPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    fail(`hooks.json is not valid JSON: ${err.message}`);
+    return;
+  }
+  if (!isPlainObject(hooks)) {
+    fail("hooks.json must be a JSON object");
+    return;
+  }
+  for (const key of FORBIDDEN_HOOK_KEYS) {
+    if (key in hooks) fail(`hooks.json has forbidden key "${key}"`);
+  }
+  for (const [name, entry] of Object.entries(hooks)) {
+    if (FORBIDDEN_HOOK_KEYS.includes(name)) continue;
+    if (!isPlainObject(entry)) {
+      fail(`hooks.json entry "${name}" must be a plain object`);
+      continue;
+    }
+    for (const key of Object.keys(entry)) {
+      if (FORBIDDEN_HOOK_KEYS.includes(key)) fail(`hooks.json entry "${name}" has forbidden key "${key}"`);
+      else if (key !== "enabled" && !HOOK_EVENTS.has(key)) fail(`hooks.json entry "${name}" has unknown event "${key}"`);
+    }
+  }
+  if (hookCommands(hooks).some((c) => c.includes("dist/hook.mjs")) && !fs.existsSync(path.join(root, "dist", "hook.mjs"))) {
+    fail("hooks.json references dist/hook.mjs but it is missing (run npm run build)");
+  }
+}
+const hooksJsonPath = path.join(root, "hooks.json");
+if (fs.existsSync(hooksJsonPath)) validateHooks(hooksJsonPath);
+
 // 4. Validate rules/AGENTS.md and rules/GEMINI.md (plain Markdown, NO frontmatter)
+const RULE_FILE_TRUNCATION_BYTES = 24_000;
 for (const ruleFile of ["AGENTS.md", "GEMINI.md"]) {
   const rulesPath = path.join(root, "rules", ruleFile);
   if (!fs.existsSync(rulesPath)) {
@@ -241,6 +285,10 @@ for (const ruleFile of ["AGENTS.md", "GEMINI.md"]) {
     const rulesText = fs.readFileSync(rulesPath, "utf8");
     if (rulesText.startsWith("---")) {
       fail(`rules/${ruleFile} must be plain Markdown with NO YAML frontmatter`);
+    }
+    const ruleBytes = Buffer.byteLength(rulesText, "utf8");
+    if (ruleBytes > RULE_FILE_TRUNCATION_BYTES) {
+      warn(`rules/${ruleFile} is ${ruleBytes} bytes; AGY truncates rule files at 24,000 bytes`);
     }
   }
 }

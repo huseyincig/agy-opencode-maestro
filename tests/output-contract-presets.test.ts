@@ -299,8 +299,10 @@ describe("aom_start_task multi-task contract preflight atomicity", () => {
 });
 
 describe("coordinator skill budget", () => {
-  it("keeps skills/agy-opencode-maestro/SKILL.md strictly under 24000 bytes", () => {
-    const skillBytes = fs.readFileSync(path.resolve("skills/agy-opencode-maestro/SKILL.md")).length;
-    expect(skillBytes).toBeLessThan(24_000);
+  it("keeps SKILL.md within a single read and rules/AGENTS.md under the host truncation limit", () => {
+    const skill = fs.readFileSync(path.resolve("skills/agy-opencode-maestro/SKILL.md"), "utf8");
+    const agents = fs.readFileSync(path.resolve("rules/AGENTS.md"), "utf8");
+    expect(Buffer.byteLength(skill, "utf8")).toBeLessThan(46_080);
+    expect(Buffer.byteLength(agents, "utf8")).toBeLessThan(24_000);
   });
 });

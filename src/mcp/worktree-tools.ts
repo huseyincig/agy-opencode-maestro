@@ -18,7 +18,7 @@ export function registerWorktreeTools(deps: WorktreeToolDeps): void {
 
   server.tool(
     "aom_integrate_worktree",
-    "Safely apply a finished useWorktree task's changes to the main working tree (3-way, unstaged, conflict-preserving) and remove the worktree.",
+    "Safely apply a finished useWorktree task's changes to the main working tree (3-way, unstaged, conflict-preserving) and remove the worktree. Run with dryRun: true first to check for conflicts and review the file list.",
     {
       taskId: z.string().min(1).describe("Finished task that owns the isolated worktree."),
       dryRun: z.boolean().optional().describe("Check for conflicts and list files without modifying anything."),

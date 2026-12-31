@@ -5,7 +5,9 @@ description: Use by default for any multi-file implementation, refactor, UI/GUI/
 
 # Maestro — Operational Playbook
 
-Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rules. This playbook explains how to use Maestro's runtime capabilities accurately; it does not add a mandatory workflow, permission policy or review chain. Treat the live MCP tool schemas as the authority for inputs and limits, and consult effective role settings for actual permissions.
+Apply the engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rules; this playbook covers runtime usage and adds no workflow, permission policy or review chain. Live MCP tool schemas govern inputs and limits; effective role settings govern permissions.
+
+Native AGY `hooks.json` (`SessionStart`, `PreInvocation`, `PreToolUse`) enforces Default-to-Maestro routing and shared-tree safety.
 
 ## 1. Select the execution shape
 
@@ -13,7 +15,7 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 
 | Work situation | Preferred execution shape |
 |---|---|
-| Simple question, quick 1–2 file lookup, trivial single-file edit or single operational command | Handle directly in Antigravity |
+| Simple question, 1–2 file lookup, trivial single-file edit (no active shared-tree writer) or single operational command | Handle directly in Antigravity |
 | One bounded specialist task needed immediately | `aom_delegate_task` |
 | Independent tasks or a known dependency graph | `aom_delegate_batch` (with `dependsOn`) |
 | Long, uncertain-duration, dynamically evolving, or parallel ad-hoc work alongside an active wave | `aom_start_task` (returns `taskId`s immediately) + `aom_wait_tasks` / `aom_task_status` |
@@ -29,13 +31,13 @@ Apply the existing engineering (`GEMINI.md`) and orchestration (`AGENTS.md`) rul
 |---|---|
 | `aom_delegate_task` | Single-task delegation (optional `outputContract` or `outputContractPreset`). Host-native background task on Antigravity (reactive wakeup); synchronous elsewhere. |
 | `aom_delegate_batch` | Parallel batch (1–10 tasks) with `dependsOn` waves, `outputContract`/`outputContractPreset`, and persisted manifests (`runs/batches/`). Backgrounded on Antigravity. |
-| `aom_start_task` | Immediate async launch (1–10 tasks) returning `taskId`s — adaptive budgets, local `id`+`dependsOn` DAG waves and `dependsOnTaskIds` (max 10 combined), `outputContract`/`outputContractPreset`, and collaboration groups (atomic rollback on mid-launch failure). |
+| `aom_start_task` | Immediate async launch (1–10 tasks) returning `taskId`s — adaptive budgets, `id`+`dependsOn`/`dependsOnTaskIds` DAG waves (max 10 combined), output contracts and collaboration groups (atomic rollback on mid-launch failure). |
 | `aom_wait_tasks` | Collect up to 20 async task IDs (`mode: "any" \| "all"`, `summaryMode: "full" \| "excerpt" \| "metadata"`). Backgrounded on Antigravity; expiry never cancels workers. Snapshots carry `lastTool`, `touchedFiles`/`touchedCount`, `toolCounts`. |
 | `aom_task_status` | Inspect task state, phase, wait reason, model, progress or results (`activeOnly`, `taskIds`, `limit`, `includeResult: false` for compact `resultSummary`); single `taskId` ignores list filters and throws if unknown. |
 | `aom_task_logs` | Inspect lossless redacted logs (`tail`, `cursor`, `limit`) for evidence, errors or unexpected progress. |
 | `aom_steer_task` | Answer `needs_input`, redirect an active worker, or continue a prior task/session within its original `writeScope`. Returns immediately after resume prep while the resumed turn runs async; collect via `aom_wait_tasks` or `aom_task_status`. |
 | `aom_cancel_task` | Stop unneeded/unsafe work (queued, waiting, `needs_input`), with optional worktree cleanup. Blocks cancelling live actively-thinking/streaming tasks (`stale: false`) unless `confirmActiveCancel: true`. |
-| `aom_integrate_worktree` | Safely integrate a settled worktree into the main checkout (`dryRun`, 3-way merge, `cleanupWorktree`, `allowDriftedHead`, `allowUnverified`, `allowPartial`, floor/scope gates, repo lock, preserves omitted `gitignored` outputs). |
+| `aom_integrate_worktree` | Safely integrate a settled worktree into the main checkout (3-way merge, floor/scope gates, repo lock; options in §4). |
 | `aom_collab_publish` | Publish a bounded, redacted technical entry (`evidence`, `inform`, `question`, `answer`, `blocker`) into an authorized collaboration group. |
 | `aom_collab_read` | Read bounded paginated entries, peer membership and unresolved blockers/questions from an authorized group. |
 | `aom_team` | Manager-only collaboration lifecycle: `"list"` (open groups, optional `includeClosed`), `"status"`, or `"close"` (idle explicit groups only). |
@@ -67,10 +69,12 @@ Use a configured custom role when it fits better. `role: "auto"` assists classif
 
 Use `prompt` for the objective, expected deliverable, requirements, exclusions and acceptance evidence. Put paths, scopes, skills and contracts in structured fields (`cwd`, `contextFiles`, `writeScope`, `skills`, `outputContract`/`outputContractPreset`) rather than repeating them in prose. `contextFiles` are workspace-relative reading hints, not read restrictions. `outputContract` (bounded root-`object` JSON-Schema subset, preflight-validated) injects schema guidance, validates the final fenced ` ```json ` object, and reports `structured.contract` (`ok`, `data`, `errors`, plus `dataOmitted: true` when valid JSON exceeds 32 KB `MAX_DATA_BYTES`). Built-in `outputContractPreset` shortcuts (mutually exclusive with `outputContract`): `review_findings` (`architect`/`sentinel`), `investigation_report` (`explorer`), `verification_summary` (check rollups).
 
+Schema keywords — **supported:** `type` (one string), `properties`, `required`, `items`, `additionalProperties` (boolean), `enum`, `const`, `minLength`/`maxLength`, `minItems`/`maxItems`, `minimum`/`maximum`, `title`, `description`. **Rejected:** all others, including `$ref`, `$defs`, `pattern`, `format`, `allOf`/`anyOf`/`oneOf`/`not` and `if`/`then`/`else`.
+
 - Fan out independent `explorer` slices via `aom_start_task` / `aom_delegate_batch` for broad discovery or codebase-wide bug scans; pass narrowed evidence via `contextFiles` and `handoffFromTaskIds`.
 - Dispatch `architect` or `sentinel` directly when an architectural or security target is clear (use `gitDiffScope` for diff reviews).
 - Assign compatible write scopes to concurrent writers (including manifests, lockfiles, generated files, snapshots). Declare dependencies only when a consumer needs a producer's output.
-- For high-stakes decisions needing independent second opinions, run 2–3 parallel read-only tasks via `aom_delegate_batch` with distinct authorized models or roles on the same `prompt` and `contextFiles`, then synthesize in Antigravity.
+- For high-stakes second opinions, give 2–3 read-only batch tasks with distinct authorized models or roles the same `prompt` and `contextFiles`, then synthesize.
 
 ```json
 {"tasks":[{"id":"api","role":"coder","prompt":"Fix API error and add focused tests.","writeScope":["src/api.ts","tests/api.test.ts"]},{"id":"docs","role":"writer","prompt":"Fix installation docs.","writeScope":["README.md"]}]}
@@ -96,7 +100,7 @@ Inspect `worktreeStatus` (`dirty`, `baseRevision`, `currentMainHead`, `headDrift
 
 ### Independent diff review
 
-Use `architect`/`sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}` (default 128,000-char cap, configurable via `diffMaxChars`). State requirements without steering the reviewer toward the implementer's conclusion; account for exclusions, truncation and uninspected paths.
+Use `architect`/`sentinel` with `gitDiffScope: {"mode":"working-tree"}` or `{"mode":"branch","baseRef":"main"}` (`diffMaxChars` default 256,000, ceiling 500,000). `dist/**`, `build/**`, lockfiles and maps are excluded by default; truncation packs source first. State requirements without steering the reviewer toward the implementer's conclusion; account for exclusions, truncation and uninspected paths.
 
 ## 5. Time, progress and main-model continuity
 
@@ -109,11 +113,11 @@ Choose time budgets deliberately (milliseconds in tool inputs):
 
 Keep user chat responsive while workers execute — two-layer model:
 
-- **Antigravity (native tool backgrounding):** `mcp_config.json` sets per-tool `background: "always"` on `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks`, so they run as background tasks — no turn freeze or polling loop; completion and `needs_input` wake reactively.
-- **Parallel ad-hoc user work during active waves:** Answer user questions immediately without touching running tasks; dispatch independent extra tasks via `aom_start_task` (read-only tasks skip write locks; writers use disjoint `writeScope` or isolated worktree, mindful of `maxConcurrency`).
+- **Antigravity:** `mcp_config.json` sets `background: "always"` on `aom_delegate_task`, `aom_delegate_batch` and `aom_wait_tasks`; completion and `needs_input` wake reactively.
+- **Extra work during active waves:** answer questions without touching running tasks; dispatch extra tasks via `aom_start_task` (writers use disjoint `writeScope` or a worktree, never direct shared-tree edits).
 - **Foreground-only hosts (no native backgrounding):** launch multi-minute work with `aom_start_task` (omit `timeoutMs` for uncertain duration) and use a non-blocking host timer if available, or `mode: "any"` `aom_wait_tasks` windows (also for short/fast tasks).
 
-**Canonical Antigravity multi-worker cadence:** (1) Launch via `aom_start_task`; (2) repeat `aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" })` (omit `timeoutMs` to honor `global.waitDefaultTimeoutMs`, default 180 s), waking immediately on completion or `needs_input`; (3) on each wake, emit one concise progress line (`status`, `lastTool`/breadcrumb, `touchedFiles`/`touchedCount`, `toolCounts`) — across ALL roles, `receiving_reasoning`/`streaming_output` with growing chars and `stale: false` is live progress even with `0` writes/tool calls, so NEVER steer, cancel (`aom_cancel_task` blocks live thinking without `confirmActiveCancel: true`), downgrade `effort`, or pass a fallback `model` for slow thinking; intervene only on concrete pathology (repeated failures, rising `permissionRejectionCount`, `stale: true` with zero delta), then re-wait; (4) avoid silent `mode: "all"` waits and manual `schedule` polling.
+**Canonical Antigravity multi-worker cadence:** (1) Launch via `aom_start_task`; (2) repeat `aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" })` (omit `timeoutMs`: `global.waitDefaultTimeoutMs`, default 180 s); (3) on each wake, emit one concise progress line (`status`, `lastTool`/breadcrumb, `touchedFiles`/`touchedCount`, `toolCounts`) — across ALL roles, `receiving_reasoning`/`streaming_output` with growing chars and `stale: false` is live progress even with `0` writes/tool calls, so NEVER steer, cancel (`aom_cancel_task` blocks live thinking without `confirmActiveCancel: true`), downgrade `effort`, or pass a fallback `model` for slow thinking; intervene only on concrete pathology (repeated failures, rising `permissionRejectionCount`, `stale: true` with zero delta), then re-wait; (4) avoid silent `mode: "all"` waits and manual `schedule` polling.
 
 Inspect `phase`, event age, active tools/jobs, queue and execution time before intervening; slow reasoning, compaction or active tools alone never justify switching models or config.
 
@@ -142,13 +146,15 @@ Pass `handoffFromTaskIds` (up to 5 prior same-workspace task IDs) or batch/async
 
 ### Optional collaboration groups & interruption recovery
 
-- Prefer `handoffFromTaskIds` + `dependsOn`/`dependsOnTaskIds` for 2–3 task waves; use `createCollaborationGroup` (`enableCollaborationGroup: true` in batch) for larger 4+ worker multi-wave investigations — settled tasks auto-publish bounded findings to active/steered peers (`aom_collab_*`, `aom_team`).
+- Prefer `handoffFromTaskIds` + `dependsOn`/`dependsOnTaskIds` for 2–3 task waves; use `createCollaborationGroup` (same flag on `aom_start_task` and `aom_delegate_batch`) for larger 4+ worker multi-wave investigations — settled tasks auto-publish bounded findings to active/steered peers (`aom_collab_*`, `aom_team`).
 - Implicit batch groups close on batch end; explicit groups stay open/idle until `aom_team({action:"close", groupId})` once settled (limits: 20 open, 50 retained closed). Coordination stays manager-mediated.
 - For interrupted/restarted tasks, inspect files, state, warnings and partial evidence before resuming/replacing; respect pending reconciliation and never assume rollback.
 
 ### Acceptance & verification
 
 `completed` is execution status, not acceptance. Inspect `filesChanged`, `warnings`, `errorCategory`, `actualModelUsed`, `fallbackUsed`, `skillsInjected`/`skillsRecommended`/`skillsUsed`, `structured`, `worktreeStatus` and progress evidence; partial/failed/cancelled tasks may still hold usable changes. `verifiedByToolEvents` tracks observed exit codes, not full coverage; `structured.findings` is a bounded view, not proof. Tasks with `verification.ok === false`, `contract.ok === false`, or `boundaryViolation: true` are never accepted as verified (and inspect `auditIncomplete` warnings before accepting); Maestro runs up to `maxVerificationRepairTurns` (default `1`) bounded same-session repair turns, and unresolved failures surface in `Attention` (`verification_failed`) and must be resolved or reported explicitly. Verify the user's actual integrated outcome.
+
+`TaskResult.nextActions` suggests follow-ups to check against evidence and authority: `useWorktree`, `aom_integrate_worktree`, `aom_steer_task` or `gitDiffScope` review.
 
 ## 7. Skills, models and configuration
 
@@ -175,4 +181,4 @@ Discover skills when needed, not as a ritual. Precedence: **project → global**
 - Respect effective user (`${PLUGIN_DATA}/config.json`, `configPaths`) and workspace configuration; never mutate config merely to finish an unrelated task.
 - **Cold/partial catalog recovery:** Never abandon Maestro or replace user models solely because roles probe `unavailable`; inspect `opencodeGoAccounts` and call `aom_list_models({ refresh: true })` first (`aom_doctor` and model resolution also auto-hydrate).
 - **OpenCode Go quota & soonest-reset-first policy:** With user-only `autoRotateGoAccounts`, eligible quota/rate-limit failures retry the same model on another credential (up to 3 retries, separate from `maxFallbackAttempts`), selecting the healthy account with the **earliest reset (`monthly.resetsAt` → `weekly.resetsAt`)**. Generic 429 with healthy/unavailable usage preserves the account; explicit quota signals recover even when usage probes fail. With no healthy candidate and any unavailable probe, recovery falls back (`model_fallback`, `unverifiedCandidates: true`), not `all_exhausted`.
-  - **Never manually switch away from an active healthy Go account (`< 100%`)** to a lower-usage/later-resetting account; when switching is explicitly requested or the active account is `100%` depleted, **always pick the healthy account with the earliest `monthly.resetsAt` (then `weekly.resetsAt`)**, never lowest usage %.
+  - **Never manually switch away from a healthy active Go account (`< 100%`)**; if asked to switch or it is depleted, apply the same earliest-reset order, never lowest usage %.

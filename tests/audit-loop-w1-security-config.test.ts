@@ -233,7 +233,7 @@ describe("Loop 1 W1 security, config, permissions, MCP, feedback & scripts", () 
       patch: { batchDefaultTimeoutMs: 1_000, diffMaxChars: 999_999 },
     });
     expect(clamped.effective.batchDefaultTimeoutMs).toBe(10_000);
-    expect(clamped.effective.diffMaxChars).toBe(200_000);
+    expect(clamped.effective.diffMaxChars).toBe(500_000);
 
     const fakeDaemon = {
       ensureEndpoint: async () => ({ url: "http://127.0.0.1:1", headers: {}, source: "env" as const }),
@@ -278,10 +278,10 @@ describe("Loop 1 W1 security, config, permissions, MCP, feedback & scripts", () 
     expect(exact.ok).toBe(true);
   });
 
-  it("E1-08: gitDiffScope.maxChars description references global.diffMaxChars default 128000", () => {
+  it("E1-08: gitDiffScope.maxChars description references global.diffMaxChars default 256000", () => {
     const desc = GitDiffScopeSchema.shape.maxChars.description ?? "";
     expect(desc).toContain("global.diffMaxChars");
-    expect(desc).toContain("128000");
+    expect(desc).toContain("256000");
     expect(desc).not.toContain("64000");
   });
 

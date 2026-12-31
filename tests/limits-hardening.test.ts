@@ -90,12 +90,12 @@ describe("Slice C2 knife-edge limits", () => {
 
   it("resolves batchDefaultTimeoutMs and diffMaxChars defaults, overrides, validation and clamping", () => {
     expect(DEFAULT_BATCH_TIMEOUT_MS).toBe(1_800_000);
-    expect(DEFAULT_DIFF_MAX_CHARS).toBe(128_000);
+    expect(DEFAULT_DIFF_MAX_CHARS).toBe(256_000);
     const dataDir = makeTmp("aom-lh-cfg-data-");
     const wsDir = makeTmp("aom-lh-cfg-ws-");
     const fresh = loadEffectiveConfig({ dataDir, cwd: wsDir });
     expect(fresh.batchDefaultTimeoutMs).toBe(1_800_000);
-    expect(fresh.diffMaxChars).toBe(128_000);
+    expect(fresh.diffMaxChars).toBe(256_000);
 
     fs.writeFileSync(
       path.join(dataDir, "config.json"),
@@ -107,11 +107,11 @@ describe("Slice C2 knife-edge limits", () => {
 
     fs.writeFileSync(
       path.join(dataDir, "config.json"),
-      JSON.stringify({ global: { batchDefaultTimeoutMs: 5_000, diffMaxChars: 500_000 } }),
+      JSON.stringify({ global: { batchDefaultTimeoutMs: 5_000, diffMaxChars: 500_001 } }),
     );
     const invalid = loadEffectiveConfig({ dataDir, cwd: wsDir });
     expect(invalid.batchDefaultTimeoutMs).toBe(1_800_000);
-    expect(invalid.diffMaxChars).toBe(128_000);
+    expect(invalid.diffMaxChars).toBe(256_000);
     expect(invalid.warnings.some((w) => w.includes("Invalid config file"))).toBe(true);
 
     const clamped = resolveEffectiveConfigFromFiles({
@@ -192,7 +192,7 @@ describe("Slice C2 knife-edge limits", () => {
     expect(explicitTimeout).toBeLessThanOrEqual(5_000);
   });
 
-  it("defaults reviewer diff cap to 128000 chars while honoring explicit maxChars", () => {
+  it("defaults reviewer diff cap to 256000 chars while honoring explicit maxChars", () => {
     const repo = makeTmp("aom-lh-diff-");
     git(repo, ["init", "-q"]);
     git(repo, ["config", "user.email", "test@example.com"]);

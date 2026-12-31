@@ -115,7 +115,7 @@ export const DEFAULT_MAX_OUTPUT_CHARS = 24_000;
 export const DEFAULT_MAX_RETAINED_RUNS = 200;
 export const DEFAULT_MAX_FALLBACK_ATTEMPTS = 3; export const DEFAULT_MAX_VERIFICATION_REPAIR_TURNS = 1;
 export const DEFAULT_STALL_THRESHOLD_MS = 120_000;
-export const DEFAULT_BATCH_TIMEOUT_MS = 1_800_000; export const DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 180_000; export const DEFAULT_DIFF_MAX_CHARS = 128_000;
+export const DEFAULT_BATCH_TIMEOUT_MS = 1_800_000; export const DEFAULT_WAIT_DEFAULT_TIMEOUT_MS = 180_000; export const DEFAULT_DIFF_MAX_CHARS = 256_000;
 export const DEFAULT_STRICT_MODEL_POLICY = true;
 export const DEFAULT_ALLOW_ADHOC_MODEL_OVERRIDE = false;
 export const DEFAULT_ALLOW_WORKSPACE_MODEL_EXPANSION = false;
@@ -265,7 +265,7 @@ const ConfigFileSchema = z.object({
       maxRetainedRuns: z.number().int().min(10).max(1_000).optional(),
       maxFallbackAttempts: z.number().int().min(1).max(10).optional(), maxVerificationRepairTurns: z.number().int().min(0).max(3).optional(),
       stallThresholdMs: z.number().int().min(10_000).max(600_000).optional(),
-      batchDefaultTimeoutMs: z.number().int().min(10_000).max(1_800_000).optional(), waitDefaultTimeoutMs: z.number().int().min(10_000).max(300_000).optional(), diffMaxChars: z.number().int().min(4_000).max(200_000).optional(),
+      batchDefaultTimeoutMs: z.number().int().min(10_000).max(1_800_000).optional(), waitDefaultTimeoutMs: z.number().int().min(10_000).max(300_000).optional(), diffMaxChars: z.number().int().min(4_000).max(500_000).optional(),
       modelConcurrency: z.record(z.string(), z.number().int().min(1).max(MAX_ALLOWED_CONCURRENCY)).optional(),
       strictModelPolicy: z.boolean().optional(),
       allowAdHocModelOverride: z.boolean().optional(),

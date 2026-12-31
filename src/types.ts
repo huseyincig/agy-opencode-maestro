@@ -222,6 +222,8 @@ export interface TaskResult {
   progress?: TaskProgressInfo;
   routing?: RoutingDecision;
   collaborationGroupId?: string;
+  /** Suggested follow-ups; omitted when there is nothing to do. */
+  nextActions?: string[];
 }
 
 // TaskInput is defined in ./runner/types.ts; augment it here so owned contract types expose outputContract.

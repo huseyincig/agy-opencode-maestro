@@ -39,8 +39,8 @@
     // Integer 10000..300000 ms (source default: 180000). Default wait window for aom_wait_tasks when timeoutMs is omitted.
     "waitDefaultTimeoutMs": 180000,
 
-    // Integer 4000..200000 (source default: 128000). Default character budget for reviewer gitDiffScope capture when maxChars is omitted.
-    "diffMaxChars": 128000,
+    // Integer 4000..500000 (source default: 256000). Default character budget for reviewer gitDiffScope capture when maxChars is omitted.
+    "diffMaxChars": 256000,
 
     // Map of "provider/model" -> integer 1..16 (source default: {}). Optional per-model concurrency caps.
     "modelConcurrency": {},
@@ -87,11 +87,7 @@
     "explorer": {
       "model": "opencode-go/muse-ember-1.1",
       "variant": "high",
-      "variantsByEffort": {
-        "fast": "medium",
-        "balanced": "high",
-        "deep": "max"
-      },
+      "variantsByEffort": { "fast": "medium", "balanced": "high", "deep": "max" },
       "fallbacks": [
         "opencode-go/deepseek-v4.1-flash#high"
       ],
@@ -116,11 +112,7 @@
     "architect": {
       "model": "opencode-go/muse-ember-1.1",
       "variant": "max",
-      "variantsByEffort": {
-        "fast": "medium",
-        "balanced": "high",
-        "deep": "max"
-      },
+      "variantsByEffort": { "fast": "medium", "balanced": "high", "deep": "max" },
       "fallbacks": [
         "opencode-go/deepseek-v4.1-flash#max"
       ],

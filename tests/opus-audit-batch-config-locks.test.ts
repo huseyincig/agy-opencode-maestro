@@ -224,14 +224,14 @@ describe("Opus audit fixes: batch, locks, config, diff review, deny floor, MCP p
     fs.writeFileSync(path.join(repo, "generated", "out.ts"), "export const generated = 1;\n");
     const onlyExcluded = captureReviewerGitDiff(repo, { mode: "working-tree", excludePaths: ["generated/**"] });
     expect(onlyExcluded.fenced).not.toContain("(no changes detected)");
-    expect(onlyExcluded.fenced).toContain("Excluded untracked files by lockfile/path filters (1)");
+    expect(onlyExcluded.fenced).toContain("Excluded untracked files by lockfile/build/path filters (1)");
     expect(onlyExcluded.fenced).toContain("generated/out.ts");
     expect(onlyExcluded.warning).toContain("excluded by diff filters");
 
     fs.mkdirSync(path.join(repo, "src"), { recursive: true });
     fs.writeFileSync(path.join(repo, "src", "new.ts"), "export const included = 2;\n");
     const mixed = captureReviewerGitDiff(repo, { mode: "working-tree", excludePaths: ["generated/**"] });
-    expect(mixed.fenced).toContain("Excluded untracked files by lockfile/path filters (1)");
+    expect(mixed.fenced).toContain("Excluded untracked files by lockfile/build/path filters (1)");
     expect(mixed.fenced).toContain("generated/out.ts");
     expect(mixed.fenced).toContain("src/new.ts");
     expect(mixed.fenced).toContain("export const included = 2;");

@@ -1,0 +1,22 @@
+{
+  "aom-session-start": {
+    "SessionStart": [
+      { "type": "command", "command": "node ./dist/hook.mjs", "timeout": 5 }
+    ]
+  },
+  "aom-turn-reminder": {
+    "PreInvocation": [
+      { "type": "command", "command": "node ./dist/hook.mjs", "timeout": 5 }
+    ]
+  },
+  "aom-routing-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|invoke_subagent|run_workflow",
+        "hooks": [
+          { "type": "command", "command": "node ./dist/hook.mjs", "timeout": 5 }
+        ]
+      }
+    ]
+  }
+}

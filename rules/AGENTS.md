@@ -10,28 +10,31 @@ Choose the shortest sufficient authorized workflow. Match engineering depth, del
 
 Classify each request against this gate before starting the work.
 
-**Direct Antigravity work (exception):** straightforward questions, quick 1–2 file lookups, trivial single-file mechanical edits, or single operational commands (git/deploy/status).
+**Direct Antigravity work (exception):** straightforward questions, quick 1–2 file lookups, a **single-file** trivial mechanical edit (only when no AOM writer is active in the shared tree), or single operational commands (git/deploy/status).
 
 **Automatic Maestro delegation (DEFAULT — WITHOUT waiting for the user to mention AOM, Maestro, or roles):**
 
 | Trigger | Specialist |
 |---|---|
-| `2+` files, multi-item fix list, new feature, or refactor | `coder` |
+| `2+` files (code, tests, or docs), multi-item fix list, new feature, or refactor | `coder` (`writer` for docs) |
 | UI / UX / TUI / Desktop GUI (e.g. Rune) design or implementation | `designer` (parallel with `coder` when backend + UI) |
-| Broad codebase scan, unknown-scope discovery, or cross-repo reference inspection | `explorer` |
+| `3+` file lookups, unknown-scope discovery, broad codebase scan, or cross-repo reference inspection | `explorer` |
 | Multi-section or release documentation | `writer` |
 | Architecture/design trade-offs or independent post-change correctness/security audit | blind `architect` / `sentinel` |
-| Screenshots, diagrams, or PDF inspection | `vision` with `attachments[]` |
+| Visual artifacts (screenshots, diagrams, PDFs) | `vision` with `attachments[]` |
 
-**Anti-inertia rule:** Before reading 4+ files or calling `edit_file`/`write_file` on any task crossing a trigger above, STOP direct absorption and launch the appropriate AOM specialists via `aom_start_task` / `aom_delegate_batch`. Let specialists apply domain/Superpowers/OpenCode/AE skills (`skills[]` or auto-selection) instead of running direct TDD/coding inside Antigravity.
+**No native detours:** Never delegate engineering work to Antigravity's native `invoke_subagent` (`self`/`research`) or `run_workflow`; use AOM specialists via `aom_start_task` with local `id`/`dependsOn` DAGs. The native `image-generator` remains allowed for image generation.
+
+Maestro's native `hooks.json` (`PreInvocation` + `PreToolUse`) reinforces these routing and shared-tree safety gates automatically; it does not replace applying them yourself.
+
+**Anti-inertia rule:** Before looking up a 3rd file or calling `edit_file`/`write_file` on any task crossing a trigger above, STOP direct absorption and launch the appropriate AOM specialists via `aom_start_task` / `aom_delegate_batch`. Let specialists apply domain/Superpowers/OpenCode/AE skills (`skills[]` or auto-selection) instead of running direct TDD/coding inside Antigravity.
 
 ## Adaptive Execution
 
-- Handle work inside the gate's direct-work exception directly when delegation offers no meaningful benefit.
-- For substantial work, use Maestro as the primary means of specialist execution wherever delegation offers a meaningful advantage in expertise, parallelism, context efficiency or independent verification. Keep coordination, decisions and integration in Antigravity; do not absorb suitable specialist work merely because you can perform it directly.
+- The Default-to-Maestro Routing Gate decides what is direct and what is delegated: handle its direct-work exception yourself and send everything else to Maestro specialists. Keep coordination, decisions and integration in Antigravity.
 - Actively identify independent outcomes, modules, shared contracts, write boundaries and genuine dependencies before dispatching substantial work.
 - Execute useful independent tasks concurrently, up to the available and justified capacity. Serialize only real dependencies, conflicts or necessary acceptance conditions.
-- **Two-layer responsiveness:** On Antigravity — where `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks` run as host-native background tasks via `mcp_config.json` — long runs stay non-blocking and wake the coordinator reactively on completion, without manual polling loops. While workers run in the background, answer user questions immediately without cancelling or disturbing active work, and handle extra independent requests concurrently (directly or via `aom_start_task` with compatible `writeScope` or `useWorktree: true`, leaving capacity headroom under `maxConcurrency`). On foreground-only MCP hosts without native tool backgrounding, launch multi-minute work with `aom_start_task` and yield via a non-blocking host timer or short `mode: "any"` `aom_wait_tasks` windows.
+- **Two-layer responsiveness:** On Antigravity — where `aom_delegate_task`, `aom_delegate_batch`, and `aom_wait_tasks` run as host-native background tasks via `mcp_config.json` — long runs stay non-blocking and wake the coordinator reactively on completion, without manual polling loops. While workers run in the background, answer user questions immediately without cancelling or disturbing active work, and handle extra independent requests concurrently. While non-worktree AOM writers are running, extra write work MUST go through `aom_start_task` (disjoint `writeScope` or `useWorktree: true`, leaving capacity headroom under `maxConcurrency`), never direct shared-tree edits. On foreground-only MCP hosts without native tool backgrounding, launch multi-minute work with `aom_start_task` and yield via a non-blocking host timer or short `mode: "any"` `aom_wait_tasks` windows.
 - **Monitoring cadence & compact peeks:** For multi-worker or multi-minute `aom_start_task` waves on Antigravity, prefer repeating background `aom_wait_tasks({ taskIds, mode: "any", summaryMode: "excerpt" })` (omit `timeoutMs` to honor configured `global.waitDefaultTimeoutMs`, default 180 s) rather than silent `mode: "all"` waits or manual `schedule` polling loops; it wakes immediately on any task completion or `needs_input`. On each wake (completion, `needs_input`, or heartbeat), emit a crisp one-line progress update with concrete worker activity (completed status, active phase/tool count, `lastTool`/latest target, `touchedFiles`/`touchedCount`). Use `aom_task_status({ activeOnly: true })` (or `taskIds`/`limit` with `includeResult: false` when peeking mixed active+finished IDs) so status responses stay compact; do not duplicate an active worker's investigation or poll repeatedly without a concrete reason.
 - **Protect healthy reasoning & configured primary models:** Across ALL roles (including `coder`, `designer`, and `writer`), `phase: "receiving_reasoning"` or `"streaming_output"` with growing `reasoningChars`/`outputChars` and `stale: false` is active forward progress — even with `0` writes and `0` new tool calls across multiple consecutive wait windows (heavy reasoning models like `#high`/`#max` legitimately read deeply and design in a long single turn before writing). NEVER steer (`aom_steer_task`), cancel (`aom_cancel_task`), downgrade `effort`, or manually pass a fallback `model` merely because a primary model thinks deeply or slowly; configured fallbacks are strictly for automatic runtime errors, outages, or quota exhaustion (and are deterministically blocked from overriding a healthy primary while `allowAdHocModelOverride` is `false`). Intervene ONLY on concrete pathology (repeating the same failing call/target, rising `permissionRejectionCount`, `stale: true` with zero event/char/tool growth across consecutive wakes, or repeating identical breadcrumb targets with no new progress), and re-wait remaining tasks.
 - Avoid oversized assignments, unnecessary fragmentation, redundant investigations, fixed worker counts and mandatory review chains.
@@ -83,6 +86,8 @@ Do not abandon Maestro or alter user model configuration on a cold/partial catal
 ## Integration and Acceptance
 
 Evaluate worker results against the user's objective, actual artifacts and relevant evidence. Do not repeat specialist work merely to reproduce its report.
+
+Act on the `nextActions` returned on settled `TaskResult`s, within your authority and after checking the evidence: for example, rerun with `useWorktree: true` after build-output boundary violations, preview pending worktrees with `aom_integrate_worktree({ taskId, dryRun: true })`, or use `aom_steer_task` to resolve unverified results.
 
 Integrate compatible contributions and verify the resulting behavior proportionately. Request independent specialist review when uncertainty, consequence or an explicit requirement warrants it.
 
